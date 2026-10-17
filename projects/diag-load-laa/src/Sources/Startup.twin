@@ -1,0 +1,12 @@
+' Probe capture: two errors and two warnings in this file.
+Module Startup
+
+    Public Sub Main()
+        Dim v As Long
+        v = &H8000
+        ReDim arr(3)
+        Undeclared = 1
+        NoSuchProcedure
+    End Sub
+
+End Module

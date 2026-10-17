@@ -1,0 +1,62 @@
+' Trace.twin: a log of the socket events of a compile, behind `tblaunch compile --trace <file>`.
+'
+' Every line is "<ms>.<us> <text>", the time since Enable (a performance-counter reading), and the
+' lines are kept in memory until Flush writes the file, so that logging costs a string append and
+' never a file write inside the race it is there to see. WebSocket logs what the socket does
+' (connect, each event, each recv, the 101 reply, each frame, each send, an error or a close);
+' Session logs what it understood and what it sent.
+'
+' What is never logged: the compiler's key (a connection's path is cut to its last segment), the
+' licence key (PreInitialize's body is not logged, only that it was sent and how long it was), and
+' the base64 of a package (only its name and length). The text is ASCII.
+Module Trace
+
+    Private Const T_CREATE_ALWAYS As Long = 2
+
+    Private tOn As Boolean
+    Private tPath As String
+    Private tZero As LongLong
+    Private tBuf As String
+
+    ' Switches the log on; Flush will write Path.
+    Public Sub Enable(ByVal Path As String)
+        tPath = Path
+        tZero = Proc.NowTicks()
+        tBuf = ""
+        tOn = True
+    End Sub
+
+    Public Function IsOn() As Boolean
+        Return tOn
+    End Function
+
+    Public Sub Log(ByVal Text As String)
+        If Not tOn Then Exit Sub
+        Dim us As LongLong = Proc.TicksToUs(Proc.NowTicks() - tZero)
+        Dim ms As Long = CLng(us \ 1000)
+        Dim frac As Long = CLng(us Mod 1000)
+        tBuf = tBuf & Right$("       " & CStr(ms), 7) & "." & Right$("00" & CStr(frac), 3) & " " & Text & vbLf
+    End Sub
+
+    ' Writes the file (all of it, replacing one that is there). True when it was written. An empty
+    ' log (a run that ended before anything was logged: a project file that cannot be read) is an
+    ' empty file: StrConv of "" is an array with no element, and VarPtr(b(0)) of it raises.
+    Public Function Flush() As Boolean
+        If Not tOn Then Return True
+        tOn = False
+        Dim h As LongPtr = CreateFileW(StrPtr(tPath), GENERIC_WRITE, FILE_SHARE_READ, 0, T_CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then Return False
+        If Len(tBuf) = 0 Then
+            CloseHandle h
+            Return True
+        End If
+        Dim b() As Byte = StrConv(tBuf, vbFromUnicode)
+        Dim n As Long = UBound(b) + 1
+        Dim done As Long
+        Dim ok As Long = 0
+        If n > 0 Then ok = WriteFile(h, VarPtr(b(0)), n, done, 0)
+        CloseHandle h
+        Return (ok <> 0 And done = n)
+    End Function
+
+End Module

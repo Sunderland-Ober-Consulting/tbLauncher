@@ -1,0 +1,41 @@
+' launcher-re debug2: scenarios/debug2.mjs runs Main under the debugger, with a
+' breakpoint on the BREAK line here and one on the HELP line in Helper.twin. The
+' raised error on the ERROR line opens the error panel; Spin's loop runs until
+' the run is stopped.
+Module Startup
+    Private Type Point
+        X As Long
+        Y As Long
+    End Type
+
+    Public KeepGoing As Boolean
+
+    Public Sub Main()
+        Dim total As Long
+        Dim p As Point
+        Dim items As Collection
+        Debug.Print "before cls"
+        Debug.Cls
+        Debug.Print "main start"
+        Set items = New Collection
+        items.Add "a"
+        total = 5
+        p.X = 7
+        Helper.Touch total ' BREAK
+        Debug.Print "after touch " & p.X & " " & items.Count
+        Err.Raise 5, , "probe error" ' ERROR
+        Debug.Print "after error"
+        KeepGoing = True
+        Spin
+        Debug.Print "main end"
+    End Sub
+
+    Private Sub Spin()
+        Dim n As Long
+        Do While KeepGoing
+            n = n + 1
+            If n Mod 1000 = 0 Then DoEvents
+        Loop
+        Debug.Print "spin end " & n
+    End Sub
+End Module

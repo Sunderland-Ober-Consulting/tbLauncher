@@ -1,0 +1,1528 @@
+' Packing an exported project folder into a project container, in memory, the way scripts/impexp.mjs's
+' import does (importProject, buildTree and serialize in the docs repo), minus the writing of the file.
+' The folder is only read: nothing is written to it or beside it.
+'
+' What the packer decides, each as impexp decides it:
+'   * the five standard folders (ImportedTypeLibraries, Miscellaneous, Packages, Resources, Sources)
+'     are added, empty, where the folder lacks them (an entry of the name in any case, file or folder,
+'     counts as having it): at the root, and in each folder directly under Packages (any case) that
+'     holds a file named exactly Settings;
+'   * an entry named .git, in any case, file or folder, is left out; .meta is packed;
+'   * the files a tBLaunch.json in the root names are packed at the paths it gives, and the JSON itself is
+'     left out (see LoadIncludes; this is ours, not impexp's);
+'   * the entries of a folder are sorted by UTF-16 code unit, as JavaScript's default sort does, and
+'     written folders first, then files;
+'   * a file whose name ends in .twin, .bas or .cls (any case, with something before the dot) has each
+'     LF that no CR precedes turned into CRLF; every other file is stored as it is;
+'   * a folder or file named exactly Resources, Sources, Settings, ImportedTypeLibraries,
+'     Miscellaneous or Packages has that category (2 to 7), at any depth; the root has category 0;
+'   * the root is named after the project.name of Settings, else after the folder.
+' The container's layout is in Container.twin's header comment. The output grows in one buffer and the
+' folders are written as they are read, so the tree is never held in memory beside its container.
+Module Pack
+
+    Private Const PK_MAGIC As Long = &HEA0BA51C
+    Private Const MAX_OUT As Long = 1073741824
+    Private Const MAX_DEPTH As Long = 64
+    Private Const PK_CREATE_NEW As Long = 1
+    Private Const PK_FILE_EXISTS As Long = 80
+
+    Private ob() As Byte
+    Private obLen As Long
+    Private obCap As Long
+    Private fbuf() As Byte
+    Private fcap As Long
+    Private failed As Boolean
+    Private failWhy As String
+    Private lastUs As LongLong
+    Private stdNames() As String
+    Private stdLower() As String
+    Private Const WRAPPER_SUB As String = "tbrun_RunProbe"
+    Private wrapSentinel As String
+    Private wrapPath As String
+    Private wrapDone As Boolean
+    Private wrapWhy As String
+    Private scanHits As Long
+    Private scanPath As String
+    Private scanRead As String
+    Private exeWanted As Boolean
+    Private addTbRun As Boolean
+    Private scanHasTbRun As Boolean
+    Private virtualPath As String
+    Private sinkWanted As Boolean
+    Private settingsPath As String
+    Private Const TBRUN_FILE As String = "TbRun.twin"
+    Private Const INC_FILE As String = "tBLaunch.json"
+    Private incSrc() As String
+    Private incDst() As String
+    Private incCount As Long
+    Private incRoot As String
+
+    Private Declare PtrSafe Function PkMoveFile Lib "kernel32" Alias "MoveFileExW" (ByVal lpExistingFileName As LongPtr, ByVal lpNewFileName As LongPtr, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function PkDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
+
+    ' Makes the file at Path hold Data, for compile's --import. A file that is not there is created. One
+    ' that holds exactly Data is left as it is, not even its modified time changes. One that differs is
+    ' refused, or with Overwrite replaced: the new bytes are written beside it and moved over it, so a
+    ' failed write leaves the old file as it was (impexp's rule). False, with Why, when refused or not written.
+    Public Function ImportFile(ByVal Path As String, ByRef Data() As Byte, ByVal Overwrite As Boolean, ByRef Why As String) As Boolean
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Wide(Path)))
+        If attrs = INVALID_FILE_ATTRIBUTES Then Return WriteNewFile(Path, Data, Why)
+        If (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then
+            Why = Path & " is a folder, not a project file"
+            Return False
+        End If
+        failed = False
+        failWhy = ""
+        Dim n As Long = Codec.ByteCount(Data)
+        Dim size As Long
+        If Not ReadFileInto(Path, size) Then
+            Why = failWhy
+            Return False
+        End If
+        Dim same As Boolean = (size = n)
+        Dim i As Long
+        If same Then
+            For i = 0 To n - 1
+                If fbuf(i) <> Data(i) Then
+                    same = False
+                    Exit For
+                End If
+            Next
+        End If
+        Erase fbuf
+        fcap = 0
+        If same Then Return True
+        If Not Overwrite Then
+            Why = Path & " already exists and is not this folder's project, and --overwrite is not set"
+            Return False
+        End If
+        Dim tmp As String = Path & "." & CStr(GetCurrentProcessId()) & ".tmp"
+        If Not WriteNewFile(tmp, Data, Why) Then
+            PkDeleteFile StrPtr(Wide(tmp))
+            Return False
+        End If
+        If PkMoveFile(StrPtr(Wide(tmp)), StrPtr(Wide(Path)), 1) = 0 Then
+            Why = "cannot replace " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            PkDeleteFile StrPtr(Wide(tmp))
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' How long the last PackFolder took, in microseconds.
+    Public Function LastMicroseconds() As LongLong
+        Return lastUs
+    End Function
+
+    ' The container of the project folder at Folder (a full path, no trailing backslash) in Packed, whose
+    ' bounds are its size. FolderName names the root when Settings gives no project.name. False, with
+    ' Why, when the folder has no Settings file or cannot be read or is too large (1 GiB).
+    Public Function PackFolder(ByVal Folder As String, ByVal FolderName As String, ByRef Packed() As Byte, ByRef Why As String) As Boolean
+        Dim t0 As LongLong = Proc.NowTicks()
+        failed = False
+        failWhy = ""
+        lastUs = 0
+        Dim settingsPath As String = Folder & "\Settings"
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Wide(settingsPath)))
+        If attrs = INVALID_FILE_ATTRIBUTES Or (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then
+            Why = Folder & " has no Settings file, so it is not the top folder of a project"
+            Return False
+        End If
+        LoadIncludes Folder
+        If failed Then
+            Why = failWhy
+            Return False
+        End If
+        stdNames = Split("ImportedTypeLibraries|Miscellaneous|Packages|Resources|Sources", "|")
+        ReDim stdLower(4)
+        Dim k As Long
+        For k = 0 To 4
+            stdLower(k) = PkLower(stdNames(k), True)
+        Next
+        Dim rootName As String = ProjectName(settingsPath)
+        If failed Then
+            Why = failWhy
+            Return False
+        End If
+        If Len(rootName) = 0 Then rootName = FolderName
+        ScanWrap Folder
+        If failed Then
+            Why = failWhy
+            Return False
+        End If
+        obCap = 65536
+        ReDim ob(obCap - 1)
+        obLen = 0
+        PutU32 PK_MAGIC
+        PackDir Folder, rootName, 0, ""
+        If failed Then
+            Why = failWhy
+            Erase ob
+            Erase fbuf
+            fcap = 0
+            Return False
+        End If
+        ReDim Preserve ob(obLen - 1)
+        Packed = ob
+        Erase ob
+        Erase fbuf
+        fcap = 0
+        lastUs = Proc.TicksToUs(Proc.NowTicks() - t0)
+        Return True
+    End Function
+
+    ' Writes Data to a file that must not exist yet. False, with Why, when it exists or cannot be written.
+    Public Function WriteNewFile(ByVal Path As String, ByRef Data() As Byte, ByRef Why As String) As Boolean
+        Dim h As LongPtr = CreateFileW(StrPtr(Wide(Path)), GENERIC_WRITE, 0, 0, PK_CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            Dim e As Long = Err.LastDllError
+            If e = PK_FILE_EXISTS Then
+                Why = Path & " already exists, and pack does not replace a file"
+            Else
+                Why = "cannot create " & Path & " (error " & CStr(e) & ")"
+            End If
+            Return False
+        End If
+        Dim n As Long = Codec.ByteCount(Data)
+        Dim done As Long = 0
+        Dim written As Long
+        Do While done < n
+            written = 0
+            If WriteFile(h, VarPtr(Data(0)) + done, n - done, written, 0) = 0 Or written = 0 Then
+                Why = "cannot write " & Path & " (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle h
+                Return False
+            End If
+            done += written
+        Loop
+        CloseHandle h
+        Return True
+    End Function
+
+    ' ---- tBLaunch.json: files from elsewhere that are part of the project -------------------------
+    '
+    ' A tBLaunch.json in the root of the folder (the folder that holds Settings) is ours, never twinBASIC's:
+    '   { "include": [["../shared/Sources/Win32.twin", "Sources/Win32.twin"]] }
+    ' "include" is the only key, a list of pairs [input path, path within the project]. The input is a file, absolute
+    ' or relative to the folder holding tBLaunch.json. The path within the project is relative, with / or \, and has no
+    ' empty segment, no . or .., no drive letter and no character Windows refuses in a name. A destination that is in
+    ' the folder already, or is named twice (or lies inside another), is refused, names compared without regard to
+    ' case. The included files are packed as if they were in the folder at those paths, and tBLaunch.json is not
+    ' packed. The same rules are tools/tblaunch-json.mjs's, which build.mjs and pack-stripped.mjs use.
+
+    ' Reads Folder\tBLaunch.json, if there is one, into incSrc (the input's full path) and incDst (the path
+    ' within the project, with backslashes). Anything wrong is PkFail.
+    Private Sub LoadIncludes(ByVal Folder As String)
+        incCount = 0
+        incRoot = Folder
+        Erase incSrc
+        Erase incDst
+        Dim jsonPath As String = Folder & "\" & INC_FILE
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Wide(jsonPath)))
+        If attrs = INVALID_FILE_ATTRIBUTES Or (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then Exit Sub
+        Dim n As Long
+        If Not ReadFileInto(jsonPath, n) Then Exit Sub
+        Dim at As Long = 0
+        If n >= 3 Then
+            If fbuf(0) = &HEF And fbuf(1) = &HBB And fbuf(2) = &HBF Then at = 3
+        End If
+        Dim text As String = ""
+        If n - at > 0 Then
+            Dim raw() As Byte
+            ReDim raw(n - at - 1)
+            RtlMoveMemory VarPtr(raw(0)), VarPtr(fbuf(at)), n - at
+            text = StrConv(raw, vbFromUTF8)
+        End If
+        Dim v As JsonValue
+        Dim why As String
+        If Not Json.TryParse(text, v, why) Then
+            PkFail jsonPath & " is not valid JSON: " & why
+            Exit Sub
+        End If
+        If v.Kind <> jkObject Then
+            PkFail jsonPath & " must hold a JSON object"
+            Exit Sub
+        End If
+        Dim list As JsonValue
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If v.KeyAt(i) <> "include" Then
+                PkFail jsonPath & ": unknown key " & Json.Quote(v.KeyAt(i)) & " (the only key is ""include"")"
+                Exit Sub
+            End If
+            Set list = v.ItemAt(i)
+        Next
+        If list Is Nothing Then Exit Sub
+        If list.Kind <> jkArray Then
+            PkFail jsonPath & ": ""include"" must be an array of [input, path within the project] pairs"
+            Exit Sub
+        End If
+        If list.Count = 0 Then Exit Sub
+        ReDim incSrc(list.Count - 1)
+        ReDim incDst(list.Count - 1)
+        Dim e As JsonValue
+        Dim ok As Boolean
+        Dim inp As String
+        Dim dest As String
+        Dim segs() As String
+        Dim s As Long
+        Dim j As Long
+        Dim low As String
+        Dim other As String
+        Dim label As String
+        For i = 0 To list.Count - 1
+            Set e = list.ItemAt(i)
+            label = jsonPath & ": include entry " & CStr(i + 1) & " " & Json.Serialize(e) & ": "
+            ok = (e.Kind = jkArray)
+            If ok Then ok = (e.Count = 2)
+            If ok Then ok = (e.ItemAt(0).Kind = jkString And e.ItemAt(1).Kind = jkString)
+            If ok Then ok = (Len(e.ItemAt(0).StrValue) > 0 And Len(e.ItemAt(1).StrValue) > 0)
+            If Not ok Then
+                PkFail label & "must be a pair of two non-empty strings, [input path, path within the project]"
+                Exit Sub
+            End If
+            inp = e.ItemAt(0).StrValue
+            If IsRooted(inp) Then
+                inp = Install.FullPath(inp)
+            Else
+                inp = Install.FullPath(Folder & "\" & inp)
+            End If
+            attrs = GetFileAttributesW(StrPtr(Wide(inp)))
+            If attrs = INVALID_FILE_ATTRIBUTES Then
+                PkFail label & "the input " & inp & " does not exist"
+                Exit Sub
+            End If
+            If (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then
+                PkFail label & "the input " & inp & " is not a file (a folder is not accepted)"
+                Exit Sub
+            End If
+            dest = Replace(e.ItemAt(1).StrValue, "/", "\")
+            segs = Split(dest, "\")
+            For s = 0 To UBound(segs)
+                If Len(segs(s)) = 0 Then
+                    PkFail label & "the path within the project must be relative, with no empty segment (no leading, trailing or doubled separator)"
+                    Exit Sub
+                End If
+                If segs(s) = "." Or segs(s) = ".." Then
+                    PkFail label & "the path within the project must not contain """ & segs(s) & """"
+                    Exit Sub
+                End If
+                If BadName(segs(s)) Then
+                    PkFail label & "the path within the project has a segment " & Json.Quote(segs(s)) & " that is not a legal name (a drive letter, for one)"
+                    Exit Sub
+                End If
+            Next
+            low = PkLower(dest, True)
+            For j = 0 To i - 1
+                other = PkLower(incDst(j), True)
+                If other = low Then
+                    PkFail label & "the destination is also entry " & CStr(j + 1) & "'s"
+                    Exit Sub
+                End If
+                If Left$(other, Len(low) + 1) = low & "\" Or Left$(low, Len(other) + 1) = other & "\" Then
+                    PkFail label & "the destination and entry " & CStr(j + 1) & "'s are one inside the other"
+                    Exit Sub
+                End If
+            Next
+            incSrc(i) = inp
+            incDst(i) = dest
+        Next
+        ' None may land on something the folder holds.
+        Dim p As String
+        For i = 0 To list.Count - 1
+            segs = Split(incDst(i), "\")
+            p = Folder
+            For s = 0 To UBound(segs)
+                p = p & "\" & segs(s)
+                attrs = GetFileAttributesW(StrPtr(Wide(p)))
+                If attrs = INVALID_FILE_ATTRIBUTES Then Exit For
+                If s = UBound(segs) Then
+                    PkFail jsonPath & ": the destination " & incDst(i) & " already exists in the project folder"
+                    Exit Sub
+                End If
+                If (attrs And FILE_ATTRIBUTE_DIRECTORY) = 0 Then
+                    PkFail jsonPath & ": the destination " & incDst(i) & " lies inside " & p & ", which is a file"
+                    Exit Sub
+                End If
+            Next
+        Next
+        incCount = list.Count
+    End Sub
+
+    ' Whether S names a place from the root of a drive or the current drive, or from a drive's folder: X:, \ or /.
+    Private Function IsRooted(ByVal S As String) As Boolean
+        Dim c As Long = AscW(Left$(S, 1)) And &HFFFF&
+        If c = 92 Or c = 47 Then Return True
+        If Mid$(S, 2, 1) = ":" Then
+            If (c >= 65 And c <= 90) Or (c >= 97 And c <= 122) Then Return True
+        End If
+        Return False
+    End Function
+
+    ' Whether a name has a character Windows refuses in one: < > : " | ? * or a control character.
+    Private Function BadName(ByVal S As String) As Boolean
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To Len(S)
+            c = AscW(Mid$(S, i, 1)) And &HFFFF&
+            If c < 32 Then Return True
+            If InStr("<>:""|?*", Mid$(S, i, 1)) > 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    ' Leaves tBLaunch.json (a file, in any case) out of the root's entries.
+    Private Sub DropIncFile(ByRef Names() As String, ByRef IsDir() As Boolean, ByRef Count As Long)
+        Dim i As Long
+        Dim j As Long = 0
+        For i = 0 To Count - 1
+            If IsDir(i) Or Len(Names(i)) <> Len(INC_FILE) Then
+                Names(j) = Names(i)
+                IsDir(j) = IsDir(i)
+                j += 1
+            ElseIf PkLower(Names(i), True) <> PkLower(INC_FILE, True) Then
+                Names(j) = Names(i)
+                IsDir(j) = IsDir(i)
+                j += 1
+            End If
+        Next
+        Count = j
+    End Sub
+
+    ' Adds to the entries of the folder RelDir (its path from the root, "" for the root) what the includes put in
+    ' it: each file whose destination is directly in it, and the first folder of each destination that goes deeper
+    ' than it, when the entries have none of that name already.
+    Private Sub AddIncluded(ByVal RelDir As String, ByRef Names() As String, ByRef IsDir() As Boolean, ByRef Count As Long)
+        Dim lowDir As String = PkLower(RelDir, True)
+        Dim k As Long
+        Dim i As Long
+        Dim rest As String
+        Dim at As Long
+        Dim entry As String
+        Dim have As Boolean
+        For k = 0 To incCount - 1
+            rest = ""
+            If Len(RelDir) = 0 Then
+                rest = incDst(k)
+            ElseIf Left$(PkLower(incDst(k), True), Len(lowDir) + 1) = lowDir & "\" Then
+                rest = Mid$(incDst(k), Len(RelDir) + 2)
+            End If
+            If Len(rest) > 0 Then
+                at = InStr(rest, "\")
+                If at = 0 Then
+                    entry = rest
+                Else
+                    entry = Left$(rest, at - 1)
+                End If
+                have = False
+                For i = 0 To Count - 1
+                    If PkLower(Names(i), True) = PkLower(entry, True) Then have = True
+                Next
+                If Not have Then
+                    If Count = 0 Then
+                        ReDim Names(0)
+                        ReDim IsDir(0)
+                    Else
+                        ReDim Preserve Names(Count)
+                        ReDim Preserve IsDir(Count)
+                    End If
+                    Names(Count) = entry
+                    IsDir(Count) = (at > 0)
+                    Count += 1
+                End If
+            End If
+        Next
+    End Sub
+
+    ' Whether an include puts a file under Sources.
+    Private Function IncludesUnderSources() As Boolean
+        Dim k As Long
+        For k = 0 To incCount - 1
+            If Left$(PkLower(incDst(k), True), 8) = "sources\" Then Return True
+        Next
+        Return False
+    End Function
+
+    ' The full path of the file an include puts at RelDir\FileName, "" when none does.
+    Private Function IncludedSource(ByVal RelDir As String, ByVal FileName As String) As String
+        If incCount = 0 Then Return ""
+        Dim want As String = PkLower(FileName, True)
+        If Len(RelDir) > 0 Then want = PkLower(RelDir, True) & "\" & want
+        Dim k As Long
+        For k = 0 To incCount - 1
+            If PkLower(incDst(k), True) = want Then Return incSrc(k)
+        Next
+        Return ""
+    End Function
+
+    ' ---- one folder ---------------------------------------------------------------------
+
+    ' The folder at Path as an entry: its head, its child count, then its folders and its files, each in
+    ' code unit order. Depth 0 is the root, which is named Name and carries the format version. TopName
+    ' is the name of the folder directly under the root that holds this one (a package is a folder
+    ' directly under one named Packages).
+    Private Sub PackDir(ByVal Path As String, ByVal Name As String, ByVal Depth As Long, ByVal TopName As String)
+        If failed Then Exit Sub
+        If Depth > MAX_DEPTH Then
+            PkFail Path & " is nested too deeply to pack"
+            Exit Sub
+        End If
+        Dim rawNames() As String
+        Dim rawDir() As Boolean
+        Dim rawCount As Long
+        Dim relDir As String = ""
+        If Depth > 0 Then relDir = Mid$(Path, Len(incRoot) + 2)
+        If GetFileAttributesW(StrPtr(Wide(Path))) = INVALID_FILE_ATTRIBUTES Then
+            ' a folder only an include makes
+            rawCount = 0
+        ElseIf Not ListDir(Path, rawNames, rawDir, rawCount) Then
+            Exit Sub
+        End If
+        If Depth = 0 Then DropIncFile rawNames, rawDir, rawCount
+        If incCount > 0 Then AddIncluded relDir, rawNames, rawDir, rawCount
+
+        Dim i As Long
+        Dim j As Long
+        Dim k As Long
+        If addTbRun And Depth = 1 And StrComp(Name, "Sources", vbBinaryCompare) = 0 Then
+            Dim clash As Boolean = False
+            For i = 0 To rawCount - 1
+                If StrComp(rawNames(i), TBRUN_FILE, vbTextCompare) = 0 Then clash = True
+            Next
+            If Not clash Then
+                If rawCount = 0 Then
+                    ReDim rawNames(0)
+                    ReDim rawDir(0)
+                Else
+                    ReDim Preserve rawNames(rawCount)
+                    ReDim Preserve rawDir(rawCount)
+                End If
+                rawNames(rawCount) = TBRUN_FILE
+                rawDir(rawCount) = False
+                rawCount += 1
+                virtualPath = Path & "\" & TBRUN_FILE
+            End If
+        End If
+        Dim wantStd As Boolean = False
+        If Depth = 0 Then
+            wantStd = True
+        ElseIf Depth = 2 Then
+            If PkLower(TopName, False) = "packages" Then
+                For i = 0 To rawCount - 1
+                    If StrComp(rawNames(i), "Settings", vbBinaryCompare) = 0 Then wantStd = True
+                Next
+            End If
+        End If
+        Dim isMissing(0 To 4) As Boolean
+        Dim missCount As Long = 0
+        If wantStd Then
+            For k = 0 To 4
+                isMissing(k) = True
+                For i = 0 To rawCount - 1
+                    If Len(rawNames(i)) = Len(stdLower(k)) Then
+                        If PkLower(rawNames(i), True) = stdLower(k) Then isMissing(k) = False
+                    End If
+                Next
+                If isMissing(k) Then missCount += 1
+            Next
+        End If
+
+        Dim total As Long = rawCount + missCount
+        Dim nDir As Long = 0
+        Dim nFile As Long = 0
+        Dim allNames() As String
+        Dim allKind() As Long
+        Dim ord() As Long
+        Dim dirIdx() As Long
+        Dim fileIdx() As Long
+        If total > 0 Then
+            ReDim allNames(total - 1)
+            ReDim allKind(total - 1)
+            For i = 0 To rawCount - 1
+                allNames(i) = rawNames(i)
+                If rawDir(i) Then
+                    allKind(i) = 1
+                Else
+                    allKind(i) = 0
+                End If
+            Next
+            j = rawCount
+            If wantStd Then
+                For k = 0 To 4
+                    If isMissing(k) Then
+                        allNames(j) = stdNames(k)
+                        allKind(j) = 2
+                        j += 1
+                    End If
+                Next
+            End If
+            SortIndex allNames, total, ord
+            ReDim dirIdx(total - 1)
+            ReDim fileIdx(total - 1)
+            For i = 0 To total - 1
+                j = ord(i)
+                If allKind(j) = 2 Then
+                    dirIdx(nDir) = j
+                    nDir += 1
+                ElseIf IsGit(allNames(j)) Then
+                    ' left out
+                ElseIf allKind(j) = 1 Then
+                    dirIdx(nDir) = j
+                    nDir += 1
+                Else
+                    fileIdx(nFile) = j
+                    nFile += 1
+                End If
+            Next
+        End If
+
+        If Depth = 0 Then
+            PutDirHead 1, Name, 0, nDir + nFile
+        Else
+            PutDirHead 2, Name, CategoryFor(Name), nDir + nFile
+        End If
+        Dim childTop As String
+        For i = 0 To nDir - 1
+            j = dirIdx(i)
+            If allKind(j) = 2 Then
+                PutDirHead 2, allNames(j), CategoryFor(allNames(j)), 0
+            Else
+                If Depth = 0 Then
+                    childTop = allNames(j)
+                Else
+                    childTop = TopName
+                End If
+                PackDir Path & "\" & allNames(j), allNames(j), Depth + 1, childTop
+            End If
+        Next
+        For i = 0 To nFile - 1
+            j = fileIdx(i)
+            PackFile Path & "\" & allNames(j), allNames(j), IncludedSource(relDir, allNames(j))
+        Next
+    End Sub
+
+    ' The file at Path as an entry. Its LFs become CRLF when it is a code file. ReadFrom is the file an include
+    ' puts there, "" for the file at Path itself.
+    Private Sub PackFile(ByVal Path As String, ByVal Name As String, ByVal ReadFrom As String)
+        Dim n As Long
+        If Len(virtualPath) > 0 And StrComp(Path, virtualPath, vbTextCompare) = 0 Then
+            n = LoadAscii(TbRunText())
+        ElseIf Len(ReadFrom) > 0 Then
+            If Not ReadFileInto(ReadFrom, n) Then Exit Sub
+        ElseIf Not ReadFileInto(Path, n) Then
+            Exit Sub
+        End If
+        If Len(wrapPath) > 0 Then
+            If StrComp(Path, wrapPath, vbTextCompare) = 0 Then n = ApplyWrap(n)
+        End If
+        If Len(settingsPath) > 0 Then
+            If StrComp(Path, settingsPath, vbTextCompare) = 0 Then n = ApplySinkSettings(n)
+        End If
+        PutI16 1
+        PutName Name
+        PutTail 2, CategoryFor(Name)
+        Dim i As Long
+        Dim extra As Long = 0
+        If IsCodeFile(Name) Then
+            For i = 0 To n - 1
+                If LoneLf(i) Then extra += 1
+            Next
+        End If
+        PutU32 n + extra
+        If n > 0 Then
+            If extra = 0 Then
+                AppendFrom VarPtr(fbuf(0)), n
+            Else
+                Dim start As Long = 0
+                For i = 0 To n - 1
+                    If LoneLf(i) Then
+                        AppendFrom VarPtr(fbuf(start)), i - start
+                        PutU8 13
+                        start = i
+                    End If
+                Next
+                AppendFrom VarPtr(fbuf(start)), n - start
+            End If
+        End If
+        PutU32 0
+    End Sub
+
+    ' True when byte I of fbuf is an LF that no CR precedes.
+    Private Function LoneLf(ByVal I As Long) As Boolean
+        If fbuf(I) <> 10 Then Return False
+        If I = 0 Then Return True
+        Return fbuf(I - 1) <> 13
+    End Function
+
+    ' True when impexp's toCrlf converts the file: Node's extname of the name, lower-cased, is .twin, .bas
+    ' or .cls. A name that is only the extension (".twin") has no extension for Node.
+    Private Function IsCodeFile(ByVal Name As String) As Boolean
+        Dim n As Long = Len(Name)
+        If n < 5 Then Return False
+        Dim lc As String = PkLower(Name, True)
+        If Right$(lc, 5) = ".twin" Then Return n > 5
+        If Right$(lc, 4) = ".bas" Then Return True
+        If Right$(lc, 4) = ".cls" Then Return True
+        Return False
+    End Function
+
+    Private Function IsGit(ByVal Name As String) As Boolean
+        If Len(Name) <> 4 Then Return False
+        Return PkLower(Name, True) = ".git"
+    End Function
+
+    ' The category impexp gives a name: the exact, case-sensitive names of the six well-known entries.
+    Private Function CategoryFor(ByVal Name As String) As Long
+        Dim n As Long = Len(Name)
+        If n < 7 Or n > 21 Then Return 0
+        If StrComp(Name, "Resources", vbBinaryCompare) = 0 Then Return 2
+        If StrComp(Name, "Sources", vbBinaryCompare) = 0 Then Return 3
+        If StrComp(Name, "Settings", vbBinaryCompare) = 0 Then Return 4
+        If StrComp(Name, "ImportedTypeLibraries", vbBinaryCompare) = 0 Then Return 5
+        If StrComp(Name, "Miscellaneous", vbBinaryCompare) = 0 Then Return 6
+        If StrComp(Name, "Packages", vbBinaryCompare) = 0 Then Return 7
+        Return 0
+    End Function
+
+    ' JavaScript's toLowerCase, for the names compared here: the ASCII capitals and, with Kelvin, the
+    ' Kelvin sign (U+212A), which it also turns into k. Every other character is left as it is: the
+    ' rest that JavaScript lower-cases turn into something that never equals an ASCII name.
+    Private Function PkLower(ByVal S As String, ByVal Kelvin As Boolean) As String
+        Dim i As Long
+        Dim c As Long
+        Dim r As String
+        For i = 1 To Len(S)
+            c = AscW(Mid$(S, i, 1)) And &HFFFF&
+            If c >= 65 And c <= 90 Then
+                c += 32
+            ElseIf c = &H212A& And Kelvin Then
+                c = 107
+            End If
+            r = r & ChrW$(c)
+        Next
+        Return r
+    End Function
+
+    ' Settings' project.name; "" when the file is not JSON, holds no such member (the last one counts, as
+    ' in JSON.parse), or it is not a string or is empty. impexp's projectNameIn.
+    Private Function ProjectName(ByVal SettingsPath As String) As String
+        Dim n As Long
+        If Not ReadFileInto(SettingsPath, n) Then Return ""
+        Dim at As Long = 0
+        If n >= 3 Then
+            If fbuf(0) = &HEF And fbuf(1) = &HBB And fbuf(2) = &HBF Then at = 3
+        End If
+        If n - at <= 0 Then Return ""
+        Dim raw() As Byte
+        ReDim raw(n - at - 1)
+        RtlMoveMemory VarPtr(raw(0)), VarPtr(fbuf(at)), n - at
+        Dim text As String = StrConv(raw, vbFromUTF8)
+        Dim v As JsonValue
+        Dim why As String
+        If Not Json.TryParse(text, v, why) Then Return ""
+        If v.Kind <> jkObject Then Return ""
+        Dim m As JsonValue
+        Dim i As Long
+        For i = v.Count - 1 To 0 Step -1
+            If v.KeyAt(i) = "project.name" Then
+                Set m = v.ItemAt(i)
+                If m.Kind = jkString Then Return m.StrValue
+                Return ""
+            End If
+        Next
+        Return ""
+    End Function
+
+    ' ---- the file system -----------------------------------------------------------------
+
+    ' ---- the probe's wrapper (tbrun's wrapProbe, scripts/lib/tb-probe.mjs) -----------------------------
+    '
+    ' With a sentinel set (SetWrap), PackFolder looks in the folder's Sources for the one [RunAfterBuild]
+    ' attribute, and writes into the packed copy of that file (never into the folder) what wrapProbe writes:
+    ' the attribute is blanked to spaces (every line and column stays the caller's) and a Sub is added
+    ' before the module's End Module, marked [RunAfterBuild], which calls the probe's Sub and then prints
+    ' the sentinel. The TbRun module is not added: it serves tbrun's --exe, which tblaunch run lacks. A
+    ' project is left unwrapped, with a note, when it has no attribute or more than one, when the Sub
+    ' after it takes parameters, when it is not in a Module, or when the module has no End Module.
+
+    Public Sub SetWrap(ByVal Sentinel As String)
+        wrapSentinel = Sentinel
+    End Sub
+
+    ' With Wanted, a run --exe: PackFolder adds tbrun's TbRun module (scripts/lib/tb-probe.mjs) to the packed
+    ' Sources as TbRun.twin, unless the project has a module of that name already, and the wrapper sets
+    ' TbRun.tbrun_InIDE before it calls the probe, so that TbRun.Out prints to the DEBUG CONSOLE in the IDE.
+    Public Sub SetExe(ByVal Wanted As Boolean)
+        exeWanted = Wanted
+    End Sub
+
+    ' With Wanted (run --exe --print-sink): the TbRun that PackFolder adds is the predeclared class that implements
+    ' VB.IVBPrint (SinkText), in place of tbrun's module, and the packed copy of the folder's Settings gets
+    ' overrideSymbol *VB on the VB reference (ApplySinkSettings), which Implements VB.IVBPrint needs. The folder is
+    ' never written. A project that has a TbRun of its own, Module or Class, keeps it.
+    Public Sub SetSink(ByVal Wanted As Boolean)
+        sinkWanted = Wanted
+    End Sub
+
+    ' True when the last PackFolder added the TbRun module.
+    Public Function AddedTbRun() As Boolean
+        Return addTbRun
+    End Function
+
+    ' tbrun's TBRUN_MODULE, with its IDE flag tbrun_InIDE. ASCII only.
+    Private Function TbRunText() As String
+        Dim b As New JsonBuf
+        If sinkWanted Then
+            Return SinkText()
+        End If
+        b.Append "' Added by tbrun to the staged copy of a probe. TbRun.Out writes a line to the" & vbLf
+        b.Append "' DEBUG CONSOLE in the IDE; in a built exe, as UTF-8, to the file the TBRUN_OUT" & vbLf
+        b.Append "' environment variable names, or else to standard output. tbrun's wrapper Sub" & vbLf
+        b.Append "' sets tbrun_InIDE before it calls the probe; a built exe runs Sub Main instead." & vbLf
+        b.Append "Module TbRun" & vbLf & vbLf
+        b.Append "    Public tbrun_InIDE As Boolean" & vbLf & vbLf
+        b.Append "    Private Declare PtrSafe Function GetStdHandle Lib ""kernel32"" (ByVal nStdHandle As Long) As LongPtr" & vbLf
+        b.Append "    Private Declare PtrSafe Function WriteFile Lib ""kernel32"" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long" & vbLf
+        b.Append "    Private Declare PtrSafe Function WideCharToMultiByte Lib ""kernel32"" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long" & vbLf & vbLf
+        b.Append "    Public Sub Out(ByVal Text As String)" & vbLf
+        b.Append "        If tbrun_InIDE Then" & vbLf
+        b.Append "            Debug.Print Text" & vbLf
+        b.Append "            Exit Sub" & vbLf
+        b.Append "        End If" & vbLf
+        b.Append "        Text = Text & vbCrLf" & vbLf
+        b.Append "        Dim n As Long = WideCharToMultiByte(65001, 0, StrPtr(Text), Len(Text), 0, 0, 0, 0)" & vbLf
+        b.Append "        Dim bytes() As Byte" & vbLf
+        b.Append "        ReDim bytes(n - 1)" & vbLf
+        b.Append "        WideCharToMultiByte 65001, 0, StrPtr(Text), Len(Text), VarPtr(bytes(0)), n, 0, 0" & vbLf
+        b.Append "        Dim file As String = Environ$(""TBRUN_OUT"")" & vbLf
+        b.Append "        If Len(file) = 0 Then" & vbLf
+        b.Append "            Dim written As Long" & vbLf
+        b.Append "            WriteFile GetStdHandle(-11), VarPtr(bytes(0)), n, written, 0" & vbLf
+        b.Append "            Exit Sub" & vbLf
+        b.Append "        End If" & vbLf
+        b.Append "        Dim f As Integer = FreeFile" & vbLf
+        b.Append "        Open file For Binary Access Write As #f" & vbLf
+        b.Append "        Put #f, LOF(f) + 1, bytes" & vbLf
+        b.Append "        Close #f" & vbLf
+        b.Append "    End Sub" & vbLf & vbLf
+        b.Append "End Module" & vbLf
+        Return b.Value()
+    End Function
+
+    ' The TbRun class of --print-sink: see the header of the text. ASCII only.
+    Private Function SinkText() As String
+        Dim b As New JsonBuf
+        b.Append "' Added by tblaunch (--print-sink) to the packed copy of a project: the sink the sample check prints through." & vbLf
+        b.Append "' Debug.Print writes nothing in a built exe, so the check rewrites it to TbRun.Print, a statement that" & vbLf
+        b.Append "' VB.IVBPrint lets this class receive: the Print statement does the layout, this class only pads and" & vbLf
+        b.Append "' joins. A finished line goes to Debug.Print in the IDE (tbrun_InIDE) and else, as UTF-8 plus CRLF, to" & vbLf
+        b.Append "' the file the TBRUN_OUT environment variable names. TbRun.Cls writes the line <<CLS>>." & vbLf
+        b.Append "[PredeclaredId]" & vbLf
+        b.Append "Class TbRun" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Implements VB.IVBPrint" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Private Declare PtrSafe Function WideCharToMultiByte Lib ""kernel32"" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Public tbrun_InIDE As Boolean" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Private m_line As String" & vbLf
+        b.Append "    Private m_col As Long" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Public Sub Out(ByVal Text As String)" & vbLf
+        b.Append "        IVBPrint_WriteText Text" & vbLf
+        b.Append "        FlushLine" & vbLf
+        b.Append "    End Sub" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Private Sub IVBPrint_WriteText(ByVal Value As String) Implements VB.IVBPrint.WriteText" & vbLf
+        b.Append "        Dim i As Long = 1" & vbLf
+        b.Append "        Dim n As Long = Len(Value)" & vbLf
+        b.Append "        Dim start As Long = 1" & vbLf
+        b.Append "        Do While i <= n" & vbLf
+        b.Append "            Dim c As String = Mid$(Value, i, 1)" & vbLf
+        b.Append "            If c = vbCr Or c = vbLf Then" & vbLf
+        b.Append "                m_line = m_line & Mid$(Value, start, i - start)" & vbLf
+        b.Append "                FlushLine" & vbLf
+        b.Append "                If c = vbCr And i < n Then" & vbLf
+        b.Append "                    If Mid$(Value, i + 1, 1) = vbLf Then i = i + 1" & vbLf
+        b.Append "                End If" & vbLf
+        b.Append "                start = i + 1" & vbLf
+        b.Append "            End If" & vbLf
+        b.Append "            i = i + 1" & vbLf
+        b.Append "        Loop" & vbLf
+        b.Append "        If start <= n Then" & vbLf
+        b.Append "            Dim tail As String = Mid$(Value, start)" & vbLf
+        b.Append "            m_line = m_line & tail" & vbLf
+        b.Append "            m_col = m_col + Len(tail)" & vbLf
+        b.Append "        End If" & vbLf
+        b.Append "    End Sub" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Private Property Get IVBPrint_Column() As Long Implements VB.IVBPrint.Column" & vbLf
+        b.Append "        Return m_col" & vbLf
+        b.Append "    End Property" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Private Property Let IVBPrint_Column(ByVal Value As Long) Implements VB.IVBPrint.Column" & vbLf
+        b.Append "        If Value < m_col Then FlushLine" & vbLf
+        b.Append "        If Value > m_col Then" & vbLf
+        b.Append "            m_line = m_line & Space$(Value - m_col)" & vbLf
+        b.Append "            m_col = Value" & vbLf
+        b.Append "        End If" & vbLf
+        b.Append "    End Property" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Public Sub Cls()" & vbLf
+        b.Append "        m_line = ""<<CLS>>""" & vbLf
+        b.Append "        FlushLine" & vbLf
+        b.Append "    End Sub" & vbLf
+        b.Append "" & vbLf
+        b.Append "    Private Sub FlushLine()" & vbLf
+        b.Append "        Dim file As String = Environ$(""TBRUN_OUT"")" & vbLf
+        b.Append "        If tbrun_InIDE Or Len(file) = 0 Then" & vbLf
+        b.Append "            Debug.Print m_line" & vbLf
+        b.Append "        Else" & vbLf
+        b.Append "            Dim text As String = m_line & vbCrLf" & vbLf
+        b.Append "            Dim n As Long = WideCharToMultiByte(65001, 0, StrPtr(text), Len(text), 0, 0, 0, 0)" & vbLf
+        b.Append "            Dim bytes() As Byte" & vbLf
+        b.Append "            ReDim bytes(n - 1)" & vbLf
+        b.Append "            WideCharToMultiByte 65001, 0, StrPtr(text), Len(text), VarPtr(bytes(0)), n, 0, 0" & vbLf
+        b.Append "            Dim f As Integer = FreeFile" & vbLf
+        b.Append "            Open file For Binary Access Write As #f" & vbLf
+        b.Append "            Put #f, LOF(f) + 1, bytes" & vbLf
+        b.Append "            Close #f" & vbLf
+        b.Append "        End If" & vbLf
+        b.Append "        m_line = """"" & vbLf
+        b.Append "        m_col = 0" & vbLf
+        b.Append "    End Sub" & vbLf
+        b.Append "" & vbLf
+        b.Append "End Class" & vbLf
+        Return b.Value()
+    End Function
+
+    ' Text with the VB reference's overrideSymbol "*VB" added (the reference object whose symbolId is "VB"), or Text
+    ' as it is when the reference has an overrideSymbol or none is found. The key goes right after the "VB" value.
+    Private Function SinkSettingsText(ByVal Text As String, ByRef Changed As Boolean) As String
+        Dim p As Long = 1
+        Dim q As Long
+        Dim ob As Long
+        Dim cb As Long
+        Dim c As String
+        Do
+            p = InStr(p, Text, """symbolId""")
+            If p = 0 Then Exit Do
+            q = p + 10
+            Do While q <= Len(Text)
+                c = Mid$(Text, q, 1)
+                If c <> " " And c <> vbTab And c <> vbCr And c <> vbLf Then Exit Do
+                q += 1
+            Loop
+            If Mid$(Text, q, 1) = ":" Then
+                q += 1
+                Do While q <= Len(Text)
+                    c = Mid$(Text, q, 1)
+                    If c <> " " And c <> vbTab And c <> vbCr And c <> vbLf Then Exit Do
+                    q += 1
+                Loop
+                If Mid$(Text, q, 4) = """VB""" Then
+                    ob = InStrRev(Text, "{", p)
+                    cb = InStr(q, Text, "}")
+                    If ob > 0 And cb > ob Then
+                        If InStr(1, Mid$(Text, ob, cb - ob), "overrideSymbol", vbBinaryCompare) = 0 Then
+                            Changed = True
+                            Return Left$(Text, q + 3) & ", ""overrideSymbol"": ""*VB""" & Mid$(Text, q + 4)
+                        End If
+                    End If
+                    Return Text
+                End If
+            End If
+            p += 10
+        Loop
+        Return Text
+    End Function
+
+    ' Replaces the n bytes of fbuf (the folder's Settings) with SinkSettingsText of them. Returns the new length.
+    Private Function ApplySinkSettings(ByVal N As Long) As Long
+        Dim changed As Boolean = False
+        Dim result As String = SinkSettingsText(FbufText(N), changed)
+        If Not changed Then Return N
+        Return LoadAscii(result)
+    End Function
+
+    ' True when a line of S begins (after blanks and an optional Public or Private) with "Module TbRun" or "Class TbRun".
+    Private Function HasTbRunModule(ByVal S As String) As Boolean
+        If InStr(1, S, "tbrun", vbTextCompare) = 0 Then Return False
+        Dim lines() As String = Split(S, vbLf)
+        Dim i As Long
+        Dim t As String
+        For i = 0 To UBound(lines)
+            t = LTrim$(lines(i))
+            If StrComp(Left$(t, 7), "Public ", vbTextCompare) = 0 Then
+                t = LTrim$(Mid$(t, 8))
+            ElseIf StrComp(Left$(t, 8), "Private ", vbTextCompare) = 0 Then
+                t = LTrim$(Mid$(t, 9))
+            End If
+            If StrComp(Left$(t, 12), "Module TbRun", vbTextCompare) = 0 Then
+                If Len(t) = 12 Then Return True
+                Dim c As String = Mid$(t, 13, 1)
+                If c = " " Or c = vbTab Or c = vbCr Or c = "'" Then Return True
+            End If
+            If StrComp(Left$(t, 11), "Class TbRun", vbTextCompare) = 0 Then
+                If Len(t) = 11 Then Return True
+                Dim c2 As String = Mid$(t, 12, 1)
+                If c2 = " " Or c2 = vbTab Or c2 = vbCr Or c2 = "'" Then Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    ' Puts the ASCII text S in fbuf and returns its length.
+    Private Function LoadAscii(ByVal S As String) As Long
+        Dim w() As Byte
+        w = S
+        Dim m As Long = Len(S)
+        If m > fcap Then
+            fcap = m * 2
+            ReDim fbuf(fcap - 1)
+        End If
+        Dim i As Long
+        For i = 0 To m - 1
+            fbuf(i) = w(i * 2)
+        Next
+        Return m
+    End Function
+
+    ' True when the last PackFolder wrapped the probe.
+    Public Function WasWrapped() As Boolean
+        Return wrapDone
+    End Function
+
+    ' Why the last PackFolder did not wrap, "" when it did or was not asked to.
+    Public Function WrapNote() As String
+        Return wrapWhy
+    End Function
+
+    Private Sub ScanWrap(ByVal Folder As String)
+        wrapPath = ""
+        wrapDone = False
+        wrapWhy = ""
+        scanHits = 0
+        scanPath = ""
+        addTbRun = False
+        scanHasTbRun = False
+        virtualPath = ""
+        settingsPath = ""
+        If sinkWanted Then settingsPath = Folder & "\Settings"
+        If Len(wrapSentinel) = 0 And Not exeWanted Then Exit Sub
+        Dim src As String = Folder & "\Sources"
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Wide(src)))
+        If attrs = INVALID_FILE_ATTRIBUTES Or (attrs And FILE_ATTRIBUTE_DIRECTORY) = 0 Then
+            If Not IncludesUnderSources() Then
+                If Len(wrapSentinel) > 0 Then wrapWhy = "not wrapped: the folder has no Sources folder"
+                Exit Sub
+            End If
+        End If
+        ScanDir src, 1, "Sources"
+        If failed Then Exit Sub
+        If exeWanted Then addTbRun = Not scanHasTbRun
+        If Len(wrapSentinel) = 0 Then Exit Sub
+        If scanHits <> 1 Then
+            If scanHits = 0 Then
+                wrapWhy = "not wrapped: no [RunAfterBuild] attribute at the start of a line"
+            Else
+                wrapWhy = "not wrapped: " & CStr(scanHits) & " [RunAfterBuild] attributes"
+            End If
+            Exit Sub
+        End If
+        Dim n As Long
+        If Not ReadFileInto(scanRead, n) Then Exit Sub
+        Dim result As String
+        Dim why As String
+        If Not WrapText(FbufText(n), result, why) Then
+            wrapWhy = "not wrapped: " & why
+            Exit Sub
+        End If
+        wrapPath = scanPath
+    End Sub
+
+    Private Sub ScanDir(ByVal Path As String, ByVal Depth As Long, ByVal RelDir As String)
+        If failed Or Depth > MAX_DEPTH Then Exit Sub
+        Dim names() As String
+        Dim isDir() As Boolean
+        Dim count As Long
+        If GetFileAttributesW(StrPtr(Wide(Path))) = INVALID_FILE_ATTRIBUTES Then
+            ' a folder only an include makes
+            count = 0
+        ElseIf Not ListDir(Path, names, isDir, count) Then
+            Exit Sub
+        End If
+        ' The entries PackDir packs: the folder's own and the included ones.
+        If incCount > 0 Then AddIncluded RelDir, names, isDir, count
+        Dim i As Long
+        Dim n As Long
+        Dim hits As Long
+        Dim readPath As String
+        For i = 0 To count - 1
+            If isDir(i) Then
+                If Not IsGit(names(i)) Then ScanDir Path & "\" & names(i), Depth + 1, RelDir & "\" & names(i)
+            ElseIf Len(names(i)) > 5 And Right$(PkLower(names(i), True), 5) = ".twin" Then
+                readPath = IncludedSource(RelDir, names(i))
+                If Len(readPath) = 0 Then readPath = Path & "\" & names(i)
+                If ReadFileInto(readPath, n) Then
+                    Dim txt As String = FbufText(n)
+                    hits = CountHits(txt)
+                    If exeWanted And Not scanHasTbRun Then scanHasTbRun = HasTbRunModule(txt)
+                    If hits > 0 Then
+                        scanHits += hits
+                        scanPath = Path & "\" & names(i)
+                        scanRead = readPath
+                    End If
+                End If
+            End If
+        Next
+    End Sub
+
+    ' Replaces the n bytes of fbuf (the wrapped file) with the wrapped text. Returns the new length.
+    Private Function ApplyWrap(ByVal N As Long) As Long
+        Dim result As String
+        Dim why As String
+        If Not WrapText(FbufText(N), result, why) Then Return N
+        Dim w() As Byte
+        w = result
+        Dim m As Long = Len(result)
+        If m > fcap Then
+            fcap = m * 2
+            ReDim fbuf(fcap - 1)
+        End If
+        Dim i As Long
+        For i = 0 To m - 1
+            fbuf(i) = w(i * 2)
+        Next
+        wrapDone = True
+        Return m
+    End Function
+
+    ' The first N bytes of fbuf as a string of one character per byte (Latin-1), so that an offset in the
+    ' string is an offset in the file and a byte that is not ASCII survives the trip back.
+    Private Function FbufText(ByVal N As Long) As String
+        If N = 0 Then Return ""
+        Dim w() As Byte
+        ReDim w(N * 2 - 1)
+        Dim i As Long
+        For i = 0 To N - 1
+            w(i * 2) = fbuf(i)
+        Next
+        Dim s As String
+        s = w
+        Return s
+    End Function
+
+    Private Function IndentLen(ByVal Line As String) As Long
+        Dim n As Long = 0
+        Dim c As String
+        Do While n < Len(Line)
+            c = Mid$(Line, n + 1, 1)
+            If c <> " " And c <> vbTab Then Exit Do
+            n += 1
+        Loop
+        Return n
+    End Function
+
+    Private Function StartsAttr(ByVal Line As String) As Boolean
+        Dim ind As Long = IndentLen(Line)
+        Return PkLower(Mid$(Line, ind + 1, 15), False) = "[runafterbuild]"
+    End Function
+
+    Private Function CountHits(ByVal S As String) As Long
+        If InStr(1, S, "runafterbuild", vbTextCompare) = 0 Then Return 0
+        Dim lines() As String = Split(S, vbLf)
+        Dim i As Long
+        Dim n As Long = 0
+        For i = 0 To UBound(lines)
+            If StartsAttr(lines(i)) Then n += 1
+        Next
+        Return n
+    End Function
+
+    ' A line without its CR, tabs as spaces, runs of spaces as one, both ends trimmed.
+    Private Function Squash(ByVal Line As String) As String
+        Dim t As String = Replace(Replace(Line, vbCr, ""), vbTab, " ")
+        Do While InStr(t, "  ") > 0
+            t = Replace(t, "  ", " ")
+        Loop
+        Return Trim$(t)
+    End Function
+
+    Private Function IsModifier(ByVal W As String) As Boolean
+        Return InStr(" public private friend static global protected ", " " & W & " ") > 0
+    End Function
+
+    ' "module", "class", "cocreclass"... of a line that opens one (modifiers first), else "".
+    Private Function ContainerKind(ByVal Line As String) As String
+        Dim t As String = PkLower(Squash(Line), False)
+        If Len(t) = 0 Then Return ""
+        Dim w() As String = Split(t, " ")
+        Dim k As Long = 0
+        Do While k <= UBound(w)
+            If Not IsModifier(w(k)) Then Exit Do
+            k += 1
+        Loop
+        If k >= UBound(w) Then Return ""
+        If w(k) = "module" Or w(k) = "class" Or w(k) = "coclass" Or w(k) = "interface" Then Return w(k)
+        Return ""
+    End Function
+
+    ' The name of the Sub a line declares with no parameters (modifiers, Sub, a name, optional empty
+    ' parentheses, an optional comment), else "".
+    Private Function SubNameOf(ByVal Line As String) As String
+        Dim t As String = Squash(Line)
+        Dim p As Long = InStr(t, "'")
+        If p > 0 Then t = RTrim$(Left$(t, p - 1))
+        Dim w() As String = Split(t, " ")
+        Dim k As Long = 0
+        Do While k <= UBound(w)
+            If Not IsModifier(PkLower(w(k), False)) Then Exit Do
+            k += 1
+        Loop
+        If k > UBound(w) Then Return ""
+        If PkLower(w(k), False) <> "sub" Then Return ""
+        Dim r As String = ""
+        Dim j As Long
+        For j = k + 1 To UBound(w)
+            r = r & w(j)
+        Next
+        Dim n As Long = 0
+        Dim c As Long
+        Do While n < Len(r)
+            c = AscW(Mid$(r, n + 1, 1)) And &HFFFF&
+            If (c >= 48 And c <= 57) Or (c >= 65 And c <= 90) Or (c >= 97 And c <= 122) Or c = 95 Or c >= 128 Then
+                n += 1
+            Else
+                Exit Do
+            End If
+        Loop
+        If n = 0 Then Return ""
+        Dim after As String = Mid$(r, n + 1)
+        If after = "" Or after = "()" Then Return Left$(r, n)
+        Return ""
+    End Function
+
+    ' A line that is blank, a comment, or one [attribute] alone.
+    Private Function IsSkipped(ByVal Line As String) As Boolean
+        Dim t As String = Squash(Line)
+        If Len(t) = 0 Then Return True
+        If Left$(t, 1) = "'" Then Return True
+        If Left$(t, 1) = "[" And Right$(t, 1) = "]" Then Return InStr(2, t, "]") = Len(t)
+        Return False
+    End Function
+
+    ' wrapProbe on one file's text. False, with Why, when the file cannot be wrapped.
+    Private Function WrapText(ByVal S As String, ByRef Result As String, ByRef Why As String) As Boolean
+        Dim lines() As String = Split(S, vbLf)
+        Dim nl As Long = UBound(lines) + 1
+        Dim i As Long
+        Dim h As Long = -1
+        For i = 0 To nl - 1
+            If StartsAttr(lines(i)) Then
+                h = i
+                Exit For
+            End If
+        Next
+        If h < 0 Then
+            Why = "no [RunAfterBuild] attribute at the start of a line"
+            Return False
+        End If
+        Dim ind As Long = IndentLen(lines(h))
+        Dim indent As String = Left$(lines(h), ind)
+        Dim subName As String = ""
+        Dim subLine As Long = -1
+        Dim line As String
+        For i = h To nl - 1
+            line = lines(i)
+            If i = h Then line = Mid$(line, ind + 16)
+            If Not IsSkipped(line) Then
+                subName = SubNameOf(line)
+                If Len(subName) = 0 Then
+                    Why = "the line after [RunAfterBuild] is not a Sub without parameters: " & Squash(line)
+                    Return False
+                End If
+                subLine = i
+                Exit For
+            End If
+        Next
+        If subLine < 0 Then
+            Why = "no Sub after [RunAfterBuild]"
+            Return False
+        End If
+        Dim kind As String = ""
+        For i = h - 1 To 0 Step -1
+            kind = ContainerKind(lines(i))
+            If Len(kind) > 0 Then Exit For
+        Next
+        If kind <> "module" Then
+            Why = "the [RunAfterBuild] Sub is not in a Module"
+            Return False
+        End If
+        Dim e As Long = -1
+        Dim t As String
+        For i = subLine + 1 To nl - 1
+            t = PkLower(Squash(lines(i)), False)
+            If Left$(t, 10) = "end module" Then
+                If Len(t) = 10 Then
+                    e = i
+                ElseIf Mid$(t, 11, 1) = " " Or Mid$(t, 11, 1) = "'" Then
+                    e = i
+                End If
+                If e >= 0 Then Exit For
+            End If
+        Next
+        If e < 0 Then
+            Why = "no End Module after " & subName
+            Return False
+        End If
+        Dim cr As String = ""
+        If InStr(S, vbCrLf) > 0 Then cr = vbCr
+        Dim b As New JsonBuf
+        For i = 0 To nl - 1
+            If i = e Then
+                b.Append indent & "[RunAfterBuild]" & cr & vbLf
+                b.Append indent & "Public Sub " & WRAPPER_SUB & "()" & cr & vbLf
+                If addTbRun Then b.Append indent & "    TbRun.tbrun_InIDE = True" & cr & vbLf
+                b.Append indent & "    " & subName & cr & vbLf
+                b.Append indent & "    Debug.Print """ & wrapSentinel & """" & cr & vbLf
+                b.Append indent & "End Sub" & cr & vbLf
+                b.Append cr & vbLf
+            End If
+            If i = h Then
+                b.Append indent & Space$(15) & Mid$(lines(i), ind + 16)
+            Else
+                b.Append lines(i)
+            End If
+            If i < nl - 1 Then b.Append vbLf
+        Next
+        Result = b.Value()
+        Return True
+    End Function
+
+    ' Path as the Win32 file functions need it when it is long: with the \\?\ prefix.
+    Private Function Wide(ByVal P As String) As String
+        If Len(P) < 240 Then Return P
+        If Left$(P, 4) = "\\?\" Then Return P
+        If Left$(P, 2) = "\\" Then Return "\\?\UNC\" & Mid$(P, 3)
+        Return "\\?\" & P
+    End Function
+
+    ' The entries of Dir but "." and "..": Names(0 To Count - 1), and for each whether it is a folder.
+    Private Function ListDir(ByVal Dir As String, ByRef Names() As String, ByRef IsDir() As Boolean, ByRef Count As Long) As Boolean
+        Count = 0
+        Dim pattern As String = Wide(Dir & "\*")
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then
+            PkFail "cannot list " & Dir & " (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim found As String
+        Do
+            found = WStr(VarPtr(data(44)))
+            If found <> "." And found <> ".." Then
+                If Count = 0 Then
+                    ReDim Names(15)
+                    ReDim IsDir(15)
+                ElseIf Count > UBound(Names) Then
+                    ReDim Preserve Names(Count * 2 - 1)
+                    ReDim Preserve IsDir(Count * 2 - 1)
+                End If
+                Names(Count) = found
+                IsDir(Count) = (CLng(data(0)) And FILE_ATTRIBUTE_DIRECTORY) <> 0
+                Count += 1
+            End If
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        Return True
+    End Function
+
+    ' The file at Path in fbuf, Size bytes of it. An empty file gives Size 0 and touches nothing.
+    Private Function ReadFileInto(ByVal Path As String, ByRef Size As Long) As Boolean
+        Dim h As LongPtr = CreateFileW(StrPtr(Wide(Path)), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            PkFail "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Then
+            PkFail "cannot read the size of " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            CloseHandle h
+            Return False
+        End If
+        If total > MAX_OUT Then
+            PkFail Path & " is too large to pack"
+            CloseHandle h
+            Return False
+        End If
+        Size = CLng(total)
+        If Size > 0 Then
+            If Size > fcap Then
+                If Size < 536870912 Then
+                    fcap = Size * 2
+                Else
+                    fcap = Size
+                End If
+                ReDim fbuf(fcap - 1)
+            End If
+            Dim done As Long = 0
+            Dim got As Long
+            Dim ok As Long
+            Do While done < Size
+                got = 0
+                ok = ReadFile(h, VarPtr(fbuf(0)) + done, Size - done, got, 0)
+                If ok = 0 Or got = 0 Then
+                    PkFail "cannot read " & Path & " (error " & CStr(Err.LastDllError) & ")"
+                    CloseHandle h
+                    Return False
+                End If
+                done += got
+            Loop
+        End If
+        CloseHandle h
+        Return True
+    End Function
+
+    ' ---- sorting -----------------------------------------------------------------------------
+
+    ' Ord(0 To N - 1): the indices of Names(0 To N - 1) ordered by UTF-16 code unit (a stable merge sort,
+    ' for there can be thousands of names in one folder).
+    Private Sub SortIndex(ByRef Names() As String, ByVal N As Long, ByRef Ord() As Long)
+        ReDim Ord(N - 1)
+        Dim tmp() As Long
+        ReDim tmp(N - 1)
+        Dim i As Long
+        For i = 0 To N - 1
+            Ord(i) = i
+        Next
+        Dim width As Long = 1
+        Dim lo As Long
+        Dim midAt As Long
+        Dim hi As Long
+        Dim a As Long
+        Dim b As Long
+        Dim k As Long
+        Do While width < N
+            lo = 0
+            Do While lo < N
+                midAt = lo + width
+                If midAt > N Then midAt = N
+                hi = midAt + width
+                If hi > N Then hi = N
+                a = lo
+                b = midAt
+                k = lo
+                Do While a < midAt And b < hi
+                    If Json.CompareUnits(Names(Ord(a)), Names(Ord(b))) <= 0 Then
+                        tmp(k) = Ord(a)
+                        a += 1
+                    Else
+                        tmp(k) = Ord(b)
+                        b += 1
+                    End If
+                    k += 1
+                Loop
+                Do While a < midAt
+                    tmp(k) = Ord(a)
+                    a += 1
+                    k += 1
+                Loop
+                Do While b < hi
+                    tmp(k) = Ord(b)
+                    b += 1
+                    k += 1
+                Loop
+                lo = hi
+            Loop
+            For i = 0 To N - 1
+                Ord(i) = tmp(i)
+            Next
+            width = width * 2
+        Loop
+    End Sub
+
+    ' ---- the output buffer ----------------------------------------------------------------------
+
+    Private Sub PkFail(ByVal Why As String)
+        If Not failed Then failWhy = Why
+        failed = True
+    End Sub
+
+    ' Room for Count more bytes in ob, or the failure.
+    Private Sub Need(ByVal Count As Long)
+        If failed Then Exit Sub
+        If CLngLng(obLen) + Count > MAX_OUT Then
+            PkFail "the project folder is too large to pack (1 GiB is the limit)"
+            Exit Sub
+        End If
+        If obLen + Count <= obCap Then Exit Sub
+        Dim cap As Long = obCap
+        Do While cap < obLen + Count
+            If cap >= 536870912 Then
+                cap = MAX_OUT
+            Else
+                cap = cap * 2
+            End If
+        Loop
+        ReDim Preserve ob(cap - 1)
+        obCap = cap
+    End Sub
+
+    Private Sub PutU32(ByVal V As Long)
+        Need 4
+        If failed Then Exit Sub
+        PutMem4 VarPtr(ob(obLen)), V
+        obLen += 4
+    End Sub
+
+    Private Sub PutI16(ByVal V As Long)
+        Need 2
+        If failed Then Exit Sub
+        PutMem2 VarPtr(ob(obLen)), CInt(V)
+        obLen += 2
+    End Sub
+
+    Private Sub PutU8(ByVal V As Long)
+        Need 1
+        If failed Then Exit Sub
+        PutMem1 VarPtr(ob(obLen)), CByte(V)
+        obLen += 1
+    End Sub
+
+    Private Sub AppendFrom(ByVal Src As LongPtr, ByVal Count As Long)
+        If Count <= 0 Then Exit Sub
+        Need Count
+        If failed Then Exit Sub
+        RtlMoveMemory VarPtr(ob(obLen)), Src, Count
+        obLen += Count
+    End Sub
+
+    ' A name: u32 length, then the UTF-8.
+    Private Sub PutName(ByVal Name As String)
+        Dim u() As Byte = Codec.StringToUtf8(Name)
+        Dim n As Long = Codec.ByteCount(u)
+        PutU32 n
+        If n > 0 Then AppendFrom VarPtr(u(0)), n
+    End Sub
+
+    ' What follows an entry's name: revision (u64), flags (u32), category (u8).
+    Private Sub PutTail(ByVal Revision As Long, ByVal Category As Long)
+        PutU32 Revision
+        PutU32 0
+        PutU32 0
+        PutU8 Category
+    End Sub
+
+    ' A folder's entry up to its children: kind (the format version for the root), name, revision,
+    ' flags, category, child count.
+    Private Sub PutDirHead(ByVal Kind As Long, ByVal Name As String, ByVal Category As Long, ByVal Children As Long)
+        PutI16 Kind
+        PutName Name
+        PutTail 0, Category
+        PutU32 Children
+    End Sub
+
+End Module

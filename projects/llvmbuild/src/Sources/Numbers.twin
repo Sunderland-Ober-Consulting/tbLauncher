@@ -1,0 +1,28 @@
+Module Numbers
+    Public Function G1(ByVal n As Long) As Double
+        Dim i As Long
+        For i = 1 To n * 50
+            G1 = G1 + i Mod 7
+        Next
+    End Function
+
+    Public Function G2(ByVal n As Long) As Double
+        G2 = Exp(n / 10) + Log(n + 1)
+    End Function
+
+    Public Function G3(ByVal n As Long) As Double
+        Dim s As String
+        s = String$(n * 10, "x")
+        G3 = Len(Replace(s, "x", "yy"))
+    End Function
+
+    Public Function G4(ByVal n As Long) As Double
+        Dim i As Long
+        Dim j As Long
+        For i = 1 To n * 10
+            For j = 1 To n * 10
+                G4 = G4 + (i Xor j)
+            Next
+        Next
+    End Function
+End Module

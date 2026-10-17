@@ -1,0 +1,55 @@
+' launcher-re debug1: scenarios/debug1.mjs runs Main under the debugger. It
+' stops at a breakpoint on the BREAK line, steps into Square and out again,
+' evaluates in the DEBUG CONSOLE, then breaks into Spin's loop, which runs until
+' KeepGoing is set False.
+Module Startup
+    Private Type Point
+        X As Long
+        Y As Long
+    End Type
+
+    Private Counter As Long
+    Public KeepGoing As Boolean
+
+    Public Sub Main()
+        Dim total As Long
+        Dim label As String
+        Dim ratio As Double
+        Dim values(2) As Long
+        Dim p As Point
+        Dim items As Collection
+        Dim i As Long
+        Debug.Print "main start"
+        label = "twin"
+        ratio = 0.5
+        Set items = New Collection
+        items.Add "a"
+        items.Add "b"
+        For i = 1 To 3
+            values(i - 1) = Square(i) ' BREAK
+            total = total + values(i - 1)
+        Next
+        p.X = total
+        p.Y = i
+        Counter = total
+        Debug.Print "total " & total & " " & p.X
+        KeepGoing = True
+        Spin
+        Debug.Print "main end " & label & " " & Counter & " " & ratio & " " & items.Count
+    End Sub
+
+    Private Function Square(ByVal n As Long) As Long
+        Dim result As Long
+        result = n * n
+        Square = result
+    End Function
+
+    Private Sub Spin()
+        Dim n As Long
+        Do While KeepGoing ' SPIN
+            n = n + 1
+            If n Mod 1000 = 0 Then DoEvents
+        Loop
+        Debug.Print "spin end " & n
+    End Sub
+End Module

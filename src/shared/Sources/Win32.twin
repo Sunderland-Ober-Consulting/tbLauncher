@@ -1,0 +1,165 @@
+' Win32 declarations shared by tbprobe and tblaunch. build.mjs copies this
+' file into each target's tree; edit it here, never in a target.
+'
+' A Declare is bound on its first call, so a declaration a target never calls
+' costs it nothing.
+Module Win32
+
+    Public Const STD_INPUT_HANDLE As Long = -10
+    Public Const STD_OUTPUT_HANDLE As Long = -11
+    Public Const STD_ERROR_HANDLE As Long = -12
+    Public Const CP_UTF8 As Long = 65001
+    Public Const MAX_PATH_W As Long = 32768
+
+    Public Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+    Public Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal lpLibFileName As LongPtr) As LongPtr
+    Public Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal hModule As LongPtr, ByVal lpProcName As String) As LongPtr
+    Public Declare PtrSafe Function GetCommandLineW Lib "kernel32" () As LongPtr
+    Public Declare PtrSafe Function SetCurrentDirectoryW Lib "kernel32" (ByVal lpPathName As LongPtr) As Long
+    Public Declare PtrSafe Function GetModuleFileNameW Lib "kernel32" (ByVal hModule As LongPtr, ByVal lpFilename As LongPtr, ByVal nSize As Long) As Long
+    Public Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
+    Public Declare PtrSafe Function GetConsoleMode Lib "kernel32" (ByVal hConsoleHandle As LongPtr, ByRef lpMode As Long) As Long
+    Public Declare PtrSafe Function WriteConsoleW Lib "kernel32" (ByVal hConsoleOutput As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfCharsToWrite As Long, ByRef lpNumberOfCharsWritten As Long, ByVal lpReserved As LongPtr) As Long
+    Public Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+    Public Declare PtrSafe Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
+    Public Declare PtrSafe Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
+    Public Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
+    Public Declare PtrSafe Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
+    Public Declare PtrSafe Function CommandLineToArgvW Lib "shell32" (ByVal lpCmdLine As LongPtr, ByRef pNumArgs As Long) As LongPtr
+
+    ' ---- Phase 2: files, pipes, events, processes, jobs (Proc, Container) ----------
+    '
+    ' Every pointer parameter is a LongPtr, and a caller passes VarPtr(x) or
+    ' StrPtr(s), so a structure's layout is the caller's own and no Declare
+    ' marshals one. The UDTs below hold only 2- and 4-byte fields and pointers,
+    ' so natural alignment lays them out as the C headers do, on win32 and on
+    ' win64; Proc.LayoutOk checks their sizes at run time.
+
+    Public Const INVALID_HANDLE_VALUE As LongPtr = -1
+    Public Const INFINITE As Long = -1
+
+    Public Const GENERIC_READ As Long = &H80000000
+    Public Const GENERIC_WRITE As Long = &H40000000
+    Public Const FILE_SHARE_READ As Long = 1
+    Public Const FILE_SHARE_WRITE As Long = 2
+    Public Const OPEN_EXISTING As Long = 3
+    Public Const FILE_ATTRIBUTE_DIRECTORY As Long = &H10
+    Public Const FILE_ATTRIBUTE_NORMAL As Long = &H80
+    Public Const FILE_READ_ATTRIBUTES As Long = &H80
+    Public Const FILE_FLAG_OVERLAPPED As Long = &H40000000
+    Public Const FILE_FLAG_FIRST_PIPE_INSTANCE As Long = &H80000
+    Public Const PIPE_ACCESS_INBOUND As Long = 1
+    Public Const INVALID_FILE_ATTRIBUTES As Long = -1
+
+    Public Const STARTF_USESTDHANDLES As Long = &H100
+    Public Const CREATE_SUSPENDED As Long = 4
+    Public Const NORMAL_PRIORITY_CLASS As Long = &H20
+    Public Const CREATE_NO_WINDOW As Long = &H8000000
+
+    Public Const WAIT_OBJECT_0 As Long = 0
+    Public Const WAIT_TIMEOUT As Long = 258
+    Public Const WAIT_FAILED As Long = -1
+
+    Public Const ERROR_BROKEN_PIPE As Long = 109
+    Public Const ERROR_IO_PENDING As Long = 997
+    Public Const ERROR_OPERATION_ABORTED As Long = 995
+
+    Public Const JobObjectAssociateCompletionPortInformation As Long = 7
+    Public Const JobObjectExtendedLimitInformation As Long = 9
+    Public Const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE As Long = &H2000
+    Public Const JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO As Long = 4
+
+    Public Type SECURITY_ATTRIBUTES
+        nLength As Long
+        lpSecurityDescriptor As LongPtr
+        bInheritHandle As Long
+    End Type
+
+    Public Type STARTUPINFOW
+        cb As Long
+        lpReserved As LongPtr
+        lpDesktop As LongPtr
+        lpTitle As LongPtr
+        dwX As Long
+        dwY As Long
+        dwXSize As Long
+        dwYSize As Long
+        dwXCountChars As Long
+        dwYCountChars As Long
+        dwFillAttribute As Long
+        dwFlags As Long
+        wShowWindow As Integer
+        cbReserved2 As Integer
+        lpReserved2 As LongPtr
+        hStdInput As LongPtr
+        hStdOutput As LongPtr
+        hStdError As LongPtr
+    End Type
+
+    Public Type PROCESS_INFORMATION
+        hProcess As LongPtr
+        hThread As LongPtr
+        dwProcessId As Long
+        dwThreadId As Long
+    End Type
+
+    Public Type OVERLAPPED
+        Internal As LongPtr
+        InternalHigh As LongPtr
+        Offset As Long
+        OffsetHigh As Long
+        hEvent As LongPtr
+    End Type
+
+    Public Type JOBOBJECT_ASSOCIATE_COMPLETION_PORT
+        CompletionKey As LongPtr
+        CompletionPort As LongPtr
+    End Type
+
+    Public Declare PtrSafe Function CreateFileW Lib "kernel32" (ByVal lpFileName As LongPtr, ByVal dwDesiredAccess As Long, ByVal dwShareMode As Long, ByVal lpSecurityAttributes As LongPtr, ByVal dwCreationDisposition As Long, ByVal dwFlagsAndAttributes As Long, ByVal hTemplateFile As LongPtr) As LongPtr
+    Public Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Public Declare PtrSafe Function ReadFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByRef lpNumberOfBytesRead As Long, ByVal lpOverlapped As LongPtr) As Long
+    Public Declare PtrSafe Function GetFileSizeEx Lib "kernel32" (ByVal hFile As LongPtr, ByRef lpFileSize As LongLong) As Long
+    Public Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
+    Public Declare PtrSafe Function GetFullPathNameW Lib "kernel32" (ByVal lpFileName As LongPtr, ByVal nBufferLength As Long, ByVal lpBuffer As LongPtr, ByVal lpFilePart As LongPtr) As Long
+    Public Declare PtrSafe Function FindFirstFileW Lib "kernel32" (ByVal lpFileName As LongPtr, ByVal lpFindFileData As LongPtr) As LongPtr
+    Public Declare PtrSafe Function FindNextFileW Lib "kernel32" (ByVal hFindFile As LongPtr, ByVal lpFindFileData As LongPtr) As Long
+    Public Declare PtrSafe Function FindClose Lib "kernel32" (ByVal hFindFile As LongPtr) As Long
+    Public Declare PtrSafe Function CreateNamedPipeW Lib "kernel32" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
+    Public Declare PtrSafe Function CreateEventW Lib "kernel32" (ByVal lpEventAttributes As LongPtr, ByVal bManualReset As Long, ByVal bInitialState As Long, ByVal lpName As LongPtr) As LongPtr
+    Public Declare PtrSafe Function GetOverlappedResult Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpOverlapped As LongPtr, ByRef lpNumberOfBytesTransferred As Long, ByVal bWait As Long) As Long
+    Public Declare PtrSafe Function CancelIoEx Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpOverlapped As LongPtr) As Long
+    Public Declare PtrSafe Function WaitForSingleObject Lib "kernel32" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Public Declare PtrSafe Function WaitForMultipleObjects Lib "kernel32" (ByVal nCount As Long, ByVal lpHandles As LongPtr, ByVal bWaitAll As Long, ByVal dwMilliseconds As Long) As Long
+    Public Declare PtrSafe Function CreateProcessW Lib "kernel32" (ByVal lpApplicationName As LongPtr, ByVal lpCommandLine As LongPtr, ByVal lpProcessAttributes As LongPtr, ByVal lpThreadAttributes As LongPtr, ByVal bInheritHandles As Long, ByVal dwCreationFlags As Long, ByVal lpEnvironment As LongPtr, ByVal lpCurrentDirectory As LongPtr, ByVal lpStartupInfo As LongPtr, ByVal lpProcessInformation As LongPtr) As Long
+    Public Declare PtrSafe Function ResumeThread Lib "kernel32" (ByVal hThread As LongPtr) As Long
+    Public Declare PtrSafe Function TerminateProcess Lib "kernel32" (ByVal hProcess As LongPtr, ByVal uExitCode As Long) As Long
+    Public Declare PtrSafe Function GetExitCodeProcess Lib "kernel32" (ByVal hProcess As LongPtr, ByRef lpExitCode As Long) As Long
+    Public Declare PtrSafe Function CreateJobObjectW Lib "kernel32" (ByVal lpJobAttributes As LongPtr, ByVal lpName As LongPtr) As LongPtr
+    Public Declare PtrSafe Function SetInformationJobObject Lib "kernel32" (ByVal hJob As LongPtr, ByVal JobObjectInformationClass As Long, ByVal lpJobObjectInformation As LongPtr, ByVal cbJobObjectInformationLength As Long) As Long
+    Public Declare PtrSafe Function AssignProcessToJobObject Lib "kernel32" (ByVal hJob As LongPtr, ByVal hProcess As LongPtr) As Long
+    Public Declare PtrSafe Function TerminateJobObject Lib "kernel32" (ByVal hJob As LongPtr, ByVal uExitCode As Long) As Long
+    Public Declare PtrSafe Function CreateIoCompletionPort Lib "kernel32" (ByVal FileHandle As LongPtr, ByVal ExistingCompletionPort As LongPtr, ByVal CompletionKey As LongPtr, ByVal NumberOfConcurrentThreads As Long) As LongPtr
+    Public Declare PtrSafe Function GetQueuedCompletionStatus Lib "kernel32" (ByVal CompletionPort As LongPtr, ByRef lpNumberOfBytesTransferred As Long, ByRef lpCompletionKey As LongPtr, ByRef lpOverlapped As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Public Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef lpPerformanceCount As LongLong) As Long
+    Public Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef lpFrequency As LongLong) As Long
+    Public Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
+
+    ' The String a null-terminated UTF-16 string at p holds; "" for a null p.
+    Public Function WStr(ByVal p As LongPtr) As String
+        If p = 0 Then Return ""
+        Dim n As Long = lstrlenW(p)
+        If n = 0 Then Return ""
+        Dim s As String = String$(n, vbNullChar)
+        RtlMoveMemory StrPtr(s), p, n * 2
+        Return s
+    End Function
+
+    ' The full path of this process's executable.
+    Public Function ExePath() As String
+        Dim buf As String = String$(MAX_PATH_W, vbNullChar)
+        Dim n As Long = GetModuleFileNameW(0, StrPtr(buf), MAX_PATH_W)
+        Return Left$(buf, n)
+    End Function
+
+End Module

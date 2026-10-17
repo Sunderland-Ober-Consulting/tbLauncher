@@ -1,0 +1,590 @@
+' `tblaunch run --exe`: running the exe a build wrote, as tbrun's runExe does (scripts/tbrun.mjs), with
+' tblaunch alone (NOTES.md, "run --exe").
+'
+' The exe is started on a private desktop (CreateDesktopW, STARTUPINFO.lpDesktop, no inherited handles), so
+' a window it opens is on no desktop anyone uses, inside a job with KILL_ON_JOB_CLOSE, so nothing it starts
+' outlives it, and with the environment variable TBRUN_OUT naming a file that the TbRun module (Pack.twin)
+' appends UTF-8 lines to: no pipe reaches a process on another desktop, and Debug.Print writes nothing in
+' an exe.
+'
+' An unhandled error, and a MsgBox, open a box and wait for it. The wait on the process is in steps of
+' 150 ms (an awaited timer, never a spin): between steps the top-level windows of the private desktop are
+' listed, and each visible dialog (#32770) is read (its title, and the text of its Static children), then
+' closed: BM_CLICK on its OK button (control id 1), else on its first button, else WM_CLOSE. The box's title
+' and text are kept; the unhandled-error box is "_TB_ERROR_HANDLER" or "Run-time error ...".
+'
+' When the exe has ended, the Application log is asked, through wevtapi (EvtQuery, EvtNext, EvtRender), for
+' the "Application Error" record (provider "Application Error", event 1000) that Windows Error Reporting
+' wrote for the exe, from the exe's creation time on: scripts/lib/win-fault.mjs reads the same records with
+' wevtutil. The exe is started with the error mode cleared (SetErrorMode(0) around CreateProcess), because a
+' process inherits its parent's error mode, and a parent that suppressed Windows Error Reporting leaves no
+' record. The record can come a moment after the exit, so an exit code that is an NTSTATUS (negative as a
+' Long) and no record yet is asked again, up to six times at 250 ms.
+'
+' --run-timeout ends the exe: the job is terminated (a timed-out exe has no exit code and no fault).
+Module ExeRun
+
+    Private Const GENERIC_ALL_ACCESS As Long = &H10000000
+    Private Const CREATE_SUSPENDED_FLAG As Long = &H4
+    Private Const CREATE_NO_WINDOW_FLAG As Long = &H8000000
+    Private Const KILL_ON_CLOSE As Long = &H2000
+    Private Const WAIT_STEP_MS As Long = 150
+    Private Const FAULT_RETRIES As Long = 6
+    Private Const FAULT_RETRY_MS As Long = 250
+
+    Private Type ExStartup
+        cb As Long
+        lpReserved As LongPtr
+        lpDesktop As LongPtr
+        lpTitle As LongPtr
+        dwX As Long
+        dwY As Long
+        dwXSize As Long
+        dwYSize As Long
+        dwXCountChars As Long
+        dwYCountChars As Long
+        dwFillAttribute As Long
+        dwFlags As Long
+        wShowWindow As Integer
+        cbReserved2 As Integer
+        lpReserved2 As LongPtr
+        hStdInput As LongPtr
+        hStdOutput As LongPtr
+        hStdError As LongPtr
+    End Type
+
+    Private Type ExProcessInfo
+        hProcess As LongPtr
+        hThread As LongPtr
+        dwProcessId As Long
+        dwThreadId As Long
+    End Type
+
+    Private Declare PtrSafe Function ExCreateDesktop Lib "user32" Alias "CreateDesktopW" (ByVal lpszDesktop As LongPtr, ByVal lpszDevice As LongPtr, ByVal pDevmode As LongPtr, ByVal dwFlags As Long, ByVal dwDesiredAccess As Long, ByVal lpsa As LongPtr) As LongPtr
+    Private Declare PtrSafe Function ExOpenDesktop Lib "user32" Alias "OpenDesktopW" (ByVal lpszDesktop As LongPtr, ByVal dwFlags As Long, ByVal fInherit As Long, ByVal dwDesiredAccess As Long) As LongPtr
+    Private Declare PtrSafe Function ExCloseDesktop Lib "user32" Alias "CloseDesktop" (ByVal hDesktop As LongPtr) As Long
+    Private Declare PtrSafe Function ExEnumDesktopWindows Lib "user32" Alias "EnumDesktopWindows" (ByVal hDesktop As LongPtr, ByVal lpfn As LongPtr, ByVal lParam As LongPtr) As Long
+    Private Declare PtrSafe Function ExEnumChildWindows Lib "user32" Alias "EnumChildWindows" (ByVal hWndParent As LongPtr, ByVal lpfn As LongPtr, ByVal lParam As LongPtr) As Long
+    Private Declare PtrSafe Function ExIsWindowVisible Lib "user32" Alias "IsWindowVisible" (ByVal hWnd As LongPtr) As Long
+    Private Declare PtrSafe Function ExGetClassName Lib "user32" Alias "GetClassNameW" (ByVal hWnd As LongPtr, ByVal lpClassName As LongPtr, ByVal nMaxCount As Long) As Long
+    Private Declare PtrSafe Function ExGetWindowText Lib "user32" Alias "GetWindowTextW" (ByVal hWnd As LongPtr, ByVal lpString As LongPtr, ByVal nMaxCount As Long) As Long
+    Private Declare PtrSafe Function ExGetDlgItem Lib "user32" Alias "GetDlgItem" (ByVal hDlg As LongPtr, ByVal nIDDlgItem As Long) As LongPtr
+    Private Declare PtrSafe Function ExPostMessage Lib "user32" Alias "PostMessageW" (ByVal hWnd As LongPtr, ByVal Msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
+    Private Declare PtrSafe Function ExCreateProcess Lib "kernel32" Alias "CreateProcessW" (ByVal lpApplicationName As LongPtr, ByVal lpCommandLine As LongPtr, ByVal lpProcessAttributes As LongPtr, ByVal lpThreadAttributes As LongPtr, ByVal bInheritHandles As Long, ByVal dwCreationFlags As Long, ByVal lpEnvironment As LongPtr, ByVal lpCurrentDirectory As LongPtr, ByVal lpStartupInfo As LongPtr, ByVal lpProcessInformation As LongPtr) As Long
+    Private Declare PtrSafe Function ExCreateJob Lib "kernel32" Alias "CreateJobObjectW" (ByVal lpJobAttributes As LongPtr, ByVal lpName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function ExSetJobInfo Lib "kernel32" Alias "SetInformationJobObject" (ByVal hJob As LongPtr, ByVal InfoClass As Long, ByVal lpInfo As LongPtr, ByVal cbInfo As Long) As Long
+    Private Declare PtrSafe Function ExAssignJob Lib "kernel32" Alias "AssignProcessToJobObject" (ByVal hJob As LongPtr, ByVal hProcess As LongPtr) As Long
+    Private Declare PtrSafe Function ExTerminateJob Lib "kernel32" Alias "TerminateJobObject" (ByVal hJob As LongPtr, ByVal uExitCode As Long) As Long
+    Private Declare PtrSafe Function ExResumeThread Lib "kernel32" Alias "ResumeThread" (ByVal hThread As LongPtr) As Long
+    Private Declare PtrSafe Function ExWait Lib "kernel32" Alias "WaitForSingleObject" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function ExGetExitCode Lib "kernel32" Alias "GetExitCodeProcess" (ByVal hProcess As LongPtr, ByRef lpExitCode As Long) As Long
+    Private Declare PtrSafe Function ExGetProcessTimes Lib "kernel32" Alias "GetProcessTimes" (ByVal hProcess As LongPtr, ByRef lpCreation As LongLong, ByRef lpExit As LongLong, ByRef lpKernel As LongLong, ByRef lpUser As LongLong) As Long
+    Private Declare PtrSafe Function ExCloseHandle Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function ExSetEnv Lib "kernel32" Alias "SetEnvironmentVariableW" (ByVal lpName As LongPtr, ByVal lpValue As LongPtr) As Long
+    Private Declare PtrSafe Function ExSetErrorMode Lib "kernel32" Alias "SetErrorMode" (ByVal uMode As Long) As Long
+    Private Declare PtrSafe Function ExGetTempPath Lib "kernel32" Alias "GetTempPathW" (ByVal nBufferLength As Long, ByVal lpBuffer As LongPtr) As Long
+    Private Declare PtrSafe Function ExDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
+    Private Declare PtrSafe Function ExGetCurrentPid Lib "kernel32" Alias "GetCurrentProcessId" () As Long
+    Private Declare PtrSafe Sub ExSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+    Private Declare PtrSafe Function ExTick Lib "kernel32" Alias "GetTickCount64" () As LongLong
+    Private Declare PtrSafe Function ExSystemTimeToFileTime Lib "kernel32" Alias "SystemTimeToFileTime" (ByVal lpSystemTime As LongPtr, ByRef lpFileTime As LongLong) As Long
+    Private Declare PtrSafe Function ExEvtQuery Lib "wevtapi" Alias "EvtQuery" (ByVal Session As LongPtr, ByVal Path As LongPtr, ByVal Query As LongPtr, ByVal Flags As Long) As LongPtr
+    Private Declare PtrSafe Function ExEvtNext Lib "wevtapi" Alias "EvtNext" (ByVal ResultSet As LongPtr, ByVal EventsSize As Long, ByRef Events As LongPtr, ByVal Timeout As Long, ByVal Flags As Long, ByRef Returned As Long) As Long
+    Private Declare PtrSafe Function ExEvtRender Lib "wevtapi" Alias "EvtRender" (ByVal Context As LongPtr, ByVal Fragment As LongPtr, ByVal Flags As Long, ByVal BufferSize As Long, ByVal Buffer As LongPtr, ByRef BufferUsed As Long, ByRef PropertyCount As Long) As Long
+    Private Declare PtrSafe Function ExEvtClose Lib "wevtapi" Alias "EvtClose" (ByVal Obj As LongPtr) As Long
+
+    Private desktopSeq As Long
+
+    ' The result of the last Run.
+    Private rFile As String
+    Private rStarted As Boolean
+    Private rExit As Long
+    Private rTimedOut As Boolean
+    Private rBoxTitle() As String
+    Private rBoxText() As String
+    Private rBoxCount As Long
+    Private rHaveFault As Boolean
+    Private rFaultCode As String
+    Private rFaultModule As String
+    Private rFaultOffset As String
+    Private rLines() As String
+    Private rLineCount As Long
+    Private rTimeoutMs As Long
+
+    ' The enumerations' collectors.
+    Private tops() As LongPtr
+    Private topCount As Long
+    Private childText As String
+    Private childFirst As LongPtr
+
+    ' Starts Exe, waits for it for at most TimeoutMs, closes its boxes, and reads what it wrote and how it
+    ' ended. False, with Why, when it could not be started at all.
+    Public Function Run(ByVal Exe As String, ByVal TimeoutMs As Long, ByRef Why As String) As Boolean
+        rFile = Exe
+        rStarted = False
+        rExit = 0
+        rTimedOut = False
+        rBoxCount = 0
+        ReDim rBoxTitle(0)
+        ReDim rBoxText(0)
+        rHaveFault = False
+        rFaultCode = ""
+        rFaultModule = ""
+        rFaultOffset = ""
+        rLineCount = 0
+        ReDim rLines(0)
+        rTimeoutMs = TimeoutMs
+        If Not Install.FileExists(Exe) Then
+            Why = "the build wrote no exe at " & Exe
+            Return False
+        End If
+        Dim lastSlash As Long = InStrRev(Exe, "\")
+        Dim exeDir As String = Left$(Exe, lastSlash - 1)
+
+        ' the file TbRun.Out appends to
+        Dim tmp As String = Space$(520)
+        Dim tn As Long = ExGetTempPath(520, StrPtr(tmp))
+        Dim outFile As String = Left$(tmp, tn) & "tblaunch-exe-" & CStr(ExGetCurrentPid()) & "-" & CStr(ExTick() And &HFFFFFF) & ".txt"
+        ExDeleteFile StrPtr(outFile)
+
+        ' the job, with KILL_ON_JOB_CLOSE (JOBOBJECT_EXTENDED_LIMIT_INFORMATION: 112 bytes on win32, 144 on win64)
+        Dim hJob As LongPtr = ExCreateJob(0, 0)
+        If hJob = 0 Then
+            Why = "CreateJobObjectW failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim lim(0 To 143) As Byte
+        Dim limSize As Long = 112
+        If LenB(Of LongPtr) = 8 Then limSize = 144
+        PutMem4 VarPtr(lim(0)) + 16, KILL_ON_CLOSE
+        If ExSetJobInfo(hJob, 9, VarPtr(lim(0)), limSize) = 0 Then
+            Why = "SetInformationJobObject failed (error " & CStr(Err.LastDllError) & ")"
+            ExCloseHandle hJob
+            Return False
+        End If
+
+        ' the private desktop: a lease of the broker's (BrokerClient), a desktop it made once and keeps, opened
+        ' by name for the box closer; the handle this process closes is its own, never the desktop. Without a
+        ' broker, a desktop of its own as before, and a note in the JSON says why.
+        Dim deskName As String
+        Dim hDesk As LongPtr
+        Dim leaseId As Long
+        Dim leased As Boolean = False
+        Dim slot As Long
+        Dim lWhy As String
+        If BrokerClient.TakeLease("tblaunch run --exe " & BaseName(Exe), slot, deskName, leaseId, lWhy) Then
+            hDesk = ExOpenDesktop(StrPtr(deskName), 0, 0, GENERIC_ALL_ACCESS)
+            If hDesk <> 0 Then
+                leased = True
+                If Trace.IsOn() Then Trace.Log "exe: broker lease " & CStr(leaseId) & ", slot " & CStr(slot) & ", desktop " & deskName
+            Else
+                lWhy = "OpenDesktopW " & deskName & " failed (error " & CStr(Err.LastDllError) & ")"
+                Dim ignored As String
+                BrokerClient.ReleaseLease leaseId, ignored
+            End If
+        End If
+        If Not leased Then
+            Session.AddNote "no broker desktop (" & lWhy & "); the exe ran on a desktop of its own"
+            ' TB_BROKER=off is what the caller asked for; any other reason is said on stderr as well.
+            If lWhy <> "TB_BROKER=off" Then StdIo.ErrOut "tblaunch: no broker (" & lWhy & "); the exe runs on a desktop of its own"
+            desktopSeq += 1
+            deskName = "tblaunch-exe-" & CStr(ExGetCurrentPid()) & "-" & CStr(desktopSeq)
+            hDesk = ExCreateDesktop(StrPtr(deskName), 0, 0, 0, GENERIC_ALL_ACCESS, 0)
+            If hDesk = 0 Then
+                Why = "CreateDesktopW failed (error " & CStr(Err.LastDllError) & ")"
+                ExCloseHandle hJob
+                Return False
+            End If
+            If Trace.IsOn() Then Trace.Log "exe: own desktop " & deskName
+        End If
+
+        ' the process, suspended, with no inherited handle, on that desktop
+        Dim si As ExStartup
+        si.cb = LenB(si)
+        si.lpDesktop = StrPtr(deskName)
+        Dim pi As ExProcessInfo
+        Dim cmd As String = """" & Exe & """"
+        Dim cmdBytes() As Byte
+        ReDim cmdBytes(Len(cmd) * 2 + 1)
+        RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
+        ExSetEnv StrPtr("TBRUN_OUT"), StrPtr(outFile)
+        Dim oldMode As Long = ExSetErrorMode(0)
+        Dim made As Long = ExCreateProcess(StrPtr(Exe), VarPtr(cmdBytes(0)), 0, 0, 0, CREATE_SUSPENDED_FLAG Or CREATE_NO_WINDOW_FLAG, 0, StrPtr(exeDir), VarPtr(si), VarPtr(pi))
+        Dim e As Long = Err.LastDllError
+        ExSetErrorMode oldMode
+        ExSetEnv StrPtr("TBRUN_OUT"), 0
+        If made = 0 Then
+            Why = "CreateProcessW failed for " & Exe & " (error " & CStr(e) & ")"
+            ExCloseDesktop hDesk
+            If leased Then BrokerClient.ReleaseLease leaseId, lWhy
+            ExCloseHandle hJob
+            Return False
+        End If
+        If ExAssignJob(hJob, pi.hProcess) = 0 Then
+            Why = "AssignProcessToJobObject failed (error " & CStr(Err.LastDllError) & ")"
+            TerminateProcess pi.hProcess, 1
+            ExCloseHandle pi.hThread
+            ExCloseHandle pi.hProcess
+            ExCloseDesktop hDesk
+            If leased Then BrokerClient.ReleaseLease leaseId, lWhy
+            ExCloseHandle hJob
+            Return False
+        End If
+        ' the lease is kept for as long as the exe runs (the process is suspended, so it has not ended yet)
+        If leased Then
+            If Not BrokerClient.HoldLease(leaseId, pi.dwProcessId, lWhy) Then Session.AddNote "the broker did not take the hold on the exe: " & lWhy
+        End If
+        rStarted = True
+        Dim t0 As LongLong = ExTick()
+        ExResumeThread pi.hThread
+        ExCloseHandle pi.hThread
+
+        ' the wait, in steps, closing boxes between them
+        Dim seen() As LongPtr
+        Dim seenCount As Long = 0
+        ReDim seen(0)
+        Do
+            If ExWait(pi.hProcess, WAIT_STEP_MS) = 0 Then Exit Do
+            CloseBoxes hDesk, seen, seenCount
+            If ExTick() - t0 >= TimeoutMs Then
+                rTimedOut = True
+                ExTerminateJob hJob, 1
+                ExWait pi.hProcess, 5000
+                Exit Do
+            End If
+        Loop
+        Dim created As LongLong
+        Dim ex As LongLong
+        Dim kt As LongLong
+        Dim ut As LongLong
+        ExGetProcessTimes pi.hProcess, created, ex, kt, ut
+        If Not rTimedOut Then
+            ExGetExitCode pi.hProcess, rExit
+            ' a box may have opened in the last step
+            CloseBoxes hDesk, seen, seenCount
+            Dim tries As Long = 0
+            Do
+                If ReadFault(Exe, created, CLng(ExTick() - t0)) Then Exit Do
+                If rExit >= 0 Or tries >= FAULT_RETRIES Then Exit Do
+                tries += 1
+                ExSleep FAULT_RETRY_MS
+            Loop
+        End If
+        ExCloseHandle pi.hProcess
+        ExCloseDesktop hDesk
+        If leased Then BrokerClient.ReleaseLease leaseId, lWhy
+        ExCloseHandle hJob
+        ReadOutput outFile
+        ExDeleteFile StrPtr(outFile)
+        Return True
+    End Function
+
+    ' ---- the boxes ------------------------------------------------------------------------------
+
+    Private Function EnumTopCb(ByVal hWnd As LongPtr, ByVal lParam As LongPtr) As Long
+        If topCount = 0 Then
+            ReDim tops(15)
+        ElseIf topCount > UBound(tops) Then
+            ReDim Preserve tops(topCount * 2)
+        End If
+        tops(topCount) = hWnd
+        topCount += 1
+        Return 1
+    End Function
+
+    Private Function EnumChildCb(ByVal hWnd As LongPtr, ByVal lParam As LongPtr) As Long
+        Dim cls As String = ClassOf(hWnd)
+        If cls = "Static" Then
+            Dim t As String = TextOf(hWnd)
+            If Len(t) > 0 Then
+                If Len(childText) > 0 Then childText &= " "
+                childText &= t
+            End If
+        ElseIf cls = "Button" And childFirst = 0 Then
+            childFirst = hWnd
+        End If
+        Return 1
+    End Function
+
+    Private Function ClassOf(ByVal hWnd As LongPtr) As String
+        Dim s As String = Space$(256)
+        Dim n As Long = ExGetClassName(hWnd, StrPtr(s), 256)
+        Return Left$(s, n)
+    End Function
+
+    Private Function TextOf(ByVal hWnd As LongPtr) As String
+        Dim s As String = Space$(4096)
+        Dim n As Long = ExGetWindowText(hWnd, StrPtr(s), 4096)
+        Return Left$(s, n)
+    End Function
+
+    ' Reads and closes every visible dialog on the desktop that was not seen. A window handle is forgotten
+    ' once it is gone, since handles are reused.
+    Private Sub CloseBoxes(ByVal hDesk As LongPtr, ByRef Seen() As LongPtr, ByRef SeenCount As Long)
+        topCount = 0
+        ExEnumDesktopWindows hDesk, AddressOf EnumTopCb, 0
+        Dim fresh() As LongPtr
+        Dim freshCount As Long = 0
+        ReDim fresh(0)
+        Dim i As Long
+        Dim k As Long
+        Dim known As Boolean
+        For i = 0 To topCount - 1
+            If freshCount = 0 Then
+                ReDim fresh(0)
+            Else
+                ReDim Preserve fresh(freshCount)
+            End If
+            fresh(freshCount) = tops(i)
+            freshCount += 1
+            known = False
+            For k = 0 To SeenCount - 1
+                If Seen(k) = tops(i) Then known = True
+            Next
+            If Not known Then
+                If ExIsWindowVisible(tops(i)) <> 0 And ClassOf(tops(i)) = "#32770" Then
+                    childText = ""
+                    childFirst = 0
+                    ExEnumChildWindows tops(i), AddressOf EnumChildCb, 0
+                    AddBox TextOf(tops(i)), childText
+                    Dim ok As LongPtr = ExGetDlgItem(tops(i), 1)
+                    Dim btn As LongPtr = childFirst
+                    If ok <> 0 Then
+                        If ClassOf(ok) = "Button" Then btn = ok
+                    End If
+                    If btn <> 0 Then
+                        ExPostMessage btn, &HF5, 0, 0
+                    Else
+                        ExPostMessage tops(i), &H10, 0, 0
+                    End If
+                    ReDim Preserve Seen(SeenCount)
+                    Seen(SeenCount) = tops(i)
+                    SeenCount += 1
+                End If
+            End If
+        Next
+        ' forget the seen windows that are gone
+        Dim kept As Long = 0
+        For k = 0 To SeenCount - 1
+            For i = 0 To freshCount - 1
+                If fresh(i) = Seen(k) Then
+                    Seen(kept) = Seen(k)
+                    kept += 1
+                    Exit For
+                End If
+            Next
+        Next
+        SeenCount = kept
+    End Sub
+
+    Private Sub AddBox(ByVal Title As String, ByVal Text As String)
+        ReDim Preserve rBoxTitle(rBoxCount)
+        ReDim Preserve rBoxText(rBoxCount)
+        rBoxTitle(rBoxCount) = Title
+        rBoxText(rBoxCount) = Text
+        rBoxCount += 1
+    End Sub
+
+    ' ---- the event log --------------------------------------------------------------------------
+
+    ' The "Application Error" record for ExePath, written at or after the process's creation time
+    ' (Created, a FILETIME), through wevtapi. ElapsedMs is the time since the process started.
+    Private Function ReadFault(ByVal ExePath As String, ByVal Created As LongLong, ByVal ElapsedMs As Long) As Boolean
+        Dim q As String = "*[System[Provider[@Name='Application Error'] and (EventID=1000) and TimeCreated[timediff(@SystemTime) <= " & CStr(ElapsedMs + 5000) & "]]]"
+        Dim ch As String = "Application"
+        Dim hRes As LongPtr = ExEvtQuery(0, StrPtr(ch), StrPtr(q), &H1 Or &H100)
+        If hRes = 0 Then Return False
+        Dim want As String = LCase$(ExePath)
+        Dim found As Boolean = False
+        Dim hEvt As LongPtr
+        Dim got As Long
+        Do
+            hEvt = 0
+            got = 0
+            ' 3000 ms: a short wait (100 ms was tried) times out before the first record of a busy log, which ends the
+            ' loop as if the log held no more; the end of the results returns at once
+            If ExEvtNext(hRes, 1, hEvt, 3000, 0, got) = 0 Then Exit Do
+            If got = 0 Then Exit Do
+            Dim used As Long = 0
+            Dim props As Long = 0
+            ExEvtRender 0, hEvt, 1, 0, 0, used, props
+            If used > 0 Then
+                Dim buf() As Byte
+                ReDim buf(used - 1)
+                If ExEvtRender(0, hEvt, 1, used, VarPtr(buf(0)), used, props) <> 0 Then
+                    Dim xml As String
+                    xml = buf
+                    xml = Left$(xml, used \ 2)
+                    If EventMatches(xml, want, Created) Then found = True
+                End If
+            End If
+            ExEvtClose hEvt
+            If found Then Exit Do
+        Loop
+        ExEvtClose hRes
+        Return found
+    End Function
+
+    ' Whether the event's XML is a record at or after Created for the exe Want (lower case); if so, keeps its fault.
+    Private Function EventMatches(ByVal Xml As String, ByVal Want As String, ByVal Created As LongLong) As Boolean
+        Dim p As Long = InStr(1, Xml, "SystemTime='")
+        If p = 0 Then Return False
+        Dim stamp As String = Mid$(Xml, p + 12, 24)
+        Dim st(0 To 7) As Integer
+        st(0) = CInt(Mid$(stamp, 1, 4))
+        st(1) = CInt(Mid$(stamp, 6, 2))
+        st(3) = CInt(Mid$(stamp, 9, 2))
+        st(4) = CInt(Mid$(stamp, 12, 2))
+        st(5) = CInt(Mid$(stamp, 15, 2))
+        st(6) = CInt(Mid$(stamp, 18, 2))
+        st(7) = CInt(Mid$(stamp, 21, 3))
+        Dim ft As LongLong
+        If ExSystemTimeToFileTime(VarPtr(st(0)), ft) = 0 Then Return False
+        If ft < Created Then Return False
+        Dim data() As String
+        Dim n As Long = 0
+        ReDim data(15)
+        Dim a As Long = 1
+        Dim b As Long
+        Do
+            a = InStr(a, Xml, "<Data>")
+            If a = 0 Then Exit Do
+            b = InStr(a + 6, Xml, "</Data>")
+            If b = 0 Then Exit Do
+            If n <= UBound(data) Then data(n) = Unescape(Mid$(Xml, a + 6, b - a - 6))
+            n += 1
+            a = b + 7
+        Loop
+        If n < 11 Then Return False
+        If LCase$(data(10)) <> Want Then Return False
+        rHaveFault = True
+        rFaultCode = data(6)
+        rFaultModule = data(3)
+        rFaultOffset = data(7)
+        Return True
+    End Function
+
+    Private Function Unescape(ByVal S As String) As String
+        If InStr(S, "&") = 0 Then Return S
+        S = Replace(S, "&lt;", "<")
+        S = Replace(S, "&gt;", ">")
+        S = Replace(S, "&quot;", """")
+        S = Replace(S, "&apos;", "'")
+        Return Replace(S, "&amp;", "&")
+    End Function
+
+    ' ---- what it wrote --------------------------------------------------------------------------
+
+    Private Sub ReadOutput(ByVal OutFile As String)
+        If Not Install.FileExists(OutFile) Then Exit Sub
+        Dim data() As Byte
+        Dim size As Long
+        Dim why As String
+        If Not Container.ReadAll(OutFile, data, size, why) Then Exit Sub
+        If size <= 0 Then Exit Sub
+        ReDim Preserve data(size - 1)
+        Dim text As String = Codec.Utf8ToString(data)
+        Dim parts() As String = Split(text, vbLf)
+        Dim n As Long = UBound(parts) + 1
+        If n > 0 Then
+            If Len(parts(n - 1)) = 0 Then n -= 1
+        End If
+        ReDim rLines(IIf(n > 0, n - 1, 0))
+        Dim i As Long
+        For i = 0 To n - 1
+            If Right$(parts(i), 1) = vbCr Then parts(i) = Left$(parts(i), Len(parts(i)) - 1)
+            rLines(i) = parts(i)
+        Next
+        rLineCount = n
+    End Sub
+
+    ' ---- the verdict and the reports -----------------------------------------------------------
+
+    ' tbrun's 6: the exe exited with a code other than 0, the event log records that it faulted, it opened a
+    ' box, or it was still running at --run-timeout. Else 0.
+    Public Function Verdict() As Long
+        If Not rStarted Then Return 0
+        If rTimedOut Or rExit <> 0 Or rHaveFault Or rBoxCount > 0 Then Return 6
+        Return 0
+    End Function
+
+    Public Function Message() As String
+        If Not rStarted Then Return ""
+        If rTimedOut Then Return "the exe was still running after --run-timeout (" & CStr(rTimeoutMs \ 1000) & " s), and was ended."
+        If rExit <> 0 Then Return "the exe exited with code " & ExitText() & "."
+        If rHaveFault Then Return "the exe exited with code 0, and the event log records that it faulted."
+        If rBoxCount > 0 Then Return "the exe opened a box, which tblaunch closed: an unhandled error opens one."
+        Return ""
+    End Function
+
+    ' The file name without its folder and its .exe.
+    Private Function BaseName(ByVal P As String) As String
+        Dim r As String = Mid$(P, InStrRev(P, "\") + 1)
+        If LCase$(Right$(r, 4)) = ".exe" Then r = Left$(r, Len(r) - 4)
+        Return r
+    End Function
+
+    Private Function ExitText() As String
+        If rExit < 0 Then Return CStr(rExit) & " (0x" & Right$("00000000" & Hex$(rExit), 8) & ")"
+        Return CStr(rExit)
+    End Function
+
+    Private Function FaultText() As String
+        Return "exception 0x" & rFaultCode & " in " & rFaultModule & " at offset 0x" & rFaultOffset
+    End Function
+
+    Private Function OneLine(ByVal S As String) As String
+        S = Replace(S, vbCrLf, " ")
+        S = Replace(S, vbLf, " ")
+        Return Replace(S, vbCr, " ")
+    End Function
+
+    ' What `run --exe` prints after the run's own output, as tbrun prints it: "--- exe: exit N", the fault, a
+    ' line for each box, then the lines the exe wrote.
+    Public Function Text() As String
+        If Not rStarted Then Return ""
+        Dim b As New JsonBuf
+        If rTimedOut Then
+            b.Append "--- exe: still running after --run-timeout, ended"
+        Else
+            b.Append "--- exe: exit " & ExitText()
+        End If
+        If rHaveFault Then b.Append vbCrLf & "--- exe: " & FaultText()
+        Dim i As Long
+        For i = 0 To rBoxCount - 1
+            b.Append vbCrLf & "--- exe: a box, closed: " & rBoxTitle(i) & ": " & OneLine(rBoxText(i))
+        Next
+        For i = 0 To rLineCount - 1
+            b.Append vbCrLf & rLines(i)
+        Next
+        Return b.Value()
+    End Function
+
+    ' The `exe` field of --json: {"file","exitCode","timedOut","dialogs":[{"title","text"}],"fault":{"code","module","offset"}|null,"lines"}.
+    Public Function JsonField(ByVal Ran As Boolean) As String
+        If Not Ran Then Return ",""exe"":null"
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append ",""exe"":{""file"":" & Json.Quote(rFile) & ",""started"":" & IIf(rStarted, "true", "false")
+        If rStarted And Not rTimedOut Then b.Append ",""exitCode"":" & CStr(rExit) Else b.Append ",""exitCode"":null"
+        b.Append ",""timedOut"":" & IIf(rTimedOut, "true", "false") & ",""dialogs"":["
+        For i = 0 To rBoxCount - 1
+            If i > 0 Then b.Append ","
+            b.Append "{""title"":" & Json.Quote(rBoxTitle(i)) & ",""text"":" & Json.Quote(rBoxText(i)) & "}"
+        Next
+        b.Append "],""fault"":"
+        If rHaveFault Then
+            b.Append "{""code"":" & Json.Quote(rFaultCode) & ",""module"":" & Json.Quote(rFaultModule) & ",""offset"":" & Json.Quote(rFaultOffset) & "}"
+        Else
+            b.Append "null"
+        End If
+        b.Append ",""lines"":["
+        For i = 0 To rLineCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(rLines(i))
+        Next
+        b.Append "]}"
+        Return b.Value()
+    End Function
+
+End Module

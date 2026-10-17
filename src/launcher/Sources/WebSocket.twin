@@ -1,0 +1,1456 @@
+' An RFC 6455 WebSocket client on Winsock 2, driven by events and never by polling.
+'
+' How it runs. Every connection is a non-blocking socket whose events
+' (FD_CONNECT, FD_READ, FD_WRITE, FD_CLOSE) WSAAsyncSelect posts to one hidden
+' message-only window, as the message WM_APP + slot. The program's own GetMessage
+' loop delivers them to the window procedure, which does all the work and calls
+' the handlers the caller gave. So there is no thread and no lock; every handler
+' runs on the thread that pumps the messages. A console program that has no loop of
+' its own calls Run, which is one.
+'
+' What the caller sees, per connection (an Id from Connect):
+'
+'     OnOpen(Id)                                  the upgrade was accepted
+'     OnMessage(Id, IsText, Data, Length)         one whole message; text is UTF-8
+'     OnError(Id, Why)                            something went wrong
+'     OnClose(Id, Code, Reason, Clean)            last event, exactly once
+'
+' OnClose is always the last event: after an error, a refused upgrade, a
+' connection that ended, a close handshake from either side. When Connect itself
+' returns 0 nothing was started and no handler runs. The Data array of OnMessage
+' is the connection's own buffer, valid only until the handler returns, and is
+' longer than Length; copy it to keep it. All four handlers are required.
+'
+' What it does. The upgrade sends a random Sec-WebSocket-Key (BCryptGenRandom,
+' base64 from crypt32) and checks Sec-WebSocket-Accept (SHA-1 from bcrypt, base64
+' from crypt32), Upgrade and Connection, and refuses an extension or a
+' subprotocol it did not ask for. Frames to the server are masked with a fresh
+' random key each. Frames from the server may have 7-, 16- or 64-bit lengths and
+' arrive in any split across TCP segments; a message in fragments is reassembled,
+' with control frames allowed between the fragments. A ping is answered with a
+' pong of the same payload. A Close frame is answered with one that echoes its
+' code, then the connection waits for the server to close the TCP connection (at
+' most CLOSE_TIMEOUT_MS). CloseConnection sends the Close frame and waits the same
+' way. Text messages are checked to be valid UTF-8 when they are complete.
+'
+' Not done: wss:// (no TLS), host names other than localhost and IPv4 literals
+' (resolving a name would block), extensions (so no permessage-deflate),
+' subprotocols, redirects, a client ping, a server.
+'
+' The Declares and helpers below are Private to this module; nothing is added to
+' the shared Win32.twin.
+Module WebSocket
+
+    ' ---- what the caller gives and gets ---------------------------------------------
+
+    Public Delegate Sub WsOpenProc(ByVal Id As Long)
+    Public Delegate Sub WsMessageProc(ByVal Id As Long, ByVal IsText As Boolean, ByRef Data() As Byte, ByVal Length As Long)
+    Public Delegate Sub WsCloseProc(ByVal Id As Long, ByVal Code As Long, ByVal Reason As String, ByVal Clean As Boolean)
+    Public Delegate Sub WsErrorProc(ByVal Id As Long, ByVal Why As String)
+
+    ' The states State returns.
+    Public Const WS_UNUSED As Long = 0
+    Public Const WS_CONNECTING As Long = 1
+    Public Const WS_UPGRADING As Long = 2
+    Public Const WS_OPEN As Long = 3
+    Public Const WS_CLOSING As Long = 4
+    Public Const WS_CLOSED As Long = 5
+
+    ' Close codes (RFC 6455, 7.4.1) the module itself uses or reports.
+    Public Const WS_CLOSE_NORMAL As Long = 1000
+    Public Const WS_CLOSE_PROTOCOL As Long = 1002
+    Public Const WS_CLOSE_NO_STATUS As Long = 1005
+    Public Const WS_CLOSE_ABNORMAL As Long = 1006
+    Public Const WS_CLOSE_BAD_DATA As Long = 1007
+    Public Const WS_CLOSE_TOO_BIG As Long = 1009
+
+    ' ---- limits and constants -------------------------------------------------------
+
+    Private Const MAX_CONN As Long = 16
+    Private Const WM_APP_BASE As Long = 32768
+    Private Const WM_TIMER As Long = 275
+    Private Const WM_TEST_RAISE As Long = 32868
+    Private Const TIMER_RUN As Long = 1
+    Private Const CONNECT_TIMEOUT_MS As Long = 10000
+    Private Const CLOSE_TIMEOUT_MS As Long = 3000
+    Private Const RECV_CHUNK As Long = 131072
+    Private Const MAX_HEADER_BYTES As Long = 16384
+    Private Const MAX_MESSAGE_BYTES As Long = 268435456
+    Private Const MAX_SEND_BYTES As Long = 268435456
+    Private Const WS_GUID As String = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    Private Const HWND_MESSAGE As LongPtr = -3
+    Private Const INVALID_SOCKET As LongPtr = -1
+    Private Const ERROR_CLASS_ALREADY_EXISTS As Long = 1410
+
+    Private Const AF_INET As Long = 2
+    Private Const SOCK_STREAM As Long = 1
+    Private Const IPPROTO_TCP As Long = 6
+    Private Const TCP_NODELAY As Long = 1
+    Private Const SOL_SOCKET As Long = 65535
+    Private Const SO_SNDBUF As Long = 4097
+    Private Const FD_READ As Long = 1
+    Private Const FD_WRITE As Long = 2
+    Private Const FD_CONNECT As Long = 16
+    Private Const FD_CLOSE As Long = 32
+    Private Const WSAEWOULDBLOCK As Long = 10035
+    Private Const MB_ERR_INVALID_CHARS As Long = 8
+    Private Const BCRYPT_USE_SYSTEM_PREFERRED_RNG As Long = 2
+    Private Const CRYPT_STRING_BASE64 As Long = 1
+    Private Const CRYPT_STRING_NOCRLF As Long = &H40000000
+
+    ' ---- the Win32 this module calls (all Private) -----------------------------------
+
+    Private Declare PtrSafe Function WSAStartup Lib "ws2_32" (ByVal wVersionRequested As Long, ByVal lpWSAData As LongPtr) As Long
+    Private Declare PtrSafe Function WSAGetLastError Lib "ws2_32" () As Long
+    Private Declare PtrSafe Function WSAAsyncSelect Lib "ws2_32" (ByVal s As LongPtr, ByVal hWnd As LongPtr, ByVal wMsg As Long, ByVal lEvent As Long) As Long
+    Private Declare PtrSafe Function ws_socket Lib "ws2_32" Alias "socket" (ByVal af As Long, ByVal stype As Long, ByVal protocol As Long) As LongPtr
+    Private Declare PtrSafe Function ws_connect Lib "ws2_32" Alias "connect" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByVal cbName As Long) As Long
+    Private Declare PtrSafe Function ws_send Lib "ws2_32" Alias "send" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
+    Private Declare PtrSafe Function ws_recv Lib "ws2_32" Alias "recv" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
+    Private Declare PtrSafe Function ws_closesocket Lib "ws2_32" Alias "closesocket" (ByVal s As LongPtr) As Long
+    Private Declare PtrSafe Function ws_setsockopt Lib "ws2_32" Alias "setsockopt" (ByVal s As LongPtr, ByVal level As Long, ByVal optname As Long, ByVal lpVal As LongPtr, ByVal cbVal As Long) As Long
+
+    Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
+
+    Private Declare PtrSafe Function RegisterClassExW Lib "user32" (ByVal lpwcx As LongPtr) As Long
+    Private Declare PtrSafe Function CreateWindowExW Lib "user32" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal X As Long, ByVal Y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function DefWindowProcW Lib "user32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetMessageW Lib "user32" (ByVal lpMsg As LongPtr, ByVal hWnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long) As Long
+    Private Declare PtrSafe Function TranslateMessage Lib "user32" (ByVal lpMsg As LongPtr) As Long
+    Private Declare PtrSafe Function DispatchMessageW Lib "user32" (ByVal lpMsg As LongPtr) As LongPtr
+    Private Declare PtrSafe Sub PostQuitMessage Lib "user32" (ByVal nExitCode As Long)
+    Private Declare PtrSafe Function PostMessageW Lib "user32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
+    Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Function KillTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
+
+    Private Declare PtrSafe Function BCryptOpenAlgorithmProvider Lib "bcrypt" (ByRef phAlgorithm As LongPtr, ByVal pszAlgId As LongPtr, ByVal pszImplementation As LongPtr, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function BCryptCloseAlgorithmProvider Lib "bcrypt" (ByVal hAlgorithm As LongPtr, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function BCryptHash Lib "bcrypt" (ByVal hAlgorithm As LongPtr, ByVal pbSecret As LongPtr, ByVal cbSecret As Long, ByVal pbInput As LongPtr, ByVal cbInput As Long, ByVal pbOutput As LongPtr, ByVal cbOutput As Long) As Long
+    Private Declare PtrSafe Function BCryptGenRandom Lib "bcrypt" (ByVal hAlgorithm As LongPtr, ByVal pbBuffer As LongPtr, ByVal cbBuffer As Long, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function CryptBinaryToStringW Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
+
+    Private Type WNDCLASSEXW
+        cbSize As Long
+        style As Long
+        lpfnWndProc As LongPtr
+        cbClsExtra As Long
+        cbWndExtra As Long
+        hInstance As LongPtr
+        hIcon As LongPtr
+        hCursor As LongPtr
+        hbrBackground As LongPtr
+        lpszMenuName As LongPtr
+        lpszClassName As LongPtr
+        hIconSm As LongPtr
+    End Type
+
+    Private Type WsMsg
+        hwnd As LongPtr
+        message As Long
+        wParam As LongPtr
+        lParam As LongPtr
+        msgTime As Long
+        ptX As Long
+        ptY As Long
+    End Type
+
+    ' ---- one connection ---------------------------------------------------------------
+
+    Private Type WsConn
+        InUse As Boolean
+        State As Long
+        Sock As LongPtr
+        Host As String
+        Port As Long
+        Path As String
+        KeyText As String
+        ExpectAccept As String
+        TimerId As LongPtr
+        TimerKind As Long
+        OnOpen As WsOpenProc
+        OnMessage As WsMessageProc
+        OnClose As WsCloseProc
+        OnError As WsErrorProc
+        TConnected As LongLong
+        TOpened As LongLong
+        ' reading
+        Rb() As Byte
+        InRead As Boolean
+        Hs() As Byte
+        HsCap As Long
+        HsLen As Long
+        HdrBuf(0 To 15) As Byte
+        HdrLen As Long
+        InPayload As Boolean
+        FrameFin As Boolean
+        FrameOp As Long
+        FrameLen As Long
+        FrameGot As Long
+        MsgOp As Long
+        MsgLen As Long
+        MsgCap As Long
+        MsgMax As Long       ' the longest message this connection accepts (SetMaxMessage), MAX_MESSAGE_BYTES at first
+        Msg() As Byte
+        Ctl(0 To 124) As Byte
+        ' closing
+        CloseSent As Boolean
+        CloseRecv As Boolean
+        PeerCode As Long
+        PeerReason As String
+        ' writing
+        Sq() As Byte
+        SqCap As Long
+        SqLen As Long
+        SqPos As Long
+    End Type
+
+    Private conns(0 To MAX_CONN - 1) As WsConn
+    Private hwndMain As LongPtr
+    Private wsaStarted As Boolean
+    Private timerSeq As LongPtr = 1
+    Private loopTimedOut As Boolean
+    Private stopRequested As Boolean
+    Private cbError As String
+    Private sendBlocked As Long
+    Private sndBuf As Long
+
+    ' ================================================================================
+    ' The public surface
+    ' ================================================================================
+
+    ' Starts a connection to Url, ws://host[:port][/path[?query]]. The host is
+    ' localhost or an IPv4 address. A brace or other character that a path may not
+    ' hold is percent-encoded, as a browser does (so the compiler's {GUID} key goes
+    ' out as %7B...%7D). Returns the connection's Id (1 or more), and the events
+    ' follow from the message loop; or 0 with Why, and no event follows.
+    Public Function Connect(ByVal Url As String, ByVal OnOpen As WsOpenProc, ByVal OnMessage As WsMessageProc, ByVal OnClose As WsCloseProc, ByVal OnError As WsErrorProc, ByRef Why As String) As Long
+        Dim host As String
+        Dim port As Long
+        Dim path As String
+        If Not ParseUrl(Url, host, port, path, Why) Then Return 0
+        Dim sa(0 To 15) As Byte
+        If Not ResolveHost(host, VarPtr(sa(0)), Why) Then Return 0
+        If Not EnsureWindow(Why) Then Return 0
+        Dim i As Long = FreeSlot()
+        If i < 0 Then
+            Why = "too many connections are open"
+            Return 0
+        End If
+
+        ReleaseSlot i
+        conns(i).InUse = True
+        conns(i).State = WS_CONNECTING
+        conns(i).Host = host
+        conns(i).Port = port
+        conns(i).Path = path
+        conns(i).OnOpen = OnOpen
+        conns(i).OnMessage = OnMessage
+        conns(i).OnClose = OnClose
+        conns(i).OnError = OnError
+        ReDim conns(i).Rb(0 To RECV_CHUNK - 1)
+        ReDim conns(i).Msg(0 To 1023)
+        conns(i).MsgCap = 1024
+        conns(i).MsgMax = MAX_MESSAGE_BYTES
+
+        Dim key(0 To 15) As Byte
+        If BCryptGenRandom(0, VarPtr(key(0)), 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG) <> 0 Then
+            Why = "BCryptGenRandom failed"
+            ReleaseSlot i
+            Return 0
+        End If
+        conns(i).KeyText = Base64Of(VarPtr(key(0)), 16)
+        conns(i).ExpectAccept = AcceptFor(conns(i).KeyText)
+        If Len(conns(i).KeyText) = 0 Or Len(conns(i).ExpectAccept) = 0 Then
+            Why = "the handshake key could not be made (bcrypt or crypt32 failed)"
+            ReleaseSlot i
+            Return 0
+        End If
+
+        Dim s As LongPtr = ws_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        If s = INVALID_SOCKET Then
+            Why = "socket failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            ReleaseSlot i
+            Return 0
+        End If
+        conns(i).Sock = s
+        Dim one As Long = 1
+        ws_setsockopt s, IPPROTO_TCP, TCP_NODELAY, VarPtr(one), 4
+        If sndBuf > 0 Then ws_setsockopt s, SOL_SOCKET, SO_SNDBUF, VarPtr(sndBuf), 4
+        If WSAAsyncSelect(s, hwndMain, WM_APP_BASE + i, FD_CONNECT Or FD_READ Or FD_WRITE Or FD_CLOSE) <> 0 Then
+            Why = "WSAAsyncSelect failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            ReleaseSlot i
+            Return 0
+        End If
+        sa(0) = AF_INET
+        sa(2) = port \ 256
+        sa(3) = port And 255
+        If ws_connect(s, VarPtr(sa(0)), 16) <> 0 Then
+            Dim e As Long = WSAGetLastError()
+            If e <> WSAEWOULDBLOCK Then
+                Why = "connect failed (Winsock error " & CStr(e) & ")"
+                ReleaseSlot i
+                Return 0
+            End If
+        End If
+        ArmTimer i, 1, CONNECT_TIMEOUT_MS
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " connect port " & CStr(port) & " " & Mid$(path, InStrRev(path, "/") + 1)
+        Return i + 1
+    End Function
+
+    ' Sends Text as one text message. False when the connection is not open (or the
+    ' message is too large, or sending failed, which also ends the connection).
+    Public Function SendText(ByVal Id As Long, ByVal Text As String) As Boolean
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return False
+        If conns(i).State <> WS_OPEN Then Return False
+        Dim n As Long = 0
+        If Len(Text) > 0 Then n = WideCharToMultiByte(CP_UTF8, 0, StrPtr(Text), Len(Text), 0, 0, 0, 0)
+        If n > MAX_SEND_BYTES Then Return False
+        Dim maskAt As Long
+        Dim off As Long = OpenFrame(i, 1, n, maskAt)
+        If n > 0 Then WideCharToMultiByte CP_UTF8, 0, StrPtr(Text), Len(Text), VarPtr(conns(i).Sq(off)), n, 0, 0
+        CloseFrame i, maskAt, n
+        Return Flush(i)
+    End Function
+
+    ' Sends the first Length bytes of Data as one binary message. False as SendText.
+    Public Function SendBinary(ByVal Id As Long, ByRef Data() As Byte, ByVal Length As Long) As Boolean
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return False
+        If conns(i).State <> WS_OPEN Then Return False
+        If Length < 0 Or Length > MAX_SEND_BYTES Then Return False
+        Dim maskAt As Long
+        Dim off As Long = OpenFrame(i, 2, Length, maskAt)
+        If Length > 0 Then RtlMoveMemory VarPtr(conns(i).Sq(off)), VarPtr(Data(0)), Length
+        CloseFrame i, maskAt, Length
+        Return Flush(i)
+    End Function
+
+    ' Starts the closing handshake: sends a Close frame with Code and Reason, and
+    ' waits (no more than CLOSE_TIMEOUT_MS) for the server's Close frame and for it
+    ' to end the TCP connection; OnClose follows. A code that may not be sent
+    ' becomes 1000. A connection that is not open yet is dropped at once, and a
+    ' closing one is left as it is.
+    Public Sub CloseConnection(ByVal Id As Long, Optional ByVal Code As Long = 1000, Optional ByVal Reason As String = "")
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Exit Sub
+        Select Case conns(i).State
+            Case WS_CONNECTING, WS_UPGRADING
+                Finish i, WS_CLOSE_ABNORMAL, "closed before the connection was open", False
+            Case WS_OPEN
+                If Not SendableCode(Code) Then Code = WS_CLOSE_NORMAL
+                conns(i).CloseSent = True
+                conns(i).State = WS_CLOSING
+                QueueClose i, Code, Reason
+                If conns(i).InUse And conns(i).State <> WS_CLOSED Then ArmTimer i, 2, CLOSE_TIMEOUT_MS
+        End Select
+    End Sub
+
+    ' The state of a connection, WS_UNUSED once its OnClose has returned.
+    Public Function State(ByVal Id As Long) As Long
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return WS_UNUSED
+        Return conns(i).State
+    End Function
+
+    ' Proc.NowTicks values: when the TCP connection was made, and when the 101
+    ' reply was accepted; 0 before.
+    Public Function ConnectedAt(ByVal Id As Long) As LongLong
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return 0
+        Return conns(i).TConnected
+    End Function
+
+    Public Function OpenedAt(ByVal Id As Long) As LongLong
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return 0
+        Return conns(i).TOpened
+    End Function
+
+    ' A GetMessage loop for a program that has none: runs until StopLoop is called,
+    ' or TimeoutMs have passed (0 for no limit). True when it was stopped, False
+    ' when the time ran out. Everything the connections do happens inside it.
+    Public Function Run(ByVal TimeoutMs As Long) As Boolean
+        Dim why As String
+        If Not EnsureWindow(why) Then Return False
+        loopTimedOut = False
+        If TimeoutMs > 0 Then SetTimer hwndMain, TIMER_RUN, TimeoutMs, 0
+        Dim m As WsMsg
+        ' The loop ends on stopRequested, which it looks at after every message it dispatches. WM_QUIT
+        ' (PostQuitMessage) and WM_TIMER are both handed out only when no other message is waiting, so
+        ' with a stream of socket messages neither would ever come.
+        Do While Not stopRequested
+            If GetMessageW(VarPtr(m), 0, 0, 0) <= 0 Then Exit Do
+            TranslateMessage VarPtr(m)
+            DispatchMessageW VarPtr(m)
+        Loop
+        stopRequested = False
+        KillTimer hwndMain, TIMER_RUN
+        Return Not loopTimedOut
+    End Function
+
+    ' Makes the Run that is running return, when the message it is dispatching has been handled (a Run
+    ' that is not running returns at once when it is next called).
+    Public Sub StopLoop()
+        stopRequested = True
+    End Sub
+
+    ' The longest message the connection accepts from now on: a longer one ends the connection with close
+    ' code 1009 (WS_CLOSE_TOO_BIG), before its bytes are read into memory.
+    Public Sub SetMaxMessage(ByVal Id As Long, ByVal Bytes As Long)
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Exit Sub
+        If Bytes > MAX_MESSAGE_BYTES Then Bytes = MAX_MESSAGE_BYTES
+        conns(i).MsgMax = Bytes
+    End Sub
+
+    ' The String that the first Length bytes of a text message's Data hold.
+    Public Function Utf8ToString(ByRef Data() As Byte, ByVal Length As Long) As String
+        If Length <= 0 Then Return ""
+        Return Utf8At(VarPtr(Data(0)), Length)
+    End Function
+
+    ' Sets SO_SNDBUF of the connections made after this call (0, the default, leaves
+    ' the system's own, which on loopback takes many megabytes without refusing a
+    ' send). A test makes it small so that a send is refused and FD_WRITE is needed.
+    Public Sub SetSendBufferBytes(ByVal Bytes As Long)
+        sndBuf = Bytes
+    End Sub
+
+    ' How many times a send was refused with WSAEWOULDBLOCK (the rest of the queue
+    ' then waited for FD_WRITE); a test uses it to know that path was taken.
+    Public Function SendBlockedCount() As Long
+        Return sendBlocked
+    End Function
+
+    ' The last error a handler raised (its message), "" if none did. An error in a
+    ' handler cannot reach the operating system's caller, so it is caught, noted
+    ' here and cleared.
+    Public Function CallbackError() As String
+        Return cbError
+    End Function
+
+    ' ================================================================================
+    ' The window, the loop and the dispatch
+    ' ================================================================================
+
+    Private Function EnsureWindow(ByRef Why As String) As Boolean
+        If hwndMain <> 0 Then Return True
+        If Not wsaStarted Then
+            Dim wsa(0 To 511) As Byte
+            Dim r As Long = WSAStartup(514, VarPtr(wsa(0)))
+            If r <> 0 Then
+                Why = "WSAStartup failed (error " & CStr(r) & ")"
+                Return False
+            End If
+            wsaStarted = True
+        End If
+        Dim wide As Boolean = (LenB(Of LongPtr) = 8)
+        Dim wc As WNDCLASSEXW
+        Dim msg As WsMsg
+        If LenB(wc) <> IIf(wide, 80, 48) Then
+            Why = "WNDCLASSEXW is " & CStr(LenB(wc)) & " bytes here, and the API wants " & CStr(IIf(wide, 80, 48))
+            Return False
+        End If
+        If LenB(msg) <> IIf(wide, 48, 28) Then
+            Why = "MSG is " & CStr(LenB(msg)) & " bytes here, and the API wants " & CStr(IIf(wide, 48, 28))
+            Return False
+        End If
+        Dim cls As String = "TblaunchWebSocketWindow"
+        wc.cbSize = LenB(wc)
+        wc.lpfnWndProc = AddressOf WndProc
+        wc.hInstance = GetModuleHandleW(0)
+        wc.lpszClassName = StrPtr(cls)
+        If (RegisterClassExW(VarPtr(wc)) And 65535) = 0 Then
+            If Err.LastDllError <> ERROR_CLASS_ALREADY_EXISTS Then
+                Why = "RegisterClassExW failed (error " & CStr(Err.LastDllError) & ")"
+                Return False
+            End If
+        End If
+        hwndMain = CreateWindowExW(0, StrPtr(cls), StrPtr(cls), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, wc.hInstance, 0)
+        If hwndMain = 0 Then
+            Why = "CreateWindowExW failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' The hidden window's procedure. Windows calls it, so an error raised in it cannot go to a
+    ' handler above it: the only place left is the runtime's own box. An error that the dispatch
+    ' does not handle therefore ends the run here, in Guard.Die (exit 2, the message on standard
+    ' error). What a handler raises is caught lower down, in CallOpen and the others, and noted.
+    Private Function WndProc(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+        On Error GoTo Oops
+        If uMsg >= WM_APP_BASE And uMsg < WM_APP_BASE + MAX_CONN Then
+            OnSocketEvent uMsg - WM_APP_BASE, wParam, CLng(lParam And 65535), CLng((lParam \ 65536) And 65535)
+            Return 0
+        ElseIf uMsg = WM_TIMER Then
+            OnTimer wParam
+            Return 0
+        ElseIf uMsg = WM_TEST_RAISE Then
+            Err.Raise vbObjectError + 4001, "WebSocket", "test: an error raised inside the window procedure"
+        End If
+        Return DefWindowProcW(hWnd, uMsg, wParam, lParam)
+Oops:
+        Guard.Die "the window procedure (WebSocket.twin)"
+        Return 0
+    End Function
+
+    ' Test aid (WsCheck's errtest): posts the window a message whose handling raises an error, so
+    ' that the next loop that runs dispatches it. It shows that such an error ends the run in
+    ' Guard.Die and does not reach the runtime's box.
+    Public Sub RaiseInWindowProc()
+        Dim why As String
+        If Not EnsureWindow(why) Then Exit Sub
+        PostMessageW hwndMain, WM_TEST_RAISE, 0, 0
+    End Sub
+
+    Private Sub NoteError(ByVal Where As String)
+        If Err.Number <> 0 Then
+            cbError = Where & " raised error " & CStr(Err.Number) & ": " & Err.Description
+            If Trace.IsOn() Then Trace.Log "ERROR " & cbError
+            Err.Clear
+        End If
+    End Sub
+
+    ' One FD_ event of the socket Sck, posted for slot I. A message that was posted
+    ' for a connection that has ended since may still be in the queue when the slot
+    ' holds a new one; the socket handle in it tells.
+    Private Sub OnSocketEvent(ByVal i As Long, ByVal Sck As LongPtr, ByVal Ev As Long, ByVal ErrCode As Long)
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " event " & EvName(Ev) & " err=" & CStr(ErrCode) & " inuse=" & CStr(conns(i).InUse) & " state=" & CStr(conns(i).State) & " inread=" & CStr(conns(i).InRead)
+        If Not conns(i).InUse Then Exit Sub
+        If conns(i).State = WS_CLOSED Then Exit Sub
+        If conns(i).Sock <> Sck Then Exit Sub
+        Select Case Ev
+            Case FD_CONNECT
+                OnConnect i, ErrCode
+            Case FD_WRITE
+                If conns(i).State >= WS_UPGRADING Then Flush i
+            Case FD_READ
+                ' One recv, not a drain: see OnRead.
+                OnRead i, False
+            Case FD_CLOSE
+                ' The server's end is closed, and bytes it sent before may still be
+                ' unread: read until recv says so.
+                OnRead i, True
+                If conns(i).InUse Then
+                    If conns(i).State <> WS_CLOSED Then PeerClosed i, ErrCode
+                End If
+        End Select
+    End Sub
+
+    Private Function EvName(ByVal Ev As Long) As String
+        Select Case Ev
+            Case FD_CONNECT
+                Return "FD_CONNECT"
+            Case FD_WRITE
+                Return "FD_WRITE"
+            Case FD_READ
+                Return "FD_READ"
+            Case FD_CLOSE
+                Return "FD_CLOSE"
+        End Select
+        Return "event " & CStr(Ev)
+    End Function
+
+    Private Sub OnTimer(ByVal TimerId As LongPtr)
+        If TimerId = TIMER_RUN Then
+            loopTimedOut = True
+            stopRequested = True
+            Exit Sub
+        End If
+        Dim i As Long
+        For i = 0 To MAX_CONN - 1
+            If conns(i).InUse Then
+                If conns(i).TimerId = TimerId Then
+                    KillTimer hwndMain, TimerId
+                    conns(i).TimerId = 0
+                    Dim kind As Long = conns(i).TimerKind
+                    conns(i).TimerKind = 0
+                    If kind = 1 Then
+                        If conns(i).State = WS_CONNECTING Then
+                            Fail i, WS_CLOSE_ABNORMAL, "no connection was made within " & CStr(CONNECT_TIMEOUT_MS \ 1000) & " s"
+                        Else
+                            Fail i, WS_CLOSE_ABNORMAL, "the server did not answer the upgrade within " & CStr(CONNECT_TIMEOUT_MS \ 1000) & " s"
+                        End If
+                    ElseIf kind = 2 Then
+                        If conns(i).CloseSent And conns(i).CloseRecv Then
+                            ' Both Close frames went by; only the server's TCP close is
+                            ' missing, so this end closes it.
+                            Finish i, conns(i).PeerCode, conns(i).PeerReason, True
+                        Else
+                            Fail i, WS_CLOSE_ABNORMAL, "the server did not answer the Close frame within " & CStr(CLOSE_TIMEOUT_MS \ 1000) & " s"
+                        End If
+                    End If
+                    Exit Sub
+                End If
+            End If
+        Next
+    End Sub
+
+    Private Sub ArmTimer(ByVal i As Long, ByVal Kind As Long, ByVal Ms As Long)
+        DisarmTimer i
+        timerSeq += 1
+        conns(i).TimerId = timerSeq
+        conns(i).TimerKind = Kind
+        SetTimer hwndMain, timerSeq, Ms, 0
+    End Sub
+
+    Private Sub DisarmTimer(ByVal i As Long)
+        If conns(i).TimerId <> 0 Then KillTimer hwndMain, conns(i).TimerId
+        conns(i).TimerId = 0
+        conns(i).TimerKind = 0
+    End Sub
+
+    ' ================================================================================
+    ' Slots
+    ' ================================================================================
+
+    Private Function FreeSlot() As Long
+        Dim i As Long
+        For i = 0 To MAX_CONN - 1
+            If Not conns(i).InUse Then Return i
+        Next
+        Return -1
+    End Function
+
+    ' The slot of an Id, or -1 when it names no connection that is in use.
+    Private Function Slot(ByVal Id As Long) As Long
+        If Id < 1 Or Id > MAX_CONN Then Return -1
+        If Not conns(Id - 1).InUse Then Return -1
+        Return Id - 1
+    End Function
+
+    ' Closes whatever the slot holds and blanks it.
+    Private Sub ReleaseSlot(ByVal i As Long)
+        Dim blank As WsConn
+        If conns(i).TimerId <> 0 Then KillTimer hwndMain, conns(i).TimerId
+        CloseSock i
+        conns(i) = blank
+    End Sub
+
+    Private Sub CloseSock(ByVal i As Long)
+        If conns(i).Sock <> 0 And conns(i).Sock <> INVALID_SOCKET Then ws_closesocket conns(i).Sock
+        conns(i).Sock = 0
+    End Sub
+
+    ' ================================================================================
+    ' Connecting and the upgrade
+    ' ================================================================================
+
+    Private Sub OnConnect(ByVal i As Long, ByVal ErrCode As Long)
+        If conns(i).State <> WS_CONNECTING Then Exit Sub
+        If ErrCode <> 0 Then
+            Fail i, WS_CLOSE_ABNORMAL, "could not connect to the server (Winsock error " & CStr(ErrCode) & ")"
+            Exit Sub
+        End If
+        conns(i).TConnected = Proc.NowTicks()
+        conns(i).State = WS_UPGRADING
+        Dim hostHeader As String = conns(i).Host
+        If conns(i).Port <> 80 Then hostHeader = hostHeader & ":" & CStr(conns(i).Port)
+        Dim req As String
+        req = "GET " & conns(i).Path & " HTTP/1.1" & vbCrLf
+        req = req & "Host: " & hostHeader & vbCrLf
+        req = req & "Upgrade: websocket" & vbCrLf
+        req = req & "Connection: Upgrade" & vbCrLf
+        req = req & "Sec-WebSocket-Key: " & conns(i).KeyText & vbCrLf
+        req = req & "Sec-WebSocket-Version: 13" & vbCrLf & vbCrLf
+        Dim b() As Byte
+        b = StrConv(req, vbFromUnicode)
+        Dim n As Long = UBound(b) + 1
+        EnsureQueue i, n
+        RtlMoveMemory VarPtr(conns(i).Sq(conns(i).SqLen)), VarPtr(b(0)), n
+        conns(i).SqLen += n
+        Flush i
+    End Sub
+
+    ' Takes bytes that came while the upgrade's answer is awaited: collects them up
+    ' to the blank line, checks the answer, and hands whatever follows it to the
+    ' frame reader.
+    Private Sub FeedUpgrade(ByVal i As Long, ByVal p As LongPtr, ByVal n As Long)
+        Dim old As Long = conns(i).HsLen
+        ' The limit is on the header, not on the bytes of one read: the compiler sends frames right behind its
+        ' 101 reply (the language socket's first frame is 39 KB), and a read that holds both used to fail the
+        ' connection as "longer than 16 KB" now and then. The buffer takes them; the header's end is looked for
+        ' below, and it is the header that may not be longer than MAX_HEADER_BYTES.
+        Dim need As Long = old + n
+        If conns(i).HsCap < need Then
+            Dim cap As Long = MAX_HEADER_BYTES
+            If cap < need Then cap = need
+            If conns(i).HsCap = 0 Then
+                ReDim conns(i).Hs(0 To cap - 1)
+            Else
+                ReDim Preserve conns(i).Hs(0 To cap - 1)
+            End If
+            conns(i).HsCap = cap
+        End If
+        RtlMoveMemory VarPtr(conns(i).Hs(old)), p, n
+        conns(i).HsLen = need
+        Dim k As Long
+        Dim first As Long = 0
+        If old >= 3 Then first = old - 3
+        Dim endAt As Long = -1
+        For k = first To conns(i).HsLen - 4
+            If conns(i).Hs(k) = 13 And conns(i).Hs(k + 1) = 10 And conns(i).Hs(k + 2) = 13 And conns(i).Hs(k + 3) = 10 Then
+                endAt = k + 4
+                Exit For
+            End If
+        Next
+        If endAt < 0 Then
+            If conns(i).HsLen >= MAX_HEADER_BYTES Then Fail i, WS_CLOSE_ABNORMAL, "the server's answer to the upgrade is longer than " & CStr(MAX_HEADER_BYTES \ 1024) & " KB"
+            Exit Sub
+        End If
+        If endAt > MAX_HEADER_BYTES Then
+            Fail i, WS_CLOSE_ABNORMAL, "the server's answer to the upgrade is longer than " & CStr(MAX_HEADER_BYTES \ 1024) & " KB"
+            Exit Sub
+        End If
+
+        Dim hb() As Byte
+        ReDim hb(0 To endAt - 1)
+        RtlMoveMemory VarPtr(hb(0)), VarPtr(conns(i).Hs(0)), endAt
+        Dim why As String
+        If Not CheckUpgrade(i, StrConv(hb, vbUnicode), why) Then
+            Fail i, WS_CLOSE_ABNORMAL, why
+            Exit Sub
+        End If
+        DisarmTimer i
+        conns(i).State = WS_OPEN
+        conns(i).TOpened = Proc.NowTicks()
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " 101 accepted, header " & CStr(endAt) & " bytes, " & CStr(conns(i).HsLen - endAt) & " bytes of frames after it"
+        CallOpen i
+        If Not conns(i).InUse Then Exit Sub
+        If conns(i).State = WS_CLOSED Then Exit Sub
+        Dim rest As Long = conns(i).HsLen - endAt
+        If rest > 0 Then FeedFrames i, VarPtr(conns(i).Hs(endAt)), rest
+    End Sub
+
+    ' True when Text, the server's answer, is a valid 101 reply to the upgrade this
+    ' connection sent; else False with Why.
+    Private Function CheckUpgrade(ByVal i As Long, ByVal Text As String, ByRef Why As String) As Boolean
+        Dim lines() As String = Split(Text, vbCrLf)
+        Dim status As String = lines(0)
+        If Left$(status, 5) <> "HTTP/" Then
+            Why = "the server did not answer with an HTTP response"
+            Return False
+        End If
+        Dim sp As Long = InStr(status, " ")
+        If sp = 0 Or Mid$(status, sp + 1, 3) <> "101" Then
+            Why = "the server did not switch protocols: " & Left$(status, 80)
+            Return False
+        End If
+        Dim sawUpgrade As Boolean = False
+        Dim sawConnection As Boolean = False
+        Dim sawAccept As Boolean = False
+        Dim acceptOk As Boolean = False
+        Dim extension As Boolean = False
+        Dim protocol As Boolean = False
+        Dim k As Long
+        Dim colon As Long
+        Dim nm As String
+        Dim vl As String
+        For k = 1 To UBound(lines)
+            colon = InStr(lines(k), ":")
+            If colon > 0 Then
+                nm = LCase$(Trim$(Left$(lines(k), colon - 1)))
+                vl = Trim$(Mid$(lines(k), colon + 1))
+                Select Case nm
+                    Case "upgrade"
+                        If LCase$(vl) = "websocket" Then sawUpgrade = True
+                    Case "connection"
+                        If InStr(LCase$(vl), "upgrade") > 0 Then sawConnection = True
+                    Case "sec-websocket-accept"
+                        sawAccept = True
+                        acceptOk = (vl = conns(i).ExpectAccept)
+                    Case "sec-websocket-extensions"
+                        extension = True
+                    Case "sec-websocket-protocol"
+                        protocol = True
+                End Select
+            End If
+        Next
+        If Not sawUpgrade Then
+            Why = "the server's reply has no Upgrade: websocket header"
+        ElseIf Not sawConnection Then
+            Why = "the server's reply has no Connection: Upgrade header"
+        ElseIf Not sawAccept Then
+            Why = "the server's reply has no Sec-WebSocket-Accept header"
+        ElseIf Not acceptOk Then
+            Why = "the server's Sec-WebSocket-Accept does not match the key that was sent"
+        ElseIf extension Then
+            Why = "the server chose an extension, and none was asked for"
+        ElseIf protocol Then
+            Why = "the server chose a subprotocol, and none was asked for"
+        Else
+            Return True
+        End If
+        Return False
+    End Function
+
+    ' ================================================================================
+    ' Reading
+    ' ================================================================================
+
+    ' Reads what the socket has. Drain False (an FD_READ message) takes one recv's worth and
+    ' returns to the message loop; when data is left, or more arrives, Winsock posts FD_READ
+    ' again. That keeps the order across connections: a connection whose handler is slow no
+    ' longer reads on, through the data that arrived meanwhile, ahead of the FD_READ messages
+    ' that other connections had queued first. tblaunch compile had a frame of 39 KB on the
+    ' language socket that took 4 ms to parse, a compile that finished meanwhile, and the
+    ' language socket's publishes were handled before the debugger socket's compilationStarted
+    ' and the root socket's reply to StartCompiler, which were older (NOTES.md, "The flake").
+    ' Drain True (FD_CLOSE) reads until recv says there is no more, since nothing is posted after.
+    Private Sub OnRead(ByVal i As Long, ByVal Drain As Boolean)
+        If conns(i).InRead Then Exit Sub
+        conns(i).InRead = True
+        Dim n As Long
+        Dim e As Long
+        Do
+            n = ws_recv(conns(i).Sock, VarPtr(conns(i).Rb(0)), RECV_CHUNK, 0)
+            e = 0
+            If n < 0 Then e = WSAGetLastError()
+            If Trace.IsOn() Then
+                If n > 0 Then
+                    Trace.Log "ws" & CStr(i + 1) & " recv " & CStr(n) & " bytes"
+                ElseIf n = 0 Then
+                    Trace.Log "ws" & CStr(i + 1) & " recv 0 (the peer closed)"
+                Else
+                    Trace.Log "ws" & CStr(i + 1) & " recv error " & CStr(e)
+                End If
+            End If
+            If n > 0 Then
+                Consume i, n
+                If Not conns(i).InUse Then Exit Sub
+                If conns(i).State = WS_CLOSED Then Exit Do
+                If Not Drain Then Exit Do
+            ElseIf n = 0 Then
+                PeerClosed i, 0
+                Exit Do
+            Else
+                If e = WSAEWOULDBLOCK Then Exit Do
+                PeerClosed i, e
+                Exit Do
+            End If
+        Loop
+        If conns(i).InUse Then conns(i).InRead = False
+    End Sub
+
+    Private Sub Consume(ByVal i As Long, ByVal n As Long)
+        Select Case conns(i).State
+            Case WS_UPGRADING
+                FeedUpgrade i, VarPtr(conns(i).Rb(0)), n
+            Case WS_OPEN, WS_CLOSING
+                FeedFrames i, VarPtr(conns(i).Rb(0)), n
+        End Select
+    End Sub
+
+    ' The server ended the TCP connection (or it broke, with Winsock error E).
+    Private Sub PeerClosed(ByVal i As Long, ByVal E As Long)
+        Dim tail As String = ""
+        If E <> 0 Then tail = " (Winsock error " & CStr(E) & ")"
+        Select Case conns(i).State
+            Case WS_CONNECTING, WS_UPGRADING
+                Fail i, WS_CLOSE_ABNORMAL, "the server closed the connection before the upgrade finished" & tail
+            Case WS_OPEN
+                Fail i, WS_CLOSE_ABNORMAL, "the connection ended without a Close frame" & tail
+            Case WS_CLOSING
+                If conns(i).CloseSent And conns(i).CloseRecv Then
+                    Finish i, conns(i).PeerCode, conns(i).PeerReason, True
+                Else
+                    Fail i, WS_CLOSE_ABNORMAL, "the connection ended before the server answered the Close frame" & tail
+                End If
+        End Select
+    End Sub
+
+    ' Feeds N bytes at P to the frame reader. The reader is a state machine over
+    ' the bytes, so a frame may arrive in any number of pieces: the header is
+    ' collected a byte at a time (14 at most), the payload is copied straight into
+    ' the message (or control) buffer. It returns when the bytes are used up, or
+    ' when the connection ended or a Close frame was seen.
+    Private Sub FeedFrames(ByVal i As Long, ByVal p As LongPtr, ByVal n As Long)
+        Dim pos As Long = 0
+        Dim b As Byte
+        Dim take As Long
+        Do While pos < n
+            If conns(i).CloseRecv Then Exit Sub
+            If conns(i).State <> WS_OPEN And conns(i).State <> WS_CLOSING Then Exit Sub
+            If Not conns(i).InPayload Then
+                GetMem1 p + pos, b
+                pos += 1
+                conns(i).HdrBuf(conns(i).HdrLen) = b
+                conns(i).HdrLen += 1
+                If conns(i).HdrLen >= 2 Then
+                    If conns(i).HdrLen >= HeaderSize(conns(i).HdrBuf(1)) Then
+                        If Not BeginFrame(i) Then Exit Sub
+                    End If
+                End If
+            Else
+                take = conns(i).FrameLen - conns(i).FrameGot
+                If take > n - pos Then take = n - pos
+                If conns(i).FrameOp >= 8 Then
+                    RtlMoveMemory VarPtr(conns(i).Ctl(conns(i).FrameGot)), p + pos, take
+                Else
+                    RtlMoveMemory VarPtr(conns(i).Msg(conns(i).MsgLen + conns(i).FrameGot)), p + pos, take
+                End If
+                conns(i).FrameGot += take
+                pos += take
+                If conns(i).FrameGot >= conns(i).FrameLen Then
+                    If Not EndFrame(i) Then Exit Sub
+                End If
+            End If
+        Loop
+    End Sub
+
+    ' How many bytes the frame header is, from its second byte: 2, the 2 or 8 of an
+    ' extended length, the 4 of a mask.
+    Private Function HeaderSize(ByVal Byte1 As Long) As Long
+        Dim ext As Long = 0
+        Select Case (Byte1 And 127)
+            Case 126
+                ext = 2
+            Case 127
+                ext = 8
+        End Select
+        If (Byte1 And 128) <> 0 Then ext += 4
+        Return 2 + ext
+    End Function
+
+    ' The header is complete: checks it, and gets ready for the payload. False when
+    ' the connection ended (a protocol error).
+    Private Function BeginFrame(ByVal i As Long) As Boolean
+        Dim b0 As Long = conns(i).HdrBuf(0)
+        Dim b1 As Long = conns(i).HdrBuf(1)
+        Dim op As Long = b0 And 15
+        Dim fin As Boolean = ((b0 And 128) <> 0)
+        Dim len7 As Long = b1 And 127
+        Dim flen As Long
+        If (b0 And 112) <> 0 Then
+            Fail i, WS_CLOSE_PROTOCOL, "a frame has reserved bits set, and no extension was negotiated"
+            Return False
+        End If
+        If (b1 And 128) <> 0 Then
+            Fail i, WS_CLOSE_PROTOCOL, "the server sent a masked frame"
+            Return False
+        End If
+        Select Case op
+            Case 0, 1, 2, 8, 9, 10
+            Case Else
+                Fail i, WS_CLOSE_PROTOCOL, "a frame has the reserved opcode " & CStr(op)
+                Return False
+        End Select
+        If len7 < 126 Then
+            flen = len7
+        ElseIf len7 = 126 Then
+            ' A Byte times an Integer is an Integer, and 255 * 256 overflows it: every
+            ' byte is made a Long first.
+            flen = CLng(conns(i).HdrBuf(2)) * 256 + CLng(conns(i).HdrBuf(3))
+        Else
+            If conns(i).HdrBuf(2) <> 0 Or conns(i).HdrBuf(3) <> 0 Or conns(i).HdrBuf(4) <> 0 Or conns(i).HdrBuf(5) <> 0 Or conns(i).HdrBuf(6) >= 128 Then
+                Fail i, WS_CLOSE_TOO_BIG, "a frame is larger than 2 GB"
+                Return False
+            End If
+            flen = CLng(conns(i).HdrBuf(6)) * 16777216 + CLng(conns(i).HdrBuf(7)) * 65536 + CLng(conns(i).HdrBuf(8)) * 256 + CLng(conns(i).HdrBuf(9))
+        End If
+        If op >= 8 Then
+            If Not fin Or flen > 125 Then
+                Fail i, WS_CLOSE_PROTOCOL, "a control frame is fragmented or longer than 125 bytes"
+                Return False
+            End If
+        Else
+            If op = 0 Then
+                If conns(i).MsgOp = 0 Then
+                    Fail i, WS_CLOSE_PROTOCOL, "a continuation frame came with no message begun"
+                    Return False
+                End If
+            Else
+                If conns(i).MsgOp <> 0 Then
+                    Fail i, WS_CLOSE_PROTOCOL, "a new message began before the last one ended"
+                    Return False
+                End If
+                conns(i).MsgOp = op
+            End If
+            If flen > conns(i).MsgMax - conns(i).MsgLen Then
+                Fail i, WS_CLOSE_TOO_BIG, "a message is larger than " & CStr(conns(i).MsgMax \ 1048576) & " MB"
+                Return False
+            End If
+            EnsureMsg i, conns(i).MsgLen + flen
+        End If
+        conns(i).FrameFin = fin
+        conns(i).FrameOp = op
+        conns(i).FrameLen = flen
+        conns(i).FrameGot = 0
+        If flen = 0 Then Return EndFrame(i)
+        conns(i).InPayload = True
+        Return True
+    End Function
+
+    Private Sub EnsureMsg(ByVal i As Long, ByVal Need As Long)
+        If Need <= conns(i).MsgCap Then Exit Sub
+        Dim cap As Long = Need
+        If cap < conns(i).MsgCap * 2 Then cap = conns(i).MsgCap * 2
+        If cap > conns(i).MsgMax Then cap = conns(i).MsgMax
+        If cap < Need Then cap = Need
+        ReDim Preserve conns(i).Msg(0 To cap - 1)
+        conns(i).MsgCap = cap
+    End Sub
+
+    ' A frame is complete. False when the connection ended.
+    Private Function EndFrame(ByVal i As Long) As Boolean
+        Dim op As Long = conns(i).FrameOp
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " frame op=" & CStr(op) & " fin=" & CStr(conns(i).FrameFin) & " len=" & CStr(conns(i).FrameLen)
+        conns(i).InPayload = False
+        conns(i).HdrLen = 0
+        Select Case op
+            Case 0, 1, 2
+                conns(i).MsgLen += conns(i).FrameLen
+                If conns(i).FrameFin Then
+                    Dim isText As Boolean = (conns(i).MsgOp = 1)
+                    Dim total As Long = conns(i).MsgLen
+                    conns(i).MsgOp = 0
+                    conns(i).MsgLen = 0
+                    If isText And total > 0 Then
+                        If MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, VarPtr(conns(i).Msg(0)), total, 0, 0) = 0 Then
+                            Fail i, WS_CLOSE_BAD_DATA, "a text message is not valid UTF-8"
+                            Return False
+                        End If
+                    End If
+                    CallMessage i, isText, total
+                    If Not conns(i).InUse Then Return False
+                    If conns(i).State = WS_CLOSED Then Return False
+                End If
+            Case 9
+                ' A ping: a pong with the same payload, unless a Close frame went
+                ' out already.
+                If Not conns(i).CloseSent Then
+                    SendControl i, 10, VarPtr(conns(i).Ctl(0)), conns(i).FrameLen
+                    If Not conns(i).InUse Then Return False
+                    If conns(i).State = WS_CLOSED Then Return False
+                End If
+            Case 8
+                Return OnCloseFrame(i)
+        End Select
+        Return True
+    End Function
+
+    ' The server's Close frame is in Ctl. It is answered with a Close frame that
+    ' echoes the code, unless one was sent already; then the connection waits for
+    ' the server to end the TCP connection. Nothing more is read after it.
+    Private Function OnCloseFrame(ByVal i As Long) As Boolean
+        Dim n As Long = conns(i).FrameLen
+        Dim code As Long = WS_CLOSE_NO_STATUS
+        Dim reason As String = ""
+        If n = 1 Then
+            Fail i, WS_CLOSE_PROTOCOL, "a Close frame has a payload of one byte"
+            Return False
+        End If
+        If n >= 2 Then
+            code = CLng(conns(i).Ctl(0)) * 256 + CLng(conns(i).Ctl(1))
+            If Not ValidPeerCode(code) Then
+                Fail i, WS_CLOSE_PROTOCOL, "a Close frame has the status code " & CStr(code)
+                Return False
+            End If
+            If n > 2 Then
+                If MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, VarPtr(conns(i).Ctl(2)), n - 2, 0, 0) = 0 Then
+                    Fail i, WS_CLOSE_BAD_DATA, "a Close frame's reason is not valid UTF-8"
+                    Return False
+                End If
+                reason = Utf8At(VarPtr(conns(i).Ctl(2)), n - 2)
+            End If
+        End If
+        conns(i).CloseRecv = True
+        conns(i).PeerCode = code
+        conns(i).PeerReason = reason
+        conns(i).State = WS_CLOSING
+        If Not conns(i).CloseSent Then
+            conns(i).CloseSent = True
+            If n >= 2 Then
+                SendControl i, 8, VarPtr(conns(i).Ctl(0)), 2
+            Else
+                SendControl i, 8, VarPtr(conns(i).Ctl(0)), 0
+            End If
+            If Not conns(i).InUse Then Return False
+            If conns(i).State = WS_CLOSED Then Return False
+        End If
+        ArmTimer i, 2, CLOSE_TIMEOUT_MS
+        Return True
+    End Function
+
+    ' Status codes that may come in a Close frame.
+    Private Function ValidPeerCode(ByVal Code As Long) As Boolean
+        If Code >= 3000 And Code <= 4999 Then Return True
+        If Code >= 1000 And Code <= 1003 Then Return True
+        If Code >= 1007 And Code <= 1014 Then Return True
+        Return False
+    End Function
+
+    Private Function SendableCode(ByVal Code As Long) As Boolean
+        Return ValidPeerCode(Code)
+    End Function
+
+    ' ================================================================================
+    ' Writing
+    ' ================================================================================
+
+    Private Sub EnsureQueue(ByVal i As Long, ByVal Extra As Long)
+        Dim need As Long = conns(i).SqLen + Extra
+        If need <= conns(i).SqCap Then Exit Sub
+        Dim cap As Long = need
+        If cap < conns(i).SqCap * 2 Then cap = conns(i).SqCap * 2
+        If conns(i).SqCap = 0 Then
+            ReDim conns(i).Sq(0 To cap - 1)
+        Else
+            ReDim Preserve conns(i).Sq(0 To cap - 1)
+        End If
+        conns(i).SqCap = cap
+    End Sub
+
+    ' Begins a frame in the send queue: its header, with FIN set, and a fresh
+    ' random mask key. Returns the queue offset where the N payload bytes go;
+    ' MaskAt is the offset of the key. The caller writes the payload there, then
+    ' calls CloseFrame.
+    Private Function OpenFrame(ByVal i As Long, ByVal Op As Long, ByVal N As Long, ByRef MaskAt As Long) As Long
+        Dim ext As Long = 0
+        If N >= 65536 Then
+            ext = 8
+        ElseIf N >= 126 Then
+            ext = 2
+        End If
+        EnsureQueue i, 2 + ext + 4 + N
+        If conns(i).SqPos = conns(i).SqLen Then
+            conns(i).SqPos = 0
+            conns(i).SqLen = 0
+        End If
+        Dim off As Long = conns(i).SqLen
+        Dim p As Long
+        conns(i).Sq(off) = 128 Or Op
+        If N < 126 Then
+            conns(i).Sq(off + 1) = 128 Or N
+            p = off + 2
+        ElseIf N < 65536 Then
+            conns(i).Sq(off + 1) = 128 Or 126
+            conns(i).Sq(off + 2) = N \ 256
+            conns(i).Sq(off + 3) = N And 255
+            p = off + 4
+        Else
+            conns(i).Sq(off + 1) = 128 Or 127
+            conns(i).Sq(off + 2) = 0
+            conns(i).Sq(off + 3) = 0
+            conns(i).Sq(off + 4) = 0
+            conns(i).Sq(off + 5) = 0
+            conns(i).Sq(off + 6) = (N \ 16777216) And 255
+            conns(i).Sq(off + 7) = (N \ 65536) And 255
+            conns(i).Sq(off + 8) = (N \ 256) And 255
+            conns(i).Sq(off + 9) = N And 255
+            p = off + 10
+        End If
+        BCryptGenRandom 0, VarPtr(conns(i).Sq(p)), 4, BCRYPT_USE_SYSTEM_PREFERRED_RNG
+        MaskAt = p
+        Return p + 4
+    End Function
+
+    ' The N payload bytes are in the queue after the mask key: masks them in place
+    ' and completes the frame.
+    Private Sub CloseFrame(ByVal i As Long, ByVal MaskAt As Long, ByVal N As Long)
+        If N > 0 Then MaskInPlace VarPtr(conns(i).Sq(MaskAt + 4)), N, VarPtr(conns(i).Sq(MaskAt))
+        conns(i).SqLen = MaskAt + 4 + N
+    End Sub
+
+    ' XORs the N bytes at P with the four key bytes at KeyAt, repeating, a Long at
+    ' a time while it can.
+    Private Sub MaskInPlace(ByVal p As LongPtr, ByVal N As Long, ByVal KeyAt As LongPtr)
+        Dim key As Long
+        GetMem4 KeyAt, key
+        Dim i As Long = 0
+        Dim v As Long
+        Dim whole As Long = N - (N And 3)
+        Do While i < whole
+            GetMem4 p + i, v
+            PutMem4 p + i, v Xor key
+            i += 4
+        Loop
+        Dim b As Byte
+        Dim kb As Byte
+        Dim j As Long = 0
+        Do While i < N
+            GetMem1 p + i, b
+            GetMem1 KeyAt + j, kb
+            PutMem1 p + i, b Xor kb
+            i += 1
+            j += 1
+        Loop
+    End Sub
+
+    ' A complete control frame (Op 8, 9 or 10) of N payload bytes read from P.
+    Private Sub SendControl(ByVal i As Long, ByVal Op As Long, ByVal P As LongPtr, ByVal N As Long)
+        Dim maskAt As Long
+        Dim off As Long = OpenFrame(i, Op, N, maskAt)
+        If N > 0 Then RtlMoveMemory VarPtr(conns(i).Sq(off)), P, N
+        CloseFrame i, maskAt, N
+        Flush i
+    End Sub
+
+    ' A Close frame: Code, then Reason as UTF-8, cut to the 123 bytes that fit.
+    Private Sub QueueClose(ByVal i As Long, ByVal Code As Long, ByVal Reason As String)
+        Dim pl(0 To 124) As Byte
+        Dim n As Long = 0
+        Dim m As Long
+        Dim r As String
+        If Code <> WS_CLOSE_NO_STATUS Then
+            pl(0) = Code \ 256
+            pl(1) = Code And 255
+            n = 2
+            r = Reason
+            If Len(r) > 0 Then
+                Do
+                    m = WideCharToMultiByte(CP_UTF8, 0, StrPtr(r), Len(r), 0, 0, 0, 0)
+                    If m <= 123 Then Exit Do
+                    r = Left$(r, Len(r) - 1)
+                Loop
+                If m > 0 Then
+                    WideCharToMultiByte CP_UTF8, 0, StrPtr(r), Len(r), VarPtr(pl(2)), m, 0, 0
+                    n = 2 + m
+                End If
+            End If
+        End If
+        SendControl i, 8, VarPtr(pl(0)), n
+    End Sub
+
+    ' Sends what the queue holds, as far as the socket takes it. What is left goes
+    ' when FD_WRITE says the socket can take more. False when sending failed, which
+    ' ended the connection.
+    Private Function Flush(ByVal i As Long) As Boolean
+        Dim n As Long
+        Dim e As Long
+        Do While conns(i).SqPos < conns(i).SqLen
+            n = ws_send(conns(i).Sock, VarPtr(conns(i).Sq(conns(i).SqPos)), conns(i).SqLen - conns(i).SqPos, 0)
+            e = 0
+            If n <= 0 Then e = WSAGetLastError()
+            If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " send " & CStr(n) & " of " & CStr(conns(i).SqLen - conns(i).SqPos) & " bytes queued" & IIf(n <= 0, " (error " & CStr(e) & ")", "")
+            If n > 0 Then
+                conns(i).SqPos += n
+            Else
+                If n < 0 And e = WSAEWOULDBLOCK Then
+                    sendBlocked += 1
+                    Return True
+                End If
+                Fail i, WS_CLOSE_ABNORMAL, "sending failed (Winsock error " & CStr(e) & ")"
+                Return False
+            End If
+        Loop
+        conns(i).SqPos = 0
+        conns(i).SqLen = 0
+        Return True
+    End Function
+
+    ' ================================================================================
+    ' Ending a connection, and the handlers
+    ' ================================================================================
+
+    ' Something went wrong: for a protocol error a Close frame with Code goes out
+    ' (best effort), then OnError and OnClose run and the connection is dropped.
+    Private Sub Fail(ByVal i As Long, ByVal Code As Long, ByVal Why As String)
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " fail code=" & CStr(Code) & " " & Why
+        If Not conns(i).InUse Then Exit Sub
+        If conns(i).State = WS_CLOSED Then Exit Sub
+        If conns(i).State >= WS_OPEN And Not conns(i).CloseSent And Code <> WS_CLOSE_ABNORMAL Then
+            conns(i).CloseSent = True
+            QueueClose i, Code, ""
+            If Not conns(i).InUse Then Exit Sub
+            If conns(i).State = WS_CLOSED Then Exit Sub
+        End If
+        CallError i, Why
+        Finish i, Code, Why, False
+    End Sub
+
+    ' The last event of a connection: its socket is closed, OnClose runs, and the
+    ' slot is free again once it returns.
+    Private Sub Finish(ByVal i As Long, ByVal Code As Long, ByVal Reason As String, ByVal Clean As Boolean)
+        If Not conns(i).InUse Then Exit Sub
+        If conns(i).State = WS_CLOSED Then Exit Sub
+        conns(i).State = WS_CLOSED
+        DisarmTimer i
+        CloseSock i
+        CallClose i, Code, Reason, Clean
+        ReleaseSlot i
+    End Sub
+
+    Private Sub CallOpen(ByVal i As Long)
+        On Error Resume Next
+        Dim h As WsOpenProc = conns(i).OnOpen
+        Call h(i + 1)
+        NoteError "OnOpen"
+    End Sub
+
+    Private Sub CallMessage(ByVal i As Long, ByVal IsText As Boolean, ByVal Length As Long)
+        On Error Resume Next
+        Dim h As WsMessageProc = conns(i).OnMessage
+        Call h(i + 1, IsText, conns(i).Msg, Length)
+        NoteError "OnMessage"
+    End Sub
+
+    Private Sub CallError(ByVal i As Long, ByVal Why As String)
+        On Error Resume Next
+        Dim h As WsErrorProc = conns(i).OnError
+        Call h(i + 1, Why)
+        NoteError "OnError"
+    End Sub
+
+    Private Sub CallClose(ByVal i As Long, ByVal Code As Long, ByVal Reason As String, ByVal Clean As Boolean)
+        On Error Resume Next
+        Dim h As WsCloseProc = conns(i).OnClose
+        Call h(i + 1, Code, Reason, Clean)
+        NoteError "OnClose"
+    End Sub
+
+    ' ================================================================================
+    ' Text helpers: the URL, UTF-8, base64, SHA-1
+    ' ================================================================================
+
+    Private Function ParseUrl(ByVal Url As String, ByRef Host As String, ByRef Port As Long, ByRef Path As String, ByRef Why As String) As Boolean
+        Dim rest As String
+        If LCase$(Left$(Url, 6)) = "wss://" Then
+            Why = "wss:// (TLS) is not supported"
+            Return False
+        ElseIf LCase$(Left$(Url, 5)) = "ws://" Then
+            rest = Mid$(Url, 6)
+        Else
+            Why = "the URL does not start with ws://"
+            Return False
+        End If
+        Dim hash As Long = InStr(rest, "#")
+        If hash > 0 Then rest = Left$(rest, hash - 1)
+        Dim cut As Long = Len(rest) + 1
+        Dim k As Long
+        Dim ch As String
+        For k = 1 To Len(rest)
+            ch = Mid$(rest, k, 1)
+            If ch = "/" Or ch = "?" Then
+                cut = k
+                Exit For
+            End If
+        Next
+        Dim auth As String = Left$(rest, cut - 1)
+        Dim tail As String = Mid$(rest, cut)
+        If Len(tail) = 0 Then tail = "/"
+        If Left$(tail, 1) = "?" Then tail = "/" & tail
+        Port = 80
+        Dim colon As Long = InStr(auth, ":")
+        If colon > 0 Then
+            Dim ptxt As String = Mid$(auth, colon + 1)
+            auth = Left$(auth, colon - 1)
+            If Not Install.AllDigits(ptxt) Or Len(ptxt) > 5 Then
+                Why = "the URL's port is not a number from 1 to 65535"
+                Return False
+            End If
+            Port = CLng(ptxt)
+            If Port < 1 Or Port > 65535 Then
+                Why = "the URL's port is not a number from 1 to 65535"
+                Return False
+            End If
+        End If
+        If Len(auth) = 0 Then
+            Why = "the URL has no host"
+            Return False
+        End If
+        Host = auth
+        Path = EncodePath(tail)
+        Return True
+    End Function
+
+    ' The path as it goes on the request line: UTF-8, with every byte that a path
+    ' may not hold as %XX, as the WHATWG URL parser does (a brace included).
+    Private Function EncodePath(ByVal Text As String) As String
+        Dim n As Long = WideCharToMultiByte(CP_UTF8, 0, StrPtr(Text), Len(Text), 0, 0, 0, 0)
+        If n = 0 Then Return "/"
+        Dim b() As Byte
+        ReDim b(n - 1)
+        WideCharToMultiByte CP_UTF8, 0, StrPtr(Text), Len(Text), VarPtr(b(0)), n, 0, 0
+        Dim result As String = ""
+        Dim i As Long
+        Dim c As Long
+        For i = 0 To n - 1
+            c = b(i)
+            Select Case c
+                Case 0 To 32, 34, 60, 62, 92, 94, 96, 123, 124, 125, 127 To 255
+                    result = result & "%" & Right$("0" & Hex$(c), 2)
+                Case Else
+                    result = result & Chr$(c)
+            End Select
+        Next
+        Return result
+    End Function
+
+    ' Writes the IPv4 address of Host into the sockaddr at Sa (offset 4): localhost
+    ' or four decimal numbers. Nothing else is looked up, because a name lookup
+    ' would block the loop.
+    Private Function ResolveHost(ByVal Host As String, ByVal Sa As LongPtr, ByRef Why As String) As Boolean
+        Dim k As Long
+        If LCase$(Host) = "localhost" Then
+            PutMem1 Sa + 4, 127
+            PutMem1 Sa + 5, 0
+            PutMem1 Sa + 6, 0
+            PutMem1 Sa + 7, 1
+            Return True
+        End If
+        Dim parts() As String = Split(Host, ".")
+        If UBound(parts) <> 3 Then
+            Why = "the host must be localhost or an IPv4 address"
+            Return False
+        End If
+        Dim v As Long
+        For k = 0 To 3
+            If Not Install.AllDigits(parts(k)) Or Len(parts(k)) > 3 Then
+                Why = "the host must be localhost or an IPv4 address"
+                Return False
+            End If
+            v = CLng(parts(k))
+            If v > 255 Then
+                Why = "the host must be localhost or an IPv4 address"
+                Return False
+            End If
+            PutMem1 Sa + 4 + k, v
+        Next
+        Return True
+    End Function
+
+    Private Function Utf8At(ByVal p As LongPtr, ByVal n As Long) As String
+        If n <= 0 Then Return ""
+        Dim wl As Long = MultiByteToWideChar(CP_UTF8, 0, p, n, 0, 0)
+        If wl = 0 Then Return ""
+        Dim s As String = String$(wl, vbNullChar)
+        MultiByteToWideChar CP_UTF8, 0, p, n, StrPtr(s), wl
+        Return s
+    End Function
+
+    ' The base64 text of the N bytes at P, without line breaks; "" on failure.
+    Private Function Base64Of(ByVal p As LongPtr, ByVal n As Long) As String
+        Dim cch As Long = 0
+        Dim flags As Long = CRYPT_STRING_BASE64 Or CRYPT_STRING_NOCRLF
+        If CryptBinaryToStringW(p, n, flags, 0, cch) = 0 Then Return ""
+        Dim s As String = String$(cch, vbNullChar)
+        If CryptBinaryToStringW(p, n, flags, StrPtr(s), cch) = 0 Then Return ""
+        Return Left$(s, cch)
+    End Function
+
+    ' The Sec-WebSocket-Accept value for a key: base64 of the SHA-1 of the key and
+    ' the protocol's GUID. "" on failure.
+    Private Function AcceptFor(ByVal Key As String) As String
+        Dim src As String = Key & WS_GUID
+        Dim n As Long = Len(src)
+        Dim b() As Byte
+        ReDim b(n - 1)
+        Dim k As Long
+        For k = 1 To n
+            b(k - 1) = AscW(Mid$(src, k, 1))
+        Next
+        Dim digest(0 To 19) As Byte
+        Dim alg As LongPtr
+        Dim algName As String = "SHA1"
+        If BCryptOpenAlgorithmProvider(alg, StrPtr(algName), 0, 0) <> 0 Then Return ""
+        Dim st As Long = BCryptHash(alg, 0, 0, VarPtr(b(0)), n, VarPtr(digest(0)), 20)
+        BCryptCloseAlgorithmProvider alg, 0
+        If st <> 0 Then Return ""
+        Return Base64Of(VarPtr(digest(0)), 20)
+    End Function
+
+End Module

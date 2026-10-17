@@ -1,0 +1,2669 @@
+# tblaunch: working notes (Phase 2, part 1: how it starts a compiler)
+
+State, 2026-10-05, BETA 995 (checked on BETA 997 too, see "Other builds"). **Container and Proc are
+written, built and checked; `tblaunch spawn` works.** Build: `node build.mjs launcher --port 9950` from
+LR (7-30 s). Everything below was run on private copies of the install, with tblaunch started only
+through the docs repo's `launchOnDesktop` (private desktop, job).
+
+## What exists
+
+| file | does |
+|---|---|
+| `Sources/Container.twin` | `ReadSettings(path, ByRef json, ByRef why)`: reads a `.twinproj` / `.twinpack` whole, walks the entry tree (impexp's format, header in the file), skips by length, returns the root `Settings` text (first match, any case, BOM removed). Errors say "damaged or is not a project file: ..." |
+| `Sources/Proc.twin` | `ChooseStub(settingsJson, arch)`, `SettingsFlag(json, key)` (a scanner for a top-level boolean, not a parser), `StartCompiler(ByRef c As CompilerProcess, ideExe, stub, ByRef why)`, `WaitCompilerExit`, `EndCompiler`, `LayoutOk`, the QPC clock |
+| `Sources/Install.twin` | `ResolveIde(explicit)` (--ide, else TB_IDE, else the newest `twinBASIC_IDE_BETA_<digits>` with a twinBASIC.exe on `<USERPROFILE>\Desktop`), `FullPath`, `FileExists`, `StubPath`, `BinDir` |
+| `Sources/Fmt.twin` | `JsonQuote` (escapes `"` `\` and controls), `MsText` (microseconds as `143.217`, no locale) |
+| `Sources/Launcher.twin` | `Main`: `spawn`, `settings`, `echo` (Phase 0's skeleton), `--help` |
+| `Sources/StdIo.twin` | unchanged |
+| `../shared/Sources/Win32.twin` | added: constants, `SECURITY_ATTRIBUTES`, `STARTUPINFOW`, `PROCESS_INFORMATION`, `OVERLAPPED`, `JOBOBJECT_ASSOCIATE_COMPLETION_PORT`, and the Declares for files, named pipes, events, waits, processes, jobs, completion ports, QPC (all `LongPtr` pointers; callers pass `VarPtr`/`StrPtr`) |
+
+`CompilerProcess` (Proc): `Stub`, `Pid`, `Port`, `Key` (the 38-character braced GUID, **never print it**),
+`HandshakeUs`, and the handles (`hProcess`, `hJob`, `hPort`, `hPipe`) that only Proc touches.
+
+## Commands
+
+```
+tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]
+tblaunch settings <file>...        (test aid: one JSON line per file: file, dep, laa, settings text | error)
+tblaunch echo [<argument>...] [--exit <n>]
+tblaunch --help | -h
+```
+
+`spawn` prints `{"stub":...,"pid":...,"port":...,"ms":...}` (ms = CreateProcessW to the 42 bytes, three
+decimals, built from integers), then ends the compiler and everything it started and waits until the job
+is empty. Exit: **0** done; **1** the compiler could not be started (the stub file is missing,
+CreateProcessW or the job failed, the stub ended or closed its output first, a handshake that is not
+one), gave no 42 bytes in 10 s, or did not end; **2** a refused command line, or an input that cannot be
+used (no install named or found, no such `--ide` file, a project file that cannot be read, is not a
+project, or has no Settings). `--hold` is mine (not in the task): after printing, wait that long on the
+compiler's process handle (or until it exits) before ending it; the TerminateProcess check needs it.
+`settings` is also mine: it is the way to run Container over many files in one launch.
+
+## How it starts a compiler (and why)
+
+1. Settings are read first (milliseconds), so the right stub is started the first time:
+   `twinBASIC_win32[_noDEP][_LAA]` (DEP is `project.depAware` true; absent or not exactly `true` is
+   false), `twinBASIC_win64[_noDEP]` (no LAA variant). `--compiler=0`, cwd `<install>\bin`, the exe path
+   quoted in the command line and also given as lpApplicationName, environment inherited, desktop
+   inherited, `CREATE_SUSPENDED | NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW`.
+2. **A job per compiler**, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, with a completion port. The suspended
+   process is assigned before it runs. Killing tblaunch (TerminateProcess) closes the job handle and ends
+   the compiler and its native debugger: checked with no launcher job around, win32 and win64
+   (`phase2/kill-check.mjs`). `EndCompiler` does `TerminateJobObject` and then waits for the port's
+   `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`: when `spawn` exits, nothing of the compiler is left (an event
+   wait, no polling). Failure paths do the same.
+3. **Deviation from "an anonymous pipe": the stdout pipe is a named pipe pair.** A `CreatePipe` handle
+   cannot be read overlapped, and a blocking read has no timeout. So the read end is a
+   `CreateNamedPipeW` (unique name, `FILE_FLAG_FIRST_PIPE_INSTANCE`, no remote clients, overlapped,
+   not inheritable) and the stub gets a client handle opened for writing (inheritable). The stub sees a
+   pipe handle, as before. The wait is `WaitForMultipleObjects` on the read's event and the process
+   handle, with the rest of the 10 s: the answer to a stub that ends first is its exit code at once, a
+   timeout cancels the read (`CancelIoEx`, then `GetOverlappedResult` waits for the cancel). Exactly 42
+   bytes are asked for, in as many reads as it takes (a split write works); the banner stays in the pipe.
+   stdin and stderr are the NUL device. The read end is kept open until the compiler is ended.
+4. Validation: port 1..65535, key a braced GUID in capitals; otherwise exit 1 and the key is not in any
+   message.
+5. `LayoutOk` checks the UDT sizes against the C ones (win32 / win64) before any API sees them.
+
+## Checks (`phase2/`, all through launchOnDesktop, all on a private copy; run from LR with TB_IDE set)
+
+| script | what | result (BETA 995) |
+|---|---|---|
+| `container-check.mjs` | `settings` on the 32 install projects (read from a copy), diag-load, diag-load-laa and the 16 install packages: JSON deep-equal to impexp's export, and the exact text; dep/laa equal to `JSON.parse`; 23 built containers (case of the name, BOM, a repeated or folder-shaped Settings, damaged, truncated, version 2, non-ASCII, empty); 18 texts for the key scanner | 50 of 50; 23 of 23; 18 of 18 |
+| `spawn-matrix.mjs` | `spawn` on those 34 projects + 3 variants of diag-load with every DEP x LAA setting (none of the install's projects has depAware), each on win32 and win64: the stub equals `chooseStub` of `spike/headless.mjs`, a port, `ms`, the compiler pid gone, nothing left under the copy | 148 of 148 (68 of 68 without variants) |
+| `kill-check.mjs` | tblaunch killed with TerminateProcess while `--hold`ing: no compiler or debugger left, win32 and win64 with no launcher job (only tblaunch's own job can end them), and win32 with it | all three clean |
+| `handshake-check.mjs` | with a stand-in stub (`phase2/fakestub`, built by `build-fakestub.mjs`, over `bin\twinBASIC_win32_noDEP.exe` in the copy): a split write, a banner after the 42 bytes, no handshake (10 s timeout, 10.5 s with the launcher), the stub ending first, closing its output, a bad key, port 0 and 70000, a missing stub; the install named by --ide (forward slashes too), TB_IDE, both, a bad TB_IDE, and the Desktop search on a home folder of its own (decoys: a newer name with letters, a newer folder without the exe, a file, a wrong case); 16 refused command lines; the four help spellings | 55 of 55 |
+
+Timing, `ms` to the 42 bytes (spike: about 145): median **124.8** over 68 clean runs at 21% machine
+load (min 100.8, p90 168.8; win32 128.5, win64 119.9); **212.3** over 148 runs at 62% load (other
+sessions busy). The first runs on a fresh copy are slower (312, 403 ms): the files are new. `ms` follows
+the machine's load, not the code.
+
+## Other builds
+
+BETA 997 (a private copy of the Desktop's; the user's own 997 IDE was running and was not touched):
+`spawn-matrix.mjs --ide ...BETA_997...`: 74 of 74 clean, the same stub names and handshake, median 183.7
+ms at 39% load. BETA 996a was not tried. The two DEP stubs that no install project asks for
+(`twinBASIC_win32`, `_win32_LAA`, `twinBASIC_win64`) started as compilers and gave their 42 bytes on both
+builds; `twinBASIC_win64.exe` had not run as a compiler before (src/probe/NOTES.md).
+
+## Things worth knowing
+
+- **Identifiers do not differ by case.** `Dim magic` hid `Const MAGIC`, so the magic check compared a
+  variable with itself and every real file passed. The negative tests of `container-check.mjs` found it.
+- tB took everything else as written: UDTs by natural alignment gave the C sizes on win32 (checked at
+  run time), `LenB(Of LongPtr)`, `Err.LastDllError` right after a Declare, hex literals of 8 digits as
+  negative Longs, `Return` in Functions, one-line `If a Then b: c`.
+- A twinBASIC bug was **not** met.
+- BETA 996a and 997 were unpacked on the Desktop today. `findIde` (and so build.mjs, tbbuild, and
+  tblaunch's own default) now takes **997** when nothing is pinned; everything here is pinned to 995
+  with `TB_IDE`. 996a is not a candidate (letters after the digits), as in `findIde`.
+- `%TEMP%\tbbuild\<port>\` is keyed by the DevTools port, so two sessions that end up on the same port
+  race: one build's `out` folder was emptied between tbbuild's exit and `build-fakestub.mjs`'s copy
+  (a rerun fixed it). `claimPorts` keeps live runs apart but not a run that has just ended.
+- Nothing polls: every wait is a handle (the read's event, the process, the job's port) with a timeout.
+  The checks use `Wait-Process` for ends and one awaited timer (`kill-check`'s 3 s) for "the compiler is
+  up", verified before the kill.
+
+## Open
+
+- tblaunch's stdout/stderr handles are inheritable when the parent made them so, and `bInheritHandles`
+  is TRUE (as the shipped shell does), so the compiler inherits an extra copy. A
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` would pass exactly the pipe and NUL. Not done; matters when a
+  parent waits for EOF on tblaunch's pipe while compilers run (`serve`).
+- An anonymous pipe, as the task said, would need a reader thread for the timeout; see item 3.
+- No second compiler, no pool: `StartCompiler` is one process per call, ready to be called many times.
+- The key stays in `CompilerProcess.Key` for Session; it is never output.
+- Not run: `spawn` against an install where a stub needs elevation, a Community/Personal licence (the
+  compiler is not asked anything yet), a compiler that is slow to start under heavy load (the 10 s limit
+  was exercised only with a stand-in).
+
+## WebSocket (Phase 2, part 2: the RFC 6455 client)
+
+State, 2026-10-05, BETA 995: `Sources/WebSocket.twin` is written, builds with 0 errors and 0 warnings, passes
+`phase2/ws-check.mjs` (a `ws` 8.21.3 echo server, a hand-written `net` server, and the real compiler on
+win32 and win64), and `tblaunch spawn` is unchanged. Build: `node build.mjs launcher --port 9950`, with
+`TB_IDE` pinned to `%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_995\twinBASIC.exe`. No twinBASIC bug was met.
+
+### What exists
+
+| file | does |
+|---|---|
+| `Sources/WebSocket.twin` | the client. Declares (ws2_32, user32, bcrypt, crypt32, MultiByteToWideChar, GetModuleHandleW) and helpers are all `Private`; **nothing was added to the shared Win32.twin** |
+| `Sources/WsCheck.twin` | the two test verbs below (not part of the compile path) |
+| `Sources/Launcher.twin` | two new `Case`s, usage lines, and `Usage` and `TakeOption` now `Public` (WsCheck calls them). `CmdSpawn` and its output are untouched |
+| `../../phase2/ws-check.mjs` | the check: `node phase2/ws-check.mjs [--ide ..] [--runs N] [--skip-e2e] [--skip-net] [--only <regex>]` |
+
+API, called as `WebSocket.<name>` from the main thread:
+
+```
+Connect(Url, OnOpen, OnMessage, OnClose, OnError, ByRef Why) As Long   Id >= 1; or 0 + Why, and no event follows
+SendText(Id, Text) / SendBinary(Id, ByRef Data() As Byte, Length) As Boolean
+CloseConnection(Id, [Code = 1000], [Reason])        starts the close handshake
+State(Id), ConnectedAt(Id), OpenedAt(Id)            Proc.NowTicks values (0 until it happened, and after OnClose)
+Run(TimeoutMs) As Boolean, StopLoop                 a GetMessage loop for a program that has none
+Utf8ToString(Data, Length), CallbackError(), SendBlockedCount(), SetSendBufferBytes(n)   (the last two are test aids)
+Public Delegate Sub WsOpenProc(Id)
+Public Delegate Sub WsMessageProc(Id, IsText As Boolean, ByRef Data() As Byte, Length As Long)
+Public Delegate Sub WsCloseProc(Id, Code As Long, Reason As String, Clean As Boolean)
+Public Delegate Sub WsErrorProc(Id, Why As String)
+```
+
+Contract: all four handlers are required (no null test; a null one crashes). **OnClose is the last event, exactly
+once**, after any error, refused upgrade, abnormal end or close handshake; `OnError` comes before it. `Data` is the
+connection's own buffer: valid until the handler returns, longer than `Length`, text is UTF-8 (`Utf8ToString`).
+An Id is valid until its OnClose has returned; 16 connections at most. Handlers may call Send, Close and Connect.
+An error a handler raises is caught in the window procedure (it cannot reach the OS), kept in `CallbackError()`.
+`Why` strings never hold the URL, so the compiler's key (which is in it) cannot reach any output.
+
+### How it works
+
+1. A message-only window (class `TblaunchWebSocketWindow`, made on the first Connect or Run) gets every socket
+   event as `WM_APP + slot` (`WSAAsyncSelect`, FD_CONNECT/READ/WRITE/CLOSE) and every timer as `WM_TIMER`. All work
+   is in its window procedure, on the thread that pumps: no thread, no lock, no polling. Timer ids are unique per
+   arming (a stale WM_TIMER matches nothing); a socket message is ignored unless its socket is the slot's own.
+2. Connect: URL parsed (`ws://`; `wss://` refused), host = `localhost` or an IPv4 literal (a name lookup would block),
+   path percent-encoded as the page does (`{` `}` -> `%7B` `%7D`), TCP_NODELAY, non-blocking connect. Upgrade request
+   with a random 16-byte key (BCryptGenRandom, base64 by CryptBinaryToStringW). The answer is checked: HTTP 101,
+   `Upgrade: websocket`, `Connection` has upgrade, `Sec-WebSocket-Accept` = base64(SHA-1(key + GUID)) (BCryptHash),
+   no extension and no subprotocol (none was offered). Bytes after the blank line go to the frame reader at once.
+3. Frame reader: a state machine over any split of the stream (header a byte at a time, 14 at most; payload copied
+   straight into the message or control buffer). 7/16/64-bit lengths; RSV bits, masked frames, reserved opcodes,
+   fragmented or > 125-byte control frames, a continuation with no message, a new message inside one, a Close frame of
+   1 byte or with an invalid code or reason, and invalid UTF-8 in a text message each end the connection with 1002 or
+   1007 (a Close frame with that code goes out); a message over 256 MiB (or a frame over 2 GB) 1009. Fragments
+   reassemble; control frames may sit between them. Ping -> pong with the same payload.
+4. Sending: the frame is built in a growable queue (header, fresh random mask, payload, masked in place a Long at a
+   time); `send` as far as the socket takes it, the rest on FD_WRITE. One frame per message, any size up to 256 MiB.
+5. Close: a Close frame from the server is answered with one that echoes the code, then the connection waits for the
+   server's TCP close (3 s at most, then it closes the socket itself and still reports `Clean`); `CloseConnection`
+   sends one and waits the same way. `Clean` = both Close frames were exchanged. A server that never answers: error
+   "did not answer the Close frame within 3 s", 1006. Connect + upgrade must finish in 10 s.
+
+Not done: TLS, host names, extensions (no permessage-deflate), subprotocols, redirects, a client ping, a server (the
+plan says "later a server too"), more than 16 connections. `BCryptHash` needs Windows 10.
+
+### Verbs I added to tblaunch (test aids, like `settings`)
+
+```
+tblaunch wstest <ws-url> [--sizes a,b,..] [--kinds text,binary] [--burst] [--close client|server|none]
+                         [--timeout <ms>] [--listen] [--sndbuf <bytes>]
+tblaunch wsexit <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--timeout <ms>]
+```
+
+`wstest`: sends a text and a binary message of each size (regenerable patterns, multi-byte UTF-8 in the text ones, a
+NUL and a quote), checks each echo byte for byte and in order, then closes as `--close` says. JSON line per event,
+then `{"summary":{...}}`. Exit 0 all well, 1 not, 2 refused command line or URL, 3 no end in `--timeout`. `--listen`
+only prints what arrives. `wsexit`: `StartCompiler`, connect to `ws://127.0.0.1:<port>/<key>/root`, send
+`09 00 00 00 00`, wait for the exit; prints stub, pid, port, `handshakeMs` (CreateProcessW to the 42 bytes), and
+`connectMs`, `openMs`, `closeMs`, `exitMs` (from the 42 bytes, i.e. from StartCompiler's return), `exitCode`.
+Exit 0 only when the compiler exited with code 0.
+
+**The test hook of `build`: the environment variable `TBLAUNCH_TEST_END_COMPILER`** (read in `Session.RunBuild`; it is not in the
+usage text, like the verbs above, and nothing sets it in a normal run). `build`: right after doBuild is sent, tblaunch ends its own
+compiler with `TerminateProcess` on the process handle it holds (`Proc.TestTerminate`; the job is left to `EndCompiler`), as a crash
+would: the connections close and the close handler gives exit 5, "the <channel> connection closed (code N) during the build: the
+compiler went away". `native-exception`: instead of sending doBuild, tblaunch writes `[BUILD] Starting...` and a
+`NATIVE EXCEPTION: ACCESS_VIOLATION (written by the test hook)` line into the build log as the compiler's console would, and leaves
+the compiler up with its connections open: the build ends by itself after `CRASH_GRACE_MS` (2 s) with exit 5 and that line as the
+message. Any other value is ignored. Both are driven by `phase3/1c-a-endbuild.mjs`.
+
+### Checks (`phase2/ws-check.mjs`, all through launchOnDesktop; the compiler part on a private copy of the install)
+
+- **echo** (`ws` server), sizes 0, 1, 125, 126, 127, 65535, 65536, 1 MiB, 4 MiB, text and binary, byte for byte, one
+  at a time and `--burst`: server answers whole (`/echo`), in 3 or 4 fragments with a ping between (`/frag`, every
+  odd message with an empty fragment in the middle), or writes each frame a byte at a time for its first 14 bytes
+  then 8 KB chunks (`/slow`). 4 MiB echo takes 40-65 ms round trip (`/echo`); the server's own count of what it
+  received (kind, size) matches too.
+- `/ping` (server pings of 0, 1, 125 bytes: the pongs equal them), close from the client (server sees 1000 and
+  the reason) and from the server right after the last echo (`/server-close`, Close frame in the same segment as the
+  echo), `--close none`, the upgrade request itself (line, Host, Upgrade, Connection, Version, a 16-byte key, no
+  Origin/extension/subprotocol), braces in a path (`%7B..%7D`).
+- **FD_WRITE**: the server stops reading for 1.5 s (`/pause`), the client sends 4 x 16 MiB with SO_SNDBUF 4096:
+  2 sends are refused with WSAEWOULDBLOCK, the rest waits for FD_WRITE, 64 MiB come back intact. (On loopback
+  Windows swallows more than 10 MiB from a paused reader without refusing a send; without `--sndbuf` it never did.)
+- **refused**: wrong Accept, no Upgrade header, extension, subprotocol, a 404, an end of the connection, silence for
+  10 s, a closed port (10061, which Windows reports after about 2 s), and 6 bad URLs (exit 2); a server that never
+  reads the Close frame (3 s). Each: one error, then close 1006, `clean` false, no `open`.
+- **raw frames** in the same segment as the 101; a ping, an empty fragment and a Close frame without a code or with
+  1001 between or after fragments (the client replies with the same code, or none); and **13 protocol breaks** (masked,
+  RSV1, opcode 3, bad UTF-8, 4 GiB and 300 MiB lengths, a continuation first, a fragmented ping, a 126-byte ping, a
+  message inside a message, Close codes 1005 and a 1-byte payload, bad UTF-8 in a reason): each ends with the right code
+  and the Close frame the server receives carries it.
+- **e2e**: `wsexit` on diag-load, 6 runs per arch in the last full run (a private copy of the install, as in the
+  other checks): the compiler exits with code 0 every time, nothing is left under the copy, no GUID in any output.
+  Median ms from the 42 bytes (the earlier run of 8 per arch gave 3.34 / 3.73 / 11.23 / 16.96 on win32 and
+  3.80 / 4.60 / 12.92 / 33.12 on win64; the machine's load moves these by a few ms):
+
+  | | TCP connected | **101 reply** | socket closed | **compiler exited** | (CreateProcessW to the 42 bytes) |
+  |---|---|---|---|---|---|
+  | win32 | 3.10 | **3.47** | 9.20 | **12.60** | 121 |
+  | win64 | 3.24 | **3.98** | 10.63 | **25.71** | 156 |
+
+  Last full run: `node phase2/ws-check.mjs --runs 6`, **272 of 272 checks passed** (about 70 s).
+- **`tblaunch spawn` unchanged**: after the Launcher.twin edits the existing checks give the same results as in part
+  1: `handshake-check.mjs` 55 of 55 (the four help spellings and the 16 refused command lines included),
+  `spawn-matrix.mjs --no-variants` 68 of 68 clean (stub names, one JSON line of stub/pid/port/ms, nothing left),
+  median 124.7 ms to the 42 bytes (124.8 in part 1).
+
+  The 3.3 ms to the TCP connection includes the first use of Winsock, the window, bcrypt and crypt32 in the process.
+  The compiler closes the connection with a reset (Winsock 10054, reported as 1006 with an error event) about 7 ms
+  after request 9, and sends nothing back. It accepts the upgrade with no Origin, no User-Agent, no extension.
+
+### Things worth knowing
+
+- **A Byte times an Integer literal is an Integer**: `HdrBuf(2) * 256` overflowed at 255 * 256 (error 6), only for a
+  frame of 65535 bytes or more, and `On Error Resume Next` in the window procedure swallowed it, so the connection
+  just stalled. Every byte read is now `CLng`ed first. Anything that does byte arithmetic in this code base should
+  too. `CallbackError()` printed it in `wstest`'s summary, which is how it was found.
+- Delegates worked everywhere they were tried: as module-level types, as parameters, as members of a UDT in a
+  module-level array, called with `Call h(...)`; `AddressOf` of a Private procedure into a delegate parameter.
+- Ids in a query string: `ws` decodes `+` as a space (a test-script bug, not the client's).
+
+### Open
+
+- Only the win32 tblaunch was built (build.mjs has no win64 variant); the code uses `LongPtr` and checks the sizes of
+  WNDCLASSEXW and MSG at run time for both, but a win64 tblaunch was not tried.
+- `exitMs` is when the wait on the process handle returned, after the loop ended on the socket's close, so it can
+  read a little late if the loop was busy. `connectMs` starts at StartCompiler's return, microseconds after the 42 bytes.
+- Not tested: more than 16 connections, a Close reason over 123 bytes, a ping the client sends (there is none),
+  `CloseConnection` before the upgrade finished, a second `Run`. Message size limits are constants (256 MiB).
+- The Codec/Json work (other agent, `tests/codec/`) is untouched; no module of mine is named Json, Base64 or Codec.
+
+## Session and compile (Phase 2, part 3: `tblaunch compile`)
+
+State, 2026-10-05, BETA 995 (every run pinned with `TB_IDE`). **`Session.twin` and `CompileCmd.twin` are written and built
+(0 errors, first build, 8.5 s); `tblaunch compile` agrees with `spike/headless.mjs --json` on 10 of 10 pairs. The flake (exit 3,
+1 compile in 4 to 12) is FIXED: the cause was events handled out of order across sockets, see "The flake: cause and fix" below.** Json, Base64 and Codec moved from `tests/codec/Sources/` to `src/launcher/Sources/`
+(plain `mv`, nothing staged); `tests/codec/run.mjs` now copies them from there: PASS, canonical lines IDENTICAL (892 lines,
+49,405,012 bytes, sha256 e3911c5a5a7cccee), 331 re-encoded, 602/602 JSON objects, failures=0 (port 9970, 15.3 s).
+
+```
+tblaunch compile <project> [--arch win32|win64] [--json] [--timeout <s>] [--ide <twinBASIC.exe>]
+```
+Exit 0 clean, 1 errors, 2 the harness failed (refused command line, no install, unusable project file, a compiler that gave no
+answer in a stage), 3 the compile never settled in `--timeout` (default 60 s; it bounds only the compile wait, the load stage has
+120 s and the setup stage 30 s), 4 the compiler crashed (a connection closed before done, or NATIVE EXCEPTION). Text mode prints the
+rows, then `--- E error(s), W warning(s), H hint(s), I info`, then the times; the failure message and the notes go to stderr.
+`--json` prints ONE line, `{"project":..., "runs":[{...}]}`: headless's keys where there is the same thing to say (`exit message
+stub settings compilerPid rootPort ports projectInfo buildPath sources fileCount compilationStarts sourcesPublished rows counts
+stageMarks marks pkg notes dialogs leftover failed`), plus `language` (keys, chars, bytes, fnv1a of the page's language JSON),
+`exited` (the compiler's exit code after Shutdown) and `licenceResult` (push 250, if it came). Left out: `copy reusedCopy prepMs
+restarts passKey handshakeWait launcherPid cpuLoad t0`. The compiler's key and the licence key are in no output.
+
+| file | does |
+|---|---|
+| `Sources/Session.twin` | `Compile(project, arch, ide, timeoutS) As Long`, `ResultJson`, `ResultText`, `FailureMessage`, `NoteText`. Module-level state: one compile per process |
+| `Sources/CompileCmd.twin` | the command line (`--trace <file>` included), the exit code, the printing |
+| `Sources/Trace.twin` | the `--trace` log: lines with their time, in memory until the compile ends; `Trace.Log` calls are in WebSocket and Session |
+| `../../phase2/flake-loop.mjs` | the loop of separate runs that finds the flake and counts it (below) |
+| `Sources/Launcher.twin` | `Case "compile"` and the usage text |
+| `Sources/Proc.twin` | one change: the stdout pipe's buffers 4096 -> 1 MiB (see the flake). Step 1's checks were NOT rerun after it |
+| `../../phase2/compile-check.mjs` | the comparison with headless (below) |
+
+### How Session works
+1. `Container.ReadSettings` -> `Proc.ChooseStub`. Before the compiler starts: the licence (`RegGetValueW`, read only, never printed),
+   the package folder names (`<install>\packages\*`, sorted by UTF-16 unit, each + `?`), the language JSON (a port of the page's
+   `applyLanguagePack` + `JSON.stringify` from `<install>\locale\en-gb.lang`: 268 keys, 13,994 bytes, fnv1a c36f55d2, equal to
+   Node's `languageJson()`), and a private `%TEMP%\tblaunch-<pid>-<n>\common\` with the five sub-folders (removed at the end;
+   none was left in any run).
+2. Three stages, each its own `WebSocket.Run(limit)`; a handler stops the loop when its stage's condition holds (`StageCheck`):
+   LOAD (root: 22 PreInitialize with `0,1,10000,1,<licence>` and dpi 144; 0 Initialize flags 0x10; 1 LoadProject, answering push 243
+   with 24 and each 255 with 4 = the package as base64, read and encoded when asked; 3 AllProjectsLoaded), SETUP (fs, language,
+   debugger connected together, fs 0 -> the tree -> sources and files, 40 StartCompiler with the common folder), COMPILE (until every
+   source has published since the latest compilationStarted). A second and third `Run` after a `StopLoop` work.
+3. Root and fs frames are split by hand (`i32 id, i32 code, payload`, id -1 = push); the language and debugger frames go through
+   `CodecDecoder` (`ckJson`: `Name` = method or event). Requests are `Codec.BuildRequest`. `Codec` is not used for root/fs replies,
+   so one unparsable push cannot stall a load.
+4. The done rule, the rows and the counts are headless's: sources = `.twin` files outside specialItemId 1 and 7, URIs as Sets
+   (`AddUnique`: the tree holds one URI twice, which made fileCount 487 against 486 at first), rows sorted by lower-cased base name
+   with an equal name going in before the existing one, `<[^>]*>` -> space and `\s+` -> one space, counts from the compiler's own
+   `errorCount` etc. of the files the tree knows. A publish before the first compilationStarted is kept for it and noted.
+5. Ending: root request 9, `Proc.WaitCompilerExit` (5 s), `Proc.EndCompiler` (the job, waits until empty), `RemoveTree`. A failed
+   run skips request 9 and ends the job at once.
+
+### Checks (`phase2/compile-check.mjs`; a private copy of the install for tblaunch, another for headless; samples from a copy of `<install>\projects`)
+`node phase2/compile-check.mjs [--only <regex>] [--archs win32,win64]`: per project and arch, headless then tblaunch (through
+`launchOnDesktop`): exit code (the process's and the JSON's), counts, rows, stub, sources, fileCount, projectInfo, language
+fingerprint; no process left under either copy.
+- **10 of 10 agree** (diag-load, diag-load-laa, Sample 1 HelloWorld, Sample 6 CustomControls, Sample 19 MDI Forms; win32 and win64):
+  diag-load and -laa exit 1, counts 4/1/1/1, 7 identical rows; the samples exit 0, 0/0/0/0.
+- **Time from the start of `Compile` to the diagnostics, ms** (machine shared with other sessions), win32 / win64:
+  diag-load 811 / 735, diag-load-laa 670 / 661, Sample 1 630 / 676, Sample 6 480 / 346, Sample 19 671 / 667. Median **668** (min 346,
+  max 811); CreateProcessW to done median 659; 42 bytes to done median 463 (stub start is the rest: 125-200). Headless, same run: pid
+  to done median 705 (380-800). Later runs: medians 719, 770, 697, 592 ms. The compile-wait itself is a few ms; LoadProject is ~0.3 s.
+  Whole process from `launchOnDesktop` to exit ~1.2 s (the launcher's PowerShell is the rest).
+- **The flake: 5 failures in 60 tblaunch runs.** Exit 3 after the full 60 s: `latest compilationStarted "00000001"`, every source
+  unpublished, no notes; everything before it equal to a good run. Seen on win64 four times (diag-load, Sample 1 twice, diag-load-laa)
+  and win32 once (diag-load), so not an architecture or a project. The timeout path itself works (message, compiler ended, nothing
+  left, folder removed). **Not the stdout pipe**: the buffers went 4096 -> 1 MiB and it happened again (3 of 28 after the change).
+  **Not the early-publish race**: that would have printed a note. Headless showed none in the spike's hundreds of runs, and the
+  difference is speed: tblaunch sends StartCompiler a millisecond or two after the three sockets' 101 replies, Node several ms.
+  (That paragraph is the first diagnosis. The hypothesis it ended on, a compiler-side race with StartCompiler too soon after the
+  language socket attaches, is ruled out, and so is the settle timer it proposed: **the cause and the fix are the next entry.**)
+- **The flake: cause and fix (2026-10-05, BETA 995).** Reproduced at once with `--trace`: **9 timeouts in 40 runs of diag-load**
+  (win32 7 of 20, win64 2 of 20; `phase2/flake-loop.mjs --only '^diag-load$' --runs 40 --keep-all --trace-dir <dir>`), and compared
+  with the 31 that passed. The compiler DOES publish, and tblaunch received every frame; it **discarded the publishes**:
+  ```
+  passing (31 of 31):  started#0 @attach, tree, SC-sent, SC-reply, started#1, pubs x3, DONE
+  failing  (9 of 9):   started#0 @attach, tree, SC-sent, srvreq, pubs x3, DONE, SC-reply, started#1, ...nothing for 10 s
+  ```
+  (ms, one failing trace: `1013.3 tx root op=40` `1014.5 ws3 recv 39651 bytes` `1018.2 rx language ... srvreq custom/provideCustomControls`
+  `1018.3 ws3 recv 2057 bytes` (no FD_READ event line before it) `1018.7-1018.9 3 x publishDiagnostics` `1018.927 track compile done`
+  `1019.0 ws4 FD_READ` `1019.07 track compilationStarted id="00000001"` `1019.13 rx root id=9 (StartCompiler's reply)`.)
+  The compiler's own order is reply, started#1, then (4-5 ms later) the srvreq and the three publishes, as every passing run shows.
+  tblaunch handled them out of order, for two reasons together:
+  1. **`WebSocket.OnRead` drained a socket until WSAEWOULDBLOCK.** The language socket's first frame is a 39 KB server request
+     (`custom/provideCustomControls`) whose JSON decode takes 3.7 ms in tblaunch (Node: well under 1 ms). While it ran, the whole compile
+     finished; the drain loop then read the publishes that had arrived meanwhile, ahead of the debugger socket's and the root socket's
+     older FD_READ messages that were already queued. (The srvreq came after SC-sent only in the failing runs: in the passing ones it came
+     first, and its decode delayed nothing. Its timing is the compiler's, hence 22% on win32 and 10% on win64.)
+  2. **`Session.TrkStarted` emptied the publishes.** `compilationStarted` #1, read after the publishes, did `pubCount = 0` and
+     `isDone = False`; the compile it belonged to had already published, so nothing more came and `--timeout` ran out. (Headless has the
+     same rule and escapes because its `whenDone` is called in the microtask after the reply, before the next socket's data event, and
+     because its handlers are fast: it has never read the compile's publishes ahead of its start.)
+  **The fix, two parts.** `WebSocket.OnRead(i, Drain)`: an FD_READ message takes one recv and returns to the loop (Winsock posts
+  FD_READ again while data is left, and at the next arrival), so frames are handled in the order the sockets became readable; only
+  FD_CLOSE drains. `Session.TrkStarted`: a `compilationStarted` read after every source has published does not undo the done state.
+  **Not run: each part alone** (the 200-run proof below is of the two together), and **not captured: the compiler's own send order** on
+  tbprobe's stubs (the orders in 31 passing and 9 failing traces are consistent with the explanation, and nothing contradicts it).
+- **A second, rarer fault, found by the untraced 200-run loop and fixed:** 1 run in 200 (Sample 6 win32) exited 2 with `language:
+  connect failed (the server's answer to the upgrade is longer than 16 KB)`. `WebSocket.FeedUpgrade` limited the bytes of ONE READ
+  to 16 KB, and a read that holds the 101 reply and the language socket's 39 KB first frame (the compiler sends it right behind the
+  reply) is over that. Now the limit is on the header (`MAX_HEADER_BYTES` up to the blank line) and the buffer grows to hold what
+  follows it. The same timing fault, in another place.
+- **`tblaunch compile --trace <file>`** (test aid; `Sources/Trace.twin`): every socket event with its time in ms (connect, each FD_
+  event, each recv, the 101, each frame, each send, close, error) and what Session understood (each frame's channel, id and code, or
+  method/event name; the requests sent; the compile tracker). Kept in memory and written when the compile ends, so logging adds no
+  file write to the race. Neither key is in it: a connection's path is cut to its channel name, and PreInitialize's body is not logged.
+  `node phase2/flake-loop.mjs [--runs N] [--only <re>] [--archs ..] [--timeout 10] [--trace-dir <dir>] [--keep-all] [--stop-after N]`
+  is the loop: separate runs through `launchOnDesktop` on a private install copy, round-robin over the ten pairs, a trace kept for
+  each timeout (`FAIL-`) and the first pass (`PASS-`), a summary per pair, exit 1 on a timeout or another unexpected exit code.
+- `phase2/compile-check.mjs` removes what it makes: the install copy is `%TEMP%\lr-p2c-copy-<pid>\<install folder>\`, and it used to
+  remove only the inner folder. It now removes `<dest>`, the samples' copy and headless's, in an `exit` handler as well, so a throw
+  or `process.exit` leaves nothing (no `lr-p2c*` folder was left after the runs below). (build.mjs stages in a `%TEMP%\tblaunch-build-<random>` of its own per run, removed at its end.)
+
+### After the fix (final binary: OnRead one recv per FD_READ, TrkStarted keeps done, FeedUpgrade header limit; built 11.5 s, 0 errors)
+All with `TB_IDE` = BETA 995, through `launchOnDesktop`, nothing left running, no `lr-p2c*` / `lr-flake*` folder left:
+- `node phase2/flake-loop.mjs --runs 200 --timeout 10` (no `--trace`): **200 runs, 0 timeouts, 0 other unexpected**, 20 on each of the
+  ten pairs (diag-load and diag-load-laa exit 1, Samples 1, 6 and 19 exit 0, win32 and win64), 220 s. Before the FeedUpgrade part: 200
+  traced runs 0 timeouts; 200 untraced runs 0 timeouts and the one exit 2 above. Before any fix: 9 timeouts in 40 (diag-load).
+- `phase2/compile-check.mjs`: **10 of 10 pairs agree** (exit code, counts, rows, stub, sources, project info, language JSON).
+- `phase2/ws-check.mjs` 262 of 262, `phase2/handshake-check.mjs` 55 of 55, `phase2/spawn-matrix.mjs --no-variants` all passed.
+- `tests/codec/run.mjs` not run: Codec.twin, Json.twin and Base64.twin did not change.
+- Files changed: `Sources/WebSocket.twin` (OnRead, OnSocketEvent, FeedUpgrade, trace calls), `Sources/Session.twin` (TrkStarted, trace
+  calls), `Sources/Trace.twin` (new), `Sources/CompileCmd.twin` and `Sources/Launcher.twin` (`--trace`), `phase2/compile-check.mjs`
+  (cleanup), `phase2/flake-loop.mjs` (new). Nothing staged or committed. (`RESUME.md` shows as modified in this repo's `git status`:
+  not by this work.)
+
+### Not done / not run
+- **Each half of the flake fix alone** (OnRead without the TrkStarted change, and the reverse), and **the compiler's own send order on
+  tbprobe's stubs**: the explanation rests on 40 traces (9 failing) and the 200-run proof of the two together. If a timeout comes back,
+  start from `flake-loop.mjs --keep-all --trace-dir <dir>` and compare the order of `track compilationStarted`, `tx root op=40`, the
+  reply (`rx root id=<that id>`) and `track publishDiagnostics`.
+- The 39 KB `custom/provideCustomControls` frame is still fully decoded (3.7 ms) and never used: a peek at its method before the decode
+  would shorten the window for any such race. Not needed for correctness now.
+- **exit 4**: the crash reproducers were not run, so `CrashTimerProc` (a thread `SetTimer` with `AddressOf`, 2 s grace) and the
+  NATIVE EXCEPTION path never executed. exit 2's refused-command-line cases were not exercised either.
+- Packages are read and encoded in the critical path (~25-30 ms for VB's 2.8 MB); headless hides that behind the stub's start. A hook
+  in `Proc.StartCompiler` (a delegate called after ResumeThread, before the handshake read; delegates cannot be null) would.
+- A modal box in the compiler would wait for `--timeout` (exit 3): only `launchOnDesktop`'s dialog closer answers it.
+- `LoadProject` gets the full path of the file given. win32 tblaunch only. No `--build`, no `[RunAfterBuild]`.
+- A twinBASIC defect was not met. Facts: `Dim json` would have hidden `Module Json` for the whole procedure (identifiers do not differ
+  by case: found by reading before the build); `Run`/`StopLoop` three times in a row is fine; `RegGetValueW` with a `LongPtr` constant
+  `&H80000001` compiles and works; a `String`-returning function with `IIf` and `Optional` ByVal args built first time.
+
+## Corpus comparison (Phase 2, part 4: `tblaunch compile` against the docs repo's `tbbuild`)
+
+State, 2026-10-05, BETA 995 (every run pinned with `TB_IDE`). **127 project/architecture pairs: 121 give the same exit code, counts and
+rows on both sides; 6 differ and each is explained below. In none of the six is tblaunch the side that is wrong, so tblaunch's sources and
+binary did not change** (`out/launcher/tblaunch.exe` is still the 19:25 build of the flake fix). **The crash path ran for the first time:
+both crash reproducers exit 4**, as tbbuild does.
+
+```
+node phase2/cmp-corpus.mjs [--corpus samples,bugs,crash] [--only <regex on "<corpus>/<path>|<arch>">] [--tb-jobs 4] [--tb-port 9960]
+    [--sample-archs win32,win64] [--bug-archs win32] [--timeout 60] [--out f.json] [--cache f.json] [--refresh-oracle]
+    [--skip-oracle] [--skip-tblaunch] [--trace-dir <dir>] [--keep-work] [--ide <twinBASIC.exe>]
+```
+Run from LR with `TB_IDE` set (it refuses a beta other than 995). Exit 0 every pair the same or explained, 1 an unexplained difference, 2 the
+harness failed.
+- It copies the corpora first (the install's `projects` folder; the docs repo's `bugs` folder, links not followed; the recovered crash
+  reproducers), runs `node scripts/tbbuild.mjs <copy> --json --port <9960+lane> --arch <a> --timeout 60 --ide <exe>` from the docs repo on
+  `--tb-jobs` lanes (ports 9960-9967), then tblaunch one project at a time through `lib.mjs`'s `runTblaunch` on a private copy of the install
+  (`--timeout 60` as well; tbbuild's own default is 180). tbbuild prints JSON for exit 0 and 1 only, so for exit 2 to 4 the exit code alone is
+  compared; for 0 and 1 it is the exit code, the four counts and the rows (text and order). The sha1 of every project file is checked after
+  each side: none changed. Everything it makes is under `%TEMP%\lr-p2cc-<pid>` and `lr-p2cc-copy-<pid>` and is removed at exit.
+- The oracle's answers are cached in `phase2/cmp-corpus-oracle.json` (127 entries; the project's sha1 and the IDE are part of the key), so after
+  a change to tblaunch a plain `node phase2/cmp-corpus.mjs` runs only tblaunch (about 3 minutes for 127). `--refresh-oracle` runs tbbuild again
+  (7 minutes at 4 jobs); `--skip-oracle` refuses a pair with no cached entry. `--trace-dir` gives `tblaunch compile --trace` per pair.
+  `EXPLAINED` in the script holds the reasons below and is what turns "different" into "explained".
+- Files: `phase2/cmp-corpus.mjs` (new), `cmp-corpus-oracle.json`, `cmp-corpus-results.json` (every pair, both sides), `cmp-corpus-run1.log` (the
+  full run), `cmp-corpus-timing.log` / `.json` (the sequential pass). All untracked; nothing staged or committed.
+
+### The corpora and the totals
+
+| corpus | pairs | same | explained | unexplained |
+|---|---|---|---|---|
+| samples: the install's 32 projects, win32 and win64 (the ActiveX ones too: a compile registers nothing) | 64 | 64 | 0 | 0 |
+| bugs: every `.twinproj` under `bugs/` (60, `filed/` included), win32 | 60 | 54 | 6 | 0 |
+| crash: three reproducers read back out of the docs repo's git history, win32 | 3 | 3 | 0 | 0 |
+
+- `bugs/` holds 60 `.twinproj` now; RESUME's 44 is an earlier state. The two crash reproducers RESUME names (`crash-placeholder-interface`,
+  `populatefrom-no-args`) are no longer in the working tree: `5227956c` (BETA 997 fixed 14 filed bugs) removed them, and `f7f11c08` removed
+  `embed-package-without-packages-folder`. The script reads them with `git show <rev>^:<path>` (read only; `RECOVERED` in the script), and on 995
+  the first two still crash the compiler. The docs repo was only read.
+- Rows were compared on the 9 pairs that have any (6 bugs with errors, exit 1; `fastcall-delegate-stdcall` and Samples 15 and 1b on win64
+  with warnings, exit 0): identical, text and order. The other 109 compiled pairs are clean on both sides.
+- tblaunch gave no note, no dialog and no leftover process in any of the 127 runs; nothing was left under the install copy.
+- **Crash path.** `crash-placeholder-interface` and `populatefrom-no-args`: exit 4 on both sides. tblaunch's message: `the compiler crashed:
+  0001 19:55:47.056 NATIVE EXCEPTION: ACCESS_VIOLATION {no-basic-code} [$1EB5D75A:twinBASIC_win32.dll+0015D75A] (the root connection closed
+  (code 1006))`: the console line arrived and the root socket closed (2.0 and 2.1 s for the whole run, so the closed-connection path decided;
+  `CrashTimerProc`'s 2 s grace did not have to fire and has still not been seen to). tbbuild adds `last parsing: Placeholder.twin` (the file
+  from the second crash's thread dump); tblaunch has no file name, it ends at the first exception. `embed-package-without-packages-folder`:
+  exit 0 on both sides (the compile does not hit its crash loop).
+
+### The six differences (all in `bugs/`, none a tblaunch fault)
+
+1. **`damaged-project-modal-box/{cut,empty,firstbyte}.twinproj` and `export-refused-partial-write/src/export-refused-partial-write.twinproj`
+   (now a text placeholder, "This file stands for one that is already in the folder...", not the partial binary RESUME saw): tblaunch exit 2
+   at once, tbbuild exit 0 with counts 0/0/0/0 after 66 s.** tblaunch's `Container` refuses the file before any compiler starts, naming the
+   reason (`is empty`, `the file ends too soon`, `Bad magic: 0xEA0BA5E3, expected 0xEA0BA51C`, `Bad magic: 0x73696854, expected ...`), so there
+   is nothing to trace. tbbuild is the side that is off. Its IDE shows the modal box the bug is about, which cannot be seen on its private
+   desktop; the project path is set but the status bar never settles. At the deadline `waitForCompile` returns anyway, and `compileOutcome`
+   (`scripts/lib/tb-ide.mjs`) finds 0 rows against 0 counts and reports clean. Its own header reserves exit 3 for a compile that never
+   settled. (A suggestion for the docs repo, which was not touched: when the deadline passes with the status never having been stable,
+   return 3.) Not tried: what the compiler's own `LoadProject` does with `cut.twinproj`, which the compiler's CLI exports in part.
+2. **`damaged-project-modal-box/garbage.twinproj`: exit 2 against 3.** Both refuse it. tblaunch: exit 2 at once (`Bad magic: 0x62726167`).
+   tbbuild: the IDE never sets the project path, `the IDE never reported ... as open`, exit 3 after the timeout. Only the class differs.
+3. **`filed/interface-extends-itself`: tblaunch exit 3 at `--timeout`, tbbuild exit 0 (clean, 13 s).** Traced (`--trace-dir`, `--timeout 20`):
+   after `compilationStarted 00000001` at 757 ms the only frame is the licence push 250 at 1750 ms; the language socket sends nothing for 20 s,
+   so none of the 4 sources publishes. The filed report (#2434) says that Build never starts on this project, which fits a compile that does
+   not finish. tbbuild's rule, a status bar that stands still for 5 s, reads that as a clean compile; tblaunch's rule, every source has
+   published since the latest start, never holds, and `no finished compile within 20000 ms (latest compilationStarted "00000001", 4 source
+   file(s), unpublished: ...)` is the honest answer. **Left as it is, for the user to judge:** PLAN-launcher.md's done-when says this project
+   "must come out as tbbuild reports it", and the task for this part allowed an explanation instead. What would match tbbuild is an opt-in
+   quiet rule (`--settle-quiet <ms>`: run the compile wait in slices of that length and settle when a whole slice brings no frame since the
+   latest start). It would also turn any lost-publish fault, the flake for one, into a silent clean, so it is not the default. Not built.
+
+### Timing (ms; `launch` is `stageMarks` "total, launch to compile done": CreateProcessW of the stub to the diagnostics)
+
+| | tbbuild | tblaunch, wall of `launchOnDesktop` | tblaunch, launch to diagnostics |
+|---|---|---|---|
+| the 32 samples, win32, both one at a time (machine load 35%) | median **7066** (min 6065, p90 7776, max 12140) | median **1001** (674-1801) | median **518** (207-1210, p90 757) |
+| the 119 pairs that compiled on both sides (87 win32, 32 win64); tbbuild 4 at once (load 68%), tblaunch one at a time (load 25%) | median 10386 (6438-19074) | median 980 (650-3154; 78 of 119 under 1000) | median 515 (201-1361) |
+
+By architecture in the big pass, tblaunch wall / launch-to-diagnostics: win32 980 / 516, win64 989 / 510 (median). Start to diagnostics 521-524,
+handshake to diagnostics 375-383. **The target (under 1 s) is met from CreateProcessW to the diagnostics (518 ms against tbbuild's 7.1 s: 14 times
+faster); the whole `launchOnDesktop` wall sits at 1.0 s, 7 times faster than tbbuild, and includes the docs repo's PowerShell launcher and
+tblaunch's own start and end** (Shutdown, the job, the work folder). Earlier figures (compile-check, 5 projects, medians 592-770) were taken
+under heavier load.
+
+### Not done / open
+
+- The bugs corpus on win64 (`--bug-archs win32,win64`) and BETA 997: not run (the task asked for win32 on 995). `--build`, `--llvm`: Phase 3.
+- Difference 3 needs the user's decision (above). `CrashTimerProc` has not fired in any run. The crash message has no `last parsing:` file.
+- If the wall figure (1.0 s) is the one the target means, the docs repo's PowerShell launcher is the next thing to look at: its cost, about
+  half of that wall, is outside tblaunch.
+
+### Resume brief (written at the tool-call limit; the work is finished, nothing is half done)
+
+- **Established, with numbers:** 127 pairs, 121 same, 6 explained, 0 unexplained (samples 64/64, bugs 54 same + 6 explained of 60, crash 3/3).
+  Crash reproducers exit 4 on both sides. tblaunch median 518 ms launch to diagnostics, 1.0 s wall; tbbuild 7.1 s sequentially. No process,
+  note, dialog or temp folder left by tblaunch. The docs repo has no change from this work.
+- **Ruled out:** a tblaunch fault in any of the 6 (items 1 and 2 are files the compiler never gets, item 3 is a compiler that publishes
+  nothing, traced). A changed project file on either side. A flaky oracle (all 127 answered).
+- **Files:** new `phase2/cmp-corpus.mjs`; new result files named above; `src/launcher/NOTES.md` (this section). `Sources/*.twin`, `build.mjs`
+  and the binary are as they were; the launcher builds (not rebuilt this part). `RESUME.md` and `PLAN-launcher.md` untouched.
+- **Next steps:** (1) the user decides on difference 3; if parity is wanted, add `--settle-quiet` to `CompileCmd.twin` and the compile stage of
+  `Session.RunStages` (the `WebSocket.Run(oTimeoutMs)` call), build with `node build.mjs launcher --port 9950`, and rerun
+  `TB_IDE=<995 exe> node phase2/cmp-corpus.mjs --corpus bugs --only interface-extends --skip-oracle --timeout 20`. (2) After any change to
+  tblaunch: `TB_IDE=<995 exe> node phase2/cmp-corpus.mjs --skip-oracle --out phase2/cmp-corpus-results.json` (tblaunch only, about 3 minutes;
+  needs a copy of the corpora, made by the script). (3) A fresh oracle: add `--refresh-oracle` (7 minutes, ports 9960-9967). (4) win64 for the
+  bugs: `--bug-archs win32,win64 --corpus bugs,crash`.
+- **Left running:** nothing. The temp folders `tbbuild-tmp-9960` to `9967` that tbbuild made were removed.
+
+## BETA 997 re-check (Phase 3 step 0, part B1)
+
+State, 2026-10-05, BETA 997 (every run pinned with `TB_IDE`; the docs repo at `119b9a4c`, so its tbbuild has `4c809d73`). **The 995 build of
+tblaunch (`out/launcher-995/tblaunch.exe`, sha1 `856eee20...`, not touched, the same sha1 at the end) agrees with a fresh 997 tbbuild oracle on
+196 project/architecture pairs: 193 same, 3 different and explained, 0 unexplained. The spike's headless.mjs agrees with the oracle on 32 of 32
+samples; compile-check on 10 of 10. Nothing on 997 says tblaunch's source must change.** One tblaunch defect turned up on the way that has
+nothing to do with 997 (`--trace` with a refused file, below). Part A (the protocol re-check) ran alongside all of this, so every load figure
+below includes it. `Sources/`, `out/`, `spike/` and the docs repo were not touched (tbbuild ran from the docs repo and only read it).
+
+```
+node phase2/cmp-corpus.mjs --refresh-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 \
+     --tblaunch out/launcher-995/tblaunch.exe --work-name lr-s0b-cc [--trace-dir <dir>] --out <f.json>       # tbbuild too: 551 s at 4 jobs
+node phase2/cmp-corpus.mjs --skip-oracle <the same options>                                                  # tblaunch only, the cached oracle: 328 s
+node phase2/spike-samples.mjs --timeout 60 --out phase2/spike-samples-997.json                               # headless over the 32 samples, 58 s
+node phase2/compile-check.mjs --tblaunch out/launcher-995/tblaunch.exe                                       # 10 pairs against headless
+```
+All with `TB_IDE=%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_997\twinBASIC.exe`. The earlier sections' command lines still hold.
+
+### What changed in `phase2/`
+- `lib.mjs`: `CHECKED_BETAS = ["995", "997"]`; `TBLAUNCH` is `export let` and `useTblaunch(exe)` sets it.
+- `cmp-corpus.mjs`, `compile-check.mjs`, `flake-loop.mjs`: the pin is `!CHECKED_BETAS.includes(beta) && !values.ide` (a build to add goes into `CHECKED_BETAS`).
+- `cmp-corpus.mjs` also: `--tblaunch <exe>`; `--work-name <prefix>` (folders `%TEMP%\<prefix>-<pid>`, default `lr-p2cc`); the oracle cache holds **one result set
+  per IDE** (`{ides: {"<twinBASIC.exe>": {results}}}`; the first format is still read; the 995 entries are identical to the committed file's 127; a new entry has
+  `docsHead`, the docs repo commit its tbbuild was); the cache is saved after every tbbuild answer; each `EXPLAINED` entry has a `when(oracle, tblaunch)`
+  predicate, so a difference is explained only if it came out the way the text says (995's explanations of tbbuild's old behaviour cannot cover another outcome);
+  the tblaunch path and sha1 are printed. `compile-check.mjs`: `--tblaunch`. New: `spike-samples.mjs`.
+
+### Totals (final run: `cmp-corpus-run-997-final.log`, `cmp-corpus-results-997.json`, no `--trace-dir`)
+
+| corpus | pairs | same | explained | unexplained |
+|---|---|---|---|---|
+| samples: the install's 32, win32 and win64 | 64 | 64 | 0 | 0 |
+| bugs: 63 projects now, win32 and win64 | 126 | 123 | 3 | 0 |
+| crash: the three recovered reproducers, win32 and win64 | 6 | 6 | 0 | 0 |
+
+Rows were compared where there are any; no note, dialog, leftover process or changed project file in the final run (the first, traced run has the ten dialogs below). tbbuild's answers: 551 s for the 196 pairs at 4 jobs
+(machine load 68%), wall median 11.1 s (6.6-26.2).
+
+### The six differences of 995, on 997
+
+| on 995 | on 997 |
+|---|---|
+| `damaged-project-modal-box/{cut,empty,firstbyte}`, `export-refused-partial-write/src/...`: tblaunch exit 2, tbbuild exit 0 after 66 s | **same** (8 pairs): tbbuild exit 2 in 0.1 s, as `4c809d73` makes it, with the same reasons (`the file ends too soon`, `Bad magic: 0xEA0BA5E3, expected 0xEA0BA51C`) |
+| `damaged-project-modal-box/garbage`: tblaunch 2, tbbuild 3 | **same** (2 pairs): both exit 2 |
+| `filed/interface-extends-itself`: tblaunch 3, tbbuild 0 | **explained, as on 995**, on win32 and win64: the 997 trace (`trace-997-interface-extends-itself-win32.txt`, `--timeout 60`) has `compilationStarted "00000001"` at 619 ms, the licence push 250 at 1613 ms and then nothing until `run compile end ok=False` at 60615 ms. The user's decision on `--settle-quiet` (above) is still open |
+| (new: a win64 pair that 995 never ran) `static-ctor-args|win64`: tblaunch exit 1, tbbuild exit 0 | **explained, evidence below** |
+
+The `NOT_A_PROJECT` and `garbage` entries of `EXPLAINED` now match only a 995 oracle entry (`when` needs tbbuild's old exit 0 or 3); with the 997 oracle they never fire.
+
+**`static-ctor-args|win64`.** tblaunch: exit 1, one row `{ERROR} /StaticCtorArgs/Sources/Probe.twin [4,27]: TB5074 Could not bind to parameterized constructor of class 'Dog'...`;
+tbbuild: exit 0, no row. Evidence, all on this project: tbbuild alone on 997 win64, 3 of 3 runs exit 0 with no row (and the oracle run under load: 4 of 4); **tbbuild on 995 win64,
+2 of 2 the same, so it is not 997**; tbbuild win32, 995 and 997: exit 1 with that row; `openedIn: win32` on the win64 request (the IDE had remembered win32 for the project);
+`spike/headless.mjs` on 997: exit 1 with that row on win32 and on win64 (stubs `twinBASIC_win32_noDEP`, `twinBASIC_win64_noDEP`); the reproducer's `repro.json` expects `["TB5074"]`.
+So tbbuild's IDE-driven win64 answer is the odd one, on both builds, and not a flake. Why its IDE shows no row on win64 is not known; not looked into. (Docs repo: untouched.)
+
+### The first run and the `--trace` defect (not 997)
+The first run gave tblaunch `--trace-dir` for every pair (`cmp-corpus-run-997.log`, `cmp-corpus-results-997-traced.json`): 183 same, 2 explained, **11 unexplained**: `static-ctor-args|win64`,
+and **ten damaged-file pairs** (5 files x 2 archs): tbbuild exit 2, tblaunch exit 0 plus a dialog `shutdown`: `Run-time error '-2147352565'  Invalid index.`, and a 0-byte trace file.
+Cause (read from `Trace.twin` lines 45-50 and consistent with the 0-byte file; not stepped through): `Flush` with an empty log (the refused container returns before any `Trace.Log`): `StrConv("", vbFromUnicode)` is a zero-length array, `CreateFileW` has already
+made the 0-byte file, and `VarPtr(b(0))` raises; the unhandled error's box replaces exit 2 with exit 0 once the harness closes it. **Not 997:** the same dialog from the same binary against BETA 995
+(`cut` and `empty`, win32, `--trace`), and the same ten pairs exit 2 on both sides in the final run without `--trace`. For the step that rebuilds tblaunch: make `Flush` skip `WriteFile` (and `b(0)`) when
+`tBuf` is empty; until then a corpus run must not pass `--trace-dir` for all pairs.
+
+### Spike, compile-check, the install
+- `spike-samples.mjs` (headless on a copy of `<install>\projects`, win32, `--copy-dir %TEMP%\lr-s0b-hl-<pid>\hl`, tbbuild not run again): **32 of 32 agree with the oracle's entries** (exit 0, counts 0/0/0/0,
+  rows) in 58 s, load 31%; headless pid -> diagnostics median 490 ms (195-1266). `spike-samples-997.log` / `.json`.
+- `compile-check-997.log`: **10 of 10 agree** (diag-load, diag-load-laa, Samples 1, 6, 19; win32 and win64) on exit code, counts, rows, stub, sources, project info and the language JSON fingerprint;
+  tblaunch launch -> done median 618 ms, headless pid -> done 572.
+- The install, 995 -> 997, depth 2: only the four compiler DLLs (`twinBASIC_win32`, `_win64`, `_llvm_win32`, `_llvm_win64`) and `ide/main.js` (1,253,964 -> 1,253,924 bytes) differ.
+  `locale\en-gb.lang` is identical (sha1 `2cf62524...`), the stubs, the packages and the 32 projects have the same names and sizes. What tblaunch reads from the install has not moved.
+- **The crash path was not exercised on 997**: the three recovered reproducers now compile (`crash-placeholder-interface`, `populatefrom-no-args`: exit 1, 2 errors; `embed-package-...`: exit 0), the same on both
+  sides, and no other project gave exit 4. Exit 4 and `CrashTimerProc` are last confirmed on 995.
+
+### Timing (ms, tblaunch launch -> diagnostics; machine-wide load in brackets; part A running alongside on 997)
+
+| | 995 | 997 (the 995 build) |
+|---|---|---|
+| the 32 samples, win32 | median **518** (sequential pass, load 35%); 510 (the big pass, load 25%) | median **510** (final run, load 25%); 512 (the traced run, load 26%) |
+| the 64 samples, both archs | 510 (load 25%) | 517 |
+| every pair that compiled on both sides | 515 (n 119) | 561 (n 184); traced run 588 |
+| the 119 keys both runs have | 515 | 546 (median of per-key differences +33) |
+| wall of `launchOnDesktop`, same set as above | 980 (n 119) | 1066 (n 184) |
+
+The figure NOTES gave for 995 (518, the 32 samples) is matched: 510. The all-pairs median is higher because the 997 set holds the bugs on win64 and three reproducers that now compile in full; on the 119 common
+keys it is 33 ms higher, which nothing checked here explains (the loads were both 25%, part A included). tbbuild's wall median in this run was 11.1 s against tblaunch's 1.07 s.
+
+### Does anything on 997 say tblaunch's source must change? No.
+No unexplained pair, no note or leftover; the language pack, stubs and package names it reads are identical; the independent replay (headless) and tblaunch agree on 32 of 32 and 10 of 10. The only defect found
+(`Trace.Flush`) is independent of the beta. A change in the page's conversation with the compiler, if main.js's 40 bytes hold one, is part A's to report; no pair here shows it.
+
+### Resume brief (written when the work was finished; nothing is half done)
+- **Established, with numbers:** 196 pairs, 193 same, 3 explained, 0 unexplained (samples 64/64, bugs 123 + 3 of 126, crash 6/6); the 10 damaged-file pairs now agree (tbbuild `4c809d73`); spike 32/32;
+  compile-check 10/10; 510 ms on the samples against 518 on 995; install inputs identical but the compiler DLLs and `main.js`.
+- **Ruled out:** a flaky oracle (`static-ctor-args|win64` is 6 of 6 on two builds); a 997 cause for the ten dialog pairs (995 shows the same with `--trace`); a changed language pack, stub or package list; a tblaunch
+  fault in any of the three explained pairs.
+- **Files:** changed `phase2/{lib,cmp-corpus,compile-check,flake-loop}.mjs`, `phase2/cmp-corpus-oracle.json` (995: 127 entries unchanged; 997: 196); new `phase2/spike-samples.mjs`, `cmp-corpus-run-997.log`,
+  `cmp-corpus-results-997-traced.json`, `cmp-corpus-run-997-final.log`, `cmp-corpus-results-997.json`, `spike-samples-997.{log,json}`, `compile-check-997.log`, `trace-997-interface-extends-itself-win32.txt`.
+  All parse and ran. Nothing staged or committed in either repo.
+- **Next steps:** (1) rebuild tblaunch with 997, then `TB_IDE=<997 exe> node phase2/cmp-corpus.mjs --skip-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64
+  --tblaunch out/launcher/tblaunch.exe --out phase2/cmp-corpus-results-997-rebuilt.json` (about 6 minutes). If the docs repo's `bugs/` has gained projects since, `--skip-oracle` stops at the first without a cached
+  entry: run those with `--only` and no `--skip-oracle`, or `--refresh-oracle` for everything (about 9 minutes, ports 9960-9967). (2) Fix `Trace.Flush` for an empty log, then run with `--trace-dir`: the ten
+  damaged pairs must exit 2. (3) A project that crashes the 997 compiler at compile time, to see exit 4 again. (4) A later beta: add it to `CHECKED_BETAS`, refresh the oracle.
+- **Left running:** nothing. `%TEMP%\lr-s0b-*` and `tbbuild-tmp-9960` to `9963` were removed; no twinBASIC or tblaunch process under any path.
+
+## BETA 997 re-check (Phase 3 step 0, part B2)
+
+State, 2026-10-05, BETA 997 (every run pinned with `TB_IDE`). **Items 1, 2, 4 and most of 5 are done and pass; item 3 (the version check) is built and works, but its premise is wrong for the
+fastest compiles and it needs a decision (below); items 6 (run72) and 7 (the timing comparison) are NOT done, and `handshake-check.mjs` crashes on 997 for a harness reason.** The agent went over its
+tool-call budget (about 90 against 80), so this is a handoff. `node build.mjs --port 9950` built all eight with 997 (tblaunch `out/launcher/tblaunch.exe`, sha1 `2ab7d37270550690bd5a31b543579b1d427448b9`;
+seven probe variants, "flags match" the 997 stubs); `out/launcher-995/` untouched (sha1 `856eee20...`). Nothing staged or committed in either repo.
+
+### 1. `Trace.Flush` (fixed) and 2. no runtime-error box (`Guard.twin`)
+- `Flush` opens the file first and, for an empty log, closes it and returns True (a 0-byte file); `b(0)` is taken only when there are bytes.
+- **`Guard.Die(Where)`**: the message `tblaunch: internal error in <Where>: <description> (error <n>)` on stderr, `Trace.Flush`, `Session.EmergencyCleanup` (`Proc.EndCompiler` on the module-level
+  `Session.cp`, which `Compile` now uses instead of a local, and `RemoveTree workDir`; idempotent), `ExitProcess 2`. Called from `Main`'s `On Error GoTo Oops`, `WebSocket.WndProc`
+  and `Session.CrashTimerProc`. tblaunch has no thread procedure; a new one starts the same way (the rule is in Guard.twin's header). **WndProc no longer swallows the errors of
+  `OnSocketEvent` and `OnTimer`** (it noted them in `cbError` and went on): they are fatal now. `CallOpen/CallMessage/CallError/CallClose` still catch a handler's error and note it
+  (Session's handlers turn it into `sFail 2`). Nothing in the 194-pair corpus, the 320 ws checks or the 100-run loop met such an error.
+- Test verbs in WsCheck.twin: `errtest main|raise|wndproc|timer|timer-bare|compile [<project>] [--ide ..] [--trace <file>]` (`wndproc` posts `WM_TEST_RAISE` to the real window through
+  `WebSocket.RaiseInWindowProc`; `timer` is a stand-in TIMERPROC with Session's three-line guard; `compile` raises in the real WndProc while a real compile runs) and `versiontest <text>...`.
+  `ws-check.mjs` drives them (new tasks `guard main|raise|wndproc|timer`, `guard trace`, `guard timer-bare (control)`, `version text`, and two blocks in `e2e`): **full run 320 of 320
+  checks passed** (262 before). Each guard case: exit 2, the message on stderr, nothing on stdout, **no dialog**; `main` is the empty-array `VarPtr(b(0))` that was the defect; `--trace` files
+  hold the line the verb logged; `compile`: exit 2, no compiler under the copy, no new `%TEMP%\tblaunch-*` folder.
+- **The control found something:** on BETA 997 an error raised in a procedure Windows calls (`timer-bare`: a TIMERPROC with no handler) shows **no box**: tB drops it, the call returns and the
+  run goes on (the verb's loop gives up after 5 s, exit 1, no dialog). The box is for errors on Main's own call chain (B1's defect). So the guards in the OS-called procedures turn a *silent
+  loss* into an exit 2; `ws-check` asserts the silent behaviour, so a build that changes it says so.
+- **The ten damaged-file pairs with `--trace-dir`** (`cmp-corpus-run-997-damaged-traced.log`, `-results-997-damaged-traced.json`, `--only 'damaged-project-modal-box|export-refused-partial-write'`, win32 and
+  win64): 14 pairs (the ten plus the two valid projects of those folders, twice), 14 same, 0 unexplained; the ten files give tblaunch exit 2 and a 0-byte trace file each; no dialog.
+
+### 3. The version check (built; **one decision needed**)
+- `CompilerVersion.twin`: `FromBanner(text)` (the token after `twinBASIC v`: letters, digits, dots, at least two dots, a digit after the last, and something after it, so a cut-off run is not taken),
+  `BetaOf`, `IsChecked` (`CHECKED_BETAS = "995,997"`), `NoteFor`. `Proc.PeekOutput(c)`: `PeekNamedPipe`, nothing taken out, no wait. `Session.ReadVersion` runs after `RunStages` (failed runs too), sets
+  `rVersion`, adds the note; `--json` has `compilerVersion` (string or null) after `rootPort`. Exit codes unchanged. `spawn` and `handshake-check` expectations are unchanged: `spawn` does not read it.
+- Tested: `versiontest` over 14 texts (995, 997 with `\n`, 999, 996a, 9970, 99, 0.16.1, cut off, no dot, `vNext`, `0.15.x`, junk, spaces: the note texts exact); `e2e`: a real compile on 997 gives
+  `compilerVersion "0.15.997"`, `notes []`.
+- **The premise "by the end of the compile it has long been written" is false for the fastest compiles.** The compiler writes the banner (three writes: 1, 37, 1 bytes; the 37 are `twinBASIC v0.15.997 by TWINBASIC LTD` and a
+  line feed, there is no full stop) about **172 ms** after the 42 handshake bytes (min 94, p10 140, p90 265, max 875 over 104 compilers in 45 `probe/run*.tbprobe.log`). Sample 6 (CustomControls) is done
+  170-190 ms after the handshake, so **every Sample 6 run gave `compilerVersion` null and the note "version line was not read"**: 2 of 10 pairs in `compile-check-997-rebuilt.log`, 20 of 20 Sample 6 runs (0 of the
+  other 80) in `flake-loop-997-rebuilt.log`; the slower cmp-corpus run (load 36%) had 0 notes. As built (no wait, as told) the note fires falsely on about one compile in five.
+- **Recommended change (not made, it contradicts "without waiting")**: `CompilerProcess.HandshakeAt As LongLong` (NowTicks after the 42 bytes); `Proc.ReadBanner(c)` replaces `PeekOutput`: an overlapped `ReadFile`
+  into a 255-byte buffer, waited for on its event and the process handle (the pattern of `ReadHandshake`, cancel + `GetOverlappedResult(wait)` on timeout), looping until `CompilerVersion.FromBanner` finds a version
+  or `BANNER_WAIT_MS = 600` have passed since the handshake. When the banner is already there, or the handshake is older than that, it waits for nothing; a banner-less beta would cost at most about
+  140 ms per compile. `BANNER_WAIT_MS = 0` is the brief's behaviour. Test: Sample 6 five times per arch in `ws-check`'s `e2e` (it needs the install's `projects` path), and no "version line" in compile-check and flake-loop.
+
+### 5. The checks with the 997 build (`2ab7d372`)
+| check | result |
+|---|---|
+| `cmp-corpus --skip-oracle`, samples, bugs and crash, win32 and win64 (`cmp-corpus-run-997-rebuilt.log`, `-results-997-rebuilt.json`) | **194 pairs: 191 same, 3 explained, 0 unexplained** (samples 64/64, bugs 121 + 3 of 124, crash 6/6). 194, not 196: DOCS `fca1f589` deleted `bugs/filed/boolean-intdiv-string/` (#2439 closed, not a bug); its cached entries are left in the oracle file. The 3: `interface-extends-itself` twice, `static-ctor-args|win64` |
+| `compile-check` | 10 of 10 agree (the two Sample 6 pairs carry the false note above) |
+| `ws-check` (full) | 320 of 320 |
+| `handshake-check` | **crashed**, see below: its first 11 cases (good, split, banner, idle, short, exit3, close, badkey, badport, bigport, missing stub) passed; the 55 were not reached |
+| `spawn-matrix` | 74 of 74 clean; median 215.5 ms to the 42 bytes at 52% load (win32 221.2, win64 203.1) |
+| `kill-check` | 3 of 3 clean |
+| `flake-loop --runs 100` | 0 timeouts, 0 other (every run its project's exit code) |
+| `tests/codec/run.mjs --beta 997` | PASS, failures 0 |
+
+`handshake-check.mjs` fails at line 149 (`makeIdeCopy` for the Desktop search): `refusing to replace ...\Desktop\twinBASIC_IDE_BETA_997`. Its decoy `twinbasic_ide_beta_997` ("not the right case") collides with the
+copy's folder on a case-insensitive disk now that the copy is named `_997`; the decoy names (`996a`, `999`, `997`, `998`) were chosen for 995. Fix: derive them from the copy's beta `n`: `${n+1}a`, `${n+2}` (no exe),
+`twinbasic_ide_beta_${n+3}`, a file `${n+4}`. This is not a tblaunch fault (the same script passed 55 of 55 on 995).
+
+### 7. Timing (ms, tblaunch launch -> diagnostics, from `cmp-corpus-results-997-rebuilt.json`; the tblaunch phase ran alone: 346 s, machine load 36%)
+Samples win32 median **573** (n 32); samples both archs **599** (n 64); every pair that compiled **645** (n 182). B1's 995 build on 997: 510 / 517 / 561 at 25% load. About 12% slower on the samples at 11 points more machine load.
+`compile-check` tblaunch launch -> done median 756 ms (n 10). Whether the rebuild costs anything is **not established**: do an A/B (below).
+
+### Resume brief (written at the tool-call limit; items 6 and 7, the banner decision and the handshake-check fix are open)
+- **Established, with numbers:** above. The build is `2ab7d372`, 0 errors, and it contains the Trace fix, the guards, the version check as the brief asked (no wait). Every table row except `handshake-check` passed.
+- **Ruled out:** a 997 cause for anything (nothing differs from the 995 build's behaviour but the three explained pairs); a box for an error in an OS-called procedure (there is none: it is lost silently); a banner within 94 ms
+  of the handshake (so a peek at the end of a fast compile misses it).
+- **Files changed (all build):** `src/launcher/Sources/` `Trace`, `Launcher`, `Proc`, `Session`, `WebSocket`, `WsCheck` (`.twin`, edited), `Guard.twin` and `CompilerVersion.twin` (new); `phase2/ws-check.mjs`;
+  new in `phase2/`: `cmp-corpus-run-997-rebuilt.log` + `-results-997-rebuilt.json`, `cmp-corpus-run-997-damaged-traced.log` + `-results-997-damaged-traced.json`, `compile-check-`, `ws-check-`, `handshake-check-`,
+  `spawn-matrix-`, `kill-check-`, `flake-loop-`, `codec-997-rebuilt.log`. `src/shared/Sources/Win32.twin` was not touched (`PeekNamedPipe` is declared privately in Proc.twin). Not mine, untracked in `phase2/`:
+  `cmp-corpus-oracle-997-8lanes.json`, `cmp-corpus-run-997-8lanes.log`. `out/launcher/` and `out/probe/` are the 997 builds.
+- **Next steps (the main session launches the agent; each from LR with `TB_IDE=%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_997\twinBASIC.exe`):**
+  1. The user/coordinator decides the banner: keep "no wait" (and accept the false note on fast compiles), or the bounded wait above. If the wait: edit `Proc.twin` (`HandshakeAt`, `ReadBanner`, drop `PeekOutput`
+     and its Declare), `Session.ReadVersion` (call `ReadBanner`), add the Sample 6 runs to `ws-check`'s `e2e`.
+  2. Fix `handshake-check.mjs`'s decoy names as above and run it: the 55 must pass.
+  3. `node build.mjs --port 9950` (all eight), then rerun the whole table with the final binary: `node phase2/cmp-corpus.mjs --skip-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64
+     --tblaunch out/launcher/tblaunch.exe --work-name lr-s0b2-cc --out phase2/cmp-corpus-results-997-rebuilt.json` (6 min; expect 191 + 3), the damaged pairs (`--corpus bugs --bug-archs win32,win64 --only
+     'damaged-project-modal-box|export-refused-partial-write' --trace-dir <a folder> --work-name lr-s0b2-dm`), `compile-check.mjs`, `ws-check.mjs`, `handshake-check.mjs`, `spawn-matrix.mjs`, `kill-check.mjs`,
+     `flake-loop.mjs --runs 100`, `node tests/codec/run.mjs --beta 997`. Run them one after another in one background command, with nothing else on the machine.
+  4. **Item 6:** `cd probe && node session.mjs --out run72 --shell ../out/probe/probe_shell.exe --stubs ../out/probe` (diag-load; port 9781): census clean, stream equals file; then `node norm-app.mjs app-run72.txt
+     app-run71.txt --sort` must print no difference beyond what two captures of one scenario show (`(no differences)` after `--sort`, as for 62/63 and 54/55; the order of a few cross-channel lines). Write the short
+     run72 note in `src/probe/NOTES.md`. Leave run72's files.
+  5. **Item 7:** an A/B under one load: `node phase2/cmp-corpus.mjs --skip-oracle --corpus samples --sample-archs win32 --tblaunch out/launcher-995/tblaunch.exe --work-name lr-s0b2-ab --out <f>` and the same with
+     `out/launcher/tblaunch.exe`, back to back; report both medians and the load next to B1's 510 / 561.
+- **Left running:** nothing (no process under any copy's path). Removed: `%TEMP%\lr-s0b2-trace`, `%TEMP%\lr-p2-handshake` (the crashed check's copy). Left alone, because a path built from a variable was refused by the
+  safety check and they may not be mine: `%TEMP%\lr-p2-ws`, `lr-p2-kill`, `lr-p2-matrix` (the phase2 scripts' standing copy folders), `lr-p2-container`, `lr-p2cc8-7112`.
+
+### B2, resumed (Phase 3 step 0, part B2): items 1 and 2 done and built; items 3-5 started as one background command that was still running at the tool-call limit
+
+State, 2026-10-05, BETA 997 (every run pinned with `TB_IDE`). Nothing staged or committed in either repo. `node build.mjs --port 9950` was run after the last source edit: **8 built, flags match** (tblaunch.exe 12.0 s, 0 errors).
+
+**1. The version comes from the page's own source, `threads` (done).**
+- `Session.SendThreads`, called right after `SendRoot 40` in `FsReply`, sends `{"seq":0,"type":"request","command":"threads","arguments":{}}` on the debugger channel, byte for byte what the page sends (run71: 0.08 ms after StartCompiler; the compiler answers 0.1 ms later). `DebuggerItem` hands a `resp` named `threads` to `ThreadsReply`, which sets `rVersion` from the first thread name `CompilerVersion.FromThreadName` reads: `COMPILER [Win32] v0.15.997` gives `0.15.997`. The name must start with `COMPILER ` (any case); the version is the run of letters, digits and dots after the last ` v`, with at least two dots and a digit after the last. The old "something must follow it" rule is gone (a thread name is not cut off like a pipe peek).
+- `Session.NoteVersion` (was `ReadVersion`) adds the same two notes as before: a beta not in `CHECKED_BETAS` (995, 997), and no version read. The second note now says "the compiler's version was not read" (it had "version line"). A run that fails before StartCompiler (the load stage) never sends `threads`, so it carries the "not read" note, as it did when the banner was not there yet.
+- Removed: `Proc.PeekOutput` and its `PeekNamedPipe` Declare, `CompilerVersion.FromBanner`. `HandshakeAt` and `ReadBanner` were B2's recommendation and never built. `versiontest` now takes thread names (Launcher usage text, `WsCheck.twin`).
+- **Evidence.** `ws-check.mjs --only version`: 42 of 42 (20 names: `COMPILER [Win32|Win64] v0.15.995|997`, lower case, text after the version, `COMPILER v1 v0.15.997`; 999, 996a, 9970, 99, 0.16.1 give the unchecked note; `v0.15.`, `v0.15`, `vNext`, `v0.15.x`, `COMPILER [Win32]`, `MAIN_THREAD [IDLE]` and the old banner text give "not read"). `ws-check.mjs --only e2e --skip-net`: **98 of 98**, with a new block in `e2e` (Sample 6 copied to `%TEMP%\lr-s0b3-s6-*`, 10 runs per architecture, removed by the script): **"sample 6: 20 of 20 runs gave compilerVersion 0.15.997"**, each with exit 0 and `notes []`. The diag-load compile gives `0.15.997`, `notes []`.
+- compile-check's 10 pairs carry no version note, and flake-loop's 20 Sample 6 runs none: read them from `compile-check-997-resumed.log` (no "tblaunch notes" line) and `flake-loop-997-resumed.log` (no "notes" on any line).
+
+**2. handshake-check (fixed).** The decoys are derived from the copy's beta `n` (`betaN`, from the folder name of the copy): `n+1` with an `a`, `n+2` without an exe, `twinbasic_ide_beta_<n+3>`, a file `n+4`, so no decoy can be the copy's own folder. It has not been run to the end yet: it is the fifth step of the chain below.
+
+**3-5. The chain (one background Bash command, started from LR with `TB_IDE` set; Bash task `bba8fqm9s`).** Each step writes its own log in `phase2/` and ends it with a line `exit code <n>`; the last step writes `phase2/s0b3-chain-done.txt`. In order:
+1. `cmp-corpus-run-997-resumed.log` + `cmp-corpus-results-997-resumed.json`: samples,bugs,crash, win32 and win64, `--skip-oracle`, `--work-name lr-s0b3-cc`. Expect 191 same, 3 explained of 194.
+2. `cmp-corpus-run-997-resumed-damaged.log` + `-results-997-resumed-damaged.json`: the damaged pairs, `--trace-dir %TEMP%\lr-s0b3-trace`, `--work-name lr-s0b3-dm`. Expect exit 2 for the ten files, a 0-byte trace file each, no dialog.
+3. `compile-check-997-resumed.log`, 4. `ws-check-997-resumed.log` (full), 5. `handshake-check-997-resumed.log` (the 55 must pass), 6. `spawn-matrix-997-resumed.log`, 7. `kill-check-997-resumed.log`, 8. `flake-loop-997-resumed.log` (`--runs 100`, expect 0 timeouts), 9. `codec-997-resumed.log` (`tests/codec/run.mjs --beta 997 --port 9970`).
+10. run72: `probe/` `node session.mjs --out run72 --shell ../out/probe/probe_shell.exe --stubs ../out/probe --port 9781` into `phase2/session-run72.log`, then `node norm-app.mjs app-run72.txt app-run71.txt --sort` into `phase2/norm-app-run72-vs-run71.txt` (expect `(no differences)` after `--sort`). The run72 note in `src/probe/NOTES.md` is **not written yet**.
+11. The timing A/B, four passes over the 32 samples on win32 (`--corpus samples --sample-archs win32`, `--work-name lr-s0b3-ab`): `ab-997-pass1-build995.log/.json` (`out/launcher-995`), `pass2-build997`, `pass3-build997` (`out/launcher`), `pass4-build995`. Each log's line `tblaunch phase: N s, machine load X%` is the load; the median launch-to-diagnostics time is in the results JSON (the same field `cmp-corpus-results-997-rebuilt.json` was read from); B1's 995 build on 997 gave 510 ms at 25% load, B2's rebuild 573 ms at 36%.
+
+### Resume brief (B2 resumed; written at the tool-call limit with the chain still running)
+- **Established:** item 1 and its evidence above; item 2 as code (not yet run); the build is final (8 built).
+- **Ruled out:** nothing new. The banner is not read anywhere any more.
+- **Files changed (all build):** `src/launcher/Sources/` `CompilerVersion.twin` (rewritten), `Session.twin`, `Proc.twin`, `WsCheck.twin`, `Launcher.twin`; `phase2/handshake-check.mjs`, `phase2/ws-check.mjs` (the `version text` cases and the Sample 6 block). New in `phase2/` as the chain makes them: the logs and JSON listed above.
+- **First thing the next agent does:** check whether the chain is alive (`phase2/s0b3-chain-done.txt` exists, or a `node` process runs a `phase2/*.mjs` script or `session.mjs`; look before starting any twinBASIC run, the chain holds ports 9950-9970 and 9781). If the file exists, read the logs: for each step the last line `exit code` and its summary line (corpus: the `same / explained / unexplained` counts; ws-check, handshake-check: `N of N checks passed`; compile-check: `10 of 10`; flake-loop: timeouts; codec: PASS). If the chain was killed (a log without its `exit code` line, no done file), rerun only the steps without one, from the order above, one after another in one background command.
+- **Still to do after the logs are read:** write the run72 note in `src/probe/NOTES.md` (census clean, stream equals file, the `norm-app` result); compute the A/B (median of each build over its two passes, the load of each pass) and add it here beside B1's 510 ms; fill in the final table here (item 3's expected results are in B2's Resume brief above); remove the scratch folders (`%TEMP%\lr-s0b3-trace`, and any `%TEMP%\lr-s0b3-cc-*`, `lr-s0b3-dm-*`, `lr-s0b3-ab-*`, `lr-s0b3-s6-*` left by a killed run: name each literally, after listing which exist); look for processes under every copy's path; leave `%TEMP%\lr-p2-ws`, `lr-p2-kill`, `lr-p2-matrix` in place.
+- **Left running:** the chain (Bash task `bba8fqm9s`), unless the harness ended it with this agent.
+
+### Results of the chain (read by the main session, 2026-10-05; step 0 is done)
+
+The chain ran to its end (`s0b3-chain-done.txt`), and every log ends in `exit code 0`. The binary is the final 997 build.
+
+| check | result |
+|---|---|
+| corpus, `--skip-oracle` | 194 pairs: 191 same, 3 explained, 0 unexplained (samples 64 of 64, bugs 121 + 3 of 124, crash 6 of 6) |
+| the damaged pairs, `--trace-dir` | 14 of 14 same; each damaged file exits 2 with a 0-byte trace and no dialog |
+| compile-check | 10 of 10 pairs agree, and none carries a version note |
+| ws-check | 373 of 373, with Sample 6 giving `compilerVersion` 0.15.997 in 20 of 20 runs |
+| handshake-check | all 55 pass, with the decoys derived from the copy's beta |
+| spawn-matrix, kill-check | all pass, nothing left under the copy |
+| flake-loop, `--runs 100` | 0 timeouts, 0 other failures |
+| codec | PASS: 892 items, 0 unparsed, 0 failures |
+| run72 (tbprobe built by 997) | stream equals file (160 socket records, 1,247 log lines); census 0 CLOBBERED-HDR, 0 UNPARSED; `norm-app --sort` against run71 (C probe): no differences |
+
+**The timing A/B** (the 32 samples, win32, four passes back to back, launch to diagnostics, median):
+
+| pass | build | median | load |
+|---|---|---|---|
+| 1 | 995 | 700 ms | 55% |
+| 2 | 997 | 673 ms | 51% |
+| 3 | 997 | 695 ms | 51% |
+| 4 | 995 | 673 ms | 53% |
+
+Both builds average about 685 ms. The 997 rebuild costs nothing. The rise from B1's 510 ms (at 25%) and B2's 573 ms (at 36%) is the machine's load.
+
+Removed afterwards: `%TEMP%\lr-s0b3-trace`. No other `lr-s0b3-*` folder was left, and no process runs under any copy.
+
+## Next (Phase 2's other parts), written before Session existed
+
+`Session` takes `CompilerProcess.Port` and `.Key` (URLs `ws://localhost:<port>/<key>/root`, `%7B` for the
+brace in the path), and owns the compiler through `EndCompiler`. `Container.ReadSettings` gives the text
+that `Json` will parse (push 243 needs it; the stub choice needs only the two flags). Win32.twin is
+shared with tbprobe: `node build.mjs probe` after any change to it.
+
+## Folder projects (every `<project>` takes an exported folder; `compile --import`)
+
+State, 2026-10-05, BETA 997. **Built (`node build.mjs launcher --port 9950`: 0 errors, 9.4 s; tblaunch.exe sha1 `42bc91e0f267310d4c74d2b712984f2b794686ba`).
+`phase2/folder-check.mjs` passes all its checks (181 of 181 for pack, refuse, settings; 150 of 150 for import, compile, decoy, timing). The main session reran
+it and finished the regression rerun (the last subsection). `src/shared/` and `WsCheck.twin` untouched.**
+
+### Design (as decided, nothing changed)
+- `Sources/Pack.twin` (new): `PackFolder(folder, folderName, ByRef Packed(), ByRef Why)` is a port of impexp's `importProject`/`buildTree`/`serialize`/`toCrlf`/`categoryFor`/`projectNameIn`, writing
+  into one growing buffer as it reads (folders first, then files, each sorted with `Json.CompareUnits`, a stable merge sort): the five standard folders added at the root and in each folder directly
+  under `Packages` (top name matched in ASCII case-blind, as the regexp does) that holds a file named exactly `Settings`; "have" is decided with `toLowerCase` incl. the Kelvin sign; `.git` any case left out,
+  `.meta` packed; LF -> CRLF for `.twin/.bas/.cls` (a bare `.twin` is not one); categories by exact name; root named from `project.name` (BOM stripped, last duplicate wins, not a string/empty/not JSON -> the folder's
+  name). Paths over 240 characters get `\\?\`. `WriteNewFile` (CREATE_NEW), `ImportFile` (compare, write beside + `MoveFileExW`), `LastMicroseconds`.
+- `Container.Resolve(Arg, ByRef Settings, ByRef LoadPath, ByRef IsFolder, ByRef Packed(), ByRef Why)`: a file gives `ReadFileSettings` (the old `ReadSettings`) and its full path; a folder is packed, its Settings are read
+  from the packed bytes with the same `Walk`, LoadPath is `<parent>\<folder name>.twinproj` (trailing separators stripped; a drive or share root is refused). `ReadSettings` is now a wrapper over `Resolve`, so
+  `spawn`, `settings` and `wsexit` needed no edit. `SetImport(doImport, doOverwrite)` is module state that `Resolve` reads (set only by `compile`).
+- `Session.Compile` calls `Resolve`; in the LoadProject step a folder sends root request 2 (`shAB`: base64 text of the container, then the virtual path), a file request 1 as before. Request 41 was NOT needed.
+- `tblaunch pack <folder> <file>` (CREATE_NEW, refuses an existing file with exit 2) prints `{"bytes":N,"ms":T}` (ms = the packing alone). `compile --import [--overwrite]`: written in `Resolve`, before any compiler;
+  same bytes there -> left alone; different -> exit 2 unless `--overwrite`; `--overwrite` without `--import` -> exit 2 (CompileCmd). `Launcher.Usage` has the `<project>` block, `pack`, `--import`/`--overwrite`, and
+  "a folder with no Settings file" under exit 2, with the blank lines between blocks kept.
+- Build path from the AllProjectsLoaded reply for a folder project (`--json` `buildPath`): `<parent of the folder>\Build\<project name>_win32.exe`, e.g. folder `...\dc\clean` -> `...\dc\Build\HelloWorldProject_win32.exe`,
+  the same as for the packed file at the virtual path (the compile pairs compare `buildPath` too).
+
+### Evidence (`node phase2/folder-check.mjs [--only pack,refuse,settings,import,compile,decoy,timing]`, TB_IDE = the 997 install, 4 jobs)
+- pack: byte-identical to `importProject`: 32 of 32 samples, 16 of 16 packages, 2 of 2 diag trees, 57 of 57 `bugs/*/src` and `bugs/filed/*/src` (read in place), 20 of 20 edge trees (no standard folders, packages with and without Settings and
+  folders, lower-case `packages`/`settings`, Kelvin-sign `Packages`, `.git`/`.GIT`/`.gIt`, BOM, no/non-string/empty/duplicate/non-ASCII/escaped `project.name`, bad JSON, LF/CRLF/mixed/CR-only/binary and `.TWIN`/`.twin`/`.twin.txt`,
+  empty files and nested empty folders, `B a _ ä Z` and U+FF21 beside U+1F600, a file called `Sources`, `.meta`, root `settings`). 25 s at 4 jobs.
+- refuse (exit 2, one line each): no Settings (compile, pack), a path that does not exist (compile: "cannot open ... (error 2)", pack), a drive root (compile, pack), pack onto an existing file (file unchanged).
+- settings: 34 of 34 lines equal to the packed file's (`file` apart); spawn stubs equal on diag-load and diag-load-laa, win32 and win64.
+- compile: **97 of 97 pairs agree** in everything but timing (win32 89 of 89: 32 samples + 57 bugs; win64 8 of 8: 2 diag, Samples 1, 2, 6, `static-ctor-args`, `generic-body-error`, `module-named-like-project`); exit codes 0 x86, 1 x10, 3 x1 on both
+  sides. The compared object is `runs[0]` minus `stageMarks marks compilerPid rootPort ports compilationStarts sourcesPublished pkg launcherPid licenceResult`. 126 s.
+- decoy: with the virtual path holding a different project (erroring decoy by a clean folder, and the reverse) the result follows the folder; the decoy's size, mtime and sha1 and the folder's listing (names, sizes, mtimes, sha1) are unchanged;
+  nothing appeared beside the folders. With the virtual path absent every pair above ran, so the compiler does not need it.
+- import (Sample 1, Sample 2, `bugs/static-ctor-args`): the file is byte-identical to `importProject`'s; `--json` equals the plain compile's; a second run keeps its mtime; a differing file without `--overwrite` gives exit 2, no stub/pid in the JSON,
+  file unchanged; with `--overwrite` it is replaced; `compile <file> --import [--overwrite]` writes nothing and gives the plain result; `--overwrite` alone gives exit 2.
+- timing: pack of the VB package (2,810,964 bytes): median **61.9 ms** of 5 (59.2 59.6 61.9 65.2, and a cold first run of 1,421.8 ms); launch to diagnostics, win32, 32 samples, order alternated, load 31%: **folder median 544 ms, file 534 ms**.
+- regression (this build): compile-check exit 0 (10 pairs agree), container-check all passed, kill-check all passed, handshake-check **55 of 55**, `node tests/codec/run.mjs --beta 997 --port 9970` PASS, failures=0.
+
+### Surprises
+- `put` is a keyword: a variable of that name gave TB5179/TB5184/TB5079 at its first use (renamed `written`). Nothing else failed to compile.
+- The first pack of a tree after a quiet spell took 1.4 s against 60 ms for the next four: file cache, not the packer.
+- Request 2 worked at once with no request 41, and the compiler never touched the virtual path (decoys).
+
+### Files (all build)
+New `src/launcher/Sources/Pack.twin`, new `phase2/folder-check.mjs`; changed `Container.twin` (Resolve, SetImport, the ReadSettings wrapper, SettingsFromBytes, ReadFileSettings), `Session.twin` (inFolder, inPacked,
+the Resolve call, request 2), `CompileCmd.twin` and `Launcher.twin` (both rewritten whole: options, `pack`, usage text), this file.
+
+### The regression rerun (the main session, 2026-10-05, the same build; done)
+- `folder-check.mjs`, rerun whole: **330 of 330** (the agent's count was 331; every section's numbers are the same: pack 127 of 127, compile 97 of 97 with exit codes 0 x86,
+  1 x10, 3 x1, both decoys, the refusals, settings 34 of 34, the spawn stubs, import on 3 trees). At 22% load: folder median 462 ms, file 440 ms; the VB package packs in a median 57.5 ms.
+- `cmp-corpus.mjs` with the command below (work name `lr-main-cc`): **191 same and 3 explained of 194**, as in B2; tblaunch launch to diagnostics median 602 ms at 33% load.
+- `spawn-matrix.mjs` 74 of 74 clean; `ws-check.mjs` **373 of 373**.
+- **The agent's "no cached oracle result" came from its `TB_IDE`, written with forward slashes.** The cache was keyed by the IDE's path as given, so
+  `C:/Users/...` missed every entry: with forward slashes the run stops at once with that message, with backslashes the same run finds the pair. `cmp-corpus.mjs` now keys
+  the cache by `path.resolve(ide)`, and the forward-slash run finds its entries; the oracle file is unchanged by either.
+- Nothing left: no `%TEMP%\lr-fc*` or `lr-main-*` folders, nothing running.
+
+### The agent's resume brief, as it stood (every step above is done)
+- **Still to do** (each from LR with `TB_IDE=%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_997\twinBASIC.exe`, one at a time, nothing else on the machine):
+  1. `node phase2/spawn-matrix.mjs` (expect 74 of 74 clean) and `node phase2/ws-check.mjs` (full; the last run was 373 of 373). Not run yet.
+  2. `cmp-corpus`: `node phase2/cmp-corpus.mjs --skip-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tblaunch out/launcher/tblaunch.exe --work-name lr-fc-cc --out <a file outside phase2>`
+     stopped at once with exit 2: **"no cached oracle result for samples/_ActiveX Control/projectName.twinproj|win32"**. Read the oracle option at the top of `phase2/cmp-corpus.mjs` and the keys of `phase2/cmp-corpus-oracle.json` and
+     `phase2/cmp-corpus-oracle-997-8lanes.json` (untracked, not mine); the B2 resumed run used the same flags and found its entries, so either the default oracle file was replaced since or the install's `projects\_ActiveX Control` holds a
+     differently named file now. Expect 191 same and 3 explained of 194. Note that compile-check (10 of 10) and the 97 file-side runs of folder-check already agree with the folder side.
+  3. Fold `Pack` and the folder arguments into "What exists" and "Commands" at the top of this file if wanted.
+- **Left running:** nothing (folder-check ended its own IDE copy and checked that no process runs under it). `%TEMP%\lr-fc-<pid>` and `%TEMP%\lr-fc-copy-<pid>` are removed by the script at exit; the cmp-corpus run that failed at its start may have
+  left `%TEMP%\lr-fc-cc*`: list before removing, and name each folder literally. The main session's new `out/launcher/tblaunch.twinproj` is theirs; ignore it.
+
+## Build (Phase 3 step 1a)
+
+State, 2026-10-06, BETA 997 (every run pinned with `TB_IDE`). **`tblaunch build` is written and built (`node build.mjs launcher --port 9950`: 0 errors, 8.8 s), agrees
+with `tbbuild --build --json` on 6 of 6 pairs (`phase3/build-check.mjs`), and the guarded `--no-register` registry check on the `_ActiveX DLL` template passed (0 keys differ).**
+`compile-check` 10 of 10 and `handshake-check` 55 of 55 on this build (help check included). `tests/codec/run.mjs` not run: Codec, Json and Base64 are untouched. Nothing committed.
+
+```
+tblaunch build <project> [--arch win32|win64] [--out <dir>] [--no-register] [--json] [--timeout <s>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]
+```
+Exit codes are tbbuild's: 0 built; 1 compile errors (nothing is built, `buildAttempted` false); 2 harness failed; 3 the compile never settled; 4 the compiler crashed; 5 the build failed after a clean
+compile, `message` = the failing line of the log. `--json` is compile's object plus `built` (the file, or null), `buildLog` (console lines from `[BUILD] Starting...`), `buildAttempted`, `buildReply`
+(the doBuild reply as sent), `buildPush` (push 236 seen), `buildMs` (`doBuildToDone`, `launchToDone`, `startToDone`) and for exit 5 `failed`. Text: compile's text, then `built: <file>`; for exit 5 the log on stdout, the message on stderr.
+
+| file | change |
+|---|---|
+| `Sources/BuildCmd.twin` | new: `CmdBuild`, compile's command line plus `--out`, `--no-register`; makes the `--out` folder (its parent must exist) |
+| `Sources/Session.twin` | `PH_BUILD`; state `oBuild/oOutDir/oNoRegister`, `bLines`, `rBuilt`, `rBuildLog`; `SetBuild`, `PrepareOut`, `SendMassage` (push 243's answer), `RunBuild`, `BuildOutput`, `BuildReply`, `BuildCheck`, `FinishBuild`, `IsFailureLine`, `PlainText`, `BuildText`, `BuildJsonFields`; hooks in `Compile` (`RunBuild` after a clean `RunStages`), `RootPush` (243, 250, 236), `DebuggerItem` (doBuild reply, output events in `PH_BUILD`), `SClose` |
+| `Sources/Launcher.twin` | `Case "build"`, the usage line and the `build` block |
+| `../../phase3/build-check.mjs`, `build-regcheck.mjs` | the two checks; logs and JSON beside them as `build-check-*-997.*`, `build-regress-*-997.log`, `build-regcheck-*-997.*` |
+
+### How it works
+- **Same load and compile as `compile`**; a build is asked only for exit 0 (a warning does not stop it, as in tbbuild). Then `RunBuild`: wait for root push 250 (`rHaveLicenceResult`; up to 60 s, as tbbuild's Build press waits), **only then** send
+  `{"seq":1,"type":"request","command":"doBuild","arguments":{"projectFullPath":<LoadProject's path>,"cleanOnly":false,"ignoreOldBuild":false}}` on the debugger channel. If push 250 never comes no doBuild is sent and the result is **exit 5**
+  ("cannot build: the compiler had not answered the licence key's validation after 60 s, so no build was asked for"), tbbuild's mapping for the same case (its `pressBuild` throws, `buildProject` returns it). **This path was not run**: the push came in every run.
+- **The log.** Each debugger `output` event's HTML becomes text (tags dropped, `&amp; &lt; &gt; &quot; &apos; &nbsp;` and numeric references decoded, as the console's textContent), is split at line feeds and each line trimmed (tbbuild's reader trims the same way);
+  `buildLog` starts at the line `[BUILD] Starting...`. Raw line counts equal tbbuild's in every pair (3 and 3, 0 and 0), so no blank-line rule was needed. The verdict is tbbuild's rule on the lines, not the reply's flag: `[LINKER] SUCCESS created output file '<f>'`,
+  or a `[BUILD] Creating TWINPACK file '<f>'` line followed by `[BUILD] successful.`, is success; otherwise the first line matching `BUILD_FAILED` or `NATIVE EXCEPTION:` is the message (a success line wins, as in tbbuild).
+- **The doBuild reply and push 236** (facts-protocol 6.2 lists the failed-build reply as UNKNOWN; now seen): success `{"type":"response","seq":2,"request_seq":1,"success":true,"command":"doBuild"}`, then root push 236 within milliseconds. Failure
+  `{"type":"response","seq":2,"request_seq":1,"success":false,"command":"doBuild","message":"Compilation failed.  Check the debug console for more information."}` and **no push 236** (a 3 s wait for it timed out: Sample 23 `doBuildToDone` 2,992 ms; with the wait
+  skipped after a reply that is not `success:true` it is 1.3 ms). The reply only shortens that wait; it never decides the result.
+- **Where the build goes.** No `--out`: where the project's settings say, as the Build button does: Sample 1 gives `<project folder>\Build\HelloWorldProject_win32.exe`, equal to the `buildPath` of the AllProjectsLoaded reply, with the project file's sha1 unchanged.
+  `--out <dir>` / `--no-register`: push 243's payload (`i32 flags` + settings JSON) is parsed, `project.buildPath` = `<dir>\${ProjectName}_${Architecture}.${FileExtension}` (the template tbbuild's stage uses) and/or `project.dllRegisterAfterBuild` = false are set with
+  `JsonValue.SetMember`, and the serialized object goes back in request 24 (flags 0). **The compiler honours it**: in every `--out` pair the AllProjectsLoaded `buildPath` and the built file are under `<dir>`, and the project file's sha1 is unchanged on both sides, so no
+  staged copy is needed. With neither option request 24 is empty, as for `compile`.
+- After a failed build the compiler is still shut down politely (request 9); a connection that closes during the build is exit 5 with the `NATIVE EXCEPTION:` line if one was logged, else "the <channel> connection closed ... during the build". **Not run** (no crash reproducer was used);
+  nor was a project with `[RunAfterBuild]` (the build ends at the reply and push 236; whatever the Sub prints is not read) or LLVM.
+
+### Evidence (`phase3/build-check.mjs`, TB_IDE = the 997 install; tbbuild on two lanes, ports 9980-9981, an install copy per lane; tblaunch one at a time on a copy; each side on its own copy of the project; log `build-check-run-997.log`)
+| pair | exit (both) | counts / rows | built file | log (3 lines unless noted) | other |
+|---|---|---|---|---|---|
+| Sample 1 win32 | 0 / 0 | equal | `HelloWorldProject_win32.exe`, 26,624 bytes both | equal after masking the path | pe-flags equal; sha1 differs |
+| Sample 1 win64 | 0 / 0 | equal | `..._win64.exe`, 27,648 bytes both | equal | pe-flags equal; sha1 differs |
+| Sample 7 (package) | 0 / 0 | equal | `.twinpack`, 5,907 vs 4,316 bytes | `[BUILD] Creating TWINPACK file '<path>'`, `[BUILD] successful.`: equal | 6 of 6 entries, 5 byte-equal, `Settings` 771 vs 852 bytes |
+| Sample 23 (no `Sub Main`) | 5 / 5 | equal | none | `[BUILD] Starting...`, `[COMPILER] error binding to subroutine Main(): Unrecognized symbol 'Main'`, `[BUILD] failed`: equal | message `[BUILD] failed` equal |
+| diag-load | 1 / 1 | equal (4/1/1/1, 7 rows) | none | 0 lines both | no build on either side |
+| default placement (no `--out`) | 0 | | in the project's `Build` folder, `built` = `buildPath` | | project sha1 unchanged |
+- **Every line that differs** between the sides' logs after masking paths and times: none. The only unmasked difference is the file name in an exe's pe-flags text, which was the harness's own copy name (fixed).
+- Sample 1's log lines: `[BUILD] Starting...`, `[LINKER] SUCCESS created output file '<path>'`, `[LINKER]    Launch EXE  Open Folder`.
+- **Timing, tblaunch build, launch to built, Sample 1 win32, median of 5: 1,711 ms** (1,618-1,971; process wall median 2,233 ms; machine load 43%; a first run of the same loop at load 100% gave 2,381). Where it goes: the licence result arrives 1.59-1.95 s after the launch
+  (about 1 s after StartCompiler) while the compile is done at 0.61-0.96 s, so a build waits about 1 s for push 250; `doBuild` to built is 14-24 ms (median 17). (Compile alone: launch to done median 849 ms in compile-check.)
+- **Registry (`phase3/build-regcheck.mjs`, `build-regcheck-run-997.log`).** `reg.exe export` from Node before and after `tblaunch build <_ActiveX DLL copy> --arch win32 --no-register --out <temp>`: **HKCU\Software\Classes 38,273 keys before and after, VBA 8 and 8, Office 2,553 and 2,553: 0 keys
+  differ** (0 protected, 0 noise). Build exit 0, `NewProject_win32.dll` in the temp folder, project sha1 unchanged, nothing left running. Honest limit: the template's Settings has **no `project.dllRegisterAfterBuild` key**, so the compiler's default applies; the check shows that the registry did
+  not change, not that it would have without the flag (the opposite run is forbidden). The first attempt of the script stopped at once with exit 2 (the install copy has no `projects` folder; the template is now read from `<install>\projects`), before any export or build.
+
+### Open
+- Sample 7's twinpack differs in size (5,907 vs 4,316 bytes) with 5 of 6 unpacked entries byte-equal and only `Settings` different (tbbuild's staged copy rewrites `project.buildPath` and the id); the container-size difference itself is not explained (folder entries and the header were not listed).
+- The exes differ in sha1 at equal size and equal pe-flags; the cause (a timestamp is likely) was not examined.
+- Not run: the licence-timeout path, a crash during a build, `[RunAfterBuild]`, LLVM, a folder project or `--import` with `build`, a project whose build path has no existing parent folder.
+- `tbbuild` leaves `%TEMP%\tbbuild-tmp-<port>` and `tbbuild-wv2-<port>` for ports 9980 and 9981; they were there before this step's runs (or are recreated by tbbuild at each start) and are not removed here.
+- No twinBASIC defect was met.
+
+## Step 1c, part A (two changes to tblaunch's source; BETA 997)
+
+State, 2026-10-06: **both changes are written, built (`node build.mjs launcher --port 9950`: 10.3 s, 0 errors) and checked; the work is finished, nothing is half done, nothing is committed.**
+Files: `Sources/Json.twin` (`Json.SerializeIndented` and its helpers `WriteIndentedValue`, `JsKeyOrder`, `ArrayIndexOf`, `JsNumberText`), `Sources/Session.twin` (`SendMassage`, `RunBuild`,
+`BuildOutput`, `StartBuildCrashTimer`, `BuildCrashTimerProc`, `FinishBuild`), `Sources/Proc.twin` (`TestTerminate`), `tests/codec/` (`edge-cases.mjs` new; `Sources/Test.twin`, `run.mjs`,
+`compare.mjs`), and two new scripts, `phase3/1c-a-req24.mjs` and `phase3/1c-a-endbuild.mjs` (results and logs beside them as `1c-a-*-997.*`).
+
+### 1. Request 24 in the page's layout
+The page answers push 243 with `JSON.stringify(n, null, "\t")` of the changed settings (`phase3/NOTES-win64.md`, the 243 handler), so `build --out` / `--no-register` now do the same.
+- `Json.SerializeIndented(v [, indent = vbTab])`: a tab per level, `": "` after a key, `{}` and `[]` when empty. The compact `Serialize` is unchanged. It writes the text of the value *as JSON.parse makes it*, in two
+  respects that follow JavaScript rather than the source: **an object's array-index keys** (`"0"` .. `"4294967294"`, canonical decimal) **come first in ascending order**, the rest in insertion order (V8's own-key order;
+  `"4294967295"` is not an index); and **a number is written as JavaScript writes its value** (`1.0` as `1`, `1e3` as `1000`, `-0` as `0`, `1e21` as `1e+21`), worked out from the digits of the source text. **Limit:** that is exact
+  only up to 15 significant digits (two different decimals of that length are never one double); a number with more, or an exponent outside -300 .. 308, keeps its source text (JavaScript would print the shortest digits
+  of the double, e.g. `1234567890123456789` as `1234567890123456800`, which the text alone does not give). The compiler's settings hold integers, booleans and strings only.
+- `SendMassage`: with neither option request 24 is empty, as before. Otherwise push 243's settings are parsed, `project.buildPath` and/or `project.dllRegisterAfterBuild` (false) are set with `SetMember` (a key present keeps
+  its place, a key absent goes at the end: a JavaScript assignment's order), and `SerializeIndented` goes back. **`--trace` now logs both bodies**, one line each, as base64 of the UTF-8 text:
+  `massage in: flags=<n> bytes=<n> utf8-base64=<...>` (push 243's settings) and `massage out: bytes=<n> utf8-base64=<...>` (or `massage out: empty ...`). The settings hold no licence key.
+- **(1a)** `node tests/codec/run.mjs --port 9970`: **602 of 602** replay objects and **21 of 21** edge cases (`tests/codec/edge-cases.mjs`: empty and nested containers, top-level scalars, escapes including controls, lone
+  surrogates and pairs, numbers, array-index key order, a repeated key) serialized by `SerializeIndented` equal Node's `JSON.stringify(JSON.parse(text), null, "\t")` byte for byte (the tB side writes each as a JSON string
+  literal on a line, `tb-json-tab.txt` and `tb-json-edge.txt`; `compare.mjs` compares). The rest of the codec test is as before (canonical lines identical, 892 lines; round trip 602/602; `failures=0`).
+- **(1b)** `node phase3/1c-a-req24.mjs --jobs 3` (log `1c-a-req24-run-997.log`, JSON `1c-a-req24-result-997.json`; 3 install copies named `lr-1ca-*`): the layout was proved on Sample 1 first (both modes), then **58 runs on win32:
+  the 26 non-ActiveX samples x (`--out`, `--out --no-register`) and the 6 ActiveX ones (Samples 3, 4, 5, 9, `_ActiveX DLL`, `_ActiveX Control`) with `--no-register` only, one at a time. 58 of 58 request-24 bodies equal
+  Node's `JSON.stringify(<243's settings with the same change>, null, "\t")` byte for byte; 56 builds exit 0 and each file is under `<dir>` (so the compiler read the answer); Sample 23 gives exit 5 in both modes (no `Sub Main`,
+  as in step 1a) with equal bodies.** Registry guard (`reg export` of HKCU `Software\Classes`, `...\Microsoft\VBA`, `...\Microsoft\Office` around each ActiveX build): **identical exports for all 6** (38,421, 8 and 2,555 keys
+  before and after each), and 0 keys differing across the 52 other builds. The script refuses an ActiveX project without `--no-register` (`buildOne`), and stops at once on a protected difference.
+  Coverage of the two key rules: `project.buildPath` was present in all 58 settings (a key present keeps its place: proved), and `project.dllRegisterAfterBuild` absent in all 58 (a key absent goes at the end: proved by the
+  32 `--no-register` runs). **No sample has `buildPath` absent or `dllRegisterAfterBuild` present, so those two combinations went through `SetMember` only, not through the compiler.**
+
+### 2. The compiler ending during a build
+- **How tbbuild reports it** (`D:\OCP\wc\twinBASIC-documentation\scripts\lib\tb-ide.mjs`): line 1010-1011 `BUILD_FAILED`, line 1016 `BUILD_CRASHED = /\bNATIVE EXCEPTION:/` (comment 1012-1015: the compiler writes the line, restarts, and the
+  build never reports again); `buildProject` lines 1161-1165: `failed = (l) => BUILD_FAILED.test(l) || BUILD_CRASHED.test(l)`, the first such line starts a 2 s window, and with no success line after it
+  `return { ok: false, message: log.find(failed), log }`. That is a failed build after a clean compile, which tbbuild's header gives exit 5 (`scripts/tbbuild.mjs` lines 38 and 122). It reads the console only, so it does not
+  depend on any connection closing.
+- **What tblaunch did before:** a connection that closed during the build gave exit 5 (the close handler, `SClose` in `PH_BUILD`: the NATIVE EXCEPTION line if one was logged, else "the <channel> connection closed (code N)
+  during the build: the compiler went away"). A NATIVE EXCEPTION line with the connections still open was only recorded: the wait ran on to the reply or `BUILD_WAIT_MS` (120 s), then `FinishBuild` gave exit 5 and the line.
+  **Now:** `BuildOutput` starts a timer (`CRASH_GRACE_MS`, 2 s, tbbuild's window) at the first line containing `NATIVE EXCEPTION:` (also one still in the partial line); `BuildCrashTimerProc` ends the wait and `FinishBuild` reads the
+  log as before: a success line wins, otherwise the first failure line is the message, exit 5. A crash line before `[BUILD] Starting...` is reported too (tbbuild would wait for the start).
+- **Test hook** `TBLAUNCH_TEST_END_COMPILER=build` (documented beside the test verbs, "Verbs I added to tblaunch"; not in the usage text): `Proc.TestTerminate` right after doBuild is sent. A second value,
+  `native-exception`, is mine (not asked for): it writes `[BUILD] Starting...` and a NATIVE EXCEPTION line into the log, leaves the compiler up and sends no doBuild, which is the only way to run the new timer without a real crash.
+- **(2)** `node phase3/1c-a-endbuild.mjs` (log `1c-a-endbuild-run-997.log`, JSON `1c-a-endbuild-result-997.json`): **7 of 7** hook runs (win32: Sample 1 x3, Sample 1a x2; win64: Sample 1 and 1a) give exit 5 and "the debugger
+  connection closed (code 1006) during the build: the compiler went away" (once, win64 Sample 1, "the root connection"); **launch to exit 2,477-2,741 ms** (the same builds without the hook take 2,530-2,937 ms, most of it the 1.6 s
+  wait for the licence result); nothing left under the install copy after any of the 13 runs (`processesUnder`). `native-exception`, 2 runs (win32, Sample 1): exit 5, message the NATIVE EXCEPTION line, 4,433 and 4,858 ms
+  (about 2 s after the line, with the connections open). **Without the hook the same 4 builds** (Sample 1 and 1a, win32 and win64) **exit 0** with the file built.
+- No project is known to crash the compiler during a build on BETA 997 and none was looked for; a real crash (LLVM) belongs to step 2. The timer path ran only on the synthetic line.
+
+### Regression, final binary (logs `phase3/1c-a-regress-*-997.log`)
+`phase2/handshake-check.mjs` 55 of 55; `phase2/compile-check.mjs` 10 of 10; `phase3/build-check.mjs` 6 of 6; `tests/codec/run.mjs --port 9970` PASS. The full corpus is the main session's.
+
+### Open
+- The two key combinations above (`buildPath` absent, `dllRegisterAfterBuild` present) through the real compiler: a project variant with those Settings would show them.
+- Numbers of more than 15 significant digits keep their source text in `SerializeIndented` (see above).
+- `phase3/NOTES-win64.md` (lines 137-139) and the *Build* section above still say request 24 carries the compact settings; they predate this change and were not edited (not in this step's files).
+
+## Step 2a: --llvm (Phase 3 step 2a; BETA 997)
+
+State, 2026-10-06: **written, built (`node build.mjs launcher --port 9950`: 10.5 s, 0 errors) and checked; nothing committed, nothing left running, no folder of mine left.** One real defect was found and fixed on the way (the crash path, below).
+
+```
+tblaunch build <project> [--arch ...] [--out <dir>] [--no-register] [--llvm] [--json] [--timeout <s>] [--ide ...] [--trace <file>] [--import [--overwrite]]
+```
+
+| file | change |
+|---|---|
+| `Sources/Session.twin` | `oLlvm`; `SetBuild(..., Llvm)`; `LlvmRefusal`; `SendMassage` (never empty with `--llvm`; `SetMember "compiler.debugOptions"` then `"compiler.buildOptions"` = `"+llvm"`, after the `--out` / `--no-register` keys, as tbbuild's stage orders them: the value replaces any existing one, a key absent goes at the end); `RunBuild` (the refusal, right after the `licence result` mark and before doBuild); **`SClose` in `PH_BUILD`** (below) with `bCloseText`; `FinishBuild` (`bCloseText` as the message when the log has no failure line) |
+| `Sources/BuildCmd.twin`, `Sources/Launcher.twin` | the `--llvm` option, header comment, usage line and help paragraph |
+| `phase3/2a-lib.mjs` | `cacheServers()`, `guardCache(label)` (lists `twinBASIC_win64.exe` with `--cache=1`; one not under `%TEMP%\lr-2a-*` stops the run, exit 2, unused and not ended), `diffBytes` |
+| `phase3/2a-llvm-check.mjs` | the spot check (`node phase3/2a-llvm-check.mjs [--only <regex>] [--out <json>]`, about 10 min for all 9 entries) |
+| `phase3/2a-cache-probe.mjs` | the cache-server probe (E1-E4 below, about 3 min) |
+
+### The licence refusal (shown by reading; never run, the licence was not touched)
+`RunBuild` waits for push 250 as before, then, with `--llvm`, `LlvmRefusal` reads the tier from `rLicenceResult` (the first `i32` of push 250; the key after it is never read): **4 (Professional) and 2 (Ultimate) allow; 1 (Personal) and every other value, -1 (expired or revoked) included, refuse** with `sFail 2`, "this IDE has a personal|community edition licence, which does not compile user code with LLVM, so --llvm would build with the default compiler. --llvm needs a Professional or Ultimate licence.", before doBuild is sent (`buildAttempted` false). The mapping is the page's (`ide\main.js`, BETA 997: `h===4` PROFESSIONAL, `h==2` ULTIMATE, `h===1` PERSONAL, anything else COMMUNITY after a `-1` "Licence Problem!" box) and tbbuild's `llvmLicence` (`tb-ide.mjs`, refuses `/^(?:COMMUNITY|PERSONAL) /`, same sentence). The tier is in `--json` as `licenceResult`: **2 in every run here**.
+
+### The crash path (found by the bug pairs; fixed)
+`bugs/filed/array-const-paramarray-codegen-error` and `lset-long-codegen-error` fail a plain build with `[LINKER] compilation (codegen) error`; under `--llvm` the log is `[BUILD] Starting...`, `LLVM compilation error in 'Startup.Main': a feature used in your code is not yet supported with the LLVM compiler.` (twice), then **`NATIVE EXCEPTION: ACCESS_VIOLATION`** (the compiler crashes ~0.1 s later and its connections close ~0.95 s after that; `--trace` showed every line arriving as a `build output`). tbbuild's message is the **first** failure line (the LLVM one). Before the fix `SClose` answered a connection that closed in `PH_BUILD` with `sFail 5, <the NATIVE EXCEPTION line>` and never read the log: the right exit, the wrong line, an empty `buildLog`. Now `SClose` sets `bCloseText`, runs `FinishBuild` (the log decides: a success line wins, else the first failure line), sets `rFailed` (as `sFail` did, so nothing later changes the result) and stops the loop; the connection text is the message only when the log holds no failure line. `failed:true` stays in `--json` in this case. tbbuild's console also holds three lines the IDE page writes after a crash (`[IDE] auto-activated TRACE-MODE...`, `[IDE] NOTE...`, `restarting from MEMORY ...`); a client with no page cannot see them, and the check does not compare them.
+
+### Spot check (`phase3/2a-llvm-check.mjs`, TB_IDE = the 997 install; tbbuild `--build --llvm --json` on one lane, port 9980; tblaunch one at a time; an install copy each; the cache servers listed before every LLVM run)
+First full run, on the binary before the crash fix (`2a-llvm-check-run-997.log`, `-result-997.json`): **7 of 9 agree** (the two crash bugs differed as above); controls 6 differ, 2 not applicable, 0 failed. After the fix the three bug pairs again (`2a-llvm-check-bugs-run-997.log`): **3 of 3 agree, 3 controls differ**. The other six were not re-run on the final binary: the change is in the connection-close path, which they do not reach (their builds ended on a reply). Together: every pair agrees, every control that can differ does.
+
+| pair | exit both | built / log | control (the same project, plain) |
+|---|---|---|---|
+| Sample 1 win32 | 0 / 0 | 27,136 bytes both, pe-flags equal; 3 log lines equal | 22,437 bytes differ from the plain exe (two plain builds differ by 1,995); tbbuild's `--llvm` exe vs the plain one 22,436 |
+| Sample 1 win64 | 0 / 0 | 27,648 both; log equal | 18,737 (floor 1,816); tbbuild's 18,735 |
+| Sample 7 package | 0 / 0 | entries other than `Settings` equal; log equal | `Settings` holds `compiler.buildOptions` and `debugOptions` `"+llvm"` in the `--llvm` package only |
+| Sample 23 | 5 / 5 | `[BUILD] failed`, log equal | not applicable: fails before code generation, same line plain |
+| diag-load | 1 / 1 | no build on either side | not applicable |
+| bug array-const-paramarray, lset-long | 5 / 5 | message equal: the `LLVM compilation error in 'Startup.Main'` line; the 4 compiler lines equal | plain says `[LINKER] compilation (codegen) error ...`; LLVM the line above |
+| bug shift-nonintegral | 0 / 0 | LLVM writes the two `LLVM compilation error in 'Probe.Show'` lines and still builds: 20,992 bytes both, 5 log lines equal | plain exit 5, LLVM exit 0 |
+| default placement, `--llvm`, no `--out` | 0 | built in the project's `Build` folder = the compiler's `buildPath`; project sha1 unchanged | |
+
+Timing, `doBuild` to done, LLVM against plain: Sample 1 win32 **415.7 ms against 12.2** (launch to done 2,149 against 1,768), win64 714.6 against 32.4; shift-nonintegral 385-389 against 80. **No cache server was running after any `--llvm` run** (listed after each), and no foreign one before any (listed before each: all 9+ runs of the check, the probe and the trace run).
+
+### The cache server (`phase3/2a-cache-probe.mjs`; log `2a-cache-probe-run-997.log`, JSON `-result-997.json`; two install copies and TEMPs named `lr-2a-probe-*`; projects generated from Sample 1: one module of N procedures, all called, constants different per seed)
+- **E1 ends with tblaunch, and costs a cold start.** `doBuild` to done, solo: N=200 1,566 ms, N=800 4,440 ms, plain N=800 47 ms: **4.79 ms per procedure plus 609 ms fixed** (the first build in a compiler starts the server; Sample 1 above: about 400 ms for a trivial one). After every solo run (3 in E1, 3 in E2) no cache server was left.
+- **E2 a later build in a new compiler finds nothing cached.** The same project (N=2,170) twice: 10,433 ms, then 8,918 ms in a new compiler with a new server (not a hit: a hit is 14-32 ms, facts-protocol 6.3); plain 75 ms. **A later build in the same compiler** cannot be measured here (tblaunch builds once per compiler); the BETA 995 captures say 14-32 ms for a rebuild.
+- **E3 two lanes at once share one server, and the first lane's exit breaks the second's build.** A (N=604, lane 0, from t=0) and B2 (N=2,170, lane 1, from t=1,000 ms). At t=5,619 ms, both building: **one** cache server, pid 104704, parent lane 0's compiler, under lane 0's copy: lane 1's compiler started none and used it (the registration pipe is machine-wide, though the copies are separate folders). A finished (exit 0, 5,356 ms) and its tblaunch exited at t=10,333 ms: the server was gone at once (none at 10,333 and 14,397). **B2, 5.6 s into its build, got exit 5 at t=15,500 ms, "the root connection closed (code 1006) during the build: the compiler went away", built false**; no `NATIVE EXCEPTION` line, no failure line in its log. Solo, the same project builds in 10.4 and 8.9 s (E2). Not controlled: the swapped order (long build first, short second) was not run, so the cause is inferred from the timing and E2, not proved.
+- **E4 it ends when tblaunch is killed too.** tblaunch with no launcher job, `TerminateProcess` 1.5 s after doBuild: the server (pid 93320, parent lane 0's compiler) was running at t=4,870 ms and was gone 579 ms after the kill (a `Wait-Process` on its pid, the PowerShell start included); tblaunch's exit code -1. **So it ends when tblaunch ends (normal exit or kill), which is what tblaunch's job gives.** Job membership itself was not shown: an outside check cannot tell it from a server that ends because its client died. It follows from the creation (the compiler's child, `CreateProcessW` flags 0, no breakaway; row 7 of facts-protocol 1.2 is the native debugger's pattern, which kill-check showed ends with the job) and from E1, E3, E4.
+
+### Concurrency for the corpus comparison: one lane for every run that builds with `--llvm`
+The server is shared machine-wide by whichever compilers run, it lives in the job of the lane that started it, and it dies when that lane's tblaunch exits, so **any other lane's LLVM build in progress then fails (exit 5, compiler gone)**. Nothing in tblaunch can give a lane a server of its own (one registration pipe name; changing the cache server was out of scope), and `tbbuild --llvm` lanes would meet the same (their IDE's job). Plain compile and plain build comparisons may stay concurrent. Cost per LLVM run: about 2.2 s launch to done for a trivial win32 project (1.6-2.6 s of it the wait for push 250), plus 0.4-0.7 s cold start, plus 4.8 ms per procedure. A harness that wants more lanes would have to hold a lock across each whole `tblaunch build --llvm` run; not built.
+
+### Regression, final binary (`phase3/2a-regress-*-997.log`)
+`phase2/handshake-check.mjs` **55 of 55** (help check included); `phase2/compile-check.mjs` **10 of 10**; `phase3/build-check.mjs` (no `--llvm`) **6 of 6**.
+
+### Open
+- `phase3/1c-a-endbuild.mjs` (7 hook runs, exit 5 and "the debugger connection closed (code 1006) during the build: the compiler went away") was **not re-run** after the `SClose` change; with no log lines the message is the same text (`bCloseText`), but that is by reading.
+- The full 9-entry spot check on the final binary (about 10 min); the swapped-order E3 control; `--llvm` with a folder project or `--import`.
+- `2a-llvm-check.mjs` removes the inner install folder at exit but leaves the empty `%TEMP%\lr-2a-check-<pid>-tl|-bb` (4 empty folders removed by name here): `dropAll` should remove `path.join(os.tmpdir(), `${tag}-tl`)` and `-bb` instead of `roots`.
+- Not run: the refusal path (needs a Community or Personal licence), a Community tier's silent non-LLVM build, `[RunAfterBuild]` with `--llvm` (step 3). facts-protocol.md (1.2 row 7, 10.2 item 9) says concurrent LLVM builds "hang now and then" (RS:738-743); here the second build's compiler went away with a closed connection, not a hang.
+- No twinBASIC defect other than the compiler crash on the two projects above (already in `bugs/filed/`, filed for the plain build) was met; that the LLVM build of the same projects reports `LLVM compilation error` and then crashes with an access violation is new and is not in BUGS-TO-REPORT.md.
+
+## BETA 1005 re-check, B1
+
+State, 2026-10-12, BETA 1005 (every run pinned with `TB_IDE`; docs repo at `9b9d9544`). The **frozen 997 build** of tblaunch (`out/launcher-997/tblaunch.exe`, sha1 `bcc15e24...`, unchanged at the end) against a fresh 1005 tbbuild oracle: **238 pairs, 235 same, 3 explained, 0 unexplained**. The spike's headless agrees on 32 of 32 samples; compile-check passes 10 of 10. Nothing on 1005 says tblaunch's compile path must change; only its checked-beta list needs 1005 (B2). Part A ran alongside (ports 9781-9799).
+
+```
+node phase2/cmp-corpus.mjs --refresh-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --tb-port 9980 \
+     --tblaunch out/launcher-997/tblaunch.exe --work-name lr-r5b-cc --cache phase2/cmp-corpus-oracle-1005.json --out phase2/cmp-corpus-results-1005.json   # 772 s
+node phase2/spike-samples.mjs --timeout 60 --cache phase2/cmp-corpus-oracle-1005.json --work-name lr-r5b-hl --out phase2/spike-samples-1005.json         # 43 s
+node phase2/compile-check.mjs --tblaunch out/launcher-997/tblaunch.exe                                                                                   # exit 0
+```
+A new cache file (`cmp-corpus-oracle-1005.json`) was used so the committed `cmp-corpus-oracle.json` is untouched. Logs: `cmp-corpus-run-1005.log`, `spike-samples-1005.log`, `compile-check-1005.log`; the rerun below: `cmp-corpus-run-1005-rerun.log` (+ `-results-`, `-oracle-` `-rerun.json`).
+
+### What changed in `phase2/`
+Only `lib.mjs`: `CHECKED_BETAS = ["995", "997", "1005"]`. The other scripts (`cmp-corpus`, `spike-samples`, `compile-check`, `flake-loop`, `folder-check`) import that list; none needed an edit. `ws-check.mjs` has literal 995/997 version strings in its decoy table (not a guard; not touched). The `EXPLAINED` tables are unchanged.
+
+### Totals
+| corpus | pairs | same | explained | unexplained |
+|---|---|---|---|---|
+| samples: 32, win32 and win64 | 64 | 64 | 0 | 0 |
+| bugs: 84 `.twinproj` files in 83 slugs, win32 and win64 | 168 | 165 | 3 | 0 |
+| crash: the three recovered reproducers | 6 | 6 | 0 | 0 |
+
+The 997 rebuilt run had 194 pairs. The `bugs/` side changed with the docs repo: **31 slugs are new** (activex-control-class-variable, build-writes-compiler-addresses, colour-validation-data-ole-multiframe, connection-point-null-pointer-crash, dateadd-month-end-overflow, dim-as-new-interface, file-errors-unspecified, array-const-after-procedure-not-found, form-event-error-continues, llvm-conversion-rounds-half-away, llvm-double-overflow-no-error, llvm-shift-count-truncated, llvm-unhandled-error-crash, math-intrinsics-ignore-argument-names, restart-reverses-file-order, single-overflow-no-error, webview2-headers-clone-restarts, generic-array-type-argument-crash, import-export-exit-zero, latebound-constant-raise-exception, latebound-hresult-mapping, llvm-error-not-passed-to-caller, package-generic-new-untyped-target, paramarray-variant-array, private-constructor-callable, redim-empty-range-unspecified-error, rootfolder-parent-crash, script-control-reference-win64-crash, setattr-open-file-no-error, single-array-const-overflow, webview2-response-headers-reset-clone); **9 are gone** (advise-nothing-crashes, advise-unadvise-hresults, clear-all-breakpoints-restart, gettypeinfo-badindex, import-no-settings-silent, latebound-unknown-member-error, module-named-like-project, new-on-interface, two-calling-conventions-accepted); 12 moved into `bugs/filed/` (same slug, new key: concurrent-builds-shared-temp, err-info-live-view, err-raise-defaults, forecolor-invalid-value-stored, latebound-call-retried, lset-variant-destination-types, on-property-ignored, raiseevent-plain-html-typeerror, static-ctor-args, system-colour-extra-bytes-black, textbox-text-ignores-maxlength, udt-watch-codegen-error). Every pair of a new project is **same**, none explained.
+
+### The three explained pairs: the 997 explanations still hold, same cause
+- `filed/interface-extends-itself` win32 and win64: tbbuild exit 0, tblaunch exit 3 at the 60 s timeout. Unchanged from 995 and 997 (the compiler never finishes; tbbuild reads a still status bar as clean). The 1005 pair was not traced; the outcome and message (`latest compilationStarted "00000001", 4 source file(s), unpublished: ...`) are identical to 997's.
+- `filed/static-ctor-args` win64: tbbuild exit 0 with no row, tblaunch exit 1 with the one TB5074 row; win32 both exit 1 with that row (same). **2 of 2 tbbuild runs on 1005** (the oracle and a rerun alone, `cmp-corpus-run-1005-rerun.log`) give exit 0 on win64 and exit 1 on win32. So tbbuild's win64 answer is the same as on 995 and 997. The EXPLAINED text names "995 and 997"; I did not edit it.
+
+### Non-row events (harness, not tblaunch)
+- Two tbbuild runs took 175 s (`Sample 10` and `Sample 12`, win32, exit 0, same counts, pairs 81 and 82 at 4 lanes). Rerun alone on 1005 they take 5.7 s and 6.7 s (their win64 pairs took 6.8 and 7.5 s in the main run; the win32 pairs took about 9 s on 997). A harness flake: the verdict is unaffected (they are `same`). Cause of the stall not known; both stalled the same time, so a machine event, not a project property.
+- The two compiler-crash pairs, `activex-control-class-variable` win64 and `script-control-reference-win64-crash` win64: both sides exit 4 (tbbuild: "the compiler crashed in a loop and the IDE fell into Safe Mode", 26 s and 131 s; tblaunch: "the root connection closed (code 1006): the compiler went away during the load", 7.4 s and 5.8 s). `same`. These carry the note "the compiler's version was not read", because the compiler goes away before the reply that gives the version. Other pairs carry the "not checked against" note (below). No dialog, leftover process or changed project file was reported.
+- `generic-array-type-argument-crash` exit 4 on both sides, win32 and win64 (tblaunch: `NATIVE EXCEPTION: ACCESS_VIOLATION`). `same`.
+
+### The spike's headless over the 32 samples (win32) and compile-check
+`spike-samples-1005.log`: 32 of 32 agree with the oracle on exit code, counts and rows; headless pid -> diagnostics median 445 ms (min 179, max 983), 43 s, load 26%. compile-check: **10 of 10** (exit code, counts, rows, stub, sources, project info, language JSON fingerprint), tblaunch launch -> diagnostics median 616 ms, headless pid -> done 524 ms (10 pairs, win32 and win64).
+
+### The version check (`CompilerVersion.twin`, `CHECKED_BETAS = "995,997"`)
+Every compile reads the version from the thread name, so tblaunch reports `the compiler is twinBASIC v0.15.1005, BETA 1005, which this tblaunch was not checked against (BETA 995, 997): its protocol may differ, and the result needs checking` in `notes` of 226 of 238 pairs, and no other note. Of the other 12, ten are the damaged-file pairs (exit 2, refused before any compiler starts, so no note) and two are the crash pairs above ("version was not read"). It is a note only: the exit code is the compile's own. **Change needed (B2's job, not made):** `CompilerVersion.twin` line 23 `"995,997"` to `"995,997,1005"` (its comment at 19-22), the `ws-check` version-name decoy table if it lists checked betas, and a rebuild.
+
+### Timing
+Median from launch to the diagnostics over the 32 samples (win32, one at a time, the timing pass): **481 ms** (min 189, p90 690, max 1026), start -> diagnostics 486, handshake -> diagnostics 354; tblaunch wall 904 ms. Machine load 22% during the timing pass (38% in the verdict pass, 52% during the tbbuild oracle, with part A running). 997 rebuilt: 573 / 602 ms at 36 / 33%; B1 on 997: 510 ms. So no slowdown on 1005.
+
+Nothing left running of mine. The IDE processes under `tbtry-code\9760` belong to part A. Work folders `lr-r5b-cc`, `lr-r5b-rr`, `lr-r5b-hl` removed by the scripts; temp scripts removed.
+
+## BETA 1005 re-check, B2
+
+State, 2026-10-12, BETA 1005 (`TB_IDE` explicit on every run). **Done; nothing left running.** Only `src/launcher/Sources/CompilerVersion.twin` changed in `src/` (`CHECKED_BETAS` `"995,997,1005"`, comment extended). All eight targets built with 1005 (`node build.mjs --port 9950`, `phase2/build-1005.log`): probe_shell, the six stubs (flags match 1005's `bin/` files) and tblaunch.exe built, 0 errors. **New `out/launcher/tblaunch.exe` sha1 `ee2989ff14601815c8a2701beb6639337ba8a914`.** `out/launcher-997/` untouched.
+
+### Phase 2 checks with the new build, on 1005 (logs `phase2/*-1005-rebuilt.log`)
+| check | 997 | 1005 |
+|---|---|---|
+| compile-check | 10 of 10 | 10 of 10 |
+| ws-check | 373 of 373 | **359 of 373**; the 14 failures are all `version text` and all the same stale expectation, see below. Sample 6: `compilerVersion 0.15.1005`, `notes []`, 20 of 20 runs |
+| spawn-matrix | 74 of 74 | all passed |
+| kill-check | 3 of 3 | all passed |
+| handshake-check | 55 of 55 | 55 of 55 |
+| flake-loop, 100 runs | 0 timeouts | 0 timeouts, 0 other (80 s) |
+| codec (`tests/codec/run.mjs --beta 1005 --port 9984`) | PASS | PASS, failures 0 |
+| damaged pairs, `--trace-dir` | 14 of 14 | 14 of 14 same (`cmp-corpus-run-1005-rebuilt-damaged.log`) |
+
+**ws-check's 14 failures are harness text, not tblaunch.** `phase2/ws-check.mjs` (task `version text`, lines ~571-575) has `(BETA 995, 997)` hard-coded in the two note regexes. With 1005 checked the program's notes correctly end `(BETA 995, 997, 1005)`; each of the 14 lines printed shows exactly that. **Change needed (not made, it is not an EXPLAINED entry):** derive the list in those two regexes from `CHECKED_BETAS` (`CHECKED_BETAS.join(", ")`). Add a case for 1005 itself (`COMPILER [Win32] v0.15.1005`, checked, no note).
+
+### Compile corpus with the new build (`cmp-corpus-run-1005-rebuilt.log`, `--skip-oracle --cache phase2/cmp-corpus-oracle-1005.json`, B1's cache)
+**238 pairs: 235 same, 3 explained, 0 unexplained**; the status of every pair equals B1's (`cmp-corpus-results-1005.json`), 0 changes. Samples 64/64, bugs 165 + 3 of 168, crash 6/6. **No "not checked against" note remains.** The only version notes are the two crash pairs' "version was not read" (`activex-control-class-variable` and `script-control-reference-win64-crash`, win64: the compiler goes away first), as in B1. Timing pass over 32 samples (win32, 28% load): launch -> diagnostics median 513 ms (B1 on the 997 build: 481; 997 re-check: 510-673 at various loads), wall 956 ms. 161 s.
+
+### Build-mode corpus on 1005 (`cmp-corpus --build`, 4 lanes a side, ports 9980-9983, registry guard on, own oracle cache `phase2/cmp-corpus-oracle-1005-build.json`; the committed caches untouched)
+Command: `node phase2/cmp-corpus.mjs --build --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --tb-port 9980 --cache phase2/cmp-corpus-oracle-1005-build.json --work-name lr-r5c-bm --out phase3/corpus-build-1005.json` (about 1,090 s uncached or cached).
+
+**Final run (`phase3/corpus-build-1005.{json,log}`): 238 pairs, 232 same, 6 explained, 0 unexplained**, 0 not built, 0 not run. Samples 61 + 3, bugs 165 + 3, crash 6. Registry: 39 guarded-build checks, **0 under what a registration touches**, whole run Classes 39,410 -> 39,410, VBA 8 -> 8, Office 2,583 -> 2,583, 0 protected. Explained: Sample 1a win32 and Sample 1a, 1b win64 (the 997 entries, same cause: size units), `interface-extends-itself` win32 and win64 (exit 3 vs 5), `static-ctor-args` win64.
+
+How it got there (three full runs, all kept):
+1. **First run (`corpus-build-1005-first.*`): STOPPED by the registry guard** after 1 of 39 guarded pairs: 190 same, 6 explained, 4 unexplained, 38 not run. The guard fired after the tblaunch build of `_ActiveX Control` win32, on 3 keys under `HKCU\Software\Microsoft\Office` (`16.0\Common` SessionId and a language value, `Common\GracefulExit\OPUSHUTI\19064` with AppVersion **Build 18827 -> 20430, ReleaseFork 2504-Apr -> 2608-Aug**). That is an Office update or Office's own process running during the build, not the build: Classes 39,410 -> 39,410, VBA 8 -> 8, Office key count unchanged, nothing under CLSID/TypeLib/Interface. Nothing was deleted, imported or repaired. The next two runs (a new baseline) show 0 differences under what a registration touches, and the same `_ActiveX Control` pair gives only 5 noise keys. The guard did what it is for.
+2. **Second run (`-run2.*`): 230 same, 6 explained, 2 unexplained**, and the first run's four were these (decided with evidence):
+   - **Three tbbuild harness failures, flakes** (not tblaunch): `build-and-exit-silent` win32 and `connection-point-null-pointer-crash` win32 (tbbuild exit 3, "the IDE never reported ... as open", 184 s and 214 s: the same machine stalls as B1's two 175 s runs in compile mode), and `redim-empty-range-unspecified-error` win64 (tbbuild exit 5, "the compiler had not answered the licence key's validation after 60 s"). I removed those three entries from my cache and refetched: all three agree in the second run. `Sample 3` win64 had the same tbbuild exit 5 licence failure in the second run; four more runs of it alone (`corpus-build-1005-rep1..4`): tbbuild exit 0, 69,120 bytes, equal to tblaunch's 4 of 4. No EXPLAINED entry for flakes (nothing in a `when` could tell one).
+   - **Win64 build size, `Sample 19 MDI Forms` and `fastcall-delegate-stdcall`, a 1005 change? No: the same non-repeatability as 997's Sample 15.** One 512-byte unit in `.data` raw size; the oracle's tbbuild size is cached from run 1 and tblaunch's moved between runs on the same input (Sample 19 win64: 1,214,464 in run 1, 1,213,952 in run 2; fastcall: 26,624 then 26,112). Four repeat runs of the three pairs (`corpus-build-1005-rep1..4`, fresh oracle each): Sample 19 win64 tbbuild 1,213,952 in 2 of 5 builds (the first fetch and rep2), 1,214,464 in 3; tblaunch 1,213,952 in 3 of 6, 1,214,464 in 3. fastcall win64 tbbuild 26,112 in 2 of 5 (rep1, rep2), 26,624 in 3; tblaunch 26,112 in 1 of 6 (run 2), 26,624 in 5. Each side makes both sizes from one input, and the diff on each pair is the .data raw size only.
+3. **Third run (the final one above)** after adding the evidence entry and refetching Sample 3 win64's tbbuild answer.
+
+### The one EXPLAINED entry added (`phase3/corpus-build-mode.mjs`, `EXPLAINED_BUILD`, before the Sample 1a/1b win64 entry)
+`/^(samples\/Sample 19\.[^|]*|bugs\/filed\/fastcall-delegate-stdcall\/fastcall-delegate-stdcall\.twinproj)\|win64$/`, `when` exit 0 on both sides, `sizeStep` (512 bytes apart, otherwise equal pe-flags) and `sizeOnly`. Its text names the counts above. Compile-mode `EXPLAINED` (cmp-corpus.mjs) not edited, and Sample 15's entry is unchanged (it did not differ on 1005).
+
+### Not done / for the main session
+- `ws-check.mjs` regex fix above (a harness edit, outside my write list). A `CHECKED_BETAS` list in the program now has 1005, so a tblaunch with this build prints no version note on 1005.
+- tbprobe against run74 waits for part A; LLVM not run.
+- No commit made. Changed tracked files: `src/launcher/Sources/CompilerVersion.twin`, `phase3/corpus-build-mode.mjs`, this file; everything else is new logs and JSON under `phase2/` and `phase3/` (the `b2-1005-chain-*.txt` markers are disposable). Scratch scripts were in the session scratchpad, not the repo.
+- Cleaned: `%TEMP%\lr-r5c-trace`, and the install copies the checks leave (`lr-p2-handshake`, `-kill`, `-matrix`, `-ws`); `lr-r5c-cc`, `-dm`, `-bm`, `-rp` removed by the scripts. No process runs under any `lr-r5c` or `lr-p2` path. Part A's processes (9760, `lr-r5a`) not touched.
+
+## BETA 1007 re-check, B2
+
+State, 2026-10-16, BETA 1007 (`TB_IDE` explicit on every run, prefix `lr-r7c`). **Done; nothing left running.** Changed in `src/`: only `src/launcher/Sources/CompilerVersion.twin` (`CHECKED_BETAS` `"995,997,1005,1007"`, comment extended). `phase2/ws-check.mjs` already derived its note regexes from `CHECKED_BETAS` (the 1005 fix); only a 1007 case was added (`COMPILER [Win32] v0.15.1007`, checked, no note). All nine targets built with 1007 (`LR_PREFIX=lr-r7c-build node build.mjs --port 9950 --ide <1007>`, `phase2/build-1007.log`, 8.5 s): tblaunch.exe, tblaunch64.exe, probe_shell and the six stubs, flags match 1007's `bin/`. **New sha1: `out/launcher/tblaunch.exe` `80726f6907218c6eec288a5c373a81f0c19ae6b1`, `tblaunch64.exe` `3e2366ac17df122e3ce9598b2405b2d35a7f243b`** (the 1005 build, `842522d4` / `31f60002`, is untouched in `out/launcher-1005/`). `bootstrap/` untouched.
+
+### Phase 2 checks with the new build, on 1007 (`phase2/*-1007-rebuilt.log`)
+| check | 1005 | 1007 |
+|---|---|---|
+| compile-check | 10 of 10 | 10 of 10 agree, exit 0 |
+| ws-check | 359 of 373 (the 14 were stale text) | **377 of 377**; Sample 6: `compilerVersion 0.15.1007`, `notes []`, 20 of 20 runs |
+| spawn-matrix | all passed | all passed (74 runs; median 137.5 ms to the 42 bytes) |
+| kill-check | all passed | all passed (3 of 3) |
+| handshake-check | 55 of 55 | 55 of 55 |
+| flake-loop, 100 runs | 0 timeouts | 0 timeouts, 0 other (105 s) |
+| codec (`tests/codec/run.mjs --beta 1007 --port 9984`) | PASS | PASS, failures 0 |
+| damaged pairs, `--trace-dir` | 14 of 14 | 14 of 14 same (`cmp-corpus-run-1007-rebuilt-damaged.log`) |
+
+Two harness set-up faults in this fresh worktree, not tblaunch: handshake-check needs `node phase2/build-fakestub.mjs --ide <1007>` first (done, `build-fakestub-1007.log`; `out/fakestub/` is gitignored), and the codec's `make-fixture.mjs` reads the gitignored captures `probe/run*.sock`, which the worktree did not have. I copied all missing ones from the main checkout's `probe/` (read there, written here; 35 files, gitignored, about 1 GB, still in `probe/`: delete them if disk matters, any later codec run needs them again). Both checks first exited 2 for that, then passed.
+
+### Compile corpus with the new build (`cmp-corpus-run-1007-rebuilt.log`, `-results-1007-rebuilt.json`)
+**Oracle cache fix first:** I replaced the four bad `|win64` entries of `phase2/cmp-corpus-oracle-1007.json` (exit 2 in B1: listitem-backcolor-default-refused, llvm-byval-to-byref-sub-codegen, llvm-conversion-rounds-half-away, llvm-double-overflow-no-error) with the good ones of `-oracle-1007-rerun.json` (all exit 0, clean); the file keeps B1's 1-space layout (`git diff` 48+/28-). The pre-fix copy is not kept. The 1005 caches are untouched.
+**The corpus is now 280 pairs, not 276**: the docs repo has two bugs the cache lacked (`list-error5-automation-text`, `llvm-for-step-constant`, each win32 and win64). So the run was not `--skip-oracle` only: it fetched those 4 from tbbuild (14 s, all exit 0) into the same cache, and ran tblaunch over all 280.
+**280 pairs: 277 same, 3 explained, 0 unexplained** (samples 64/64, bugs 207 + 3 of 210, crash 6/6). The status of every one of B1's 276 pairs equals B1's (its five, from the rerun), `generic-body-error` win32 included (same this time: it is the intermittent false clean, not chased); the 4 new pairs are same. The explained three are the known ones (interface-extends-itself win32 and win64, static-ctor-args win64). No "not checked against" note: the only version notes are the two crash pairs' "version was not read" (win64, as in 1005). Timing pass, 32 samples win32 (27% load): launch -> diagnostics median 445 ms (1005: 513), wall 817 ms. 189 s.
+
+### Build-mode corpus on 1007 (`phase3/corpus-build-1007.{json,log}`, own cache `phase2/cmp-corpus-oracle-1007-build.json`, registry guard on, 4 lanes a side, ports 9980-9983)
+Command: `LR_PREFIX=lr-r7c-build node phase2/cmp-corpus.mjs --build --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --tb-port 9980 --cache phase2/cmp-corpus-oracle-1007-build.json --work-name lr-r7c-bm --out phase3/corpus-build-1007.json` (2,242 s; **274 pairs**, 1005's had 238: 58 keys are new since then, the net rise is 36).
+**As run: 274 pairs, 261 same, 8 explained, 5 unexplained**, 0 not built, 0 not run (samples 59/4/1, bugs 196/4/4, crash 6/0/0). Registry: 80 guarded build checks (40 pairs, each before and after), **0 with a difference under what a registration touches**, whole run Classes 39,866 -> 39,866, VBA 11 -> 11, Office 2,592 -> 2,592, 0 protected; 78 noise keys. The 8 explained: Sample 0 win32 and Sample 1a win32 and win64, Sample 1b win64 (size units), fastcall-delegate-stdcall win64 (size unit), interface-extends-itself win32/win64, static-ctor-args win64.
+**The 5 unexplained, decided with evidence, none a tblaunch defect:**
+1. **`constantfoldable-declare-crash` and `runbeforestartupobject-generic-crash`, win32 and win64 (4 pairs).** Exit 5 on both sides, nothing built, the same `[BUILD] Starting...` and the same NATIVE EXCEPTION line (same module offset). Only the log differs: tbbuild's has three lines after the crash that the IDE page writes (`[IDE] auto-activated TRACE-MODE ...`, `[IDE] NOTE: compiler performance ...`, `restarting from MEMORY [...]`), tblaunch has no page. **Not a 1007 change**: these pairs are among the 36 new ones (not in 1005's run), and the LLVM compare already drops those lines (`withoutPageLines`). Repeats `corpus-build-1007-rep1/2/3.{json,log}` (fresh oracle each, `--refresh-oracle`, caches `cmp-corpus-oracle-1007-build-rep1..3.json`): the same difference on all 4 pairs in all 3 repeats (16 of 16 pair-runs with the full run). One EXPLAINED_BUILD entry added (below); with it rep3 reports the 4 explained.
+2. **`_Standard EXE (plus VBCCR v1.8)` win32.** tbbuild's log has one more line, `[PACKAGE CHECK] VBCCR18 1.8.0.96 -- v1.8.0.125 is available` (the IDE page's package check, a newer VBCCR18 on the package server); exit 0 and same exe on both sides. It is not repeatable: rep1 and rep2 same on both archs; **rep3 had it on win64 (win32 same)**; the full run had it on win32 only. So 2 of 8 pair-runs, not tied to an arch. One EXPLAINED_BUILD entry added (below), `when` requires that the only difference is that line.
+The repeats ran 6 pairs each (these 5 plus the VBCCR win64 one). Rep3's result: 1 same, 4 explained (item 1), 1 VBCCR win64 DIFFER (item 2's line, **before** the VBCCR entry existed: I added that entry after rep3, so it has only been checked by re-judging the full run's stored VBCCR win32 pair with `explanationOf` (explained: true), not by a run).
+
+### EXPLAINED_BUILD entries added (`phase3/corpus-build-mode.mjs`, before interface-extends-itself; compile-mode `EXPLAINED` in cmp-corpus.mjs not edited)
+- `^bugs/filed/(constantfoldable-declare-crash|runbeforestartupobject-generic-crash)/`: `when` exit 5 and 5, nothing built, the only problem a "build log:" one, and tblaunch's masked log equals the oracle's masked log less `withoutPageLines`. Text names 4 pairs, 3 of 3 repeat runs.
+- `^samples/_Standard EXE \(plus VBCCR v1\.8\)...\|win(32|64)$`: `when` exit 0 and 0, the only problem a "build log:" one, and the logs equal once the `[PACKAGE CHECK] VBCCR18 ... is available` line is removed. Text names 2 of 8 pair-runs.
+**With both entries the full run would be 261 same, 13 explained, 0 unexplained**; that figure is by re-judging, **the full corpus was not run again** (22 minutes). The committed `corpus-build-1007.json`/`.log` therefore say 5 unexplained. The main session may want one more full run to show the clean total.
+
+### Cleaned up / not done
+- Removed by literal path: `%TEMP%\lr-r7c-handshake`, `-kill`, `-matrix`, `-ws`, `-trace`, `lr-r7cc-copy-20724`. The scripts removed `lr-r7c-cc*`, `lr-r7c-bm*`, `lr-r7c-build*`. No process under any `lr-r7c` path is running. **Not mine, left:** `%TEMP%\lr-p3c-built` and `lr-p3c-built-llvm` (fixed names used by build mode; not prefixed), `lr-4c-old`, `lr-4cc-copy-*`.
+- Not done: no LLVM, no run checks (a later step); tbprobe against run74 (part A's); the `generic-body-error` false clean (another agent); no commit. Changed tracked files: `src/launcher/Sources/CompilerVersion.twin`, `phase2/ws-check.mjs`, `phase2/cmp-corpus-oracle-1007.json`, `phase3/corpus-build-mode.mjs`, this file (`RESUME.md` was already modified before I started). New: logs and JSON under `phase2/` and `phase3/`, the cache files `cmp-corpus-oracle-1007-build{,-rep1,-rep2,-rep3}.json`, and `r7c-*-done.txt`/`r7c-chain-status.txt` markers (disposable).
+
+## Step 3: tblaunch run
+
+State, 2026-10-14, BETA 1005: **done.** `tblaunch run` builds, runs a `[RunAfterBuild]` procedure, captures its output raw, adds tbrun's wrapper itself, and survives a flood (a cap, `--max-output`). `build` no longer waits 120 s on a `[RunAfterBuild]` project.
+- Plain run check: 772 of 772 samples match their pages (`phase3/3-run-plain3.*`).
+- LLVM run check, with the bisect: 55 crashes, each isolated alone, all candidate twinBASIC LLVM defects (item A, below).
+- Baselines, tblaunch alone: plain 236 same / 1 explained / 1 intermittent win64 diagnostic (`generic-body-error`) / 10 not run (`3-fix-baseline-plain.*`); LLVM 238 same / 2 not run (`3-baseline-llvm.*`).
+- What is still open is under "Open", at the end of this section.
+
+The subsections below are in the order the work was done; a later one overrides an earlier one where they differ.
+
+### Built and run (second session, 2026-10-13)
+- **The 120 s wait is fixed.** The five reproducers (win32, `build --json --out`; three of them are deleted from the docs repo's working tree since BETA 1005 fixed them, so they were extracted with `git archive 245ebc23`) take 2.7-3.1 s (`launchToDone` 2706-3061 ms, `doBuildToDone` 1284-1547 ms, of which 1 s was the settle read), exit 0, `buildReply` null, `buildPush` true, the log ending `Launch EXE`, `Executing '...'`, the procedure's output as before. The settle read is now 250 ms (`PUSH_SETTLE_MS`, was 1000; the traces below show nothing after push 236).
+- **UNKNOWN 1, settled** (`--trace` on a copy of `llvm-unhandled-error-crash/src`, and on a project printing, clearing and printing): the order is `Executing` line, `continued`, `thread`, [`clearDebugConsole`], `output` events, `resp evaluate` (the procedure ended), then `stopped_execution` and push 236 within 0.1-0.5 ms of each other, in either order (run 1: stopped_execution then 236; run 2: 236 then stopped_execution), then `thread`. So push 236 and `stopped_execution` come after every output line; the doBuild reply never comes while a procedure runs. The `resp evaluate` item is the debuggee's own end-of-procedure signal (not used yet: it could end a run sooner than `--quiet` when the sentinel is absent; a possible refinement). The `Executing` line comes 375 ms after `Launch EXE` (UNKNOWN 3: `EXEC_START_MS` 5 s is ample; not measured on a slower machine).
+- **UNKNOWN 2, settled:** `Debug.Cls` arrives as `item event clearDebugConsole` (`It.Name`), bodiless, between the two `output` events it separates; `clears` in `--json` counts it. A probe `a1 a2 Cls b1 "" b2 Cls c1 c2` gave `output` = `c1 c2` and `erased` = the build lines then `a1 a2 b1 "" b2`, a blank line kept.
+- **UNKNOWN 4, settled for this case:** `Debug.Cls` and `output` are events of the same debugger channel, so their order is the arrival order (the trace shows the sequence above). The 88-then-545 samples' agreement with their pages (below) is the wider test.
+- **`WebSocket.Run(100)` in a loop is safe** (UNKNOWN in the old list): runs of 2.3-4.8 s with the loop reading for up to 2.5 s quiet; a timed-out Run left the loop reusable.
+- **The wrapper is in tblaunch** (the main session's decision). `tblaunch run` on a project **folder** adds tbrun's wrapper to the file's *packed copy* (`Pack.twin`: `SetWrap`, `ScanWrap`, `WrapText`, `ApplyWrap`; the folder on disk is never written), as `wrapProbe` does (`scripts/lib/tb-probe.mjs`): the one `[RunAfterBuild]` attribute in a `.twin` file under `Sources` is blanked to 15 spaces (so every line and column stays the caller's), and before the module's `End Module` a Sub `tbrun_RunProbe` marked `[RunAfterBuild]` is added that calls the probe's Sub and then does `Debug.Print "[tbrun] the probe returned"`. The Sub is the one on the attribute's line or the first line after that is not blank, a comment or a lone `[attribute]`; it must take no parameters, be in a `Module` (not Class/CoClass/Interface) and the module must have an `End Module`. The line end style of the file is kept. A wrapped run expects the sentinel: its absence is `returned` false and exit 5 (the procedure ended before it returned: `End`, an unhandled error in LLVM code...). **Not copied from tbrun:** the `TbRun` module (it serves `--exe`, which tblaunch lacks) and the module-named-like-procedure `clash` (BETA 1005 has none).
+- **How a project is left unwrapped:** `--no-wrap`; `--sentinel <line>` (the caller's own, e.g. the dispatcher's `[tbx-run] done`); a packed `.twinproj` argument (a note: "not wrapped: a packed project file is not rewritten"); and a folder whose Sources has no attribute, more than one, a Sub with parameters, a probe outside a Module, or no `End Module` (each a note in `notes`/stderr, the run goes on unwrapped; `--expect-sentinel` still makes a missing sentinel exit 5).
+- **Timing with the wrapper:** a run ends at the sentinel, 2.1-2.3 s in all, against 4.7-4.8 s (`--quiet` 2500 ms of silence) without.
+- **The run-sample count is 545, not 88** (`3-run-check.mjs --list`): the docs repo gained many contributed packages' `check_run` samples (`grep` of fences with `check_run` gives 532 plus the hidden/resource members of their projname groups); the old 88 was stale.
+
+### Check harness results (second session; `phase3/3-run-all.{log,json}`, `3-run-llvm.{log,json}`, `3-run-spot.*`)
+- **Plain, win32: 545 run samples in 32 batches, 524 matched their pages, 28 findings (21 distinct samples; no batch failed, none not run).** By fault:
+  - *The page's / package's* (about 21 of them, all in `Contributed/TBMANLIB_Xml` (cXml, cXmlNode, index), `TBMANLIB_Diagnostic` (FormatHelper, Formatters), `tsJson/JsonPathQuery`, `TBMANLIB/ToolsStr`): the printed line contains `<`, `>` or `&`. Direct probe (`lr-3c3`, a project printing `"<r/>"`, `"x < y > z"`, `"a &amp; b &#65; &lt;"`): **tblaunch gives `""`, `"x  z"`, `"a & b A <"`** because `Session.PlainText` treats every `output` event as HTML (tags dropped, character references decoded), as Phase 1 did for the build log "as the console shows it". The trace's frame sizes suggest the wire holds the raw text (an `<r/>` frame is as long as `built`'s), so **the stripping is tblaunch's own, applied to the debuggee's lines as well as the compiler's**. (Settled since, by the third step-3 agent: `PlainText` applies only before the `Executing` line, the debuggee's lines are kept raw, and every sample matches.) Whether the IDE console (and so tbrun, which reads the DOM) does the same to a debuggee's `Debug.Print` is UNKNOWN: it would take one tbrun run of that probe (needs the user's yes). **If tbrun shows the text raw, the fix is in `BuildOutput`: apply `PlainText` only to the lines before the `Executing` line (the compiler's), keep the debuggee's lines as they are.** I judge this more likely right (the pages' authors state `<r><a>1</a></r>` as printed) but have not changed it: a change would also alter what `build` logs for a `[RunAfterBuild]` Sub's output, and the build-mode corpus covers that. Samples on those pages that have none of these characters passed.
+  - *The judge's / page notation* (4): `mConsoleStyle.md#1` (three samples) prints a real ESC where the page writes `<ESC>`, and `ToolsStr.md#11` a CR LF LF where the page writes `<CR><LF><LF>`; tblaunch's capture is right (the `\u001b` is in the JSON; the CRLF+LF split into lines). `expectedOutput`/`judgeOutput` do not translate the page's notation, and the package NOTE says the console cannot be captured by this harness. Not tblaunch's.
+  - *tblaunch's:* none found.
+- **Plain run time:** the whole 32 batches took a few minutes (see the log); a batch is one `tblaunch run`, so the 120 s wait fix is what makes it feasible.
+- **`--llvm`, win32: 86 ran, 79 matched, 459 not run, 461 findings, 16 of 32 batches not clean.** The cause is not the samples: whole batches end with exit 4 (`NATIVE EXCEPTION: ACCESS_VIOLATION`, the compiler crashed running LLVM-compiled hook code; batches 5, 9, 10, 12 and 12 more) or exit 5 (batch 13, `cAes.md:405` did not return), and the harness has **no bisect on crash** (check_examples' batching does), so every sample of a crashed batch is "not run". Fault: twinBASIC's (the same projects run plain) or the harness's lack of isolation; tblaunch's only if tbrun --llvm would run the same batches, which was not tried (no tbrun). A next step is to bisect a crashed batch in the harness (`example-batches.mjs` has the logic: `makeBatches` + the crash-isolation tested in `test/example-batches.test.mjs`) and compare the surviving samples' output with the plain run's.
+- **Regression.** `phase3/build-check.mjs` compares against **tbbuild** unconditionally (no skip option; it starts tbbuild for the oracle), so it was **not run** (binding rule). The build-mode and compile corpora were run with `cmp-corpus.mjs --skip-oracle` against the cached 1005 oracles (`phase2/cmp-corpus-oracle-1005-build.json`, `cmp-corpus-oracle-1005.json`); results in `phase3/3-regress-build.{log,json}` and `3-regress-compile.{log,json}` (see the report in the session summary, or read their last lines).
+
+### LLVM run check (item A; fourth step-3 agent, 2026-10-13; `phase3/3-run-llvm2.{log,json}`, a completed run, 7 s of bisect per crash, about 35 minutes in all)
+`node phase3/3-run-check.mjs --llvm --out phase3/3-run-llvm2.json` (win32, BETA 1005). **The bisect works** (first tried with `--only "Contributed/Fmt/"`: 4 samples isolated). Counts: 599 run samples (the docs repo has grown from 545), 355 batches run (217 not clean), **474 ran, 424 matched their page, 125 not run, 222 findings** = 124 for the not-run samples (62 samples, each counted twice: "crashes the compiler when run alone" or "its batch could not be run") + 98 mismatches on 474 that ran.
+- **Isolation: 55 entries, all kind `alone`, none `combination`.** 54 exit 4 (`NATIVE EXCEPTION: ACCESS_VIOLATION  {unknown} [$00000000]`, i.e. a jump to address 0 in LLVM-compiled hook code; one `ntdll.dll`/`combase.dll`/`KERNELBASE` variant each in a few; `cJson.md#4` was "the root connection closed (code 1006)": the same crash seen as the connection ending) and 1 exit 5. An entry that lists several samples is one *unit* (a `projname` group or a page's samples that share a project) that crashes as a whole; the crashing member inside it was not narrowed. **Candidate twinBASIC LLVM defects (for the main session; none is in `bugs/` or BUGS-TO-REPORT.md as such: the two LLVM entries there are `llvm-end-restarts-compiler` and `llvm-error-not-passed-to-caller`, whose cause is different or unproved; nothing was reported or written anywhere else):**
+  - `COM-Interfaces/IErrorInfo.md` #4, #5, #6, #7, #9 (one unit)
+  - `Contributed/BigNumberLib/BigNumber.md` #4, #7
+  - `Contributed/Fmt/FormerEntryPoint/FormerStringFormat.md` #3; `Fmt/NumericPaddingSFI.md` #1; `Fmt/PublicEntryPoints/StringFormat.md` #8; `Fmt/IStringFormatIdentifier.md` #2
+  - `Contributed/TBMANLIB/` `ToolsArray.md` #11, `ToolsDic.md` #3 and #5, `ToolsJScript.md` #1, `ToolsStr.md` #6, `ToolsStream.md` #3, `cCsv.md` #3, `cJson.md` #3, #4, #5, #6, `cLogs.md` #2
+  - `Contributed/TBMANLIB_Aes/cAes.md` #13 (the one exit 5: the procedure ended before it returned; and see the tblaunch fault below)
+  - `Contributed/TBMANLIB_Diagnostic/` `Dictionary.md` #1, `List.md` #3 and #5, `DiagnosticEngine.md` #4, #6, #8 (one unit)
+  - `Contributed/TBMANLIB_Xml/` `cXml.md` #19, #41, #46, `mXPath.md` #6
+  - `Contributed/tbFileSysTools/` `Drive.md` #1, `Drives.md` #2 and #3, `File.md` #1, `FileSystemObject.md` #1, `FileSystemTools.md` #11, #12, #20, #21, #23, `Files.md` #2, `Folder.md` #2, `TextStream.md` #4 and #5, `index.md` #3
+  - `Contributed/tsJson/` `Json.md` #8, #17, #19, #28, `JsonArray.md` #1 and #5, `JsonOptions.md` #2, `index.md` #10 and #11
+  - `Contributed/tsPwGen/` `PwGenOptions.md` #2, `PwGenRandom.md` #2, #4, #6 (one unit)
+  - `Core/Graphics-Methods.md` #4 (template `form`)
+  Not tblaunch's: the same projects run clean in the plain run (545 of 545 then). **Not decided:** whether `tbrun --llvm` crashes on the same samples (tbrun was not run).
+- **Mismatches (98 findings, 474 samples ran):** by page `tsJson` (Json, JsonArray, JsonHit, JsonObject, JsonOptions, JsonPathQuery, JsonSchema, JsonValidationResult, index: 65 of them), `TBMANLIB_Xml` (cXml, mXml: 12), `COM-Interfaces/IDispatch` (#3, #5), `IErrorInfo` (#2), `IUnknown` (#3), `VBA/ErrObject/Raise` (#2), `OLEGuids/IDispatchUnrestricted` (#5), `TBMANLIB/ToolsStream` (#2), `TBMANLIB_Aes/cAes` (#13), `TBMANLIB_Diagnostic` (FileHelper #4, FormatHelper #7), `tsPwGen` (PwGen #6, PwGenError #1 and #3). The common shape is the sample printing `Application-defined or object-defined error` (and 80020006, -2147467259) where the page states a specific error number or text, or a Boolean the other way round: an error whose number/text is lost under LLVM, as BUGS-TO-REPORT.md's "An error is not passed to the caller's `On Error` handler..." describes, which is the likeliest cause; **not confirmed per sample** (no plain/LLVM diff was made). tblaunch's capture is not suspected: the same samples match plain.
+- **One batch failed to build, not a sample:** batch 30 (`tbRegExp`, 36 samples) exit 2, `LLVM compilation error in 'StaticRegex.AppendStr': a feature used in your code is not yet supported with the LLVM compiler.` The package does not compile with LLVM; its 36 samples are "not run" (the harness does not bisect exit 2).
+- **A tblaunch fault, found, cause only half known, not fixed** (fixed since: see "The output-flood fault (fixed)"; the re-entrancy guess below was wrong). The `TBMANLIB_Aes` pages' batches (18.1, 18.1.0, 19 in the run; `phase3/3-run-aes.log` is an `--only "TBMANLIB_Aes/" --keep` rerun) end tblaunch.exe itself: exit -1073741819 (access violation), or exit 2 `internal error in Main:` with a different text each time (`Out of string space (error 14)`, `Not enough memory resources are available ... (-2147024882)`, `Unspecified error (-2147467259)`), after 21-38 s. Reproduced five times on one staged batch, with `--llvm`, no trace. **With `--trace` the same batch ends cleanly, exit 4**: the trace (`--trace`, 18k lines) shows what happens: from 2.4 s a sample in the batch (not `cAes.md#13`, which was taken out) loops, printing `DoEncryptCryptoAPI failed: Application-defined or object-defined error` ~400 times a second (7,000 output events), until at about 19-23 s the compiler dies and all four connections close with Winsock error 10054. So: (1) the **debuggee is an endless output loop under LLVM** (the package's call fails with the lost-error text above and the sample retries; plain it works) and then the compiler dies of it: a candidate twinBASIC LLVM defect on top of the list, `TBMANLIB_Aes` (cAes, cAesHelper) in LLVM; (2) **tblaunch faults while the compiler dies if the run is not traced**. tblaunch's memory is small (23 MB at 15 s), so it is not volume. (3) Also found: **`--run-timeout` is not honoured under such a flood**: a 6 s run timeout still ran 25 s. Probable cause: the 100 ms slice of `WebSocket.Run` is a `WM_TIMER`, and `PostQuitMessage` is also delivered only when the queue is empty, so a stream of socket messages starves both. Tried: an end-of-run check in `BuildOutput` (`StopLoop` after `oRunTimeoutMs`): **no effect** (still 21-26 s, still the faults), so reverted; `Session.twin` is as before this session and `tblaunch.exe` was rebuilt from it (`node build.mjs launcher --port 9950`, 7.5 s, 0 errors). **Next:** make the loop leave without a timer (e.g. check the time in `OnRead` after N frames and `PostMessage` a private message the wait loop treats as a stop, or `Run` ending on a message count), then find what the crash path (`FD_CLOSE`, ConnectionEnded, the 2 s `BuildCrashTimer`, `RunFinish` on 7,000+ lines, `--json` of 1 MB) does without the trace's slowness; the AV address and the error texts differing each run suggest memory corruption (a string or array freed while a handler is still inside it: re-entrancy of `BuildOutput` through nested `WebSocket.Run`), not a size limit.
+- The harness (`3-run-check.mjs`) does not bisect exit 2, and never removes its install copy `lr-3b-run-ide` from `%TEMP%` (removed by hand here, with `lr-3b-run-check`).
+- Files changed: `phase3/3-run-llvm2.{log,json}`, `phase3/3-run-aes.{log,json}` (new), this file. `Session.twin` was edited and reverted; the built exe matches the source. Nothing left running.
+
+### The output-flood fault (fixed; seventh and eighth step-3 agents, 2026-10-14)
+**The fault.** A debuggee that prints without end (the `TBMANLIB_Aes` batch under `--llvm`: a sample retries a call that fails with the lost-error text and prints `DoEncryptCryptoAPI failed: ...` about 400 times a second) ended `tblaunch.exe` itself, with exit -1073741819 or exit 2 `internal error in Main:` and a different text each time (`Out of string space (error 14)`, `Not enough memory resources ... (-2147024882)`, `Unspecified error (-2147467259)`), after 21-38 s; `--run-timeout` was not honoured (a 6 s timeout ran 25 s). Under `--trace` the same batch ended cleanly (exit 4), because the trace slows the flood.
+**Cause, proved.**
+- `tblaunch.exe` is PE32 (I386, no LARGE_ADDRESS_AWARE: a 2 GB address space). An in-process `GetProcessMemoryInfo` sample every 50,000 lines showed ~330 bytes per stored line (two UTF-16 copies, `bRaw` and `bLines`); `ReDim Preserve` in `AddTo` is not the problem (pagefile measured around the doublings at 131,072 and 262,144 elements: +0 to +1 MB).
+- The jumps come from the **debugger channel's output frames, which grow geometrically while tblaunch is busy**: the compiler batches what it has not yet sent, so frames of 4.4, 19.8, 33.2 and then 141.8 MB arrived (frame 3784, at about 398,000 lines, with 748 MB already held). Decoding a frame costs ~8 times its size (the WebSocket `Msg` buffer doubled by `ReDim Preserve` and kept, the `Codec.Slice` copy, UTF-8 to UTF-16, the JSON string, `o.StrValue`, `bPartial & text`): the 141 MB frame took the process from ~750 MB to 1.5-1.8 GB and the next would not fit. Sampled from outside: private bytes 1,175 MB at 14 s, 1,501 MB at 17 s. Whichever allocation fails first gives the text, hence the different texts.
+- Ruled out: re-entrancy through nested `WebSocket.Run` (depth never above 1); the line count alone (a 6 s run held 300K lines fine); `--trace` hiding it was timing.
+- `--run-timeout` was not honoured because `RunBuild` stage 1 waited in `WebSocket.Run(BUILD_WAIT_MS)` for the doBuild reply or push 236, which come only after the procedure ends, and because the `WM_TIMER` slice and `WM_QUIT` are starved by queued socket messages.
+**Fix** (`Session.twin`, `WebSocket.twin`, `RunCmd.twin`, `Launcher.twin`; builds, 0 errors; no `DBG` line left):
+- `WebSocket.Run` leaves on a flag `stopRequested`, checked after every dispatched message (`StopLoop` and the `TIMER_RUN` handler set it; no `PostQuitMessage`). The `Executing` line ends the stage 1 wait when `oRun`, and `RunBuild` goes to `RunWait`; `RunClockCheck`, called from `SMessage` for every frame, stops the loop when the exec, run-timeout or quiet limits pass.
+- **The cap**: `AddBuildLine` stores no debuggee line after the Executing line (`bExecSeen`) once `oMaxLines` (default 200,000; `--max-output <lines>`, 1 to 2,000,000) lines or `MAX_OUTPUT_CHARS` (16 million characters, 32 MB in memory) are held, whichever first, for `run` and `build` alike. Past it: `bTruncated`, `bDropped` counts the line feeds (`CountLf`), `BuildOutput` returns at once for later frames and calls `WebSocket.StopLoop` when `oRun And inRun`; `RunWait` leaves on `bTruncated`; `RunFinish` gives exit 5 and `TruncatedText()` as the message; one stderr line from `FinishBuild`; `--json` run fields `truncated`, `droppedLines`, `maxOutputLines`.
+- **One copy per debuggee line**: from the first line after Executing `bDebFrom` is set, `bLines` gets `vbNullString` there and `LineAt(i)` trims `bRaw(i)` on demand (`BuildClear`, `RunFinish`, `CrashLineInBuild`, `FinishBuild` use it); `FinishBuild`'s `rBuildLog` stops at the Executing line for a `run` (`build` keeps every line up to the cap, so its `buildLog` is unchanged); `BuildOutput` splits with a start offset instead of `bPartial = Mid$(...)` per line.
+- **Backstop** against a giant frame: `WebSocket.SetMaxMessage(Id, Bytes)` (`MsgMax` per connection); `SOpen` sets 80 MB on the debugger channel; a longer message ends the connection with close code 1009 before its bytes are read, and `SClose` takes that (PH_BUILD, debugger, Executing seen) as `bMsgTooBig` + `bTruncated`, not as a crash.
+**Proof.**
+- *The Aes batch b6 (the seventh agent; `--llvm`, no trace, `--run-timeout 170`):* five runs, each exit 5 by the cap, 12-15 s, 14.6 MB JSON, message "the procedure printed more than the capture keeps (200000 lines ...); 119861 late line(s) were dropped", never -1073741819 or `internal error in Main`; private bytes 353 MB at 10 s. With `--run-timeout 6`: exit 5, `timedOut` true, `truncated` false, `doBuildToDone` 8,085 ms.
+- *Synthetic floods, plain, win32 (the eighth agent; projects in `%TEMP%\lr-3g-flood`, the shape of `bugs/filed/llvm-unhandled-error-crash/src` with a `[RunAfterBuild]` Sub; run by `tblaunch run <folder> --arch win32 --json --ide <install copy>`):*
+  - endless `Debug.Print "flood line " & i`, `--run-timeout 5`: the loop prints 200,000 lines in under 5 s, so the cap ends it first: exit 5, `truncated` true, `timedOut` false, 82,032 lines dropped, `doBuildToDone` 5,351 ms, 7.9 s wall;
+  - the same, `--run-timeout 170`: the cap again, exit 5, 50,268 dropped, `doBuildToDone` 4,532 ms, 7.0 s wall (seconds, not minutes);
+  - the same, `--max-output 1000`: exit 5, `truncated` true, 1,000 lines kept, 1,042 dropped, `doBuildToDone` 324 ms, 1.9 s wall;
+  - a slower flood (`Sleep 1` after each print, so the cap is never reached), `--run-timeout 5`: exit 5, `timedOut` true, `truncated` false, 321 lines, `doBuildToDone` 5,385 ms (the 5 s wait from the `Executing` line, which comes ~0.4 s after `Launch EXE`, plus the compile);
+  - the endless flood with `--max-output 2000000 --run-timeout 5`: no cap reached in 5 s, `timedOut` true, 276,158 lines held, exit 5, `doBuildToDone` 5,669 ms, 8.9 s wall;
+  - **the 80 MB backstop**, first try: one `Debug.Print` of `String$(90000000, "x")` between `start` and `after`: the debugger's message of more than 80 MB closed the channel (1009), exit 5, `truncated` true, the one earlier line kept, message "the procedure printed faster than the capture can take it (the debugger sent a message of more than 80 MB)", 3.3 s wall, no crash.
+  - After each run no tblaunch process was left; `twinBASIC_nativedbg_win64.exe` processes (three or four) were still listed at tblaunch's exit after the timeout run and the backstop run (not after the cap runs) and were gone a few seconds later (checked at the next call).
+  - Cosmetic: a run that ends by the run timeout with the wrapper's sentinel expected reports "the procedure ended before it returned (End, or an error ...)" as its message; `timedOut` true in the JSON is what tells it apart.
+**Regressions** (tblaunch alone, `out/launcher/tblaunch.exe` of 2026-10-14 10:23):
+- *Run check, plain, win32* (`LR_PREFIX=lr-3g node phase3/3-run-check.mjs --out phase3/3-run-plain3.json`, `phase3/3-run-plain3.{log,json}`): the docs repo now holds **772** run samples (599 at the last run), in 39 batches, 0 not clean: **772 ran, 772 matched their page, 0 not run, 0 findings**.
+- *Build-mode baseline, plain* (`cmp-corpus.mjs --build --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --baseline phase3/corpus-build-1005.json --work-name lr-3gp`, `phase3/3-fix-baseline-plain.{log,json}`, 394 s): 248 pairs (eight more than before: four bug projects added to `bugs/` since the last run; `queryinterface-leaves-out-pointer` was already without a baseline record), **236 same, 1 explained, 1 unexplained, 0 not built, 10 not run**; no tbbuild or IDE started; registry unchanged (classes 39731 -> 39731, vba 11, office 2586; 38 guarded pairs, 0 differences).
+  - *explained:* `samples/Sample 19 ... |win64`, built size 1,214,464 vs 1,213,952, the known non-repeatable win64 size step. The err-info-live-view win64 pair was `same` this time.
+  - *not run:* five bug projects with no baseline record, both architectures (`class-array-field-element-assignment-crash`, `empty-parentheses-after-value`, `field-default-member-named-argument`, `for-each-resume-next-loops`, `queryinterface-leaves-out-pointer`); tblaunch built them, there is nothing to compare with. They enter the next saved baseline.
+  - *unexplained:* `bugs/generic-body-error ... |win64`: exit 0 and no error rows against the baseline's exit 1 with `TB5092 Missing argument 'Index'` (GenMax.twin [4,14]); win32 gave the error as in the baseline. **Not repeatable, and not the flood fix** (a compile-only pair, no output after an Executing line; its sources date from 2026-10-02): three reruns of the pair alone (the same command with `--only generic-body-error`) gave the baseline result twice and the clean build once, so tblaunch's win64 compile of this project reports the error in 2 of 4 runs. Candidate twinBASIC defect for the main session (the win64 compiler sometimes omits TB5092 here), unproved on the tbbuild side (no tbbuild run). No EXPLAINED entry was added.
+**Files.** Source: `Session.twin`, `WebSocket.twin`, `RunCmd.twin`, `Launcher.twin` (uncommitted); `phase3/3-run-check.mjs` reads `LR_PREFIX` (default `lr-3b`) for its work folders. Logs: `phase3/3-run-plain3.{log,json}`, `phase3/3-fix-baseline-plain.{log,json}`.
+
+### Baselines (item B; fifth step-3 agent, 2026-10-13)
+`cmp-corpus.mjs --build [--llvm] --baseline <saved results>` ran for the first time, tblaunch alone (current `tblaunch.exe`, sha1 c1f229a0; baselines made by ee2989ff). It worked without a code change: no tbbuild or IDE process was started (probe run: `tbbuild --build: 0 to run, 4 cached`, log has no tbbuild line, process list empty before and after; full runs: only tblaunch and, for LLVM, the harness's cache servers). The probe (`--only "Sample 1\.|llvm-unhandled-error-crash"`, 4 pairs) gave 4 same in 11 s. Report labels in a `--baseline` run still say "vs tbbuild" (`compareFacts` text) and the `exit codes (tblaunch / tbbuild)` line shows the baseline's exit; cosmetic, left.
+- **Plain** (`phase3/3-baseline-plain.{log,json}`; options as in item B; baseline `corpus-build-1005.json`): 240 pairs, **236 same, 1 explained, 1 unexplained, 0 not built, 2 not run**, 352 s wall; registry after the run equals before (classes 39690, vba 11, office 2584), 38 guarded pairs, 0 differences.
+  - *explained:* `samples/Sample 19 ... |win64`, built size 1,214,464 vs the baseline's 1,213,952: the known non-repeatable win64 step (EXPLAINED_BUILD entry), accepted by `baselineWhy`.
+  - *unexplained, then explained:* `bugs/filed/err-info-live-view ... |win64`, built size 62,464 vs baseline 62,976 (and the pe-flags text, which carries the size). Not tblaunch's fault: three reruns of this pair alone (`phase3/3d-eilv-1..3.json`) gave 62,976, 62,464, 62,976, so with the baseline run and the full run tblaunch itself makes 62,976 in 3 of 5 builds and 62,464 in 2, from one input. The baseline code judged correctly (no EXPLAINED entry covered this key). **Code change:** `phase3/corpus-build-mode.mjs`, the Sample 19 / fastcall-delegate-stdcall EXPLAINED_BUILD entry's regex now also matches `err-info-live-view` win64, with the evidence sentence added (`node --check` passes). The saved plain JSON still shows the pair as unexplained (not re-judged: three reruns are the evidence); a rerun of the plain command would give 237 same / 1 explained when the size is the other one, or the same again.
+  - *not run:* `bugs/queryinterface-leaves-out-pointer ... |win32` and `|win64`: a reproducer added to the docs repo after the baseline was saved; tblaunch built both (exit 0), but there is no baseline record to compare. Not a fault; they enter the next saved baseline.
+- **LLVM** (`phase3/3-baseline-llvm.{log,json}`; baseline `2f-full-1005.json`; 2f's options: tb/tl jobs 4, cache threads 4, timeout 240; one cache server started by the run, 38 guarded pairs one at a time with a fresh cache server and registry exports): 240 pairs, **238 same, 0 explained, 0 unexplained, 0 not built, 2 not run** (the same two new pairs), 803 s wall; registry unchanged, 0 differences. The Sample 19 / fastcall-delegate win64 LLVM sizes happened to repeat.
+- **The expected differences did not appear.** The five `[RunAfterBuild]` reproducers' logs are the same as the saved ones in both modes: the baselines (`corpus-build-1005.json` saved 2026-10-12 18:46 UTC by ee2989ff, `2f-full-1005.json`) were made after the 120 s wait fix, so their logs already hold the `Executing` line and the output (`built`, which holds no `<`, `>` or `&`, so the raw-capture change does not show either). No pair hit the open tblaunch fault (no -1073741819, no "internal error in Main"); the build mode does not touch the output flood.
+- Files changed: `phase3/corpus-build-mode.mjs` (the entry), new `phase3/3-baseline-{plain,llvm}.{log,json}`, `phase3/3d-eilv-{1,2,3}.{log,json}`, this file. Nothing left running (no tblaunch, twinBASIC or cache-server process). `%TEMP%\lr-p3c-built` and `lr-p3c-built-llvm` (kept built files, the run's default, not mine) remain.
+
+### The 120 s wait: cause, evidence, fix
+- **Evidence** (`phase3/verify-build-1c.json`, report entry 61, `exe-error-box-title` win32, tblaunch side): exit 0, wall 122 s, `buildMs.doBuildToDone` 119,997 ms, **`buildReply` null, `buildPush` true**. The log ends `[LINKER] SUCCESS ...`, `Launch EXE`, `[BUILD] Executing 'ExeErrorBoxTitle.Startup.Built'...`, `built` (the procedure's `Debug.Print`). All 10 slow pairs of that run are run-mode reproducers; the procedure is trivial (`Debug.Cls`, `Debug.Print "built"` in `bugs/filed/llvm-unhandled-error-crash`), so it is not the procedure that hangs.
+- **Cause.** `RunBuild` stage 1 (`bStage = 1`) stopped the loop on the doBuild reply only (`BuildCheck`). For a project with a `[RunAfterBuild]` procedure **the reply does not come within 120 s, but root push 236 (BuildCompleted) does**. The wait ran to `BUILD_WAIT_MS`; the success line was already in the log, so `FinishBuild` reported exit 0. tbbuild never waits for the reply (its `buildProject` returns at the poll that sees the success line). The page ignores the reply (`debugSocket.build()`, PROTOCOL-client.md).
+- **Fix** (`Session.twin`): `BuildCheck` stops stage 1 on `bReplied Or bPushed`. `RunBuild` then, for push 236 without a reply and no `run`, reads for `PUSH_SETTLE_MS` (1000 ms) more, so the log is not cut before the `Executing` line and the procedure's first output (`bStage = 4`, no stop condition); it does not wait for the procedure to end (`build` never did: the usage text says so). A normal build (reply, then push 236 0.1 ms after) takes the old path unchanged.
+- **Settled by the trace** ("Built and run", UNKNOWN 1): push 236 and `stopped_execution` come after every output line, and the doBuild reply never comes while a procedure runs. The settle read is 250 ms now (`PUSH_SETTLE_MS`).
+- **How to test:** `phase3/verify-build-1c`'s five run-mode pairs (`corpus-build-mode.mjs`, `--only` on those five keys, both archs) must each take about 2-3 s, exit 0, and have the same log as before up to the `Executing` line; then the build-mode corpus (2f's saved run is the baseline) must keep 232 same / 6 explained / 0 unexplained. The `CUT_SHORT_LOG` rule already tolerates tbbuild's log ending at the linker, `Launch EXE` or `Executing` line.
+
+### Design: `tblaunch run <tree|project>`
+`tblaunch run <tree|project> [--arch] [--llvm] [--json] [--out <dir>] [--no-register] [--timeout <s>] [--run-timeout <s>] [--quiet <ms>] [--sentinel <line>] [--expect-sentinel] [--no-wrap] [--max-output <lines>] [--ide] [--trace] [--import [--overwrite]]`.
+- It is `build` (same load, compile, doBuild, `--out`, `--llvm`) plus `RunWait` and `RunFinish` in `Session.twin`. The capture is the **debugger channel's `output` events** (as the build log is) with the **bodiless `clearDebugConsole` event** (what `Debug.Cls` sends, PROTOCOL-verified.md section 10) emptying it: lines before the last clear move to `rErased`, as tbrun's `keepClears`.
+- **The wait ends** at the first of: the sentinel line (default tbrun's `[tbrun] the probe returned`; the docs repo's dispatcher prints `[tbx-run] done`, which is what `--sentinel` is for), `--quiet` ms (default 2500; the check uses 8000, check_examples' RUN_QUIET_MS) with no output after the `[BUILD] Executing '` line, `--run-timeout` s (default 120) after that line, or a crash. If no `Executing` line comes within `EXEC_START_MS` (5 s; the line comes about 375-400 ms after `Launch EXE`) it is exit 3. `stopped_execution` is **only counted** (`run.stoppedExecution`): F5 sends a bodiless start/stop pair at the start of a run too, so it cannot be the end.
+- **The cap on the capture** (added 2026-10-14, see "The output-flood fault (fixed)"). `tblaunch.exe` is 32-bit and not large-address-aware, and a procedure that prints without end fills its 2 GB address space in seconds, so the debuggee's lines after the `Executing` line are capped at 200,000 lines (`--max-output <lines>`, 1 to 2,000,000) or 16 million characters, whichever comes first. Past the cap a line is only counted: `truncated` and `droppedLines` (and `maxOutputLines`) in the `run` object of `--json`, a message on stderr, exit 5 (as a run timeout gives when the sentinel is expected), and the run is ended as a run timeout ends it. One copy of each debuggee line is kept (`bRaw`; `bLines` is empty from the first debuggee line and `LineAt` trims on demand), and the `buildLog` of a `run` stops at the `Executing` line. A debugger frame of more than 80 MB (`WebSocket.SetMaxMessage`, close code 1009) is treated as truncation too, not as a crash.
+- **Exit codes** (tbrun's where they apply): 0 captured; 1 compile errors; 2 refused or failed (build failed after a clean compile, tbrun's `buildFailed`: a failure line still in the console; `lost`: a failure line a clear erased after the `Executing` line; `--llvm` on a licence that does not allow it; `--exe`); 3 no output (no `Executing` line, or nothing printed after the last `Debug.Cls`); 4 the compiler crashed (a connection closed or a NATIVE EXCEPTION line, also after the build succeeded); 5 `--expect-sentinel` and the procedure ended before it returned (what it printed is printed all the same); a run timeout and the cap give 5 too, told apart by `timedOut` and `truncated`. tbrun's 6 (`--exe`) and 7 (`--tests`) are not used.
+- **Output.** Text: the capture on stdout, one line each, untrimmed (unlike the build log), blank ends trimmed, the sentinel line removed; messages on stderr. `--json`: the compile object, `build`'s fields, and `run`: `{output, erased, executing, returned (true/false/null), timedOut, truncated, droppedLines, maxOutputLines, clears, stoppedExecution, quietMs, runTimeoutMs}`.
+- **Carries over from tbrun:** the capture rules above, the exit codes, `--llvm` (and its licence refusal), `--arch` (a win64 procedure runs in the 64-bit compiler, because it is the compiler process either way), the sentinel, the end-by-quiet. **Does not carry over (needs an IDE, or is not built):** the WebView/CDP console reading, `clearDebugConsole` wrapping, pressing Build (doBuild replaces it), the staged copy with the pinned `buildPath` (the caller stages; `--out` does it per run), `--reap-images`/`--keep`, `--show`, `--allow-name-clash` (1005 has no clash; BETA 997 and earlier do not run the hook, and tblaunch would exit 3), `--tests`, and the `TbRun` module (it serves `--exe`).
+- **The wrapper is tblaunch's** (`Pack.twin`; how it works and how a project is left unwrapped: "Built and run"). `3-run-check.mjs` passes `--sentinel "[tbx-run] done"`, the docs repo's dispatcher's own line, so its batches are not wrapped.
+- **`--exe` needs** (refused with exit 2 today): the exe built to a known path (`--out`); a **private desktop** for it (CreateDesktopW, STARTUPINFO.lpDesktop, no inherited handles), a **job object**, the `TbRun.Out` module (writes UTF-8 to the file named by the `TBRUN_OUT` environment variable, because no pipe reaches a process on another desktop; `scripts/lib/tb-probe.mjs`), a **box closer** (close a top-level dialog the exe opens with OK and record its title: the unhandled-error box is `_TB_ERROR_HANDLER: ...`), the exit code, **the event log's fault record** (`scripts/lib/win-fault.mjs`), and `--run-timeout` to end a hung exe. `Proc.twin` has the job object and a hidden launch, not a desktop or the box closer: nothing of it exists yet. Until it does, the harness runs `built` through the docs repo's `launchOnDesktop`.
+
+### Open
+- **`run --exe`**, refused with exit 2: its needs are in the Design subsection.
+- **A procedure's runtime error box** (an unhandled error in a run in the compiler): whether it blocks the procedure. The `exe-error-box-title` reproducer under `run` settles it.
+- **`resp evaluate` as the end of the procedure:** it could end an unwrapped run sooner than the `--quiet` wait.
+- **For the main session, not tblaunch's:**
+  - the 63 candidate twinBASIC LLVM crashes of item A;
+  - the lost-error mismatches under LLVM, not yet compared sample by sample with plain runs;
+  - `generic-body-error` win64, whose TB5092 comes in 2 of 4 compiles of the same input.
+- **Cosmetic:**
+  - a `--baseline` report still says "vs tbbuild";
+  - a run that ends by the run timeout with the sentinel expected says "the procedure ended before it returned".
+- `3-run-check.mjs` does not bisect a batch that fails to build (exit 2), such as tbRegExp's under LLVM.
+
+## The 64-bit tblaunch
+
+(One Sonnet agent, 2026-10-14, 42 tool calls; ports 9950-9953; folders `lr-4a*`, all removed; nothing left running.)
+
+**Result.** `out/launcher/tblaunch64.exe` builds (`node build.mjs launcher --port 9950`, 10 s) as PE32+ AMD64, console, flags LARGE_ADDRESS_AWARE, HIGH_ENTROPY_VA, DYNAMIC_BASE, NX_COMPAT, NO_SEH, TERMINAL_SERVER_AWARE (win32's plus HIGH_ENTROPY_VA; LAA is the win64 default). It gives the 32-bit exe's verdicts on every check below, with no source change to any `.twin` file.
+
+**Changes.**
+- `build.mjs`: second `launcher` target `tblaunch64.exe`, arch win64, `COMMON` + `depAware`, `patch: HIGH_ENTROPY_VA`. `tblaunch.exe` keeps its name and settings (rebuilt from unchanged source).
+- `phase2/lib.mjs`: env `LR_TBLAUNCH` (another exe for the checks that take no `--tblaunch`: only compile-check, folder-check and cmp-corpus do) and `LR_PREFIX` (replaces `lr-p2` in the temp folders and desktops `makeCopy`/`runTblaunch` make; the scripts' own `mkdtemp` names stay `lr-p2*` and clean up at exit).
+- `phase3/4a-flood.mjs` (new): the four synthetic floods through `runTblaunch`.
+- **The 64-bit audit found nothing to fix.** Win32.twin and the launcher sources were already written for both: every handle, pointer, socket, timer id and `lParam` is a `LongPtr`; `Proc.LayoutOk` checks `LenB` of SECURITY_ATTRIBUTES (24), STARTUPINFOW (104), PROCESS_INFORMATION (24), OVERLAPPED (32) and JOBOBJECT_ASSOCIATE_COMPLETION_PORT (16) at run time; the job limit buffer is 144 bytes on win64 with `LimitFlags` at offset 16; WNDCLASSEXW (80) and MSG (48) are size-checked; WSADATA is a 512-byte buffer that is never read by field (so the win64 field order does not matter); WIN32_FIND_DATAW's name is at 44 in both; callbacks (WndProc, the two timer procs) take `LongPtr` handles; argv is read with `LenB(p)`. No `#If Win64` was needed. The checks below are the evidence.
+
+**Checks, tblaunch64.exe (logs `phase3/4a-*`)**
+
+| check | command (env `LR_PREFIX=lr-4a`, `LR_TBLAUNCH=out/launcher/tblaunch64.exe` for the Phase 2 scripts) | result |
+|---|---|---|
+| compile-check | `phase2/compile-check.mjs --tblaunch ...` (`4a-compile-check-64.log`) | 10 of 10 same as headless |
+| handshake-check | `4a-handshake-check-64.log` | 55 of 55 |
+| ws-check | `4a-ws-check-64.log` | 375 of 375 (win64 compiler e2e too) |
+| kill-check | `4a-kill-check-64.log` | all passed, 0 compilers left in 3 variants |
+| spawn-matrix | `4a-spawn-matrix-64.log` | all passed, 74 runs, median 147 ms to the 42 bytes |
+| flake-loop | `4a-flake-loop-64.log` | 0 timeouts, 0 other (all 10 pairs) |
+| codec | not run: `tests/codec/run.mjs` builds with tbrun `--exe`, it does not use tblaunch |
+| compile corpus | `cmp-corpus.mjs --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --skip-oracle --cache phase2/cmp-corpus-oracle-1005.json --only <not the 5 newest bug projects> --work-name lr-4a-cc` (`4a-compile-64.{log,json}`) | 238 pairs: 235 same, 3 explained, 0 unexplained (the damaged-file pairs are in it). The 5 bug projects added since the oracle cache have no cached answer, so `--skip-oracle` refuses them (exit 2 first try); excluded with a negative-lookahead `--only` |
+| build, plain | `cmp-corpus.mjs --build --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --baseline phase3/3-fix-baseline-plain.json --work-name lr-4ap` (`4a-baseline-plain-64.{log,json}`, 391 s) | 248 pairs: 235 same, 2 explained (Sample 19 / fastcall-delegate and err-info-live-view win64, the known size steps), 1 unexplained (below), 0 not built, 10 not run (the five newest bug projects x2, no baseline record: the same 10 as the 32-bit run). Registry unchanged |
+| build, LLVM | `... --build --llvm --cache-threads 4 --timeout 240 --baseline phase3/2f-full-1005.json --work-name lr-4al` (`4a-baseline-llvm-64.{log,json}`, 867 s) | 248 pairs: 237 same, 1 explained (Sample 16 win64 DLL, 173,056 vs 172,544 bytes: a size step), 0 unexplained, 0 not built, 10 not run. Registry unchanged |
+| run check, plain | `phase3/3-run-check.mjs --tblaunch ... --out phase3/4a-run-plain-64.json` (`4a-run-plain-64.{log,json}`) | **772 of 772 matched**, 39 batches, 0 not clean (same as win32's `3-run-plain3`) |
+| flood | `node phase3/4a-flood.mjs --tblaunch ... --project <the shape of the 3g flood: [RunAfterBuild] Sub with `Debug.Print "flood line " & i` in a Do loop>` (`4a-flood-64.log`) | `--run-timeout 5` and `170`: exit 5, `truncated` true (cap 200,000 lines), 143,380 / 23,293 dropped, 8.6 s / 6.4 s wall; `--max-output 1000`: exit 5, 1,000 lines kept, 1,163 dropped, 2.1 s; `--max-output 2000000 --run-timeout 5`: exit 5, truncated by the 16 million characters (475,651 lines held, 0 dropped, 11.4 s): the 64-bit exe prints faster than the 32-bit one's 276,158 lines in 5 s, so the character cap comes before the timeout. No crash, nothing left under the copy |
+
+**The 32-bit exe** (source unchanged, rebuilt): compile-check 10 of 10 same (`4a-compile-check-32.log`); plain build baseline with `--only` on 12 pairs (Sample 1, Sample 19, llvm-error-not-passed-to-caller, generic-body-error, err-info-live-view, fastcall-delegate; `4a-spot-32.{log,json}`): 11 same, 1 explained (Sample 19 win64), 0 unexplained. Its saved full runs stand.
+
+**The one difference: `bugs/llvm-error-not-passed-to-caller ... |win64`, plain build, "[LLVM] The LLVM cache process has terminated abruptly" (root connection closed, exit 5).** Not tblaunch64's fault: it is the documented race of the machine-wide LLVM cache server between concurrent lanes (the project's `[CompilerOptions("+llvm")]` starts the server inside a lane's job; the other architecture's pair ending in another lane kills it). Evidence, the same two-pair command (`--only llvm-error-not-passed-to-caller`, 4 lanes), `4a-llvmerr-rep-*.log`: **tblaunch.exe (32-bit) failed 1 of 5 (and its run of the full set before: 0), tblaunch64.exe 2 of 5 (plus 1 of 3 in `4a-llvmerr-64-*.log` and the full plain run), and with `--tl-jobs 1` (the pairs one after the other) tblaunch64.exe 0 of 3.** Counts too small to say the 64-bit exe fails more often. No EXPLAINED entry added.
+
+**Open.** The race would be avoided by running pairs that use LLVM on one lane (as `--llvm-one-lane` does for `--llvm`); not done. `generic-body-error` win64's TB5092 did not recur in either exe's runs here (same in the 32-bit baseline, intermittent).
+
+### Resume brief (if more work is wanted)
+Everything above is complete; nothing is running. Changed files: `build.mjs`, `phase2/lib.mjs`, `phase3/4a-flood.mjs` (new), this section, logs `phase3/4a-*` (uncommitted; `linux/`, `CROSS-RESUME.md` and `RESUME.md` changes are other sessions'). Rerun the flood: create a project like `bugs/filed/llvm-unhandled-error-crash/src` with the flood Sub, then `LR_PREFIX=lr-4a node phase3/4a-flood.mjs --tblaunch out/launcher/tblaunch64.exe --project <folder>`.
+
+## The shared LLVM cache server in tblaunch
+
+(One Sonnet agent, 2026-10-14; ports 9950; folders `lr-4c*`, all removed; nothing left running. Logs `phase3/4c-*`.)
+
+**Design as built** (`src/launcher/Sources/CacheServer.twin`; hooks in `Session.twin`, `BuildCmd.twin`, `RunCmd.twin`, `Launcher.twin` usage; `Container.ReadAll` made Public).
+- `Session.Compile` calls `CacheServer.ScanProject` (when building without `--llvm`) before the project is sent: LLVM may be used when the settings text holds `llvm`, or any byte of the packed project has a `compileroptions` followed by `llvm` on the same line (case-insensitive; a comment matches, a false positive only costs a server).
+- `RunBuild` calls `CacheServer.Ensure` after the licence checks, just before doBuild, when `--llvm` or the scan hit. It reads the pipe name from `bin\twinBASIC_win64.dll` (else `_win32.dll`): the UTF-16 text `twinBASIC.LLVMCache.Registration.v<digits>` (`unknown-pipe` and today's behaviour if absent). A pipe that exists (WaitNamedPipeW, 1 ms: only ERROR_FILE_NOT_FOUND means absent) means `found`, nothing started. Else, under the mutex `Local\tblaunch-llvm-cache-server` (10 s), it re-checks and starts `<install>\bin\twinBASIC_win64.exe --threads=<n> --keepalive=0 --cache=1`: no inherited handles, CREATE_NO_WINDOW, cwd inherited, CREATE_BREAKAWAY_FROM_JOB only when the process's job (IsProcessInJob, QueryInformationJobObject LimitFlags at 16) has BREAKAWAY_OK (retried without the flag if refused; SILENT_BREAKAWAY_OK needs none). It waits for the pipe in 100 ms steps on the server's process handle (3 s at most; a server that exits early because another registered first gives `found`; one that never registers is terminated: `none`).
+- **The anchor (not in the first design; a probe made it necessary).** `--keepalive=0` ends a server only 15 s after its LAST CLIENT ends; a server no compiler ever connected to (the scan guessed wrong) never ends (probe: a plain build of a project with only a comment `' [CompilerOptions("+llvm")]`, the server was still there after 40 s). So tblaunch registers itself as a client of the server it started (two CoCreateGuid GUIDs plus its pid in one message to the pipe, reply of 4 bytes awaited 2 s, overlapped; the pipe handle is kept open until the process ends). After that the same probe: server gone 14.5 s after tblaunch ended. `--json` `anchored` says whether it worked.
+- Options on `build` and `run`: `--no-cache-server` (state `off`, today's behaviour), `--cache-threads <n>` (1 to 64, default 1; not measured). `--json` `cacheServer: {pipe, state (found|started|none|unknown-pipe|off|not-needed), pid, inJob, breakaway, outsideJob, threads, anchored, anchorWhy, why}`.
+- Under the docs repo's `launchOnDesktop` (job, no breakaway: `inJob true, breakaway false, outsideJob false`) the server it starts still ends with the job (`4c-injob-new32.log`: none left); the harness's shared server is found (`4c-found-new32.log`: state `found`, the pid before and after the same, none started).
+- Not probed: two servers started at once with no mutex (the mutex covers tblaunch against tblaunch; a compiler's own start racing a tblaunch is not covered, as before); `--cache-threads` above 1.
+
+**Checks** (`phase3/4c-cache-race.mjs --tblaunch <exe> --phase race|found|off|linger|injob`: two tblaunch processes through `startTblaunch` with `job: false`, the short build (604 procedures) on lane 0, the long (2,170) on lane 1 one second later, both `--llvm`, each built exe run and its exit code compared with `expected()`; the chain is `run-4c.sh`-style, one step at a time).
+1. **The fault.** Old `tblaunch.exe` (copy in `%TEMP%\lr-4c-old`, sha1 eabb36ce): **3 of 5 pass, 2 fail** (long build exit 5, "root connection closed (code 1006)", trials 0 and 3; `4c-race-old32.log`). New `tblaunch.exe`: **5 of 5** (short `started`, long `found`, every exe exits with its expected value, the server gone 9.7 to 14.2 s after the last tblaunch ended; `4c-race-new32.log` before the anchor, `4c-race-new32-v2.log` with it); `tblaunch64.exe`: **5 of 5** (`4c-race-new64.log`, gone 13.3 to 13.9 s).
+2. Found: a harness server (keepalive 1) is used, none started (`4c-found-new32.log`). `--no-cache-server`: state `off`, build correct, no server left (`4c-off-new32.log`). A started server ends by itself 14.4 s after the last tblaunch (`4c-linger-new32.log`, by pid), also the unused one (14.5 s).
+3. Regressions (`phase2/compile-check.mjs`: 10 of 10 on both exes; the corpus runs as in the task, 248 pairs, 10 not run): plain `tblaunch.exe` 238 same, 0 unexplained (608 s); plain `tblaunch64.exe` 235 same, 2 explained, 1 unexplained (644 s; see the log's DIFFER line); LLVM `tblaunch.exe` 236 same, 1 explained (Sample win64 size step), 1 unexplained = `generic-body-error` win64's intermittent TB5092 (910 s); LLVM `tblaunch64.exe` 238 same (873 s). In all four the harness's shared server was listed 248 times, always the one; registry unchanged; no "terminated abruptly" line in any log. `--llvm --llvm-one-lane --only "Sample 1\."` (`4c-oneLane-32.log`): 2 same; the guard did not stop it, but its tblaunch runs in the harness's job, so its server ended with it (0 found after a build): a server surviving a tblaunch inside that guard was not exercised.
+
+## run --exe
+
+(One Sonnet agent, 2026-10-14; ports 9950; temp folders `lr-5a-*`; logs `phase3/5a-*`.)
+
+State: **works** for the synthetic projects, on `tblaunch.exe` (win32) and `tblaunch64.exe` (win64). The refusal (exit 2) is gone.
+
+**What exists**
+- `src/launcher/Sources/ExeRun.twin` (new): `ExeRun.Run(exe, timeoutMs, why)`, `Verdict()`, `Message()`, `Text()`, `JsonField()`. Private desktop (`CreateDesktopW`, `STARTUPINFO.lpDesktop`, `bInheritHandles` 0, so no handle reaches the exe), a job with `KILL_ON_JOB_CLOSE` (JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 112/144 bytes), the exe created suspended, assigned to the job, resumed. `TBRUN_OUT` is set in tblaunch's own environment for the `CreateProcessW` call and cleared at once (the exe inherits it); the file is `%TEMP%\tblaunch-exe-<pid>-<n>.txt`, deleted after it is read. `SetErrorMode(0)` around `CreateProcessW`: a child inherits its parent's error mode, and a parent that suppressed Windows Error Reporting leaves no fault record.
+- **The box closer** is not a spin: the wait on the process is `WaitForSingleObject(hProcess, 150)` (an awaited timer), and between steps `EnumDesktopWindows` lists the private desktop's top-level windows; each visible `#32770` not seen before is read (title; the text of its `Static` children joined by a space) and closed as `scripts/lib/tb-launch.ps1` closes it: `BM_CLICK` on control id 1 if it is a `Button`, else the first `Button`, else `WM_CLOSE`. Seen handles are forgotten when the window is gone. Any visible dialog on the desktop counts (it is private to the exe), so there is no job-membership test.
+- **The fault record** through wevtapi, no process: `EvtQuery(Application, "*[System[Provider[@Name='Application Error'] and (EventID=1000) and TimeCreated[timediff(@SystemTime) <= elapsed+5000]]]")`, `EvtNext`, `EvtRender` (XML). `win-fault.mjs`'s rule: the unnamed `<Data>` items, `data[10]` the exe path (case-insensitive equal), code `data[6]`, module `data[3]`, offset `data[7]`. The record's `SystemTime` is turned to a FILETIME (`SystemTimeToFileTime`) and must be at or after the process's creation time (`GetProcessTimes`), so an older run of the same path is no match. An exit code that is negative as a `Long` and no record yet is asked again, up to six times, with `Sleep(250)` (the record can lag the exit; bounded, not a spin). Not asked after a timeout (a killed exe has none).
+- `--run-timeout` (default 120 s) now also ends the exe: `TerminateJobObject`, then a 5 s wait; `timedOut` true, `exitCode` null.
+- `Pack.twin`: `SetExe`, `AddedTbRun`; `PackFolder` adds tbrun's `TbRun` module (the text of `scripts/lib/tb-probe.mjs`'s `TBRUN_MODULE`, flag `tbrun_InIDE`) to the packed copy's top-level `Sources` as `TbRun.twin` (a virtual entry sorted among the names; the folder on disk is never written) unless some `.twin` file has a line starting `Module TbRun` (after an optional Public/Private) or `Sources` already holds a `TbRun.twin`; the wrapper then also sets `TbRun.tbrun_InIDE = True` before it calls the probe, as `wrapProbe` does, so `TbRun.Out` prints to the DEBUG CONSOLE in the IDE run. **A packed `.twinproj` gets no TbRun module** (only a folder is repacked); it must carry its own.
+- `RunCmd.twin`: after `Session.Compile`, with `--exe`, `Session.BuiltFile()` (new; `rBuilt`, the path in `Launch EXE '...'`/`SUCCESS`) is run. `Launcher.twin` usage updated.
+
+**Decisions (tbrun ambiguous or tblaunch-specific)**
+1. The IDE run (the `[RunAfterBuild]` procedure) happens first, as tbrun does; its output is printed, then `--- exe: exit N`, the fault line, one `--- exe: a box, closed: <title>: <text on one line>` per box, then the lines the exe wrote (tbrun's text format).
+2. The exe runs after a run that gave 0, 3 or 5; **a 3 (no `[RunAfterBuild]` procedure started, or it printed nothing) is turned into 0 with `--exe`**, since the exe is what was asked for (cost: the no-procedure case waits `EXEC_START_MS`, 5 s). An exit 5 stays 5; 6 comes only when the run itself gave 0 (tbrun's order: its earlier `die`s win). Exit 1 (compile errors), 2 and 4 skip the exe.
+3. Exit 2 for: no exe in the build's output, or the exe could not be started (desktop, job, `CreateProcessW`).
+4. One timeout for both: `--run-timeout`. tbrun's `--timeout` is the compile wait here.
+5. The exe's working folder is its own; stdin/stdout/stderr are not set (GUI exe), `CREATE_NO_WINDOW` is set (no console window for a console exe).
+6. `--json`: `runs[0].exe = {file, started, exitCode (null on timeout), timedOut, dialogs: [{title, text}], fault: {code, module, offset} | null, lines}`; with `--exe` only. Text-mode failures go to stderr as `tblaunch: the exe exited with code N (0xHEX).` / `...was still running after --run-timeout (N s), and was ended.` / `...exited with code 0, and the event log records that it faulted.` / `...opened a box, which tblaunch closed: an unhandled error opens one.`
+7. The plain error box of BETA 1005 has the project's title as its title (`LlvmUnhandledErrorCrash`) and the text `Run-time error '5'` + blank line + message; the LLVM one is `_TB_ERROR_HANDLER` / `unhandled error in Startup.Main`, exit code -1073741819, a fault record (code `c0000005`, module `unknown`, offset 0).
+
+**Evidence**
+- `phase3/5a-build1.log`: `node build.mjs launcher --port 9950`, both exes built (first try, no compile error).
+- `phase3/5a-exe-check.mjs` (project `%TEMP%\lr-5a-p1`: one `Sub Main` that does what `TBL_CASE` says: print, exit3 via `ExitProcess 3`, error via `Err.Raise`, hang via `Sleep` in a loop, msgbox via `MsgBox "hello box", vbOKOnly, "Title One"`; a `[RunAfterBuild]` Sub that prints `built`; the project is a copy of `bugs/filed/llvm-unhandled-error-crash/src` minus the LLVM attribute). Log `phase3/5a-exe-check.log`, JSON `phase3/5a-exe-check.json`: **12 cases (6 on `tblaunch.exe --arch win32`, 6 on `tblaunch64.exe --arch win64`); the first run had 10 right, the two differing ones were my wrong expectation of the plain error box's title (the behaviour is as in 7).** Times: print 2.8-3.3 s, exit3 2.7 s, error 2.9 s, error-llvm 5.6 s (win32) / 6.8 s (win64), hang 7.7 s (`--run-timeout 5`), msgbox 2.9 s.
+- **A bug found and fixed on the way:** `EvtNext` with a 100 ms timeout returned "timeout" before the first record of the log and the loop took it for the end, so the fault was found in the first run and missed in the second (the records were in the log: `Get-WinEvent` showed them). The timeout is 3000 ms now (the end of the results returns at once). With it the `error-llvm` cases need one to a few of the 250 ms retries (4.8-7.6 s a case), so the record does lag the exit. Final run (`phase3/5a-exe-check.log`, after the fix; `5a-build2.log`): **12 of 12 as expected**.
+- Text mode, `--llvm`, the error case: `built` / `--- exe: exit -1073741819 (0xC0000005)` / `--- exe: exception 0x... ` (when found) / `--- exe: a box, closed: _TB_ERROR_HANDLER: unhandled error in Startup.Main` / `before error`, exit 6, stderr `tblaunch: the exe exited with code -1073741819 (0xC0000005).`
+- **Plain `run` regression** (no `--exe`; `LR_PREFIX=lr-5a node phase3/3-run-check.mjs --out phase3/5a-run-plain.json`, log `phase3/5a-run-plain.log`; run on the build before the `EvtNext` fix, which touches only `--exe`): **786 run samples in 39 batches, 786 ran, 786 matched the page, 0 not run, 0 findings.**
+
+**Files changed** (all build): `Sources/ExeRun.twin` (new), `Sources/Pack.twin`, `Sources/RunCmd.twin`, `Sources/Session.twin` (`BuiltFile`), `Sources/Launcher.twin` (usage), `phase3/5a-exe-check.mjs` (new).
+
+**Open**
+- **Exe-mode check against the pages' expected output: not built.** The samples print with `Debug.Print`, which writes nothing in an exe. Design for the next agent: rewrite each `check_run` sample's `Debug.Print` to `TbRun.Out` outside strings and comments, as `scripts/vb6run.mjs` rewrites it for VB6 (its Print formatting: `;` and `,` separators, tab zones, `Spc`/`Tab`, numbers, trailing `;`, which `TbRun.Out` taking one `String` cannot do by itself, so the rewrite must build the line first); make the dispatcher (`tbxMain`, the `[RunAfterBuild]` Sub of `3-run-check.mjs`) also callable from `Sub Main` (a project has one `Sub Main`; the batch's startup object is the dispatcher), choose the sample with an environment variable as `5a-exe-check` does with `TBL_CASE` (one exe for the batch, one run per sample), and compare `runs[0].exe.lines` with the page's expected output. Samples that open boxes or hang are then visible in `exe.dialogs` / `timedOut`.
+- A `.twinproj` argument gets no `TbRun` module (see above); a project that calls `TbRun.Out` must be a folder or carry the module.
+- The fault read waits at most 6 x 250 ms for a late record; whether WER ever lags more is not measured. A fault in a child process of the exe is not read (only the exe's own path matches).
+- Not tried: `--llvm` with a licence that forbids it (the existing refusal applies before the exe is reached); an exe that spawns a child that outlives it (the job kills it at close; not tested); `tbrun --exe` itself was not run for a side-by-side (forbidden here).
+
+## Step 4: build.mjs builds with tblaunch
+
+(One Sonnet agent, 2026-10-14, about 36 tool calls; ports 9950; temp folders `lr-6a*`; logs `phase3/6a-*`; BETA 1005. Nothing committed.)
+
+**Result: done.** `node build.mjs [launcher] [probe]` builds every variant (tblaunch win32 and win64, tbprobe's seven) with `tblaunch build`, and the docs repo's tbbuild is used only with `--tbbuild` (never run here).
+
+**Decisions**
+- Per variant: `stageProject` as before (a packed `.twinproj`, kept beside the built file as before), then `tblaunch build <packed project> --arch <arch> --out <staging> --no-register --json --ide <lane's copy>`. `--out` and `--no-register` are what tbbuild's staging did implicitly; the project is the packed file, not a folder (the kept file is then the very file built).
+- Lanes (`--jobs`, default 4, at most one per variant) are the phase 2 `makeLanes`: a private copy of the install and its own TEMP each, tblaunch started only through `runTblaunch` (private desktop and job). No port is needed (tblaunch picks its compiler's ports itself); `--port` and `claimPorts` are used only with `--tbbuild`. `LR_PREFIX` (default `lr-build`) names the copies, TEMP folders and desktops; they are removed at the end.
+- The building tblaunch: `--tblaunch <exe>`, else `out/launcher/tblaunch.exe`, else `bootstrap/tblaunch.exe` (the committed pair, `bootstrap/MANIFEST.md`); none is exit 2. **Every built file is staged under the run's temp folder, flag-checked there, and copied to its folder only after all builds have ended**, so a tblaunch building itself (`out/launcher/tblaunch.exe` into `out/launcher/`) is never overwritten while it runs. build.mjs never writes into `bootstrap/`.
+- PE flag checks, the HIGH_ENTROPY_VA patch, the kept projects and the exit codes (0, 1 a build failed or flags differ, 2 refused) are unchanged. A failed variant prints the JSON (4,000 characters) and stderr.
+- `phase3/5a-exe-check.mjs` now makes its project (`%TEMP%\<LR_PREFIX>-p1`) when it is absent (the Settings of the filed LLVM crash reproducer and a `Startup.twin` that does what `TBL_CASE` says; the earlier run's project had been made by hand) and takes `--dir <folder holding tblaunch.exe and tblaunch64.exe>`. `.gitattributes` marks `*.exe` binary.
+
+**Evidence**
+- gen1 = the main checkout's built pair (copied to `%TEMP%\lr-6a-gen1`). `LR_PREFIX=lr-6a node build.mjs --tblaunch <gen1>` (`6a-build-gen2.log`): **9 built, 12.8 s wall** (4 lanes; 3.5 to 4.2 s a build; the four lane copies ready in 1.2 s) against about 30 s for the 8 old builds with tbbuild. All seven tbprobe variants: flags match the shipped files. This is gen2.
+- gen3: `node build.mjs launcher` with the default tblaunch, gen2 itself as `out/launcher/tblaunch.exe`, overwritten by its own output (`6a-build-gen3-inplace.log`): 2 built, 4.4 s, no sharing violation. `--tblaunch bootstrap/tblaunch.exe --out <temp>`: 2 built, 4.7 s (`6a-build-from-bootstrap.log`).
+- Sizes are equal in all three generations (`tblaunch.exe` 869,888 bytes, `tblaunch64.exe` 1,333,248; tbprobe 118,784 and 163,328 as the 1005 pair), sha1s differ (embedded compiler memory). The kept `.twinproj` is 697,882 bytes (the main checkout's earlier one: 695,394, from older sources).
+- gen2 alone: `compile-check` **10 of 10** for `tblaunch.exe` (`6a-compile-check.log`) and for `tblaunch64.exe` (`6a-compile-check-64.log`); `5a-exe-check --dir` **12 of 12** (`6a-exe-check.log`; its first run, 0 of 12 with exit 2, was the missing project); the plain run check **786 of 786 matched**, 39 batches, 0 not run (`6a-run-plain.log`).
+- tbprobe built by tblaunch: PE flag checks pass (above); `cd probe; LR_PREFIX=lr-6a node session.mjs --out run6a --shell ../out/probe/probe_shell.exe --stubs ../out/probe --port 9950` (diag-load as run75): compiled 4 errors, 1 warning, 1 hint, 1 info; 7 processes, 165 socket records in the file and on the stream, 0 missing, 0 extra, 0 cut short; 1,248 log lines on both. Census `probe/census-run6a.txt` is 25,775 bytes against run75's 25,691; the diff after masking times shows only connection ids, ports and times. run75 held 152 records (its capture ended before push 250), run6a 165. `run6a.sock` and `.stream` (23 MB each) were deleted after the check; the smaller files stay in `probe/`.
+
+**Files changed:** `build.mjs`, `phase3/5a-exe-check.mjs`, `.gitattributes` (new), `bootstrap/` (new: gen2 pair and `MANIFEST.md`), this section, logs `phase3/6a-*`, `probe/*run6a*`. `RESUME.md` was changed by the main session, not here.
+
+**Open**
+- Not run: `--tbbuild` (by rule); a build whose compile fails or whose tblaunch crashes through build.mjs (the failure path prints the JSON, untested); the lanes without install copies (copies were kept as every phase 2 check does).
+- The docs repo (`../..`) still has its own copy of nothing from this: its scripts are untouched.
+
+## TracePrint probe (exe-mode sample check)
+
+(One Sonnet agent, 2026-10-14, about 24 tool calls; temp folders `lr-7a*`; script `phase3/7a-traceprint.mjs`; BETA 1005, tblaunch `out/launcher`. Nothing committed.)
+
+**Question:** can the `check_run` samples be checked as built exes by rewriting `Debug.Print` to `Debug.TracePrint` and sending the trace output to a file?
+
+**Verdict: no, a plain token rewrite is not enough.** It is right for samples that join strings and numbers with `;` and print one statement per line, once the file's prefix and NUL bytes are stripped. It is wrong, in a way no strip can repair, for `,` print zones, `Tab` with no argument and number lists with a `,` (the exe pads to the wrong column from the second zone on), and for a trailing `;` or `,`, which does not continue the line in the next statement. A harness that wants exe-mode output for every sample needs the formatting done by its own code (the design already in the `run --exe` section's Open item: `TbRun.Out` of a line built by an emulation of Print), or another way to get Print's text out of the exe (`Print #n` to a file was **not** tried; it is the one cheap thing worth a probe next).
+
+**Settings used** (written into the project's `Settings` for each run; the project is `%TEMP%\lr-7a-p1`, the filed LLVM-crash reproducer's Settings plus these two keys):
+- `"compiler.traceFlags": 32`. The flag values are in the IDE's `ide/main.js` (the setting's `values` string, `{flags}#1|...`): 1 procedure entry and exit, 2 IDispatch::QueryInterface, 4 GetIDsOfNames, 8 Invoke, 16 window messages, **32 Debug.TracePrint output**, 64 procedure arguments, **128 buffered writing**, 256 and up COM class factory and the other flags. 160 (32 + 128) was also run for question 4.
+- `"compiler.traceOutput": "<%TEMP%>\\lr-7a-trace-<id>\\t-${SESSIONID}.log"`, the folder made by the script before the run (a missing folder was not tried).
+
+**1. File format.** UTF-8 **with a BOM** (`EF BB BF`), no header or footer. Each `Debug.TracePrint` statement writes `HH:MM:SS.mmm`, two spaces, `├` (U+251C, `E2 94 9C`), one space, the text, and `\r\n`: regexp `^\d\d:\d\d:\d\d\.\d{3} {2}\u251c ` (fixed width, strippable). A string with an embedded newline gives continuation lines with no prefix (`l1`, then `l2` alone on the next line); an empty `Debug.TracePrint` gives a prefix and an empty text. The file ends with `\r\n`, so a split leaves one empty last line. Example bytes: `23:44:31.982  ├ EXE-MARK\r\n`.
+
+**2. Layout fidelity.** 20 sections, each `Debug.Print` in the compiler run (captured by `tblaunch run`, `run.output`) against the same statements as `Debug.TracePrint` (the Sub `LayoutT` of the project; the section list is `LAYOUT` in the script).
+- **TracePrint in the compiler run** (the `[RunAfterBuild]` Sub): 17 of 20 equal, all of these: `;` joins, `,` zones including an item longer than a zone, `Tab(n)`, `Tab`, `Spc(n)`, an empty statement, numbers (leading and trailing space), Booleans, Null (`Null`), a Variant date, `<`, `&`, quotes, `\`, `%`, `é ü 中文 ñ`, a surrogate pair built with `ChrW`, a 10,000-character line, `vbCrLf` and `vbLf` inside a string. The 3 that differ: **a trailing `;` or `,` does not join the next statement** (`"xy"` against `"x"`, `"y"`; `"x             y"` against `"x             "`, `"y"`), and the last section is an artefact of how the script cuts sections.
+- **TracePrint in an exe** (win32, win64, win32 `--llvm`, win64 `--llvm`: all four give the same text): the runtime's **own** pieces are written as 16-bit characters into the UTF-8 file, so each is followed by a **NUL byte**: the padding spaces of `,` zones, `Tab` and `Spc`, the space before and after a number, the `Null` word (`N\0u\0l\0l\0`), the space that follows a date item, and the `\r` of a `Tab(n)` that goes back to an earlier column (`\r\0\n`). A string the program supplies (`é ü 中文 ñ`, `<&`, a 10,000-character string, `True`/`False`, the text of a date) is written correctly. **Removing every NUL byte from the file text before splitting it** repairs those: 13 of 20 sections are then equal. The 7 left: `trailing`, `trailingcomma` and the artefact (as above), and **`comma`, `longzone`, `tab` and `nums` (the `,` forms): the exe pads to the wrong column from the second zone on** (`"a"`, 13 spaces, `"b"`, **14** spaces, `"c"` instead of 13; `"x"` after a 26-character item gets 11 spaces instead of 13; `5, -5` gets 10 spaces instead of 12). Not explained; not a NUL left in the text (NULs are removed first).
+- Logs: `phase3/7a-layout32.log` (compiler run and win32 exe, NULs kept), `7a-layout-nonul.log` / `7a-layout-nonul2.log` (NULs removed; all four exe builds; the second removes them before splitting), `7a-all.log` (the whole matrix; its Print-against-TracePrint lines are void: the strip pattern in that run was mangled), `.raw` files `phase3/7a-<case>-t-{GUID}.raw` (the trace files as written).
+
+**3. Files.** One file per process, `t-{GUID}.log` (the `${SESSIONID}` GUID in braces, upper case; a new one for each process). `tblaunch run --exe` writes **two** into a fresh folder: the compiler's (the `[RunAfterBuild]` run, which also writes with these settings) and the exe's, and the exe's has no distinguishing name: tell them apart by content (the harness would write a first `TracePrint "<marker>"` from `Sub Main`; the probe's is `EXE-MARK`) or, since the compiler run ends first, by the later creation time. A glob `t-*.log` in a folder made for the run collects them. Only the main thread ran; a program with more threads (one file per thread, by the settings page) was not tried.
+
+**4. Completeness** (non-buffered, flag 32; the buffered flag 160 gave the same files in the four abnormal cases: `phase3/7a-buffered.log`). The file holds everything written before the end in every case: normal exit (`n1`, `n2`, `EXE-DONE`); an unhandled error box closed by tblaunch (`before error`, then nothing: the program ends there); `End` (`before end`); `ExitProcess 3` (`before exit`, exit code 3); an `--llvm` unhandled error that faults (`before error`, exit code -1073741819, fault c0000005).
+
+**5. `--llvm`.** TracePrint writes, same text as without (above), win32 and win64.
+
+**6. In the compiler run.** TracePrint writes to the trace file there too, and **does not disturb the debug-console capture**: the console output of `run` holds the `Debug.Print` lines only (46 lines; the `--- T` marker is followed at once by `--- end`).
+
+**7. `Debug.Cls` in an exe.** Harmless: no box, exit 0, nothing written to the file, and the file is not cleared (`before cls`, `after cls`, `EXE-DONE` all present). It leaves no mark, so a harness that needs one writes a marker itself.
+
+**What a harness would need if it still uses TracePrint:** the prefix regexp above; NUL bytes removed from the file text before it is split; the exe's file picked out by a marker; a rewrite only of samples whose `Debug.Print` statements use `;` (no `,` or bare `Tab`) and no trailing `;`/`,`, or its own join of such lines; and `Debug.Cls`, if the sample calls it, replaced by a marker if the position matters. Everything else in the output list grammar tested came through.
+
+**Files changed:** `phase3/7a-traceprint.mjs` (new), logs and `.raw` files `phase3/7a-*`, this section. **Open:** `Print #n` as the formatter in an exe; why the zone padding is wrong; more than one thread; a missing trace folder; a program with a real NUL in its output.
+
+## IVBPrint probe (TbRun.Print)
+
+(One Sonnet agent, 2026-10-14, about 18 tool calls; temp folders `lr-7b*`; script `phase3/7b-ivbprint.mjs`; BETA 1005, tblaunch `out/launcher`. Nothing committed.)
+
+**Question:** can the `check_run` samples be checked as built exes by the token rewrite `Debug.Print` to `TbRun.Print` (and `Debug.Cls` to `TbRun.Cls`), where `TbRun` is a predeclared class implementing `VB.IVBPrint`, so that the `Print` statement does the layout?
+
+**Verdict: yes.** Every one of the 24 layout sections is character-for-character equal to `Debug.Print`'s text in the compiler run, in the compiler run (`TbRun.Print`, one sink for both) and in the built exe, on win32, win64, win32 `--llvm` and win64 `--llvm`. The `,` zones, bare `Tab`, `Tab(n)` going back, trailing `;` and `,` continuing into the next statement and the numbers with leading and trailing space, which TracePrint got wrong, are all right, because the statement does the column arithmetic and `TbRun` only pads. No NUL bytes (the sink converts with `WideCharToMultiByte` itself). It beats TracePrint on every count. The harness needs the sink class, the rewrite, and the points under "What the harness needs".
+
+**Project settings.** The docs repo's `test/example-projects/vb-private/Settings`, copied verbatim (the VB reference has `"overrideSymbol": "*VB"`; that is the whole of the `vb-private` template, a delta over `console`). `Implements VB.IVBPrint` compiles with it, in the compiler run, in a plain exe and in an `--llvm` exe, 32 and 64 bit. Project `%TEMP%\lr-7b-p1`: `Startup.twin` (`LayoutP` with `Debug.Print`, `LayoutR` with `TbRun.Print`, `Sub Main`, the `[RunAfterBuild]` Sub), `TbRun.twin`, `ModP`/`ModR` (a Module each), `WorkerP`/`WorkerR` (a Class each, called through `Dim w As New WorkerR`).
+
+**The sink** (`TbRun.twin`, as the script writes it; `[PredeclaredId]` compiles as written):
+
+```
+[PredeclaredId]
+Class TbRun
+
+    Implements VB.IVBPrint
+
+    Private Declare PtrSafe Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
+
+    Public tbrun_InIDE As Boolean   ' tblaunch's run wrapper sets it (tbrun's module has it); unused here
+
+    Private m_line As String
+    Private m_col As Long
+
+    Private Sub IVBPrint_WriteText(ByVal Value As String) Implements VB.IVBPrint.WriteText
+        Dim i As Long = 1
+        Dim n As Long = Len(Value)
+        Dim start As Long = 1
+        Do While i <= n
+            Dim c As String = Mid$(Value, i, 1)
+            If c = vbCr Or c = vbLf Then
+                m_line = m_line & Mid$(Value, start, i - start)
+                FlushLine
+                If c = vbCr And i < n Then
+                    If Mid$(Value, i + 1, 1) = vbLf Then i = i + 1
+                End If
+                start = i + 1
+            End If
+            i = i + 1
+        Loop
+        If start <= n Then
+            Dim tail As String = Mid$(Value, start)
+            m_line = m_line & tail
+            m_col = m_col + Len(tail)
+        End If
+    End Sub
+
+    Private Property Get IVBPrint_Column() As Long Implements VB.IVBPrint.Column
+        Return m_col
+    End Property
+
+    Private Property Let IVBPrint_Column(ByVal Value As Long) Implements VB.IVBPrint.Column
+        If Value < m_col Then FlushLine
+        If Value > m_col Then
+            m_line = m_line & Space$(Value - m_col)
+            m_col = Value
+        End If
+    End Property
+
+    Public Sub Cls()
+        m_line = ""
+        m_col = 0
+        m_line = "<<CLS>>"
+        FlushLine
+    End Sub
+
+    Private Sub FlushLine()
+        Dim file As String = Environ$("TBRUN_OUT")
+        If Len(file) = 0 Then
+            Debug.Print m_line
+        Else
+            Dim text As String = m_line & vbCrLf
+            Dim n As Long = WideCharToMultiByte(65001, 0, StrPtr(text), Len(text), 0, 0, 0, 0)
+            Dim bytes() As Byte
+            ReDim bytes(n - 1)
+            WideCharToMultiByte 65001, 0, StrPtr(text), Len(text), VarPtr(bytes(0)), n, 0, 0
+            Dim f As Integer = FreeFile
+            Open file For Binary Access Write As #f
+            Put #f, LOF(f) + 1, bytes
+            Close #f
+        End If
+        m_line = ""
+        m_col = 0
+    End Sub
+
+End Class
+```
+
+The padding rule is the whole of it: `Column` Let breaks the line first when the new column is less than the current one (a `Tab(n)` going back; matches what `Debug.Print` does), then pads with spaces up to the new column; `Column` Get returns the current column; text written adds its length to the column; a `vbCr`, `vbLf` or `vbCrLf` inside text ends the line and resets it. A line is held until it ends, so a trailing `;` or `,` joins the next statement. With `TBRUN_OUT` set (the exe under `run --exe`) a finished line is appended to that file as UTF-8 plus CRLF; unset (the compiler run) it goes to `Debug.Print`. A file is opened and closed for each line; the 58-line run is not slow.
+
+**Results** (script `phase3/7b-ivbprint.mjs`, log `phase3/7b-all.log`, JSON `phase3/7b-all.json`, which holds each run's console and `exe.lines`; each run 2.9 to 3.7 s). The 24 sections are the 20 of 7a (its `done` section included) plus four new: side effects (`PRINT "a"; Noisy(); "b"`, a function that itself prints, and `PRINT Noisy(), Noisy()`), a Debug.Print inside a Module and inside a Class.
+
+| configuration | `TbRun.Print` in the compiler run against `Debug.Print` | `TbRun.Print` in the exe against `Debug.Print` |
+|---|---|---|
+| win32 | 24/24 | 24/24 |
+| win64 | 24/24 | 24/24 |
+| win32 `--llvm` | 24/24 | 24/24 |
+| win64 `--llvm` | 24/24 | 24/24 |
+
+No differing text anywhere. The values worth knowing (from the win64 `--llvm` exe, identical to the console's `Debug.Print`): `5, -5` gives `" 5            -5 "`; `"a"; Tab(10); "b"; Tab(5); "c"` gives `"a        b"`, `"    c"` (the back-going `Tab` starts a line, as `Debug.Print` does); `PRINT "x",` then `PRINT "y"` gives `x             y`; the Null/Empty line `Null|`; the date `1/2/2020 1:45:00 PM |`; the surrogate pair, `é中文😀` and the 10,000-character line intact; `PRINT "a"; Noisy(); "b"` gives `ainner` and `valb`: the statement writes `a` before it evaluates the next expression, in `Debug.Print` and `TbRun.Print` alike, so the order of side effects matches.
+
+`TbRun.Cls` in an exe: `TbRun.Print "before"; : TbRun.Cls : TbRun.Print "after"` writes `<<CLS>>` then `after` (the pending `before` is dropped, as a clear drops it). The harness reads `<<CLS>>` as "forget the lines so far" if it wants `Debug.Cls`'s effect. In the compiler run `TbRun.Cls` writes the marker as a line too, it does not clear the console (the sample check for `Debug.Cls` there is the unchanged `Debug.Cls`).
+
+**Restrictions and findings**
+- **tblaunch's `run --exe` wrapper sets `TbRun.tbrun_InIDE = True` even when the project has its own `TbRun`**: with a `Class TbRun` in `Sources\TbRun.twin` the first run failed with `TB5027 Unrecognized member 'tbrun_InIDE' on type '_TbRun'` (log `phase3/7b-try1.log`). Pack skips adding its module because a `TbRun.twin` exists (its test is the file name or a line `Module TbRun`; a `Class TbRun` is not recognised as an own module), but the wrapper still sets the flag. The probe's fix is a `Public tbrun_InIDE As Boolean` field in the class. Either keep that field in the harness sink, or change `Pack.twin` to skip the flag when it did not add the module (and not when the project has any `TbRun` type).
+- **A sample that itself declares `TbRun`** (a Module, Class or variable of that name) would collide with the sink; not tried; the docs repo's samples were not searched for it. The harness can pick another name for its sink, since the rewrite is a token one.
+- The sink is a Class: a sample's `Debug.Print` rewritten to `TbRun.Print` works inside a Module, a Class and the `Sub Main`-free Startup module (tested), in a procedure called from `Sub Main` and from `[RunAfterBuild]`. Not tried: inside a generic class, a UDT-using Property, a `With` block, a Form (the sample template has no Form), a sample with `Option Explicit` removed (the template's Settings is `project.optionExplicit: true`), a thread other than the main one (the sink holds one line in module state, no lock).
+- Only `Debug.Print` and `Debug.Cls` are covered by the rewrite; whether the samples use another `Debug.` member whose exe behaviour differs (`Debug.Write`, `Debug.TracePrint`) was not checked.
+
+**What the harness would need**
+1. The sink class (above) added to the staged project as `Sources\TbRun.twin`, with `tbrun_InIDE` or the Pack change; the `vb-private` Settings (library symbol `*VB`) for **every** project of a run, not only those of `project=vb-private` samples. Whether giving `*VB` to the samples that need no private symbol changes any of their results is **not tested** (the 24 sections here are all a `*VB` project; a batch of ordinary samples would be the check).
+2. The token rewrite `Debug.Print` to `TbRun.Print` and `Debug.Cls` to `TbRun.Cls` outside strings and comments (the rewrite `vb6run.mjs` already has for VB6), so as to leave the sample's own text, `Debug.Print` in a string, alone.
+3. The dispatcher callable from `Sub Main` (a project has one `Sub Main`), the sample chosen by an environment variable, one exe for a batch and one run per sample, as the `run --exe` Open item describes; `exe.lines` against the page's expected output; `<<CLS>>` handled.
+4. A sample that was a `check_run` sample in the compiler run keeps its compiler-run check (unchanged `Debug.Print`); the exe run is a second check on the same page text.
+
+**Files changed:** `phase3/7b-ivbprint.mjs` (new), `phase3/7b-all.log`, `phase3/7b-all.json`, `phase3/7b-try1.log`, `phase3/7b-try1.json`, this section. Temp folders `lr-7b-p1` and `lr-7b-ide` (removed at the end). **Open:** the items marked not tried or not tested above.
+
+
+## Exe-mode sample check
+
+(One Sonnet agent, 2026-10-15; ports as `phase2/lib.mjs` gives them; temp folders `lr-8a*`; logs `phase3/8a-*`; BETA 1005, tblaunch built from this tree with itself. Nothing committed.)
+
+State: **works on win32 plain.** `phase3/3-run-check.mjs --exe` builds each batch of the `check_run` samples as an exe and judges the exe's own output against each page: **786 samples, 773 match, 13 findings, none of them the harness's or tblaunch's** (classes below).
+
+**Decisions**
+1. **One TbRun, chosen by a flag: `run --exe --print-sink`.** With the flag `Pack.twin` adds, in place of tbrun's `TbRun` module, the predeclared class of the 7b probe as the virtual `Sources\TbRun.twin` (`SinkText`: `Implements VB.IVBPrint`, `WriteText`, `Column` with the padding rule, `Out`, `Cls` = the line `<<CLS>>`, `Public tbrun_InIDE`; a finished line goes to `Debug.Print` when `tbrun_InIDE` is set or `TBRUN_OUT` is empty, else UTF-8 + CRLF to the file). It also sets `"overrideSymbol": "*VB"` on the VB reference (the object whose `symbolId` is `"VB"`) in the **packed copy of Settings** (`ApplySinkSettings`; the folder is never written; nothing is done when that object already has an overrideSymbol). **Without the flag nothing changes**: the module `Out` as before, Settings untouched. Reason for a flag: `Implements VB.IVBPrint` needs the VB package's private symbols, which no ordinary project should get silently. `--print-sink` without `--exe` is refused (exit 2). Usage text updated.
+2. **TB5027 clash gone:** `HasTbRunModule` now also recognises `Class TbRun`, so a project with its own `TbRun` class is no longer given the module and no longer gets `TbRun.tbrun_InIDE = True` from the wrapper. With the sink, a project needs no `TbRun` of its own.
+3. **Harness (`--exe` mode of `3-run-check.mjs`, same batching, same judge, same bisect):** every sample module (hidden fences too) and the dispatcher text go through `rewritePrint`, a port of `scripts/lib/vb6.mjs`'s `rewriteLine` (strings with `""`, `'` comments, `Rem` at the start of a statement, `Foo.Debug.Print`, line numbers) with the target `TbRun.Print` / `TbRun.Cls`; the dispatcher is `dispatcherText` minus its `[RunAfterBuild]` line, called from a generated `tbxMain` `Sub Main`; a one-line `[RunAfterBuild]` Sub `tbxIde` (added to the dispatcher module) is the IDE run `run --exe` makes first. The exe's `exe.lines` are split by the same markers (`parseRun`); `<<CLS>>` inside a sample drops what the sample printed before it. tblaunch's exit is mapped to the plain mode's: 5 when the exe did not reach the `done` line (fault, box, timeout, ended early), else 0 (a fault or box after `done` is only a note), so the bisect-by-unit machinery applies unchanged; in `--exe` a compile error (exit 1) is also "bad" and bisected (the plain run compiles clean, so it would be the rewrite or the sink). A batch that declares its own `Sub Main` would be skipped (none is, in the current corpus).
+4. 7b now uses the tblaunch-added sink by default (console Settings + `--print-sink`); `--own-sink` runs the old way.
+
+**Evidence**
+- Build: `phase3/8a-build1.log`: both exes built (the log ends with an EPERM on removing a temp copy that the IDE still held; the exes were written; the two folders were removed by hand).
+- Smoke: 7 samples in 3 batches, 13 s, all matched (`8a-smoke.json`).
+- **Full run, win32 plain, `node phase3/3-run-check.mjs --exe --out phase3/8a-run-exe.json`: log `phase3/8a-run-exe.log`, JSON `8a-run-exe.json`: 786 run samples, 39 batches, 0 not clean, 786 ran, 773 matched, 0 not run, 13 findings; `Debug.Print` rewritten 4757 times, `Debug.Cls` 39.**
+- Regressions with the rebuilt tblaunch: plain run check (`8a-run-plain.log`): **786/786 matched, 0 findings**; `5a-exe-check.mjs --dir out/launcher` (`8a-exe-check.log`): **12 of 12 as expected**; `7b-ivbprint.mjs` (`8a-ivbprint.log`): **24/24 in all four runs, compiler and exe** (win32, win64, win32 llvm, win64 llvm), with the tblaunch-added sink.
+
+**Findings (13), by class**
+- *A real exe-vs-compiler-run difference, but by design, not a defect*: 12 samples whose expected output includes lines that a **package prints with its own `Debug.Print`** (the pages say so: "the Debug Console of the IDE shows them", "a built program writes nothing"): TBMANLIB_Aes cAes.md:322, :691, :844; TBMANLIB_Xml cXml.md:101, :549, :616, :1222, :1347, mXPath.md:261, mXml.md:109; tsJson index.md:305, tsPwGen index.md:145 (the test framework's report). The exe prints the program's own lines and none of the package's. The sample check cannot judge them in an exe; a harness could skip samples whose page lists package output (not done).
+- *A candidate twinBASIC difference, for the main session (not reported)*: TBMANLIB_Diagnostic List.md:76: `one.SetItem 0, "Z"` on a one-item list raises error 5 with `Err.Description` **"Automation error"** in the compiler run (what the page states) and **"Invalid procedure call or argument"** in the built exe; in the same sample `blank.Insert 0, "Y"` gives "Invalid procedure call or argument" in both. Not looked into further (the package source was not read); the cause may be in the package's raise (a path that the debugger's run words differently) or in the runtime.
+- *tblaunch's: none. Harness's: none* (every other sample, 773, including `,` zones, `Tab`, `Spc`, trailing `;`, Cls, forms-free samples, matches). Samples' own: none.
+
+**Files changed** (all build / parse): `src/launcher/Sources/Pack.twin` (`SetSink`, `SinkText`, `SinkSettingsText`, `ApplySinkSettings`, `HasTbRunModule`, `settingsPath`), `RunCmd.twin` (`--print-sink`), `Launcher.twin` (usage), `phase3/3-run-check.mjs` (`--exe`), `phase3/7b-ivbprint.mjs` (`--own-sink`), this section. The docs repo was not touched.
+
+**Open**
+- **`--exe --llvm` was started and stopped, no result:** after 40 minutes the run was at its 59th tblaunch run (39 batches, so it had been bisecting for a long time) with an exe of a bisect step still running after 113 s (the `--run-timeout` is 180 s), i.e. LLVM exes of these samples hang or fault in numbers the plain mode does not show; the harness chain was ended by PID and `phase3/8a-run-exe-llvm.log` holds only its first line. Next: run `LR_PREFIX=lr-8a node phase3/3-run-check.mjs --exe --llvm --run-timeout 40 --out phase3/8a-run-exe-llvm.json` on its own, in the background, and read `isolation` in the JSON for the samples that hang or fault; compare each with the plain `--llvm` run check (`3-run-check.mjs --llvm`) before calling it an exe-only difference.
+- win64 (`--arch win64`) of the exe-mode check not run; `.twinproj` arguments get no sink (a folder is needed); inside a Form, a thread other than the main one, and the sink's per-line file open/close cost on a sample that prints very many lines are untested; a sample that declares `TbRun` itself would collide (none found: 786 compiled).
+
+### Package rewrite and --no-bisect
+
+(One Sonnet agent, 2026-10-15, about 17 tool calls; `LR_PREFIX=lr-10a`; logs `phase3/10a-*`; BETA 1005; only `phase3/3-run-check.mjs` changed, no tblaunch source, no rebuild. Nothing committed.)
+
+**1. Packages are rewritten too (`--exe` only).** In `stageBatch`, after an embedded package is copied from `TWINSERV_CACHE` into the staged `Packages/<folder>` (the cache itself is never written), `rewritePackage` runs over that copy: every `.twin` under its `Sources` (not under a nested `Packages`) that contains `Debug.Print` or `Debug.Cls` goes through `rewritePrint(text, "tbrun_PkgSink")` (the same string/comment-aware rewrite, the target now a parameter, default `TbRun`). A package with nothing to rewrite is left untouched. For each package changed: `Sources/tbrun_PkgSink.twin` is added (a predeclared Class, the project sink's text under another name, without `tbrun_InIDE`, the file test being only `TBRUN_OUT` empty: then `Debug.Print`), and the package's own `Settings` gets the `VB` reference with `"overrideSymbol": "*VB"` (tsJson and tsPwGen list no VB reference: it is added, cloned from `test/example-projects/vb-private/Settings`; TBMANLIB_Aes and TBMANLIB_Xml list one, which only gets the key). The Settings are re-written by `JSON.stringify` with tabs, as the project's already is.
+- **Interleaving:** the project's sink (`Pack.twin` `SinkText`) already opens, appends and closes the file for each finished line, and so does the package sink, so package and sample lines come out in the order printed. Nothing in tblaunch changed.
+- **Open by design, a trailing `;` or `,`:** each sink holds its unfinished line (and its column) itself. A package `Debug.Print "a";` that the sample finishes with `Debug.Print "b"` gives two lines (`a`, `b`), not `ab`; the columns are separate too. Not engineered around; no sample in the 128 below does it.
+- `3-run-check` prints the package share of the rewrites and writes `pkgStats` to the JSON.
+
+**2. `--no-bisect`.** A batch that is bad (exit 4, 5, an exe that did not reach `done`, a compile error in `--exe`, any unexpected exit) is reported as a failed batch like a clean-failing one: `stats.batchFailures`, a note, and every sample of it a finding "its batch could not be run" with the batch's exit and message; no sub-batch is run, `isolation` stays empty. The JSON has `bisect: false` (`true` by default); the usage text names the option. Default behaviour unchanged.
+
+**Evidence**
+- `LR_PREFIX=lr-10a node phase3/3-run-check.mjs --exe --only 'TBMANLIB_Aes/cAes|TBMANLIB_Xml/(cXml|mXPath|mXml)|tsJson/index|tsPwGen/index' --out phase3/10a-pkg.json` (log `10a-pkg.log`): **128 run samples, 6 batches, 0 not clean, 128 matched, 0 findings.** The 12 package findings of `8a-run-exe.json` (cAes #11 #19 #24, cXml #4 #19 #21 #41 #46, mXPath #6, mXml #2, tsJson index #12, tsPwGen index #4) all match now. Rewrites: 1004 Print, 6 Cls, of which 236 Print in 13 package files over the 6 batches.
+- Plain mode on the same pages (no `--exe`; `10a-pkg-plain.log`): 128/128 matched, 0 findings (unchanged).
+- `--exe --llvm --run-timeout 20 --no-bisect --only 'TBMANLIB_Aes/cAes'` (`10a-nobisect.log`, `.json`): 2 batches, 2 tblaunch runs (exit 6, mapped 5, timed out), 33 samples not run, 33 findings "its batch could not be run", `isolation` empty, `bisect: false`: no rerun.
+
+**Files changed:** `phase3/3-run-check.mjs` (`rewriteLine`/`rewritePrint` take a target; `PKG_SINK_TEXT`, `rewritePackage`, `--no-bisect`, `pkgStats`), this subsection, the `10a-*` logs. Temp folder `lr-10a-run-ide` removed.
+
+**Open:** the full `--exe` run (main session) to confirm the 12 findings go in the whole corpus and nothing else changes; `--exe` on `win64`; a package that is a Form or runs on another thread; two packages in one project each with its own `tbrun_PkgSink` (not tried: the batches here embed one package).
+
+## LLVM exe baseline and exclusion loop
+
+(One Sonnet agent, 2026-10-15, about 40 tool calls; `LR_PREFIX=lr-15a`; logs `phase3/15a-*`; BETA 1005, win32 only; only `phase3/3-run-check.mjs` changed and `phase3/15a-llvm-loop.mjs` is new, no tblaunch source, no rebuild. Nothing committed. The corpus now has 787 `check_run` samples, one more than in the 8a/13b runs.)
+
+**Decisions**
+1. **A baseline file per mode, mode key `<exe|plain>[+llvm]+<arch>`** (`exe+llvm+win32`, `exe+win32`, `plain+win32`). `--write-expect <file>` replaces only that mode's entry and keeps the others in the file; `--expect` reads only its own mode's entry (entries for other modes are ignored). Format (keys sorted, so a diff of two baselines means something):
+   `{format:1, modes:{"<mode>": {buildFails: {"<template>: LLVM compilation error in '<Module.Proc>'": {samples:[id...]}}, samples: {"<id>": {kind:"dies", box?, exit?, fault?, timeout?, detail?} | {kind:"mismatch", findings:[text...]}}}}}`.
+   - `dies` (exe): `box` is `<dialog title>: <text>` of the box the exe opened (`_TB_ERROR_HANDLER: unhandled error in Worker.Fail`), with `exit` and `fault` (the code); a timeout stores only `timeout: true` (its exit code is not stable). In plain mode a `detail` text takes the place.
+   - `mismatch`: the finding messages, de-duplicated and sorted; no file or line (they move).
+   - `buildFails`: a batch tblaunch could not build or run at all (no output), grouped by template and the LLVM error's module and procedure, not by sample.
+2. **Judging (`--expect`):** each sample is *expected* (same entry as the baseline, compared as sorted JSON), *gone* (in the baseline, matches the page now), *new* (a failure the baseline does not list, or lists differently; the line shows both) or *left out* (`--skip-expected`) or *not run* (nothing examined it: it follows a dying sample in its batch). The summary line gives the counts. **Exit 0 only when nothing is new and nothing is not run** (stricter than "nothing new": a not-run sample hides a failure); gone is reported and does not fail. The `--out` JSON gets an `expect` object (`expected`, `gone`, `new` with entry and `was`, `matched`, `skipped`, `notRun`). With `--expect` the per-finding `FAIL` list is not printed (the `NEW` lines replace it); without it the output is as before.
+3. **`--skip-expected`** (needs `--expect`) takes out of the run every sample whose baseline entry is `dies`, every sample of a `buildFails` group, and the **other samples of the same unit** (a `projname` group is one project; leaving one member out would break the rest), then the hidden fences and resource files of pages left with no sample. These are reported as left out, not as run. `--write-expect` together with `--expect` keeps the baseline's entry for a sample that was left out or not reached.
+4. **The loop** (`phase3/15a-llvm-loop.mjs`): `--exe --llvm --no-bisect --run-timeout 40 --expect B --skip-expected --write-expect B` repeated, so each run writes what it exposed (dying samples, groups that do not build, mismatches) into B for the next; it stops when a run exposes no new dying sample or group, then makes the final run (`--expect B --skip-expected`, no write). A sample that matched in an earlier iteration and fails now with no baseline entry is a *suspect* (it may depend on a left-out sample, or be flaky); it is still written to B but listed in `phase3/15a-llvm-loop.suspects.json` and the log.
+
+**Runs** (all `LR_PREFIX=lr-15a node phase3/3-run-check.mjs ...`; the loop is `node phase3/15a-llvm-loop.mjs` and, for part 2, `--max 8`)
+- Regressions, no new option: `--exe --only tsJson/Json` (`15a-reg-exe.log`) 77 samples, 1 batch, 77 matched, 0 findings; plain `--only tsJson/Json` (`15a-reg-plain.log`) 77/77, 0 findings. Both as the earlier runs.
+- **Loop part 1** (`--max 12`, log `15a-llvm-loop-part1.log`; its baseline after it `15a-llvm-base-after12.json`): 12 iterations, each exposing the first death in each batch, so the number of iterations is the largest number of dying samples in one batch. Not run: 458, 277, 249, 174, 129, 112, 96, 54, 46, 37, 21, 10; ran 287 to 655; no suspect, no changed entry in any iteration. Stopped at the limit; its final run showed 1 new, 8 not run.
+- **Loop part 2** (`--max 8`, log `15a-llvm-loop2.log`): 5 iterations each exposed one dying sample (tbFileSysTools Folder#2, Folders#2, TextStream#4, TextStream#5, index#3), the 6th exposed none, then the **final run (`15a-llvm-final.log`): 53 expected, 0 gone, 0 new, 128 left out, 0 not run; 659 ran, 606 matched, 31 batches, exit 0.** 18 loop iterations in all; no suspect in either part. Note the file names: part 2 wrote `15a-llvm-run1..6.*` over part 1's; part 1's `run7..12.*` remain, and part 1's iteration lines are in `15a-llvm-loop-part1.log`.
+- **Plain exe** (`15a-exe-write.log` with `--write-expect`, `15a-exe-expect.log` with `--expect`): 787 samples, 39 batches, 787 ran, 786 matched, 1 finding, the expected one (`TBMANLIB_Diagnostic List.md#3`: prints "Invalid procedure call or argument", the page says "Automation error"); second run: 1 expected, 0 gone, 0 new, exit 0.
+
+**The baselines**
+- `phase3/llvm-exe-win32.expect.json` (mode `exe+llvm+win32`): **62 `dies`** (53 with a box: 46 `_TB_ERROR_HANDLER: unhandled error in ...`, 7 `_TB_ERROR_HANDLER_WITH_RESUME: ...`; 6 timeouts: TBMANLIB cJson#4, TBMANLIB_Aes cAes#4 #13 #15 #19 and cAesHelper#2; 3 neither), **53 `mismatch`** (lost error text and the like), **one `buildFails` group of 42 samples**: `contributed-tbRegExp: LLVM compilation error in 'StaticRegex.AppendStr'`. 128 samples are left out by `--skip-expected`: those 62 + 42 and 24 more that share a unit (`projname` group) with a dying one and have no entry of their own.
+- `phase3/exe-win32.expect.json` (mode `exe+win32`): the one mismatch above.
+
+**Samples that fail only because an earlier one was left out:** none found (`suspects` empty in all 18 iterations, `changedFromBaseline` empty); the only effect of leaving samples out was that a later sample in the same batch was run for the first time.
+
+**Files changed:** `phase3/3-run-check.mjs` (`--expect`, `--write-expect`, `--skip-expected`, `diesMeta`/`buildMeta`, the outcome table and the report; the unit helpers `unitKey`/`travels` moved above the batching), new `phase3/15a-llvm-loop.mjs`, this section, the baselines and the `15a-*` logs. The temp folder `lr-15a-run-ide` was removed after every run. During the work one `\n` in the usage text was mangled by a heredoc edit and repaired with the Edit tool.
+
+**Open**
+- A run **without** `--skip-expected` still dies at the first of the 62 and leaves the rest of the batch not run (and tbRegExp does not build); `--expect` alone is meant for a fixed beta, where a dying sample turning into a match shows as *gone* only if `--skip-expected` is left off. After a new beta, run once without `--skip-expected` and `--no-bisect` to find what is *gone*; this takes the longest (18 iterations of dying batches) and is not made automatic.
+- The 24 unit-mates left out with a dying sample are not in the baseline; they are never checked while their unit-mate dies.
+- Timeouts (6) use `--run-timeout 40`; with a slower machine or another value a baseline timeout can become a match (*gone*) or a box.
+- win64 not run; `--write-expect` for plain (non-exe) mode untested beyond the code path; the corpus count (787) differs from 13b's 786, so the 13b figures are not directly comparable.
+
+## The three box-less LLVM crashes
+
+(One Sonnet agent, 2026-10-15, about 45 tool calls; `LR_PREFIX=lr-16a`; logs `phase3/16a-*`; BETA 1005 (compiler 0.15.1005), win32 and one win64 probe; no tblaunch source or `3-run-check.mjs` change; new `phase3/16a-run.mjs` (runs one probe tree: `node phase3/16a-run.mjs <tree> [--exe] [--llvm] [--arch] [--case X]`, `TBL_CASE` picks the case; I edited it once with `sed -i`, against the rule, in a one-word change to its own printing). Nothing committed.)
+
+**Result: all three are one cause, not the lost-error defect: `GoSub ... Return` crashes at the `GoSub` in an LLVM-compiled exe** (c0000005, the exe's own module, no box, nothing after it runs). Every one of the three samples calls a TBMANLIB member that uses GoSub:
+- `Reference/Contributed/TBMANLIB/ToolsDic.md#3` (page line 89) and `#4` (line 115): `ToolsDic.OverWrite` (`Tools/Dic/ToolsDic.twin`), `GoSub Assign` / `Assign: ... Return` inside the `For Each`.
+- `Reference/Contributed/TBMANLIB/cCsv.md#5` (line 282): `cCsv.NewColumn` (`Libs/FileSystem/Csv/cCsv.twin`), `GoSub AddColumn` / `AddColumn: ... Return` inside the `For Each`.
+The package files that use GoSub are exactly these two and `cHttpClient.twin` (TBMANLIB 1.0.0.29; also ToolsDic of 1.0.0.5, not in the corpus). `cHttpClient`'s samples are not among the three; not looked at.
+
+**Alone, and in the compiler run** (probe trees below; `--only` of `3-run-check.mjs` matches the page path, not the id, so a sample alone is a tree of my own made from the `contributed-TBMANLIB` template Settings + the package from `TWINSERV_CACHE` + the sample verbatim, `TbRun.Print` for `Debug.Print`; the Startup is `Select Case Environ$("TBL_CASE")`):
+| sample | exe, no LLVM | exe, `--llvm` | compiler run, `--llvm` (the same tree, `Debug.Print`, `[RunAfterBuild]`) |
+|---|---|---|---|
+| ToolsDic#3 | right (`20 False`, `424`, `True True`) | dies: exit -1073741819, c0000005 at `DocSamples_win32.exe+19560`, no box, prints only `=== start` | **the compiler process dies**, exit 4 `NATIVE EXCEPTION: ACCESS_VIOLATION [$00000000]`, after printing `20 False` (the first half) |
+| ToolsDic#4 | right | dies, same offset 19560 | **right** (`1 20 False`, `30`) |
+| cCsv#5 | right | dies, same offset 19560 | **right** (`False`, `age 0`, `age 700`) |
+So a neighbour is ruled out for all three (each dies alone). The batch runs of `--only 'TBMANLIB/(ToolsDic|cCsv)\.md' --llvm` and `--exe --llvm` both stop at ToolsDic#3 (compiler run: exit 4, the same ACCESS_VIOLATION). The compiler run of #4 and cCsv#5 gives correct output: **the debug (compiler) run compiles GoSub right under LLVM; only the built exe does not.**
+
+**Minimal reproducer, no package: `phase3/16a-repro/gosub-basic/`** (Settings = the `console` template's, one module `Sources/Startup.twin`; run `LR_PREFIX=lr-16a node phase3/16a-run.mjs phase3/16a-repro/gosub-basic --exe [--llvm] --case print`):
+```
+Private Sub GoSubPrint()
+    GoSub L
+    TbRun.Print "back"
+    Exit Sub
+L:
+    TbRun.Print "in L"
+    Return
+End Sub
+```
+Plain exe: `in L`, `back`. `--exe --llvm`: exit -1073741819, c0000005 (`DocSamples_win32.exe+40dd`), `in L` never printed: the fault is **at the `GoSub` itself**. The same with only `GoSub L / Exit Sub / L: Return` (case `min`, win32 `+3e17`, **win64** `+39b4`), in a Sub (`sub`) or a Function (`func`), with a For loop or with an assignment to a local (`local`): every GoSub case crashes at once; none passes. `phase3/16a-repro/gosub-basic-dbg/` is the same code with `Debug.Print` and a `[RunAfterBuild]`: in the **compiler run it works under LLVM and plain** (`sub total 6`, `func total 6`), so it is the exe path only.
+
+**Classification: a twinBASIC LLVM code-generation defect (correct code, valid in the compiler run, correct without LLVM, crashes in a built LLVM exe).** Not a TBMANLIB defect and not undefined behaviour in the package: decided by (1) the package-free reproducer above, (2) a copy of the package with the two GoSubs replaced (`OverWrite` calls a new `Private Sub AssignOne(DistDic, srcDic, k, OnlyKey)`; `NewColumn` has the label's code inline in the loop), built `--exe --llvm`: **ToolsDic#4 and cCsv#5 then run and print what the page states**, both outputs equal to the plain exe's. It is not the known lost-error defect: that one gives a `_TB_ERROR_HANDLER` box, and no error is raised here.
+- **ToolsDic#3 has a second defect behind the first.** With `AssignOne` in place of GoSub it prints `20 False` and then dies with the box `_TB_ERROR_HANDLER: unhandled error in ToolsDic.AssignOne`, exit c0000005: the sample raises error 424 on purpose, inside a callee of a callee, and the caller's `On Error Resume Next` does not get it. That is the known lost-error defect (a callee's error not passed to the caller's handler under LLVM), here after the GoSub is gone. In the unmodified package the GoSub fault comes first, so the sample ends with no box; **in the compiler run it is this defect that kills the compiler** (GoSub works there; the same ACCESS_VIOLATION [$00000000] as the known form). So ToolsDic#3 is both, ToolsDic#4 and cCsv#5 are GoSub only.
+- cCsv#1 and cCsv#4 (mismatches in the baseline: `0` for `3`, `1` for `x,y`, `[1]` for `[]`) are not GoSub (their code does not use it; not looked at further): a separate, third thing in the same package under LLVM, left open below.
+
+**Draft entry for BUGS-TO-REPORT.md (not added there):**
+
+## LLVM: a `GoSub` crashes the built exe (access violation at the GoSub)
+
+**Describe the bug**
+In a project compiled with LLVM (`[CompilerOptions("+llvm")]` or Compiler Options (BUILD) with LLVM), a procedure that runs `GoSub <label>` ends the built exe with an access violation (exit code -1073741819, 0xC0000005, in the exe's own module) at the `GoSub` statement, before the first statement of the label. No message box is shown. The same project runs correctly without LLVM, and runs correctly in the IDE's debug run with LLVM options set (compiler.debugOptions); only the built exe is affected. Observed by building with the Build button and running the exe, and with `tblaunch run --exe --llvm` (the event log shows the fault).
+
+**To Reproduce**
+1. New Standard EXE project, add a module with:
+```
+Public Sub Main()
+    GoSub L
+    MsgBox "back"
+    Exit Sub
+L:
+    MsgBox "in L"
+    Return
+End Sub
+```
+2. Project Settings > Compiler Options (BUILD): turn LLVM on (or put `[CompilerOptions("+llvm")]` before the Sub).
+3. Build and run the exe.
+4. The exe faults at once; neither box is shown.
+
+**Expected behavior**
+`in L`, then `back`, as the same program does without LLVM, in a 32-bit and a 64-bit build (both fault: win32 and win64 checked), and in a Function as in a Sub (both fault).
+
+**Desktop:**
+ - OS: Windows 10
+ - twinBASIC compiler version BETA 1005
+
+**Additional context**
+Does not depend on a loop, a local, a Function or a Sub; a package that uses GoSub (TBMANLIB 1.0.0.29's `ToolsDic.OverWrite` and `cCsv.NewColumn`) crashes the same way, and runs right once the GoSub is replaced by a call to a Private Sub. Reproducer project: `phase3/16a-repro/gosub-basic/` of the launcher work tree (to be moved to `bugs/<slug>/` as `bug_repro.mjs new` lays it out). The documentation currently says nothing of GoSub under LLVM (the `docs/LLVM` section and the GoSub page have no mention); if filed, a WARNING on the GoSub page, and one in the LLVM section's limits, labelled `BETA 1005`, follows from the data-corruption/crash rule.
+
+**Files:** `phase3/16a-run.mjs`; reproducers `phase3/16a-repro/gosub-basic/` (the minimal one, win32 and win64), `gosub-basic-dbg/` (compiler-run twin), `tbmanlib-gosub/` (the three samples alone, with a **copy of the TBMANLIB 1.0.0.29 package, 484 KB, under Packages/**: drop that copy before committing if the repository should not hold the package; the tree is rebuilt by copying the template Settings and `TWINSERV_CACHE`'s `EC8B1351-80F1-46CA-8634-DEC5271616AA_1.0.0.29` into `Packages/TBMANLIB`), `tbmanlib-gosub-dbg/Sources/Startup.twin` (same samples with `Debug.Print`, to be put over `tbmanlib-gosub`'s Startup for a compiler run); logs `phase3/16a-*.log`. The no-GoSub package copy was in `%TEMP%\lr-16a-probe` (removed) and is the two edits described above. Temp folders removed by their literal paths.
+
+**Open**
+- The baseline's three `dies` entries are now explained (GoSub); `--skip-expected` still has to leave them out until a fixed beta. After a new beta, test the minimal reproducer first (one build, seconds), before the whole corpus.
+- ~~The exe crash was found with `--print-sink` trees~~: **the sink is ruled out** (the main session, 2026-10-15). `phase3/16a-repro/gosub-nosink/` prints nothing and returns its result as the exit code through `ExitProcess` (7 when the GoSub returns); `16a-run.mjs` gained `--no-sink`. `--exe --no-sink`: exit code 7; `--exe --no-sink --llvm`: c0000005 in `DocSamples_win32.exe` at `+47ea`, no box. The agent's `gosub-basic --case min` was rerun too: `min back` without LLVM, the fault after `=== start` with it.
+- Why the compiler run is right and the exe is not (the GoSub's return-address mechanism?) is not known; no disassembly was looked at. The fault offsets differ between exes (`+40dd`, `+3e17`, `+3925`, `+19560`), the same for the same program.
+- `cHttpClient` (GoSub too) has no `check_run` sample, so it has no baseline entry (the main session checked).
+- cCsv#1 and cCsv#4 give wrong results (not crashes) under LLVM and do not use GoSub: unexplained.
+- A GoSub that does not crash (for example `On GoSub`, a GoSub in a Class method, a label that is inside a nested block, or one reached from an error handler) was not tried; the cases of `gosub-basic` (`sub`, `func`, `min`, `local`, `print`) all crash.
+
+## List.md#3: error 5's text
+
+(One Sonnet agent, 2026-10-15, about 48 tool calls; `LR_PREFIX=lr-17a`; logs `phase3/17a-*`; BETA 1005 win32; tblaunch from this tree. Nothing committed, the docs repo untouched.)
+
+**Verdict: the compiler run (the debug run) is wrong; the built exe and VB6 are right. The page's expected text, "5: Automation error", is wrong too: it records the compiler run's defect.** Correct text is "5: Invalid procedure call or argument", as in the exe and in VB6.
+
+**Cause.** TBMANLIB_Diagnostic 1.0.0.1's `List(Of T).SetItem` (package CD7AAA1E..._1.0.0.1, `Sources/Generics/List.twin`) runs `Set itemVar = item` under `On Error Resume Next`, clears the error, then `m_Items.Remove 1` and `m_Items.Add itemVar, , , 1` on a `Collection`; the Add with Before = 1 on the now-empty collection fails with error 5 (the Collection raises it in the exe, in the compiler run and in VB6 alike: `phase3/17a-col*.log`, `17a-min*.log`, and `vb6run`). Only the **description** differs: for this one call the compiler run reports "Automation error" (the Err.Number is still 5). A plain `Collection` Add/Remove, `Err.Raise 5`, `Insert 0` on an empty list (same Add) all give "Invalid procedure call or argument" in both.
+
+**What triggers it (not fully narrowed).** Package-free reproducer `phase3/17a-repro/gen5/` (`gen5-exe/` is the same with `TbRun.Print`): a generic class `MyList(Of T)` over a `Collection` whose `SetItem3` is `On Error Resume Next / Set itemVar = item / Err.Clear / itemVar = item / On Error GoTo 0 / m_Items.Remove index + 1 / m_Items.Add itemVar, , , 1`, called on a **`Dim a As New MyList(Of String)`** local (auto-instantiated) after `a.Add "a"`, from a caller under `On Error Resume Next`:
+- compiler run: A1 (As New local, SetItem3) "5 | Automation error"; A3 (`Set a = New`, same code) "Invalid procedure call or argument"; A2 (As New local, the package's own SetItem with its `If Err.Number <> 0` form) "Invalid"; A4 second As New local "Automation error";
+- exe (`--exe --print-sink`): all five "Invalid procedure call or argument" (`phase3/17a-gen5-plain.log`, `17a-gen5-exe.log`).
+Not reproduced with the Collection alone in a module (`17a-repro/min`, six variants of the Resume Next block, both sides identical) nor in my copy of the package's SetItem in the same order as the page (`gen`, `gen4`: Invalid); so the trigger needs the generic class, the unconditional `Err.Clear` form and an auto-instantiated local. The sample in the package page reaches it (the page sample uses `Dim one As New List(Of String)`). win64 and LLVM not tried.
+
+**VB6** (`scripts/vb6run.mjs`, `Collection.Add v, , , 1` on an emptied Collection): "5 | Invalid procedure call or argument". VB6 refuses `Set v = "Z"` (Object required) at compile time, so the package's Set-block has no VB6 counterpart; the Collection behaviour is the reference.
+
+**Which side to change.** If the page sample is kept, its expected line should read `5: Invalid procedure call or argument` (the exe check, the VB6 text and a built program agree); the `check_run` in the IDE/compiler run would then fail on that line until the defect is fixed, so the sample may need to stay a documented difference or print only `Err.Number`. The page was not edited.
+
+**Draft BUGS-TO-REPORT entry** (not queued; the bug is the compiler run's, not the exe's):
+
+> ## Debug run: Err.Description is "Automation error" for error 5 raised by Collection.Add (generic class, auto-instantiated local)
+>
+> **Describe the bug**
+> In the IDE's debug run (and `[RunAfterBuild]`), error 5 raised by `Collection.Add item, , , 1` on an empty collection reports `Err.Description = "Automation error"` when the failing call is inside a method of a generic class called on a `Dim x As New Cls(Of String)` local, after an `On Error Resume Next / Set v = <String> / Err.Clear` block in the method. `Err.Number` is 5. The built exe, and VB6, give "Invalid procedure call or argument" for the same call.
+>
+> **To Reproduce** `phase3/17a-repro/gen5/` of the launcher work tree: run it (`[RunAfterBuild]` prints) and build the exe from the same sources; compare the line `A1`.
+>
+> **Expected behavior** "5: Invalid procedure call or argument" as in the exe and in VB6.
+>
+> **Additional context** BETA 1005, win32. Found by the documentation's `List.md#3` sample (TBMANLIB_Diagnostic 1.0.0.1). The text, not the number, differs; a program that tests `Err.Number` is not affected.
+
+**Files:** `phase3/17a-repro/{col,col-exe,gen,gen-exe,gen2,gen2-exe,gen3,gen4,gen5,gen5-exe,min,min-exe}/`, logs `phase3/17a-*.log`, scratch `vb6col.txt`. Gotcha: a first `python3 -` heredoc hung and a stray background job collided on `lr-17a-ide`; `lr-17a-ide` removed by literal path.
+
+## Exe check on win64
+
+(One Sonnet agent, 2026-10-15, about 27 tool calls; `LR_PREFIX=lr-18a`; logs and JSON `phase3/18a-*`; BETA 1005, tblaunch.exe (win32 build) building and running the **win64 exe** through `--arch win64`; no tblaunch change. Nothing committed. Changed: `phase3/15a-llvm-loop.mjs` gained `--out-prefix` (default `15a-llvm`, so the old files and behaviour are unchanged; here `18a-llvm`). The corpus grew from 787 to 789 `check_run` samples while the work ran (the docs repo is a live checkout of another session): the first plain run and the LLVM loop saw 787, the confirming plain run 789.)
+
+**Commands**
+- Plain: `LR_PREFIX=lr-18a node phase3/3-run-check.mjs --exe --arch win64 --write-expect phase3/exe-win64.expect.json --out phase3/18a-exe64.json` (log `18a-exe64.log`), then `... --exe --arch win64 --expect phase3/exe-win64.expect.json --out phase3/18a-exe64-expect.json` (log `18a-exe64-expect.log`). The win32 baseline cannot be passed to `--expect` for win64: a baseline's entry is keyed by mode (`exe+win64` against `exe+win32`), so the win64 baseline was written first and the win32 result compared by hand.
+- LLVM: the loop started from an empty baseline (`{"format":1,"modes":{}}` in `phase3/llvm-exe-win64.expect.json`), not seeded from win32, so that a sample that dies on win32 and not on win64 shows up: `LR_PREFIX=lr-18a node phase3/15a-llvm-loop.mjs --arch win64 --baseline phase3/llvm-exe-win64.expect.json --prefix lr-18a --out-prefix 18a-llvm --max 25 --run-timeout 40` (log `18a-llvm-loop.log`; per-iteration `18a-llvm-run1..20`, `18a-llvm-final.*`, `18a-llvm-loop.suspects.json`). Each iteration took 130 to 350 s.
+
+**Totals**
+- **Plain exe, win64** (`18a-exe64.log`, write run): 787 samples, 39 batches, 787 ran, 786 matched, 1 finding, 0 not run. Confirming run (`18a-exe64-expect.log`, 789 samples): 789 ran, 788 matched; **1 expected, 0 gone, 0 new, 0 not run**, exit 0. The one finding is the same as win32's, `TBMANLIB_Diagnostic List.md#3` (error 5's text), with the same entry. `phase3/exe-win64.expect.json` = that one entry.
+- **LLVM exe, win64** (loop: 20 iterations, then the final run, `18a-llvm-final.log`): 787 samples, 659 ran, 604 matched, 130 left out, 31 batches; **55 expected, 0 gone, 0 new, 0 not run**, exit 0. No suspect in any iteration (`18a-llvm-loop.suspects.json`). Baseline `phase3/llvm-exe-win64.expect.json` (mode `exe+llvm+win64`): 64 `dies` (51 with a `_TB_ERROR_HANDLER*` box, 6 timeouts, 7 c0000005 with no box), 55 mismatches (the 55 "expected" of the final run are these; the dying samples and their unit-mates are the 130 left out), and the same one `buildFails` group as win32 (tbRegExp, `StaticRegex.AppendStr`, 42 samples). Win32 for comparison: 62 dies (53 box, 6 timeouts, 3 no box), 53 mismatches, 659 ran, 606 matched, 128 left out.
+
+**Differences from win32** (by sample; the other entries are equal, kind and text)
+| sample | win32 | win64 | class |
+|---|---|---|---|
+| TBMANLIB cLogs#2 | dies, box `_TB_ERROR_HANDLER: ... cLogs.MakeLogData`, fault c0000005 | same box, fault **c0000409** | the lost-error defect (box); only the fault code of the crash after the box differs |
+| tbFileSysTools File#1, FileSystemObject#1 | dies with box `_TB_ERROR_HANDLER` (File.EnsureCurrent, Drive.Internal_Init), c0000005 | dies, c0000005, **no box** | **new, not narrowed**: not GoSub (the package has none; GoSub is only in cCsv, ToolsDic, cHttpClient). Probably the lost-error crash without its box on win64; unconfirmed |
+| tbFileSysTools FileSystemTools#2, #20 | matches | dies, c0000005, no box | **new, not narrowed** (same pattern as the line above) |
+| tsJson index#11 | dies, box in `JsonParser.Power10` | matches | **new, not narrowed** |
+| tsJson index#12 | matches | dies, same box in `JsonParser.Power10` | **new, not narrowed**: #11 and #12 swap places; the two may be one defect that is hit by whichever runs second, or flaky |
+| TBMANLIB cToolsStr#1 | matches | mismatch: prints "abcdefg", the page says "abc-def-g" | **new, not narrowed** |
+| TBMANLIB index#1 | matches | mismatch: prints "Ann", the page says "A-n-n" | **new, not narrowed** (same shape as cToolsStr#1: an inserted separator is missing) |
+The three GoSub samples (ToolsDic#3, #4, cCsv#5) are no-box c0000005 on both archs, the GoSub defect (`phase3/16a-repro/`). The 6 timeouts are the same samples on both (cJson#4, cAes #4 #13 #15 #19, cAesHelper#2). The 42 tbRegExp samples do not build on either arch. Every other win64 mismatch or death has the same entry as on win32; the two extra mismatches are cToolsStr#1 and index#1.
+
+**Open**
+- The seven "new" lines above for the main session. Since `--skip-expected` leaves a dying sample out of later runs, a sample that dies on win32 and runs on win64 shows only because this baseline was built from empty (tsJson#11 is the one such case).
+- Temp: `lr-18a-run-ide` removed by its literal path after the plain runs; the loop removes its own. No process of the work is left.
+
+## build.mjs failure path and the LLVM scan
+
+(One Sonnet agent, 2026-10-15, stopped at the 50-call cap; `LR_PREFIX=lr-21a`; logs `phase3/21a-*`. Nothing committed. New exes: `%TEMP%\lr-21a-out\launcher\tblaunch.exe` and `tblaunch64.exe`, not installed into `out/launcher/`.)
+
+**Task A, build.mjs's failure path: done.** Changes: `--src <dir>` (a folder holding `<target>/` and `shared/Sources`, for a build of a changed copy); the lane work is in a try/catch so a failure to make lanes or a throw ends as `build.mjs: stopped: ...` and exit 1 with the folders removed (cleanup now covers all `lanesN` lane folders); a failed target prints its `{ERROR}` diagnostic rows (`runs[].rows`, 20 at most), else the JSON (1,500 characters) or `no JSON report: <stdout>`, plus closed dialogs and stderr; a harness exception is shown without PowerShell's CLIXML tail. `phase2/lib.mjs` `runTblaunch` removes its `<PFX>-run-*` folder in a `finally` (it was left behind when the program could not be started).
+- Compile fails (`phase3/21a-fail1.log`, a copy of the tree in `%TEMP%\lr-21a-src` with a broken `Broken.twin`): per target `tblaunch exit 1` plus the three TB errors, `2 of 2 failed`, exit 1.
+- tblaunch exits non-zero with no JSON (`--tblaunch C:\Windows\System32\whoami.exe`, `21a-fail2a.log`): `no JSON report:` plus its stderr, exit 1. A file that is not an executable (`--tblaunch` a text file named .exe, `21a-fail2b.log`): `CreateProcess failed: ...` for each target, exit 1. A faulting tblaunch was not tried (it takes the same no-JSON path).
+- Cannot copy a built file (directories named `tblaunch.exe` and `tblaunch64.exe` in `--out`, `21a-fail3.log`): `not written (EPERM)` twice, `2 of 2 failed`, exit 1.
+- After each run, no `lr-21a-build-*`, `tblaunch-build-*` (mine) or `lr-21a-run-*` folder was left (checked with `ls $TEMP`), and no process.
+
+**Task B, the scan: code done, built, checked on four trees; regression passed (below).** `CacheServer.ScanBytes` now also calls `IsAttributeLine` (walks back to the line's start, at most 400 bytes, skips blanks, wants `[`) before it looks for `llvm` after `compileroptions`; comment above it, the header comment and the usage text in `Launcher.twin` say so. Built with `LR_PREFIX=lr-21a node build.mjs launcher --out %TEMP%\lr-21a-out` (`21a-build-launcher.log`, 2 built, 9.6 s). `phase3/21a-scan.mjs <exe> [--own] <tree>...` builds trees with `tblaunch build --json` and prints `cacheServer` (`21a-scan.log`): phrase in a comment only: `not-needed`; in a string literal: `not-needed`; a real `[CompilerOptions("+llvm")]` on a Function: `started` (pid 23120, anchored; inside the harness's job, so it ended with the run; it found no other server); tblaunch's own sources (`--own`): `not-needed`.
+
+**Regression (the main session, with the new exe `%TEMP%\lr-21a-out\launcher\tblaunch.exe`, `LR_PREFIX=lr-21b`):**
+- `node phase2/compile-check.mjs --tblaunch <exe>` (against `spike/headless.mjs`, no IDE): exit 0, every pair
+  agrees (`phase3/21b-compile-check.log`).
+- `node phase3/3-run-check.mjs --only 'tsJson/'`: 90 run samples, 90 ran, 90 matched, 0 findings
+  (`phase3/21b-run.{log,json}`).
+
+The agent's leftover folders and the regression's (`lr-21b-run-ide`, `lr-21bc-copy-*`) are removed;
+`lr-21a-out` holds the new exes until they are installed into `out/launcher/` (not while another agent
+uses those). This repository has no lint setup for its scripts.
+
+## Win64-only LLVM differences
+
+(One Sonnet agent, 2026-10-15/16; `LR_PREFIX=lr-20a` and `lr-20b`; BETA 1005; logs `phase3/20a-*`; chain scripts `phase3/20a-chain*.sh`; baselines made for the runs `phase3/20a-expect-{skip2,A,B,C}.json`. **The agent overran its 60-call cap** and stopped with item 5's repeat results read but items 1-2 not narrowed to a package-free reproducer. Nothing committed; the docs repo untouched. Run counts: every "twice" below means the same command twice, both gave the same result unless said.)
+
+**Method.** `3-run-check --only <page regex> --exe --llvm --arch <a> --no-bisect --run-timeout 40`, twice per arch; plain-exe and compiler-run (`--llvm` without `--exe`) controls on win64; package-free or one-call reproducers run with `16a-run.mjs`. The two arch chains ran side by side (prefixes `lr-20a`, `lr-20b`) once; one win64 run of that pair ended `tblaunch run exited 4: the root connection closed (code 1006)... the compiler went away` (all 19 samples), and its rerun alone was fine: **two LLVM runs at once can kill each other's compiler; run them one at a time.**
+
+**Item 4: cToolsStr#1 and TBMANLIB index#1 ("abcdefg"/"Ann" for "abc-def-g"/"A-n-n"): a real twinBASIC LLVM win64 miscompile, narrowed.** Deterministic (twice, plus a third run). Controls: win32 LLVM exe right; win64 plain exe right; the compiler run with LLVM on win64 right for #1 (it dies later, at #6, as the known lost-error defect). The cause is in `cToolsStr.InsertSpan` (TBMANLIB 1.0.0.29): `ToolsStr.InsertSpan("abcdefg","-",3)` returns `abcdefg` and `(…, True)` returns `-abcdefg-`: the loop appends the whole string at once. A copy of the function in a user project (`phase3/20a-repro/insertspan/`, case `variants`, no package) shows what matters. Exactly the package's signature `(ByRef inputStr As String, ByVal Span As String, ByVal SetpNum As Long, Optional HeadFoot As Boolean)` with the loop `For i = 1 To Len(s) Step chunkLength` / `Mid(s, i, chunkLength)` / `If i + chunkLength <= Len(s)` and the tail `If HeadFoot = True` is wrong on **win64 LLVM only** (`full`, and `fulllong` with Long loop variables, so it is not the Integer arithmetic); the same function with `ByVal HeadFoot As Boolean` (`noopt`), without the parameter (`orig`) or with a local Boolean in its place (`tail`) is right. So the trigger is an **omitted Optional ByRef Boolean parameter that the function reads after a `For ... Step` loop**. The parameters themselves arrive right (`args` case: N, Len, Span, HF all correct in four variants), so the fault is in the loop's code, not in the call. Not narrowed further (which operand of the loop is wrong: N seen by `Mid` or the `If` compare). Not a package defect: the code is valid VB. Class: **new twinBASIC LLVM win64 defect**, silent wrong result (a WARNING by the docs' rule). Run: `LR_PREFIX=lr-20a node phase3/16a-run.mjs phase3/20a-repro/insertspan --exe --llvm --arch win64 --case variants` (win32 and `--exe` without `--llvm` give all five right). Draft BUGS-TO-REPORT entry, not queued:
+
+> ## LLVM (64-bit): a function with an omitted Optional ByRef Boolean parameter gives a wrong result from its `For ... Step` loop
+> **Describe the bug** In a project compiled with LLVM and built as a 64-bit exe, the function in `phase3/20a-repro/insertspan/` (`Full`) returns `abcdefg` for `Full("abcdefg", "-", 3)` where `abc-def-g` is right. It has `Optional HeadFoot As Boolean` as its fourth parameter, read after the loop (`If HeadFoot = True`), and is called without that argument. The same function with `ByVal HeadFoot As Boolean`, or without the parameter, returns `abc-def-g`; so does the 32-bit build, and a non-LLVM 64-bit build. **To Reproduce** build and run the project, 64-bit with LLVM; the case `variants` prints five lines. **Expected** `abc-def-g` on all five. BETA 1005.
+
+**Items 1 and 2: tbFileSysTools File#1, FileSystemObject#1, FileSystemTools#2 and #20 (no box on win64): the death is a different crash from the lost-error box, partly narrowed; not a package-free reproducer.**
+- Deterministic: File#1 dies twice on win64 with fault `c0000005` in **`KERNELBASE.dll` at offset `4c3fe`, no box** (the same offset in every win64 run of this package: File#1, a run of the FileSystemTools page alone, the kept batch); on win32 twice with the box `unhandled error in File.EnsureCurrent` and a fault at address 0 (the lost-error form). A win64 run with File#1, FileSystemTools#1 and #2 left out dies next at Drive.md#1 with **the box** and fault address 0 (`phase3/20a-fstC-w64.log`): the lost-error defect on win64 does show its box here.
+- Controls (win64): plain exe, the whole File, FileSystemTools pages: all matched (File 3/3, FileSystemTools 28/28; `phase3/20a-ctl-file-exe-plain-w64.log`, `20a-fst-plain-w64.log`). Compiler run with LLVM: File#1 ends the compiler with the ACCESS_VIOLATION at 0 (`20a-ctl-file-dbg-llvm-w64.log`: the known lost-error form, so the compiler run differs from the exe), FileSystemTools dies at #11 (the same on win32 in the exe, box `FileSystemTools.CreateFolder`).
+- **Narrowest point reached** (`phase3/20a-repro/fst-file/`, the sample's statements one at a time, with a copy of tbFileSysTools 1.9.0.0 in `Packages/` that was removed again; rebuild the tree from `TWINSERV_CACHE`'s `1901ECFE-40F4-46F8-8160-B9AD2E5E306F_1.9.0.0` and the `Settings` kept here): File#1's statements run **right** on win64 LLVM when `f.Delete` comes after `f.Name = "renamed.txt"` (case `file`, as on win32 and plain). When `f.Delete` is called straight after `GetFile` (cases `end` and `stat`), the win64 LLVM exe dies **in `f.Delete`** with the KERNELBASE fault and no box: `e1 deleted` / `t1 deleted` is never printed, so the lost error at the end of the sample (error 53) is not reached. On win32 the same `end` case reaches `e1`, then the lost-error box. So File#1 on win64 is **not** the box-less variant of the lost-error defect: it dies earlier, in `File.Delete` (which `EnsureCurrent`s, then `DeleteFileW`), with an access violation inside KERNELBASE, while the plain exe and win32 are right. `FileSystemTools`#2 and #20 and FSO#1 share the offset where they were looked at (FileSystemTools#1 dies at it when left alone with #2 skipped), so they probably share the cause; not checked sample by sample. What differs between the `file` case (right) and the `end`/`stat` case (dies) is the rename before the delete (path text in `mPath`: `Report.TXT` casing vs `report.txt`; or the extra `HasAttribute`/`SetAttribute` calls before it): **not decided**. Next step: in `fst-file`, vary the statements before `f.Delete` one at a time (rename only, SetAttribute only, nothing), then read `File.Delete` (`File.twin`) and the Win32 calls under it for a `Declare` that LLVM win64 passes wrongly (a `Long` where a `LongPtr` is wanted works under the compiler but KERNELBASE+4c3fe is inside an API). Class so far: **new twinBASIC LLVM win64 defect or an LLVM-win64 miscompile of a Declare call in the package, not decided**; not the lost-error defect.
+
+**Item 3: tsJson index#11 and #12 (the swap): not an arch difference; a batch-composition effect of the lost-error defect.** Deterministic; with the dying #10 (`JsonSerializer.WriteVariantArray`, box `_TB_ERROR_HANDLER_WITH_RESUME`, the same on both archs) left out, **win32 and win64 give the same result, twice each: #11 matches, #12 "dies" with the box `unhandled error in JsonParser.Power10`** (`20a-jsA-*`); with #10 and #11 both left out, #12 dies the same way on both archs (`20a-jsB-*`). The tsJson page alone, nothing left out, ends at #10 on both archs and in the compiler run (ACCESS_VIOLATION at 0). Plain win64 exe: 12 of 12 match. So the baselines' swap (win32 #11, win64 #12) came from which samples the exclusion loop had already left out. The death attributed to #12 names Power10, which only #11's `Json.Parse("1e29")` reaches (Decimal overflow, "Überlauf wirft in den Aufrufer"): the lost-error crash shows its box at the call, execution goes on through #11's output and the crash is reported at the next sample (not proven; #12 alone, with #11 left out, still shows the Power10 box, which this does not explain: #12's statements do not call Parse). Class: the **known lost-error defect** (an error not passed to the caller's handler), attribution to a sample off by one at most. The two baselines differ on this pair only through the loop's order.
+
+**Item 5: TBMANLIB cLogs#2: known lost-error defect, only the fault code differs.** Deterministic: win64 twice `c0000409` (a stack-buffer-overrun-style fast-fail code) after the box `unhandled error in cLogs.MakeLogData`, win32 twice `c0000005`, both with the box. Plain win64 exe 4 of 4 match; the compiler run on win64 with LLVM ends with the ACCESS_VIOLATION at 0 (the known form). Package-free: `phase3/20a-repro/lostbox/` (module and class callees raising error 53 under `On Error Resume Next`, a Boolean function with ByRef outputs before the `Err.Raise`, a division by zero, an `On Error GoTo` caller): every case shows its box and `c0000005` on **both** archs (`20a-lb-*.log`), plain win64 right (`caught 53`). So the lost error itself behaves the same on win64; why cLogs#2 gets `c0000409` there is not narrowed (the stack after the box differs; harmless to the classification). Class: known defect; the baseline entry stays.
+
+**Controls summary.** Plain exe on win64 is right for all of items 1-5 (File 3/3, FileSystemTools 28/28, tsJson 12/12, cLogs 4/4, cToolsStr/index right). The compiler run with LLVM on win64 matches the exe result for the lost-error cases (ACCESS_VIOLATION at 0 kills the compiler), is right for cToolsStr#1 (so item 4 is an exe-only miscompile like the GoSub one), and dies at FileSystemTools#11 while the exe dies earlier at #1 or #2 (item 2 is exe-only too).
+
+**Files.** `phase3/20a-chain{,2,3,4,5,6,7}.sh`, `phase3/20a-expect-{skip2,A,B,C}.json`, `phase3/20a-*.log|json`; reproducers `phase3/20a-repro/{insertspan,lostbox,tbmanlib-str,fst-file}/` (`tbmanlib-str` and `fst-file` need their `Packages/` rebuilt: TBMANLIB 1.0.0.29 `EC8B1351-80F1-46CA-8634-DEC5271616AA_1.0.0.29` and tbFileSysTools 1.9.0.0 from `TWINSERV_CACHE` = `%TEMP%\tb-twinserv`, as `tbmanlib-gosub` is). `lr-20a-ide`, `lr-20a-run-check`, `lr-20a-run-ide`, `lr-20b-run-ide` removed by their literal paths; no process of this work is left.
+
+### Resume brief (items 1-2 are the open work)
+1. In `phase3/20a-repro/fst-file/` (rebuild `Packages/tbFileSysTools` first): run case `end`/`stat` variants with `f.Delete` straight after `GetFile`, after only `f.Name = ...`, after only `SetAttribute`: find the statement whose absence/presence flips the KERNELBASE crash. Then read `File.Delete` in `File.twin` and its API declares.
+2. If a Declare is the cause, reduce to a package-free `Declare` call (DeleteFileW on a deleted/renamed path) under LLVM win64; otherwise report as an LLVM win64 defect with `fst-file` as reproducer.
+3. Optional: narrow item 4 (print `chunkLength` and the compare inside `Full`) and test the same shape with other Optional types.
+
+## tbFileSysTools File.Delete on win64 LLVM
+
+(One Sonnet agent, 2026-10-16; `LR_PREFIX=lr-22a`; BETA 1005; logs `phase3/22a-*.log`; reproducer `phase3/22a-repro/{wctmb,wctmb-dbg}/`. Closes items 1-2 of the previous section. Nothing committed; the docs repo untouched; ~34 tool calls.)
+
+**The earlier attribution was wrong: the crash is not in `f.Delete`.** With a print between the sample's first statements (`phase3/20a-repro/fst-file`, cases `v-none`, `v-direct`, `phase3/22a-variants-w64llvm.log`, `22a-end-w64llvm.log`) the win64 LLVM exe prints `v2 created` and dies in the next call, **`StringToTextFile`**; every `v-*` variant (name, size, has, set, rename, refresh, lower-case file, direct `DeleteFile`) dies the same way, because they all contain that call. `File.md#1`'s `end` case printed nothing after `=== start` for the same reason. Case `file` (prints between every statement) runs right: **whether the call crashes depends on the caller's frame**, not on the statements before `f.Delete`. The fault offset `KERNELBASE.dll+4c3fe` is inside **`WideCharToMultiByte`** (export at +4BDB0, `scratchpad` PE-export lookup), which `TextCodec.ConvertFromUTF16` calls under `StringToTextFile` -> `TextCodec.Encode` (UTF-8). Pieces of `WriteStream` called alone (FileExists, FolderExists, GetTempName, UBound under `On Error Resume Next`, `Open/Put/Close`, `WriteStream` itself with a `ReDim`'d array) run right (`22a-w-w64llvm.log`), so `Encode` is the call.
+
+**Cause (narrowed to a call pattern).** `WinAPI.twin:52` declares `... Optional ByVal lpDefaultChar As LongPtr, Optional lpUsedDefaultChar As BOOL) As Long`, i.e. the Win32 `LPBOOL` as a **ByRef** parameter, and `TextCodec.twin:821/842` call it with `0&, 0&, 0&, ByVal CFALSE`: **a `ByVal` override of the ByRef 8th parameter**, to pass NULL (valid Win32: UTF-8 requires both pointers NULL; the plain win64 exe and win32 pass NULL). Package-free (`wctmb`): the same Declare, the same call with a few more locals in the calling Sub, gives the same fault at the same offset on the win64 LLVM exe **and** in the win64 compiler run with LLVM (`wctmb-dbg`: `NATIVE EXCEPTION: ACCESS_VIOLATION ... KERNELBASE.dll+0004C3FE`). The 8th argument is the fourth one passed on the stack on win64; LLVM win64 evidently does not store the NULL there (it reads whatever the frame held), hence the dependence on the frame. Not enum-specific: `case long` (a plain `ByRef lpUsedDefaultChar As Long`, called `ByVal 0&`) dies the same. Not decided whether the stack position or only the `ByVal`-for-`ByRef` override matters (the package's `CreateDirectoryW(..., ByVal vbNullPtr)` does the same in a register position and the sample runs to it); the generated code was not read.
+
+**Cases** (win64 LLVM exe / win32 LLVM exe / win64 plain exe; compiler run with LLVM win64 where given; `22a-wctmb.log`, run once each, the crash cases twice):
+
+| case (`TBL_CASE`) | what | win64 LLVM | win32 LLVM | win64 plain |
+|---|---|---|---|---|
+| `pkg` | the package's call, small frame | right (n=5) | right | right |
+| `pkg2` | same call, five more locals | **crash** (c0000005, KERNELBASE+4c3fe, no box; compiler run too) | right | right (compiler run: right) |
+| `big-cfalse` | `ByVal CFALSE`, big frame | **crash** | right | - |
+| `big-zero` | `ByVal 0&` | **crash** | - | - |
+| `long` | ByRef Long param, `ByVal 0&` | **crash** | right | right |
+| `big-omit` | last two args omitted | right | - | - |
+| `big-byref` | a real `BOOL` variable | right | - | - |
+| `big-cp1252` | code page 1252, real variable | right | - | - |
+| `p8` | user Sub with ByRef 8th param, `ByVal` override, `VarPtr(h)` | dies (fault at 0) | dies (OLEAUT32) | right (`VarPtr(h)=0`) |
+
+`p8` is an extra observation, not understood (both LLVM archs die before the first print; the plain exe gets a NULL pointer, as `wctmb` wants): a different symptom, maybe `VarPtr` of a NULL ByRef; leave until the main case is decided. Win32 LLVM and the plain exe never fail, so the rows in the previous section (File#1, FileSystemTools#2, #20, FSO#1, and probably every sample that writes text on win64 LLVM) share this one cause: they all go through `TextCodec.Encode`.
+
+**Class.** A **twinBASIC LLVM win64 defect** (a crash, so a WARNING by the docs' rule, and the cause of the "box-less" win64 LLVM deaths; the package's declaration is legal: a `ByVal` NULL for a ByRef pointer parameter works in VB6 and twinBASIC's own backends). The package could avoid it by declaring `ByVal lpUsedDefaultChar As LongPtr` (as it does for `lpDefaultChar`), but that is a workaround, not a defect of the package. Draft BUGS-TO-REPORT entry, not queued:
+
+> ## LLVM (64-bit): `ByVal` override of a ByRef parameter passed on the stack is not stored (access violation in the API)
+> **Describe the bug** In a project compiled with LLVM, 64-bit (exe, and the compiler's own run), a call to a Declare whose 8th parameter is `ByRef` (`Optional lpUsedDefaultChar As BOOL`, or `ByRef ... As Long`) with `ByVal 0&` / `ByVal CFALSE` for it crashes in `KERNELBASE.dll+4c3fe` (inside `WideCharToMultiByte`) as soon as the calling Sub has a few locals; with fewer locals it works. The 32-bit LLVM build and the non-LLVM 64-bit build pass NULL and work. Passing a variable, or omitting the argument, works. **To Reproduce** `phase3/22a-repro/wctmb/` (cases `pkg2`, `big-zero`, `long`), and `wctmb-dbg` for the compiler run. **Expected** the call returns 5. BETA 1005. Package: tbFileSysTools 1.9.0.0 (`TextCodec.ConvertFromUTF16`), reached by every `StringToTextFile`/`WriteStream` text write.
+
+**Not done.** The generated code was not read (no way to dump LLVM IR here); the stack-position question above; `p8`. The File#1 compiler run's "ACCESS_VIOLATION at 0" in the previous section was the lost-error defect (it fails in a later statement than the text write only when the call survives), so the compiler run differs from the exe; the `wctmb-dbg` run shows the compiler run can also die at this call.
+
+**Files.** `phase3/22a-repro/wctmb/` (cases `pkg pkg2 omit zero byref cp1252 big-<omit|zero|byref|cfalse|cp1252> long p8`; needs no package), `phase3/22a-repro/wctmb-dbg/` (compiler run), `phase3/20a-repro/fst-file/Sources/Startup.twin` (cases `v-<mode>` and `w-<piece>` added; **rebuild its `Packages/tbFileSysTools`** with `cp -r %TEMP%/tb-twinserv/1901ECFE-40F4-46F8-8160-B9AD2E5E306F_1.9.0.0 phase3/20a-repro/fst-file/Packages/tbFileSysTools`; the copy was removed again), `phase3/22a-*.log`. Run: `LR_PREFIX=lr-22a node phase3/16a-run.mjs phase3/22a-repro/wctmb --exe --llvm --arch win64 --case pkg2`. `lr-22a-ide` removed by its literal path; nothing of this work is left running. `RESUME.md` shows as modified in the worktree; it was not touched by this work.
+
+## Win64 LLVM ByRef override: follow-up (23a)
+
+(One Sonnet agent, 2026-10-16; `LR_PREFIX=lr-23a`; BETA 1005; logs `phase3/23a-*.log`; reproducers `phase3/23a-repro/{br,brq,vb6}/`; runner `phase3/23a-run.sh <log> <arch> <llvm|plain> <tokens>` over `16a-run.mjs`, `TREE=brq` for `brq`; `phase3/23a-run-check.mjs` is a copy of `3-run-check.mjs` with `--only` also matching `<page>#<n>` and `TB_TWINSERV_CACHE` naming the package cache. Closes the open points of the 22a section. Nothing committed; the docs repo and its worktrees only read; about 41 tool calls. Every LLVM run was one at a time. Run counts: the win64 LLVM cases were run once each (the crash cases are deterministic in 22a's repeats); win32 LLVM and plain win64 were one run holding all 21 tokens.)
+
+**Two corrections to 22a's picture.** (1) The crash depends on **stale data in the outgoing argument area**, not on how many locals the Sub has: `pkg2` (22a's crashing call) passes on a clean stack and crashes after a call of `RtlFillMemory` over a 2 KB local array had dirtied the stack (`23a-t2.log`: `pkg2` right, `pkg2+p` crash, same exe). A small frame crashes too once the stack is dirty (`s-w8r0`, below). (2) `p8` is a **different defect** from the Declare crash (task 2).
+
+**Method for task 1.** Each case is its own Sub, same locals, one call to a Declare that is `WideCharToMultiByte` (or `CreateNamedPipeW`, `CreateFileW`) with one parameter changed to `ByRef ... As Long` and called `ByVal 0&` (`W<n>` = parameter n). Immediately before the call under test the Sub calls `SetLastError` declared with 8 `LongPtr` parameters (`SLE8 0, j, j, j, j, j, j, j`, `j = -1`; win64 only, under `#If Win64`; **on win32 it would corrupt the stdcall stack**), so the argument slots hold non-zero junk whatever the frame. Without it a case can pass by luck (the first matrix, `23a-m64llvm.log`, used a `Pollute` call from Main instead and gave the same crash set for WideCharToMultiByte, but `np8r` passed in it, an artefact: its frame was not reached by the pollution; the junk call fixed that).
+
+**Task 1 case table** (final runs: win64 LLVM exe `23a-j64llvm.log`, one run per case; win32 LLVM exe `23a-j32llvm.log` and win64 plain exe `23a-j64plain.log`, all 21 cases in one run each; "ok" = n=5 or a valid handle):
+
+| token | call | win64 LLVM | win32 LLVM | win64 plain |
+|---|---|---|---|---|
+| `w1` | 1st param ByRef, `ByVal 0&` (CP_ACP) | ok | ok | ok |
+| `w4` | 4th ByRef, `ByVal 5&` | ok | ok | ok |
+| `w5` | 5th ByRef, `ByVal 0&` | ok | ok | ok |
+| `w6` | 6th ByRef, `ByVal 0&` | ok | ok | ok |
+| `w7` | 7th ByRef, `ByVal 0&` (must be NULL for UTF-8) | ok | ok | ok |
+| `w8v` | 8th `ByVal LongPtr`, passed `0&`, no override | ok | ok | ok |
+| `w8r0` | 8th ByRef Long, `ByVal 0&` (22a's case) | **crash** KERNELBASE+4c3fe | ok | ok |
+| `w8rvar` | 8th ByRef Long, a real variable | ok | ok | ok |
+| `w78r` | 7th and 8th ByRef, both `ByVal 0&` | **crash** same offset | ok | ok |
+| `w8rz` | 8th ByRef **LongPtr**, `ByVal z` (a LongPtr variable 0) | ok | ok | ok |
+| `w8rp` | 8th ByRef **LongPtr**, `ByVal 0&` | ok | ok | ok |
+| `w8rvars` | 8th ByRef Long `ByVal 0&`, args 5-7 variables (not literals) | **crash** | ok | ok |
+| `np8v` / `np8v0` | CreateNamedPipeW, 8th `ByVal LongPtr` 0 | ok | ok | ok |
+| `np8r` / `np8r0` | CreateNamedPipeW, 8th `ByRef ... As Long`, `ByVal 0&` | **crash** KERNELBASE+78b5c | ok | ok |
+| `cf4r` | CreateFileW, 4th ByRef (register), `ByVal 0&` | ok | ok | ok |
+| `cf7r` | CreateFileW, 7th (last) ByRef, `ByVal 0&` | ok | ok | ok |
+| `s-w8r0` | `w8r0` in a Sub with two locals | **crash** | ok | ok |
+| `s-w8v`, `s-w7` | small-frame controls | ok | ok | ok |
+
+**Conclusion 1: it needs both the position and the override, and the parameter's type.** What a log shows: the ByRef-for-`ByVal 0&` override works at the 1st, 4th (registers) and the 5th, 6th, 7th (stack) positions, so neither the override nor a stack position is enough; a stack-resident 8th parameter works when it is `ByVal LongPtr` (`w8v`) or a ByRef **LongPtr** (`w8rp`, `w8rz`); it crashes only for the 8th parameter declared ByRef with a 32-bit type (`Long`, `BOOL`) and called `ByVal 0&`, in two different APIs (`w8r0`, `np8r`), whatever the other arguments. Inference, not shown: the compiler stores a 32-bit zero into an 8-byte slot, so the stale upper half makes a non-NULL pointer; that does not explain why the 7th slot (`w7`, `cf7r`) is fine. The 9th and later positions were not tried. The generated code was not read.
+
+**Task 2: `p8` is a separate defect: an LLVM codegen error for any `ByVal` argument given to a ByRef parameter of a twinBASIC procedure** (`brq`; win64 LLVM `23a-q64llvm.log`, win32 LLVM `23a-q32llvm.log`, win64 plain `23a-q64plain.log`, VB6 `23a-vb6.log`). The compiler prints `[LLVM] codegen error occurred when compiling 'Startup.Case_q1': Call parameter type does not match function signature! ... call x86_stdcallcc void @"#13"(i32 0)` (an `i32` where a pointer parameter is wanted; `double 0.0` for a Double) for **every** Sub that contains such a call and still produces the exe; the Sub that contains the call then does not run: win64 dies with a fault in USER32 before the Sub's first print, win32 returns from it silently and faults in OLEAUT32 afterwards. This happens at the **1st** (`q1`, `q1d` Double), **5th** (`q5`) and **8th** position (`q8`, `q8o` Optional, `q8d`, `s-q8` small frame, `q8five` = `ByVal 5&`), with or without `VarPtr(h)` read; the controls are right: a variable for the ByRef (`q1var`, `q8var`), the Optional argument omitted (`q8oomit`), a ByVal 8th parameter (`q8b`). So it is neither the stack position nor the Declare crash. The plain (non-LLVM) exe accepts the call and passes a NULL pointer (`VarPtr(h) = 0`, `q1v`, `q8ov`). **VB6 refuses the call** (`Q1 ByVal 0&` to a `ByRef h As Long` Sub: compile error, "Type mismatch"), so a call-site `ByVal` on a ByRef parameter of a non-Declare procedure is a twinBASIC extension, which its LLVM back end cannot compile. (22a's win32 "OLEAUT32" fault and win64 "fault at 0" for `p8` are this.)
+
+**Task 3: the four samples on the win64 LLVM exe, one at a time** (`23a-s-<name>-{asis,patched}.log`; "patched" = a private copy of tbFileSysTools 1.9.0.0 with `WinAPI.twin:52` `Optional ByVal lpUsedDefaultChar As LongPtr`, in `%TEMP%\lr-23a-cache`, removed):
+
+| sample | as is | patched |
+|---|---|---|
+| FileSystemTools#2 | dies, c0000005, no box | **matches the page** |
+| FileSystemTools#20 | dies, c0000005, no box | **matches the page** |
+| File#1 | dies, c0000005, no box | dies with the box `unhandled error in File.EnsureCurrent` (the known lost-error defect) |
+| FileSystemObject#1 | dies, c0000005, no box | dies with the box `unhandled error in Drive.Internal_Init` (the known lost-error defect) |
+
+So the box-less win64 LLVM deaths of these four samples are the 8th-parameter crash and nothing else; two samples then run right, two reach the known lost-error box. (The earlier "FSO#1 shares the offset" was an inference; it is now shown. The lost-error box on File#1 and FSO#1 is also the result on win32, per 20a.)
+
+**Task 4: verdict on the queued entry** (`llvm64-byval-to-byref-declare-crash`, BUGS-TO-REPORT.md of `.claude/worktrees/llvm64-byref-declare`, commit ca7bf50b): **"win64 only" is right** (21 of 21 cases right on win32 LLVM and on plain win64). **"Passed on the stack" is not right, and the entry's own *Not tried* list is now answered**: positions 5-7 with the same override work; the declaration `ByVal ... As LongPtr` as a workaround works (as does `ByRef ... As LongPtr` with `ByVal 0&`, which is why the title must say the type); the "direct call of a twinBASIC Sub with a ByRef 8th parameter" is a different, both-arch defect and needs its own entry. The dependence on the calling Sub is stale data in the argument slot (junk call before it crashes a two-local Sub; a clean stack passes `pkg2`), not the number of locals. Both docs WARNINGs say "a call that passes `ByVal 0&` for a `ByRef` parameter ... can end with an access violation": that is too wide (1st to 7th are fine) and misses the type; they should name the eighth parameter, ByRef, 32-bit.
+
+Proposed replacement for the entry's title and first paragraphs (the reproducer stays; add the cases `w5 w6 w7 w8v w8rp` of `phase3/23a-repro/br` as controls):
+
+> ## LLVM, 64-bit: `ByVal 0&` for a `ByRef Long` eighth parameter of a `Declare` crashes the call
+> **Describe the bug** In a 64-bit build with LLVM turned on, a call to a `Declare`d API whose **eighth** parameter is declared `ByRef` with a 32-bit type (`Long`, or an Enum such as `BOOL`), with `ByVal 0&` (or `ByVal CFALSE`) passed for it to give the API a NULL pointer, ends with an access violation inside the API (`WideCharToMultiByte`, `CreateNamedPipeW`: `KERNELBASE.dll`). The same call is right in a 32-bit LLVM build and in a 64-bit build without LLVM. In the same 64-bit LLVM build, `ByVal 0&` for a `ByRef Long` parameter in the 1st, 4th, 5th, 6th or 7th position is right, so are an eighth parameter declared `ByVal ... As LongPtr` and one declared `ByRef ... As LongPtr`. Whether the call crashes depends on what the stack held (the argument slot is not written with a full pointer; a clean stack hides it, which is why a smaller calling procedure seems to work).
+> **Additional context** Workaround: declare the parameter `ByVal ... As LongPtr`, as `lpDefaultChar` is. (Keep the tbFileSysTools paragraph.) Not tried: a ninth or later parameter; the generated code.
+
+And a separate entry (not queued): **"LLVM: a `ByVal` argument for a `ByRef` parameter of a twinBASIC Sub or Function is a codegen error"** — *Describe the bug*: in a project compiled with LLVM (either architecture), `Q1 ByVal 0&` to `Sub Q1(ByRef h As Long)` prints `[LLVM] codegen error ... Call parameter type does not match function signature!` for the calling procedure and the exe ends (win64: access violation in USER32 when the procedure is entered; win32: the procedure is skipped and the exe faults in OLEAUT32 afterwards); without LLVM it compiles and passes NULL. VB6 refuses the call (Type mismatch). *Expected*: a compile error for the extension, or the same NULL pointer as without LLVM. Reproducer `phase3/23a-repro/brq` (cases `q1`, `q8`; controls `q1var`, `q8b`). It affects docs only if a page shows such a call in a Sub; no page does.
+
+**Not done.** The ninth and later positions; the generated IR or code (no way to dump it); the compiler run (non-exe) was not repeated for these cases (22a's `wctmb-dbg` shows it crashes there too); whether `ByRef Single/Integer/Byte` or an UDT at the 8th position behave as `Long`; the stale-upper-half explanation is an inference; a ByVal override with a non-zero value; VB6 was tried for the Sub case only (a Declare `ByVal` override is VB6-legal and was not rebuilt there).
+
+**Files.** `phase3/23a-repro/br/` (tokens `w1 w4 w5 w6 w7 w8v w8r0 w8rvar w78r w8rz w8rp w8rvars np8v np8r np8r0 np8v0 cf4r cf7r s-w8r0 s-w8v s-w7`, `+p` runs `Pollute` first), `phase3/23a-repro/brq/` (tokens `q1 q1v q1var q1d q5 q8 q8var q8o q8oomit q8ov q8d q8b q8five s-q8 s-q1`), `phase3/23a-repro/vb6/q1.bas`, `phase3/23a-run.sh`, `phase3/23a-run-check.mjs`, `phase3/23a-{all,q}.txt`, logs `23a-t1..t4`, `23a-m64llvm`, `23a-m64llvm2`, `23a-m64plain`, `23a-m64plain2`, `23a-m32llvm` (the first matrix, Pollute version; `m32llvm` there was after the buffer fix), `23a-j64llvm` / `23a-j32llvm` / `23a-j64plain` (final), `23a-q64llvm` / `23a-q32llvm` / `23a-q64plain`, `23a-vb6`, `23a-s-*`. Run example: `LR_PREFIX=lr-23a phase3/23a-run.sh j64llvm win64 llvm w8r0` (`TREE=brq` for the q tokens); samples: `TB_TWINSERV_CACHE=<dir with the patched package> LR_PREFIX=lr-23a node phase3/23a-run-check.mjs --only 'tbFileSysTools/File\.md#1$' --exe --llvm --arch win64 --no-bisect --run-timeout 40`. Removed by literal path: `%TEMP%\lr-23a-cache`, `lr-23a-ide`, `lr-23a-run-ide`; no process of this work is left.
+
+## InsertSpan: win64 LLVM miscompile narrowed (24a)
+
+(One Sonnet agent, 2026-10-16; `LR_PREFIX=lr-24a`; BETA 1005; logs `phase3/24a-*.log`; runner `phase3/24a-run.sh <log> <arch> <llvm|plain> <token>` over `16a-run.mjs` (`TREE=<dir under 24a-repro>`, default `matrix`); reproducers `phase3/24a-repro/{matrix,stepx}/`. Closes item 4 of the 20a section. Nothing committed; the docs repo untouched; about 34 tool calls. Every LLVM run was one at a time; each case was run once (the 20a runs showed these results are deterministic); win32 LLVM and plain win64 were one run per token group.)
+
+**Result in one paragraph.** The value that goes wrong is the **`Step` of the `For` loop**: it is a constant (20 in a 64-bit build, 25 in a 32-bit build) in place of the parameter it is read from. `InsertSpan`'s loop therefore runs once with `chunkLength` = 20 (`Mid` returns the whole string, `i + chunkLength <= Len` is False, no span is added): `abcdefg`. The trigger is **not** the omitted Optional and **not** the string code. It is: a `For ... Step x` where `x` is a **`ByVal Long` parameter** (or a local copied from one), in a procedure that has a **`ByRef` 16-bit parameter (`Boolean` or `Integer`) after `x`** in its signature. The same loop is right with a `ByRef Long`, `Byte`, `Single`, `Currency`, `Date`, `Object` (and `Double`, `String`, `Variant`, `LongPtr`) parameter in its place, with `ByVal Boolean`, with the `ByRef Boolean` before `x`, and with no such parameter. **It is not win64-only**: the numeric reproducer is wrong on win32 LLVM too (constant 25); the `InsertSpan` string shape happens to be right on win32. **It is not 23a's family**: the constant does not depend on `x`, on what the stack held, on the number of locals or on the parameter count.
+
+**Answers.**
+1. *Which value goes wrong.* The step. In `T_end` (`tend`: counts iterations, no string work in the loop) the loop runs 1 time, `i` is 21 after it and `c` reads 20 (`24a-a64llvm.log`); `T_b` and `tlog` (more uses of `c` in the function) give i = 1, 4, 7 and `c` = 3, i.e. right (`24a-b64llvm.log`, `24a-a64llvm.log`), so **whether the string version fails depends on the other uses of the variables** (inference: an optimizer effect, not the statements themselves). The numeric functions (`M_*`, `S_*`, `N*`, `K*`) show it without any string: `For i = 1 To 100 Step x` with `x` = 1, 3 and 9 all give `i` = 21 at the second iteration (`xi` of `24a-f64llvm.log`; `K0` 21 on win64, 26 on win32, `24a-j64llvm.log`, `24a-j32llvm.log`), a down loop `For i = 100 To 1 Step -x` gives 80 (win64) / 75 (win32) instead of 97 (`N9`, `24a-g64llvm.log`, `24a-h32llvm.log`). `Step x * 1` and `Step y` (a second ByVal parameter) are wrong too. These are right in the same function: `Do While` with `i = i + x` (`N5`), a `For` limit `To x * 100` (`N10`), `c = x` with no loop (`N6`), a literal `Step 3`, a local `c = 3` as the step (`S_a`), and `x` read after the loop (`S_y` 303). `Mid`'s length and the `If` compare are not wrong by themselves: they use the same wrong `c` (`T_c` prints `c=20 st=20`); in `T_d`/`T_e` (`Mid(s,i,N)` and `Step N`) the string function is right.
+2. *Is it the omitted Optional as such.* No. `S_x(3, flag)` with a **required** `ByRef flag As Boolean` is wrong (`24a-e64llvm.log`), as is `CountSteps(3, flag)` with a variable passed. Not read after the loop (`noread`) and read before it (`readbefore`) are wrong too; a default value (`Optional H As Boolean = False`) is wrong; `Optional ByVal H As Boolean` is right (`24a-a64llvm.log`, win64 LLVM). Type of the parameter after `x`, win64 LLVM: **wrong** for `Boolean` and `Integer` (ByRef, Optional or not, `N1`); **right** for `Long`, `LongPtr`, `Double`, `String`, `Variant`, `Byte`, `Single`, `Currency`, `Date`, `Object`, `ByVal Boolean`, `ByVal Integer` (`24a-a64llvm.log`, `24a-d64llvm.log`, `24a-g64llvm.log`). Position: the `ByRef Boolean` as 2nd, 3rd, 4th, 5th, 6th and as the last of three is wrong when `x` comes before it; with the `ByRef Boolean` **first** and `x` second it is right (`S_hx`), but with another `ByRef Boolean` first and one after `x` it is wrong (`N12`). The step may be the 1st, 2nd or 3rd parameter (`KP`, `K3`, `N4`). `x` as `ByVal Integer` (`N2`) or `ByRef Long` (`N3`) is right.
+3. *Is the `For ... Step` needed.* Yes: `Do`, `For` without `Step`, `Step` as a literal, and no loop at all are right (`do`, `nostep`, `steplit`, `noloop`, `N5`, `N10`, `N6`). The loop variable type is not the cause: `Long` for both (`long`, `M_pos4L`) is wrong too.
+4. *23a's family?* **No** (what the logs show): the wrong step is the same constant when `x` is 1, 3 or 9, after `Pollute` of 2 KB with 0, 7, 12345, -1, 5555 (`24a-f64llvm.log`), after the `SLE8` junk call (`all+j`, `tend+j`: same output as clean, `24a-a64llvm.log`), with 0, 4, 8 extra locals or a String local, and with 1 to 3 extra parameters (`24a-j64llvm.log`). A stale upper half of a slot would vary with what the stack held. Inference only: the generated code reads a constant (20 / 25) instead of the parameter; the number is not understood and the generated code was not read.
+5. *Controls* (the decisive cases, `stepx`; `24a-i64llvm.log`, `24a-i32llvm.log`, `24a-i64plain.log`, `24a-i32plain.log`):
+
+| case | what | win64 LLVM | win32 LLVM | win64 plain | win32 plain |
+|---|---|---|---|---|---|
+| `CountSteps(3, flag)` | `Step x`, `x` ByVal Long, then `ByRef flag As Boolean`; expect 3 | **1** | **1** | 3 | 3 |
+| `CountSteps(1, flag)` | expect 7 | **1** | **1** | 7 | 7 |
+| `CountStepsLong` | `ByRef flag As Long` | 3 | 3 | 3 | 3 |
+| `CountStepsByVal` | `ByVal flag As Boolean` | 3 | 3 | 3 | 3 |
+| `CountStepsFirst` | `ByRef flag` before `x` | 3 | 3 | 3 | 3 |
+| `CountStepsNoParam` | no second parameter | 3 | 3 | 3 | 3 |
+| `InsertSpan("abcdefg","-",3)` | the String function with `Optional HeadFoot As Boolean` | **abcdefg** | abc-def-g | abc-def-g | abc-def-g |
+| `K0`..`KS` (`k`) | 1 + step, expect 4 | **21** (all six) | **26** (all six) | - | - |
+
+The original shape in the matrix tree (`all`, 29 tokens): win64 LLVM wrong for `bool boolref booldef int noread readbefore long p5 p6 given givenbyval giventrue intgiven tend` and right for the rest (`24a-a64llvm.log`); win32 LLVM and win64 plain right for all of them (`24a-h32llvm.log`, `24a-h64plain.log`). The numeric groups (`m`, `sn`, `sp`) are wrong on win32 LLVM as on win64 (`24a-h32llvm.log`, constant 25) and right on win64 plain (`24a-h64plain.log`). So the String-returning `InsertSpan` shape passes on win32 while the Long-returning shapes fail there: **not decided why** (the matrix has the same body in both; only the result type and the other uses differ).
+
+**Reproducer.** `phase3/24a-repro/stepx/` (module `Startup`, no package; needs an LLVM licence for the failing builds). Run: `TREE=stepx LR_PREFIX=lr-24a phase3/24a-run.sh <log> win64 llvm x` (or `win32 llvm`, `win64 plain`). Expected output (plain builds, and the controls in every build):
+
+```
+CountSteps(3, flag): 3 (right)
+CountSteps(1, flag): 7 (right)
+```
+
+Actual in a 64-bit or a 32-bit LLVM build: `CountSteps(3, flag): 1 (WRONG, expected 3)` and `CountSteps(1, flag): 1 (WRONG, expected 7)`; the 64-bit LLVM build also prints `InsertSpan("abcdefg", "-", 3): [abcdefg] (WRONG, expected [abc-def-g])`. The reproducer is the module's `CountSteps`: `Function CountSteps(ByVal x As Long, ByRef flag As Boolean) As Long` with `For i = 1 To 7 Step x` counting the iterations.
+
+**Revised draft BUGS-TO-REPORT entry (not queued).** Replaces the 20a draft. Class: silent wrong result, a WARNING by the docs' rule when queued, on the LLVM page (and the `For` page if the owner wants one); the cToolsStr#1 and TBMANLIB index#1 baselines stay as defects of twinBASIC, not of the package.
+
+> ## LLVM: `For ... Step x` uses a constant step when the procedure has a `ByRef Boolean` or `ByRef Integer` parameter after `x`
+> **Describe the bug** In a project compiled with LLVM (64-bit and 32-bit builds), a `For i = 1 To 7 Step x` loop whose step `x` is a `ByVal Long` parameter, in a procedure that also has a `ByRef` parameter declared `As Boolean` or `As Integer` after `x`, runs with a constant step instead of `x`: 20 in a 64-bit build, 25 in a 32-bit build. `CountSteps(3, flag)` returns 1 where 3 is right (a second call with `x` = 1 returns 1 where 7 is right; `For i = 100 To 1 Step -x` stops at 80 instead of 97). No error is raised. The same code is right in a build without LLVM. In the same LLVM build it is right when the second parameter is `ByRef ... As Long`, `Byte`, `Single`, `Currency`, `Date` or `Object`, when it is `ByVal Boolean`, when it comes before `x`, and when the procedure has no such parameter. It does not depend on the parameter being `Optional` or omitted, or being read; a `Do` loop with `i = i + x`, a `For` without `Step`, and a literal `Step` are right. A larger procedure that uses the variables more can hide it: the 32-bit build of TBMANLIB's `cToolsStr.InsertSpan` (`Optional HeadFoot As Boolean` after the `ByVal SetpNum As Long` that becomes the step) is right, the 64-bit one returns `abcdefg` for `("abcdefg", "-", 3)` where `abc-def-g` is right. **To Reproduce** `phase3/24a-repro/stepx/`: build and run it in a 64-bit or a 32-bit build with LLVM turned on and read the lines; the controls (`CountStepsLong`, `CountStepsByVal`, `CountStepsFirst`, `CountStepsNoParam`) print 3 in every build. **Expected** `CountSteps(3, flag)` returns 3 (i = 1, 4, 7). **Additional context** Workaround: copy `x` into a local first does not help (`y = x` is wrong too); declare the second parameter `ByVal`, `ByRef ... As Long`, or move it before `x`. BETA 1005. Not tried: the IDE's own run with LLVM turned on (only built exes were run), `Single`/`Double` steps, a `ByRef` UDT or Enum parameter, `For Each`, why the constants are 20 and 25, the generated code.
+
+**Not done.** The generated code (no way to dump it here); the compiler (IDE) run of `stepx`; the constants 20 and 25; why a String-returning shape passes on win32 LLVM; `Sub` instead of `Function`; `Single`/`Double` steps and loop variables; a `ByRef` Enum, UDT or `Variant` ByRef parameter at the 16-bit position (a `Variant` and `String` Optional were right); win32 plain was run for `stepx` only. The docs repo was not touched: if the owner queues the entry, the `Getting-Started.md` "Language support" list and the `For...Next` page would need a WARNING labelled `BETA 1005` (silent wrong result; it affects the 64-bit and the 32-bit LLVM build).
+
+**Files.** `phase3/24a-repro/matrix/` (tokens `all`, `all+j`, individual `bool boolref ... tend tb tc td te tf m sm sn sp`, `+j` runs `Junk` first), `phase3/24a-repro/stepx/` (case `x` or empty, `k`), `phase3/24a-run.sh`, logs `phase3/24a-{a,b,c,d,e,f,g}64llvm.log` (win64 LLVM: a = all/all+j/tend, b = tb tc td te, c = tf, d = m, e = sm, f = sp, g = sn), `24a-h32llvm.log` and `24a-h64plain.log` (the controls for all, m, sm, sn, sp, tf), `24a-i{64llvm,32llvm,64plain,32plain}.log` (stepx), `24a-j{64,32}llvm.log` (stepx `k`). `lr-24a-ide` removed by its literal path; no process of this work is left running.
+
+## For Step constant: follow-up (25a)
+
+(One Sonnet agent, 2026-10-16; `LR_PREFIX=lr-25a`; BETA 1005; runner `phase3/25a-run.sh <log> <arch> <llvm|plain|idellvm|ideplain> <token>` over `16a-run.mjs` (`TREE=<dir under 25a-repro>`, default `steps`; the two `ide` modes drop `--exe`); `phase3/25a-show.mjs <log>` prints a log's lines. Reproducers `phase3/25a-repro/steps/` (exe: `TbRun.Print`, `Main`) and `phase3/25a-repro/steps-ide/` (a copy for the compiler run: `Debug.Print`, `[RunAfterBuild]`; `TbRun` does not exist without `--exe`; it is the `steps` of the first IDE run and lacks the `wk`/`pstr` groups). Every function records `i` of each pass in `Trace` and returns the pass count (12 passes at most). Nothing committed; the docs repo untouched; 38 tool calls. Every LLVM run was one at a time.)
+
+**What was run** (tokens are groups of `steps`; `all` = sub types ref range lit par call, then `which`, `addr`, `wk` after they were added; `pstr1`..`pstr5` are separate because win32 LLVM crashes in `pstr1`):
+
+| log | arch | mode | tokens |
+|---|---|---|---|
+| `25a-a64plain.log` | win64 | plain | all (before `which`/`addr`/`wk` existed) |
+| `25a-a64llvm.log` | win64 | LLVM exe | all (same) |
+| `25a-b64llvm.log` | win64 | LLVM exe | addr |
+| `25a-e64llvm.log`, `25a-e32llvm.log` | win64, win32 | LLVM exe | which |
+| `25a-f64llvm.log`, `25a-f32llvm.log` | win64, win32 | LLVM exe | wk |
+| `25a-g64plain.log`, `25a-g32plain.log` | win64, win32 | plain exe | all (with which, addr, wk) |
+| `25a-g64llvm.log` | win64 | LLVM exe | all again (the repeat) |
+| `25a-a32llvm.log` | win32 | LLVM exe | all (ended in the crash at `P_str`, after `P_5`) |
+| `25a-b32llvm.log` | win32 | LLVM exe | par (crash again), call, addr |
+| `25a-c64ide.log` | win64, win32 | LLVM, compiler run | range (the first two entries are the failed run of `steps`: exit 1, `TbRun` unknown) |
+| `25a-d64ide.log` | win64 (plain, then LLVM), win32 LLVM | compiler run | range / addr / range |
+| `25a-h32llvm.log`, `25a-h64llvm.log`, `25a-h32plain.log` | win32, win64, win32 | LLVM / LLVM / plain exe | pstr1 pstr2 pstr3; pstr1; pstr1 |
+| `25a-i32llvm.log`, `25a-i64llvm.log` | win32, win64 | LLVM exe | pstr4 pstr5; pstr4 |
+
+Plain builds (exe and compiler run, both archs) are right in every case. The repeat `g64llvm` equals `a64llvm` except the two values that depend on an address (below), which moved because the exe was a different one.
+
+**1. The step is not a constant: it is the high part of the address of the `ByRef Boolean` argument (inference from 9 data points; the generated code was not read).** `Trace(2) - Trace(1)` (the step) against `VarPtr` of the argument the caller passed, `flag` being the ByRef Boolean after `x` (`b64llvm`, `b32llvm`, `d64ide`):
+
+| caller passes | address | step seen | address >> 16 |
+|---|---|---|---|
+| win64 exe, local Boolean of `Main` | `14F73E` | 20 | 0x14 = 20 |
+| win64 exe, local of a helper, UDT field, a literal `True` | `14F6CA`, `14F748`, (temp) | 20 | 20 |
+| win64 exe, module variable (three of them) | `14001D38A` | 81921 | 0x14001 = 81921 |
+| win64 exe, Boolean array element | `4DCD70` | 77 | 0x4D = 77 |
+| win64 exe, the repeat with another exe | `1400208B2`, `42C0A0` | 81922, 66 | 0x14002, 0x42 |
+| win32 exe, local | `19F912` | 25 | 0x19 = 25 |
+| win32 exe, module variable | `41CE9E` | 65 | 0x41 = 65 |
+| win32 exe, array element | `5EA7A0` | 94 | 0x5E = 94 |
+| win64 compiler run, module variable | `18068DCE0` | 98408 | 0x18068 = 98408 |
+
+So 20 and 25 are what a stack variable of the main thread gives in an exe; a module variable or an array element gives another number, and in the compiler run the stack address is larger (`5AE9CFE75E`, 5958095 = 0x5AE9CF seen as a `lo`), so the loop runs once. This answers the 24a question "why 20 and 25" as far as the logs go: the number is the argument's address shifted right by 16 bits. (Inference: the generated code reads the For operand from 2 bytes into the slot that holds the ByRef pointer.) The value is the same for `x` = 1, 3 and 9, and for `flag` = False and True.
+
+**2. Question answers.**
+
+*Q1, Sub and class method.* Wrong too, same numbers (`S_sub`, `Cls.Steps`, `Cls.SubSteps`: `1,21,41,61,81` on win64, `1,26,51,76` on win32; `a64llvm`, `a32llvm`); the controls with `ByRef flag As Long` are right (`S_subctl`, `Cls.SubStepsCtl`).
+
+*Q2, types.* `ByVal x As Double` with a `Double` loop variable: right (win64 and win32); `Currency`: right; `Single`: wrong, win64 steps by about 0 (`1,1,1,...`, never ends), win32 steps 0.5000014 (`1,1.50000143,2.00000286,...`, a near miss, not the pointer value; reason not found). `ByVal x As Integer` with a `Long` loop variable: right; with an `Integer` one: right. A `Long` step with a `Double` loop variable: wrong on win64 (`1,21,41,...`), right on win32; with an `Integer` loop variable: wrong on both. (So the 4-byte step is the one hit; a 2-byte Integer step and 8-byte Double and Currency are not. The `Double` loop variable difference between the archs is not understood.)
+
+*Q3, the type after `x`.* `ByRef` Enum, `ByRef` UDT holding a Boolean, `ByRef Variant`, `ByRef flag() As Boolean`: all right (win64 and win32); the `ByRef Boolean` control in the same run is wrong. Only a `ByRef` scalar `Boolean` or `Integer` (24a) is hit; a UDT whose field is a Boolean is not.
+
+*Q4, what the number depends on.* On the argument's address only (section 1). Not on: the loop range (`1 To 7`, `1 To 100`, `5 To 500`, `0 To 1000`, a down loop `1000 To 0 Step -x`, variable bounds), another literal in the procedure (`k = 42`, `99999`, `7`), the number of parameters before `x` (0, 1, 2, 3, 5, and a `String` before), the step value, or what the caller passes as `x` (literal, local variable, `1 + 2`). The caller passing a local, a module variable, a literal or an array element only changes the address. On win64 the loop start `5` with the step 20 gives `5,25,45,...`, the start is right when it is a literal.
+
+*Which parameter is read wrong.* Not only the step: with variable bounds the first parameter read in the `For` is wrong. `A_vlo(lo, x, flag)` (`For i = lo To 100000 Step x`): win32 `lo` = 25 and `x` right (`25,28,31,...`), win64 `lo` = 20 and the step 0 (`20,20,...`); `A_vhi(hi, x, flag)`: win32 `hi` = 25 (`1,4,...,25`) and `x` right, win64 the step 0; `G_var(lo, hi, x, flag)`: `lo` = pointer >> 16 (20, 25), `hi` and `x` right, so `G_var(1, 7, 3)` runs nothing (`25 > 7`). Win64 and win32 differ for the second operand; not understood.
+
+*A second read of `x` hides it (both archs; `e64llvm`, `e32llvm`, `f64llvm`, `f32llvm`).* Right: `Trace(20) = x` before the loop (with and without a parameter before `x`), `Trace(20) = x` after it, `If x <= 0 Then Exit Function` before it, a call `Sink x` before it, and a dead `y = x` with `Step x`. Still wrong: `Step (x)`, `Step CLng(x)`, and `y = x` with `Trace(20) = y` and `Step y`. `For i = 1 To x` (`W_limit`) is right, but `x` is also stored afterwards there, so it does not separate the cases. `For i = a To 100 Step 1` with `a` read only there and `x` read after: right (the single-read `a` is not wrong there, so "read once" alone is not the rule). That is the same signature as 24a's "depends on the other uses of the variables" and explains why `InsertSpan` (which reads the step variable several times) passes on win32.
+
+*Q5, the compiler run.* Supported by `16a-run.mjs` without `--exe` (`--llvm` sets the debug options, as for the gosub runs): **wrong there too**, win64 and win32 (`c64ide.log`, `d64ide.log`): win64 `G_1_100: n=1 [1]`, `G_0_1000: n=1 [0]`, `G_down: n=1 [1000]`; win32 `G_5_500: n=2 [5,308]`, `G_0_1000: n=4 [0,303,606,909]`, `G_down: 1000,697,394,91`. The plain compiler run is right (`d64ide.log`). The numbers follow section 1 (`addr` on win64: module variable `18068DCE0` gives 98408).
+
+*A separate symptom, win32 LLVM only.* `Function P_str(ByVal s As String, ByVal x As Long, ByRef flag As Boolean)` with `For i = 1 To 100 Step x` ends the exe with an access violation (`c0000005` in `ucrtbase.dll`), twice (`a32llvm`, `b32llvm` for `par`, again in `h32llvm`); the same with `ByRef flag As Long` (`pstr2`) and with `x` before `s` (`pstr3`, wrong but no crash) do not crash; with no loop (`pstr4`) and with a loop that does not use `x` (`pstr5`) no crash; win64 gives the wrong loop (`1,21,...`) without crashing; plain win32 is right. Cause not found.
+
+**3. Draft entry (24a section): sentences to change.**
+
+- Title and first sentence: "uses a constant step" and "runs with a constant step instead of `x`: 20 in a 64-bit build, 25 in a 32-bit build" become: the step is the argument's address shifted right by 16 bits (inference from the logs; 20 in a 64-bit exe and 25 in a 32-bit exe when the caller passes a local, other numbers for a module variable or an array element, a large number in the compiler run). Keep "`CountSteps(3, flag)` returns 1" with the words "when `flag` is a local".
+- Add after "a `Do` loop with `i = i + x`, a `For` without `Step`, and a literal `Step` are right": it is right when `x` is read a second time anywhere (`If x <= 0 Then Exit Function`, `Sink x`, `Trace(20) = x`), and wrong for `Step (x)` and `Step CLng(x)`; the same in a `Sub` and a class method; the step types `Single` (wrong) and `Long` (wrong), `Double`, `Currency` and `Integer` (right); a `ByRef` Enum, UDT, `Variant` or Boolean array at the position is right. Variable bounds: the first parameter read in the `For` is wrong, not only the step.
+- "In the same LLVM build it is right when the second parameter is `ByRef ... As Long`, `Byte`, `Single`, `Currency`, `Date` or `Object`..." add Enum, UDT, `Variant`, array.
+- **Workaround sentence** ("copy `x` into a local first does not help ..."): keep the statement that `y = x` then `Step y` is wrong, and add: reading `x` a second time (a guard `If x <= 0 Then Exit Function` or a call that takes `x`) is right in the shapes tried, but is not proved for a larger procedure, so the safe workarounds stay the ones listed (second parameter `ByVal`, `ByRef ... As Long`, or before `x`).
+- **"Not tried" list**: remove "the IDE's own run with LLVM turned on" (done: wrong), "`Single`/`Double` steps" (done), "a `ByRef` UDT or Enum parameter" (done), "why the constants are 20 and 25" (answered above, as an inference); keep "`For Each`" and "the generated code". Add: the win32 `P_str` crash (separate, cause unknown), the `Double` loop variable difference between the archs, the `Single` near miss on win32.
+- "To Reproduce": add `phase3/25a-repro/steps/` (token `addr` prints the address and the step; `wk` the second-read cases) and `steps-ide/` for the compiler run.
+- 24a "Not done" line: delete `Sub` instead of `Function`, `Single`/`Double`, ByRef Enum/UDT/Variant, the compiler run and the constants 20 and 25; "why a String-returning shape passes on win32" is explained by the second-read finding (inference: `InsertSpan` reads its step variable more than once).
+- "Describe the bug" sentence "It does not depend on the parameter being `Optional` or omitted, or being read": still true; add "or on the loop range, other literals or other parameters".
+
+**Not done.** The generated code; why a `Single` step is 0.5000014 on win32 and about 0 on win64; why a `Double` loop variable with a `Long` step is wrong only on win64; the win32 `String` crash's cause; a `For Each`; the second-read rule on a larger procedure (the real `InsertSpan` was not rebuilt with a second read of its step); win32 plain of `pstr2` and `pstr3`; the other ByRef 16-bit type `Integer` in the new groups (24a covered it). The docs repo was not touched.
+
+**Files.** `phase3/25a-repro/steps/` (tokens `all`, `sub types ref range lit par call which wk addr`, `pstr1`..`pstr5`), `phase3/25a-repro/steps-ide/`, `phase3/25a-run.sh`, `phase3/25a-show.mjs`, logs `phase3/25a-*.log` (table above). `lr-25a-ide` removed by its literal path; no process started by this work is left running.
+
+## generic-body-error false clean (r8a)
+
+**Conclusion (a): tblaunch's completion rule fired too early.** The compiler publishes `GenMax.twin` a second time, with the TB5092 error, after every source has already published once. This is what the traces show, on BETA 1007.
+
+**Counts** (`generic-body-error`, tblaunch `compile --json`, BAD = exit 0 with no rows; `phase3/r8a-loop-*.log`, one per row):
+
+| build | arch | lanes | BAD |
+|---|---|---|---|
+| frozen 1007 build (`out/launcher`) | win32 | 4 | 9 of 40 |
+| | win32 | 1 | 4 of 20 |
+| | win64 | 4 | 17 of 40 |
+| | win64 | 1 | 13 of 20 |
+| with the settle (SETTLE_MS 500) | win32 | 4 / 1 | 0 of 40 / 0 of 20 |
+| | win64 | 4 / 1 | 0 of 40 / 0 of 20 |
+| docs repo `tbbuild --json` (one at a time) | win32 / win64 | - | 0 of 15 / 0 of 15 |
+
+Every false clean is exit 0, counts `[0,0,0,0]`, no message. The load (60 to 84% at 4 lanes) did not make it appear, a single lane has it too.
+
+**What the traces show** (`phase3/r8a-traces/<tag>-<arch>-L<lanes>-run<NN>-<GOOD|BAD>.txt`, 240 of them). The language socket (ws3) carries three `textDocument/publishDiagnostics` frames after the compile starts: Startup.twin (221 bytes, empty), GenMax.twin (220 bytes, empty), then GenMax.twin again (509 bytes, the two TB5092 rows). tblaunch's rule ("every source has published since the latest compilationStarted") is met by the second frame and ends the loop at once: `track compile done (2 sources published ...)`, then `run compile end`, and the trace stops a few ms later. In a GOOD run the third frame was read in the same `recv` as the first two (`ws3 recv 962 bytes`) and handled before the loop ended, 85 ms after `compile done` by the trace's clock; in a BAD run the first `recv` was 449 bytes (the two empty frames) and the 509-byte frame was still in the socket or not yet sent. All 43 BAD traces hold 2 publishes, all 77 GOOD traces of the unfixed build hold 3. No message follows the third frame (no compile-finished event on any socket), so there is no "last" message to wait for. With the fix the third publish arrives 73 to 196 ms after the second (40 runs), measured from the trace's `compile done` to its last publish.
+
+**The fix** (`Session.twin`): after the compile is done, `WebSocket.Run(SETTLE_MS)` runs again until a window of `SETTLE_MS` (500) ms passes with no publish (at most `SETTLE_MAX_ROUNDS`, 20); `settling` keeps `StageCheck` from stopping that loop, and `pubEvents` counts publishes. A publish read during the settle replaces the file's stored diagnostics (`TrkPublished` already did). Cost: 0.5 s on every compile, 1 s when a publish arrives in the first window. A window is a heuristic: a file the compiler publishes more than 500 ms after the last would still be missed, and 196 ms is the longest gap seen here. Built into a scratch folder only (`build.mjs launcher --src <copy> --out <scratch>`, `LR_PREFIX=lr-r8a-build`); `out/launcher/` is untouched, so the committed exe is still the unfixed one. Regression check: `cmp-corpus.mjs` with the fixed exe on 24 pairs (Samples 1 to 9 on both archs, generic-body-error, the diag, static-ctor-args, module-named-like-project, llvm-error and interface-extends-itself bugs): 23 same, 1 explained (interface-extends-itself, as before), 0 unexplained (`phase3/r8a-corpus-fix.log`).
+
+**Why the other runs looked right.** The 1005 win64 "2 of 4", the 1007 win32 "2 of 11" and B2's clean corpus run are the same race: which `recv` the third frame lands in.
+
+**Left.** Rebuild `out/launcher/` with the change and rerun the full corpus (`phase3` baselines) before it is committed; pick SETTLE_MS (300 would clear 196 ms with margin, the figure is not measured on a loaded machine beyond 4 lanes); whether `tblaunch build` and `run` (which also wait on this rule) need the same settle is not checked. Other generics-using projects are the ones at risk of the same race; none beyond this reproducer was looked for. Not a compiler defect, so nothing for BUGS-TO-REPORT. Files: the loop scripts are in the session scratchpad (`r8a-loop.mjs`, `r8a-tbbuild.mjs`), not in the repo. Cleaned up: the lanes' install copies and TEMP folders (`lr-r8a-*`); no process is left running. The scratch build (fixed exe, sha1 `f85721b1`) is kept in the session scratchpad.
+
+## BETA 1007: the 1005 defects re-checked (r9a)
+
+(One Sonnet agent, 2026-10-16; `LR_PREFIX=lr-r9a`; BETA 1007 (`twinBASIC_IDE_BETA_1007`), tblaunch `out/launcher/tblaunch.exe` sha1 `80726f69`; about 30 tool calls; LLVM runs one at a time, ports 9950-9959 (tblaunch) and 9980 (tbrun, bug_repro); nothing committed, the docs repo untouched except running its tools.)
+
+**Result: every defect re-checked still reproduces on 1007, unchanged; none is fixed, so no second run and no 1005 control for a "fixed" claim was needed.** Only addresses moved: the fault offsets inside the exes' own modules (they change with the exe), and the address-derived step values in the compiler run (below). Three 1005 controls were run where a result could have surprised (below); each equals 1007.
+
+### Part 1: the five docs-repo reproducers (`bug_repro verify`, then `run` per arch)
+
+`node scripts/bug_repro.mjs verify <five slugs> --ide <1007> --port 9980 --jobs 1` (`phase3/r9a-verify.log`): **filed 3 reproduce, 2 reproduce, 0 no longer reproduce.** The two worktrees named in the brief (`list-error5-text`, `llvm-for-step-const`) do not exist; both reproducers are in the main checkout's `bugs/` (`bugs/list-error5-automation-text`, `bugs/llvm-for-step-constant`), run from there. Per arch: `bash phase3/r9a-part1.sh <ide> <log>` (`bug_repro run <slug> --arch A [--llvm --exe]`; `phase3/r9a-part1.log`).
+
+| reproducer | arch | mode | 1005 (repro.json / notes) | 1007 |
+|---|---|---|---|---|
+| gosub-llvm-exe-crash | win32 | LLVM exe | `G = 7`, then exit -1073741819 | same; fault in the exe at `+48d2` |
+| gosub-llvm-exe-crash | win64 | LLVM exe | access violation (16a) | same; fault in the exe at `+477e` |
+| llvm64-byval-to-byref-declare-crash | win64 | LLVM exe | exit 0xC0000005, KERNELBASE | same, `KERNELBASE.dll+4C3FE`, no `Count = 5` |
+| llvm64-byval-to-byref-declare-crash | win32 | LLVM exe | right (22a, 23a) | `Count = 5` (right) |
+| llvm-byval-to-byref-sub-codegen | win32 | LLVM exe | codegen error | `[LLVM] codegen error ... 'Startup.Caller': Call parameter type does not match function signature!` (printed 3 times), the probe never reports (exit 7 "ended before it returned"; the exe exit 0) |
+| llvm-byval-to-byref-sub-codegen | win64 | LLVM exe | codegen error, then 0xC0000005 | same message, exit -1073741819 in `ntdll.dll+1adbd` (the notes' `brq` cases fault in USER32; this probe is a different program, see Part 2: `brq` is unchanged) |
+| list-error5-automation-text | win32 | compiler run | `5: Automation error` (Dim As New), `Invalid procedure call or argument` (Set = New) | same two lines |
+| list-error5-automation-text | win64 | compiler run | not tried (17a: win32 only) | `Invalid procedure call or argument` for both: **win32-only**, new fact |
+| llvm-for-step-constant | win64 | LLVM exe | `CountSteps(3, flag) = 1`, `(1, flag) = 1`, then exit 1 | same, `CountStepsLong(3, flagL) = 3` right |
+| llvm-for-step-constant | win32 | LLVM exe | same defect (24a) | same: 1, 1, 3 |
+
+(The last `r9a-part1.log` entry, `llvm-for-step-constant win64` with no `--exe`, is TB5114 "too many [RunAfterBuild]": the harness refuses that mode for this project; not a result.)
+
+### Part 2: the launcher's own reproducers (`phase3/r9a-chain.sh`, `r9a-chain2.sh`; logs `phase3/r9a-chain.log`, `r9a-chain2.log`)
+
+Run: `TB_IDE=<1007 twinBASIC.exe> bash phase3/r9a-chain.sh` (and `r9a-chain2.sh`); each line is `LR_PREFIX=lr-r9a node phase3/16a-run.mjs <tree> [--exe] [--llvm] --arch A --case C`, as 16a to 25a ran them. "exe" = built exe, "IDE" = compiler run (no `--exe`). 1005 values are from the sections above.
+
+| reproducer | arch | mode | 1005 | 1007 |
+|---|---|---|---|---|
+| 16a `gosub-basic` case `min` / `print` | win32 | LLVM exe | c0000005 at the GoSub, `+40dd`, only `=== start` | same, `+40dd` (both cases) |
+| 16a `gosub-basic` `min` | win64 | LLVM exe | c0000005, `+39b4` | c0000005, `+3c7b`, only `=== start` |
+| 16a `gosub-basic` `min` | win32, win64 | plain exe | `min back` | `min back` |
+| 17a `gen5` (List error 5) | win32 | IDE | A1 and A4b `Automation error`, A2, A3, A4a `Invalid ...` | identical 5 lines |
+| 17a `gen5` | win64 | IDE | not tried | all five `Invalid procedure call or argument` |
+| 17a `gen5-exe` | win32 | plain exe | all five `Invalid ...` | same (exe lines) |
+| 17a `gen5` | win32 | IDE, LLVM | not tried | compiler ends (exit 4): ACCESS_VIOLATION `ntdll.dll+40ECF`, box `_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in MyList.SetItem3`; **1005 control (`r9a-control1005.log`): identical** (the known lost-error defect) |
+| 20a `insertspan` `variants` | win64 | LLVM exe | `full` and `fulllong` `[abcdefg]` (wrong), `noopt` `tail` `orig` right | identical (`full [abcdefg]`, `fulllong [abcdefg]`) |
+| 20a `insertspan` | win32 LLVM, win64 plain | exe | all five right | all five right |
+| 22a `wctmb` `pkg` | win64 | LLVM exe | n=5 | n=5 |
+| 22a `wctmb` `pkg2` | win64 | LLVM exe | c0000005, `KERNELBASE.dll+4c3fe`, no box | same (1005 control run: same offset) |
+| 22a `wctmb` `pkg2` | win32 LLVM, win64 plain | exe | n=5 | n=5 |
+| 22a `wctmb` `p8` | win64 | LLVM exe | dies before the first print (notes: "fault at 0") | c0000005 `ntdll.dll+527c3`, `=== start` `=== end` only; **1005 control: the same offset**, so the "fault at 0" was only how it was first reported |
+| 22a `wctmb` `p8` | win32 | LLVM exe | OLEAUT32 | `OLEAUT32.dll+1f484`, same |
+| 22a `wctmb` `p8` | win64 | plain exe | `VarPtr(h)=0` | `p8 VarPtr(h)=0` |
+| 22a `wctmb-dbg` | win64 | IDE, LLVM | ACCESS_VIOLATION `KERNELBASE.dll+4C3FE` | same |
+| 24a `stepx` `x` | win64, win32 | LLVM exe | `CountSteps(3, flag)` 1, `(1, flag)` 1; win64 `InsertSpan` `abcdefg`, win32 right | identical, all six controls right |
+| 24a `stepx` `x` | win64, win32 | plain exe | 3, 7, right | 3, 7, right |
+| 24a `stepx` `k` | win64 | LLVM exe | 21 (all six) | 21 (all six) |
+| 25a `steps` `addr` | win64 | LLVM exe | step 20 (local), 81921 (module var), 77 (array) | step 20, 81922, 78: the same law, only the addresses moved (the step is the address >> 16) |
+| 25a `steps` `addr` | win32 | LLVM exe | 25 (local), 65 (module), 94 (array) | 25, 66, 115 |
+| 25a `steps` `addr` | win64 | plain exe | 3 everywhere | 3 everywhere |
+| 25a `steps` `wk` | win64 | LLVM exe | `WK_y`, `WK_paren`, `WK_clng` wrong (`1,21,41,61,81`); `WK_dead`, `WK_call`, `WK_guard` right | identical |
+| 25a `steps` `pstr1` | win32 | LLVM exe | c0000005 in `ucrtbase.dll+5fc8e` | c0000005 in `ucrtbase.dll+5ffd0` (same module and crash) |
+| 25a `steps-ide` `range` | win64 | IDE, LLVM | `G_1_100 [1]`, `G_5_500 [5]`, `G_0_1000 [0]`, `G_down [1000]`, n=1 each | identical |
+| 25a `steps-ide` `range` | win32 | IDE, LLVM | `G_5_500 [5,308]`, `G_0_1000 [0,303,606,909]`, `G_down 1000,697,394,91` | wrong the same way, **different step values**: `[5,314]`, `[0,309,618,927]`, `1000,691,382,73` (address-dependent, as 25a explains) |
+| 23a `br` `w1 w7 w8v w8rp w8rvar` | win64, win32 | LLVM exe | ok | ok |
+| 23a `br` `w8r0 w78r s-w8r0` | win64 | LLVM exe | crash `KERNELBASE+4c3fe` | crash, same offset |
+| 23a `br` `np8r` | win64 | LLVM exe | crash `KERNELBASE+78b5c` | crash, same offset |
+| 23a `br` all of the above | win32 LLVM, win64 plain | exe | ok | ok (np8r n=1 as a valid handle) |
+| 23a `brq` `q1 q8` | win64 | LLVM exe | USER32 fault (`+5ac3c`), no print | same offset; `q1var`, `q8var` right |
+| 23a `brq` `q1 q8` | win32 | LLVM exe | OLEAUT32 (`+1f484`) after the Sub is skipped | same; `q1var`, `q8var` right |
+| 23a `brq` `q1 q8` | win32, win64 | plain exe | NULL passed, right | right |
+
+**Anything that changed in shape.** Only (a) the compiler-run step values on win32 (`[5,314]` for `[5,308]`, etc.), which the address law of 25a predicts; (b) the exe-internal fault offsets of the GoSub and Sub-codegen reproducers. The module and error code of every fault are the same. The one thing worth a doc edit is the new `list-error5` fact: on 1007 the "Automation error" text appears in the **32-bit compiler run only**; the 64-bit compiler run gives "Invalid procedure call or argument" (1005's win64 was not tried, so this may be old). The SubCodegen entry's win64 fault is `ntdll.dll+1adbd` in its own probe, USER32 in `brq`: two programs, one defect (the same `[LLVM] codegen error` text).
+
+**Commands and logs.** `phase3/r9a-verify.log`, `r9a-part1.sh/.log`, `r9a-chain.sh/.log`, `r9a-chain2.sh/.log`, `r9a-control1005.log` (1005 controls: `wctmb` `p8` and `pkg2` win64, `gen5` IDE LLVM win32; `bug_repro` refuses a 1005 IDE, so its sub-codegen entry had no control). The `r9a-part1.sh` log lines come from `bug_repro run`, not tblaunch; a small summariser for tblaunch logs was in the session scratchpad.
+
+**Cleaned up.** `%TEMP%\lr-r9a-ide` and `%TEMP%\tbrun\9980` (the staging folder of my own bug_repro and tbrun runs), each by its literal path; no `lr-r9a*` folder is left; no twinBASIC, DocSamples or tblaunch process of this work is running (none started by PID, none killed). `RESUME.md` shows as modified in this worktree before this work; not touched.
+
+## BETA 1007: run checks (r10a)
+
+(One Sonnet agent, 2026-10-16, about 36 tool calls; prefixes `lr-r10a-1` to `-8`; logs and JSON `phase3/r10a-*`; BETA 1007, `out/launcher/tblaunch.exe` sha1 `80726f69`. No tblaunch or script change, no expect file written or changed, nothing committed.)
+
+**The corpus grew from 787/789 to 1073 `check_run` samples** (`--list` of the docs repo as of this run). 286 samples are new against 1005's win32 run: the whole **GdiPlus** package section (about 283 samples on about 80 pages under `Reference/Contributed/GdiPlus/`, 46 batches in all), plus one each on `TBMANLIB_Xml/mXPath.md`, `tsJson/Json.md` and `tsJson/index.md`. None was removed. So a sample "new on 1007" in GdiPlus was never run on 1005: it is not a regression.
+
+| # | run | samples | ran | matched | expected | gone | new | not run |
+|---|---|---|---|---|---|---|---|---|
+| 1 | plain exe win32 (`r10a-exe32`) | 1073 | 1073 | 1072 | 0 | 1 | 1 | 0 |
+| 2 | plain exe win64 (`r10a-exe64`) | 1073 | 1073 | 1071 | 0 | 1 | 2 | 0 |
+| 3 | LLVM exe win32 (`r10a-llvm32`) | 1073 | 700 | 635 | 53 | 0 | 12 | 245 |
+| 4 | LLVM exe win64 (`r10a-llvm64`) | 1073 | 699 | 633 | 55 | 0 | 11 | 244 |
+| 5 | plain compiler run win32, no expect (`r10a-compile32`) | 1073 | 1073 | 1073 | | | 0 | 0 |
+
+Expected in runs 1 and 2 is 0 because the 1005 baseline's only entry (TBMANLIB_Diagnostic List.md#3) is the gone one. In runs 3 and 4 the 128 / 130 samples left out by `--skip-expected` are the same count as on 1005 (128 win32, 130 win64): **every 1005 LLVM defect still shows, with the same entry (53 + 55 expected, 0 gone)**, including the tbRegExp build failure and the GoSub deaths. Runs 3 and 4 exit 1 only because of the new GdiPlus findings and the 245 / 244 samples they hide.
+
+**Gone (1005 defect no longer shows)**
+- `TBMANLIB_Diagnostic/List.md#3` (plain exe, win32 and win64): **gone because the page changed, not twinBASIC** (main session): the docs commit `e8830bf2` (the List.md#3 entry) made the sample print `Err.Number` only, which the exe and the compiler run agree on. The defect itself (the 32-bit compiler run's text) still reproduces on 1007 (r9a). Confirmed by a second run of that page alone: win32 `r10a-rep-gone` (5 samples, 5 matched), win64 `r10a-rep-exe64` (reported gone again). Not gone under LLVM: its entry there is among the 53 / 55 expected.
+
+**New (a sample that fails on 1007; all are in samples 1005 never ran, except the tsJson line)**
+All repeated in a second run of the same page(s) (`r10a-rep-llvm32` for the LLVM ones, `r10a-rep-exe64` for the win64 plain ones); not narrowed.
+- Plain exe, win32 and win64: `GdiPlus/Metafile.md#2` prints `FF000000`, the page says `FFFF0000`. The compiler run (run 5) matches the page, so it is exe-only.
+- Plain exe, win64 only: `GdiPlus/LinearGradientBrush.md#5` prints `0 5 -0`, the page says `0 5 0` (a negative zero; matches on win32).
+- LLVM exe, win32 and win64, same eleven each: seven GdiPlus samples die with c0000005 and no box (`ArrowCap.md#2`, `Bitmap.md#12`, `GdiPlusBase.md#5`, `Helpers.md#11`, `Image.md#2`, `Metafile.md#2`, `VBGraphics.md#1`; the first death in each batch, each hiding the rest of its batch: 245 / 244 samples not run), and four mismatches: `Types/GpRect.md#3` prints `2,3,10,20` (page `2,2,10,20`), `Types/GpRectF.md#3` `2,3,4,5` (page `2,2,4,4`), `Types/GpSize.md#1` `3,4` (page `2,4`), `Types/GpSizeF.md#3` `3,4` (page `2,4`). These four match under the plain exe, so they are LLVM-only. The GdiPlus LLVM samples have no exclusion loop yet (`15a-llvm-loop.mjs` would need a baseline for them); only the first death per batch is known.
+- LLVM exe, **win32 only**: `tsJson/index.md#12` dies with box `_TB_ERROR_HANDLER: unhandled error in JsonParser.Power10`, c0000005. This is the 1005 win64 pattern (see "Exe check on win64": #11 and #12 swap places): on win32 #11 is the baseline's dying sample and is left out, so #12 is the one that runs second and dies; on win64 it is the other way round and nothing is new. Repeated in `r10a-rep-llvm32`. It is the same defect hit by whichever runs second, not a 1007 change.
+
+**Commands** (from the launcher worktree; `--ide` is the 1007 install, `LR_PREFIX=lr-r10a-<n>`)
+- 1: `--exe --expect phase3/exe-win32.expect.json`; 2: `--exe --arch win64 --expect phase3/exe-win64.expect.json`; 3: `--exe --llvm --no-bisect --run-timeout 40 --expect phase3/llvm-exe-win32.expect.json --skip-expected`; 4: the same with `--arch win64` and `phase3/llvm-exe-win64.expect.json`; 5: no option.
+- Repeats: 6 `--exe --llvm --no-bisect --run-timeout 40 --only 'GdiPlus/|tsJson/index' --expect <llvm win32> --skip-expected`; 7 `--exe --only 'TBMANLIB_Diagnostic/List[.]md'`; 8 `--exe --arch win64 --only 'TBMANLIB_Diagnostic/List[.]md|GdiPlus/(LinearGradientBrush|Metafile)[.]md' --expect <exe win64>`.
+
+**Cleanup.** `%TEMP%\lr-r10a-<n>-run-ide` removed by its literal path after each run (none left); no process started by this work remains (none had to be ended; `tasklist` shows no DocSamples or tblaunch).
+
+**Not done**
+- No 1007 expect file written: the plain-exe baselines would gain Metafile#2 (both arches) and LinearGradientBrush#5 (win64) and lose List#3; the LLVM ones need the GdiPlus loop first. `--write-expect phase3/<name>-1007.expect.json` is the way.
+- No exclusion loop for the 245 / 244 hidden GdiPlus LLVM samples; no narrowing of any new finding; Metafile#2 and the GdiPlus c0000005 deaths were not checked for a GdiPlus-package or a compiler cause.
+- Run 5 matched all 1073, so no page disagrees with the compiler's own debug run.
+
+**Paused at:** all five planned runs and the three repeat runs are done (logs `phase3/r10a-exe32`, `-exe64`, `-llvm32`, `-llvm64`, `-compile32`, `-rep-llvm32`, `-rep-gone`, `-rep-exe64`, each `.log` and `.json`); no run was running when the pause came and every install copy is already removed. Nothing is next except the final report to the main session (the section above is complete).
+
+
+
+## The broker in tblaunch (r11a)
+
+tblaunch carries its own copy of the tbbroker private-desktop broker (docs repo commit `2c25f3b4`, `WIP.Broker.md`; the running installed `tbbroker.exe` was never stopped, replaced or sent `stop`). Why: every `CreateDesktop` leaves about two handles in `dwm.exe` for good, and a user who only uses tblaunch from the command line must not need a second executable. Not committed; built into a scratch folder only (`out/launcher/` is untouched).
+
+**Files copied** (`src/launcher/Sources/Broker/`, a subfolder works in an exported tree). Each starts with a first comment line naming `tbbroker, docs repo 2c25f3b4, scripts/broker/src/Sources/<file>` and what was changed. Renames, all by a `Broker` prefix because `ExeRun` has a Public `Text` and the rest could clash: `ByteList` -> `BrokerByteList`, `Conn` -> `BrokerConn`, `Lease` -> `BrokerLease`, `Pool` -> `BrokerPool`, `Request` -> `BrokerRequest`, `Server` -> `BrokerServer`, `Text` -> `BrokerText`, `Waiter` -> `BrokerWaiter`, `MainModule` -> `BrokerMain`. The uses of `Text.`, `Server.`, `Pool.` and of the class names were renamed; nothing else changed in them except: `BrokerServer.VERSION` is `"1.0 tblaunch"` (protocol stays 1). `BrokerMain` changed more: `Sub Main` is `Dispatch(args())` (the broker's arguments start at `args(2)`; it returns the exit code, no `ExitProcess`), `Arguments`, `OutHandle` and `WriteTo` are gone and `WriteOut`/`WriteErr` call `StdIo.Out`/`ErrOut`, the messages and usage say `tblaunch broker`, `Start` runs the server as `<copy> broker --serve ...` from `CopyForServing`'s copy of this exe, and six Declares were added for the copy. A later change to tbbroker is carried over file by file; the private `Declare`s and `Type`s (`STARTUPINFOW`, `WriteFile`...) shadow `Win32.twin`'s Public ones without trouble.
+
+**The verb** (`Launcher.twin`, `Case "broker"`, usage text): `tblaunch broker [start|status|stop] [--pipe N] [--prefix T] [--max n] [--ports a-b|none] [--log F|none]` and `tblaunch broker --serve [options]`, tbbroker's options, defaults (pipe `\\.\pipe\tbbroker-<USERNAME>`, `tbpool-`, 32, 48000-48199, `%LOCALAPPDATA%\tbbroker\tbbroker.log`) and exit codes (0, 1, 2, 3 `--serve` only, 4). `start` copies tblaunch.exe to `%LOCALAPPDATA%\tbbroker\tblaunch-broker-<size>-<last write time in hex>.exe` (a temp name, then a rename; an existing copy of the same file is reused), and starts `broker --serve` from it with `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB`, retried without the breakaway flag on access denied (tbbroker's own logic, which needs no job query; CacheServer's `ProbeJob` was not reused), working folder `%LOCALAPPDATA%\tbbroker`. A running broker therefore never locks `out/launcher/tblaunch.exe`. Old copies are never deleted (a running one cannot be).
+
+**The client** (`BrokerClient.twin`): `TakeLease(tag, slot, desktop, lease, why)` (always `wait: true`), `HoldLease`, `ReleaseLease`. One connection per process, byte-mode pipe, lines of JSON matched by `id`, replies parsed with `BrokerRequest`, `hello` checked for `protocol` 1. The pipe is the default, or `TBLAUNCH_BROKER_PIPE` (tb-broker.mjs reads no variable for a pipe, so this is new; a bare name gets `\\.\pipe\` put in front). If the pipe does not answer, it runs `<this exe> broker start` (with `--pipe <the override>` when one is set, plus the text of `TBLAUNCH_BROKER_OPTIONS`, another new variable, for a private broker's `--prefix`, `--max`, `--log`), waits for it (20 s), connects again. Replies are polled with `PeekNamedPipe` (10 s; a waiting lease 10 min), so a broker that stops answering cannot hang a run; the connection is then dropped for the rest of the process. `TB_BROKER=off`, an unreachable or refusing broker, a failed `OpenDesktop`: the old behaviour (a `CreateDesktopW` of `tblaunch-exe-<pid>-<n>`) with a line in the JSON `notes`: `no broker desktop (<why>); the exe ran on a desktop of its own` (`Session.AddNote` is new and public, for it).
+
+**ExeRun**: the one `CreateDesktop` in tblaunch and tbprobe (`src/`; tbprobe has none). A run takes a lease tagged `tblaunch run --exe <exe name without .exe>`, opens its desktop with `OpenDesktopW` (that handle is the only thing it closes, with `CloseDesktop`; the box closer enumerates through it), starts the exe on it by name, holds the exe's pid while it is still suspended, and releases the lease at the end (and on every early failure). With `--trace`: `exe: broker lease <id>, slot <n>, desktop <name>`, or `exe: own desktop <name>`. To make the trace able to hold that line, `RunCmd` writes the trace file after the exe has run, not before.
+
+**Scratch build**: `LR_PREFIX=lr-r11a-build node build.mjs launcher --out <scratchpad>/out --ide <1007>` (`phase3/r11a-build.log`): `tblaunch.exe` sha1 `6a030ff062b16f9a7a4059a722ea0f809b5b57fd`, `tblaunch64.exe` `eb3852535e7984107047978718442fbb916b95a2`. Tests ran with the 32-bit one, started directly from `phase3/r11a-tests.mjs` (`spawn`, `windowsHide`), a private copy of the install from `makeCopy`, the sample project `scratchpad/sample` (a `[RunAfterBuild]` Sub and a `Sub Main` that sleeps 2.5 s and prints `r11a-sample-exe` with `TbRun.Out`).
+
+| test | result | log |
+|---|---|---|
+| a. run --exe against the user's running broker | pass (7 checks): the lease `tblaunch run --exe codectest_win32` was in `tbbroker.exe status` on `tbpool-1`, state leased, the exe's pid held; afterwards the lease was gone and the slot free; output `r11a-sample-exe`, no broker note | `phase3/r11a-a.log` |
+| b. self-spawn on `tbbroker-r11a-test`, prefix `r11a-` | pass (12 checks): status exit 4 before; the run started the broker from `%LOCALAPPDATA%\tbbroker\tblaunch-broker-1100288-<hex>.exe`, version `1.0 tblaunch`, lease on `r11a-1`; `broker status` 0, `broker stop` 0, then status 4, stop 4, `--max 999` 2; the user's broker (pid 15556) untouched | `phase3/r11a-b.log` |
+| c. the docs repo's `test/broker.test.mjs` and `tb-broker.mjs` (2c25f3b4) against `tblaunch.exe broker` | 14 of 14 pass (copies in the scratchpad: `execFile(EXE, ["broker", ...])` and the client's `["broker", "start", ...]`; `launchOnDesktop` imported from the docs repo's main checkout) | `phase3/r11a-c.log` |
+| d. DWM handles (`dwm.exe`) | 2117 at start; after 20 broker runs 2117 (+0); after 5 runs with `TB_BROKER=off` 2131 (+14) | `phase3/r11a-d.log` |
+
+**Choices.** The tag uses the exe's name (the project name is not known in `ExeRun`). The lease always waits. The verb's default pipe is tbbroker's (no env variable), so `broker start` and a bare `broker status` talk to the user's broker; only the client reads `TBLAUNCH_BROKER_PIPE`. `broker start` shares `tbbroker.log` with tbbroker by default (appends, each line has its pid). No `--help` for `broker` alone beyond tbbroker's `Usage()`.
+
+**Not done.** Old `tblaunch-broker-*.exe` copies are not cleaned up. `Session.RunBuild`, `CompileCmd` and `spawn` start no desktop of their own (the compiler's stubs need none), so only `run --exe` leases. The 64-bit exe was built but only the 32-bit one was run. No test of `broker start` inside a job that refuses breakaway (the fallback path), and none of a broker lost mid-run. The two empty `%TEMP%\tbbroker-test-*` folders the Node test leaves were not removed (one may be another session's).
+
+**Phase 2 harness.** `runTblaunch`/`startTblaunch` already pass `tag:` (a lease from the user's broker), which is right. For a run that must not use the user's broker, set `TBLAUNCH_BROKER_PIPE` and `TBLAUNCH_BROKER_OPTIONS` in `env`. `makeCopy` returns the exe inside `<tmp>/<name>/twinBASIC_IDE_BETA_<n>/`: a caller must remove `<tmp>/<name>`, not the exe's folder (`r11a-tests.mjs` does).
+
+## Broker cleanups, install and regression (r12a)
+
+(One Sonnet agent, 2026-10-16, BETA 1007, prefix `lr-r12a`. Not committed. The user's `tbbroker.exe` (pid 15556) was never stopped or touched; its file size and time were checked unchanged. **The first attempt of the exe run checks and the corpus was retried at the user's word** (message from the main session); see "Retry" below.)
+
+**Code (two changes, `src/launcher/Sources/`).**
+1. `Broker/BrokerMain.twin`: `Start`, after `CopyForServing` has chosen or made its copy, calls the new `RemoveOldCopies(keep)`: it lists `%LOCALAPPDATA%\tbbroker\tblaunch-broker-*.exe` and `DeleteFileW`s every file but the kept one; a copy a broker is running makes `DeleteFileW` fail, and it is left without a word. Nothing else in the folder is touched (`tbbroker.exe`, the log). It runs only when a broker is really started (an `Answers` first returns "running"). A race is possible in theory: a second tblaunch of another build starting at the same moment could delete a copy the first has made but not yet started.
+2. `ExeRun.twin`: when the client falls back to a desktop of its own, besides the JSON note it writes `tblaunch: no broker (<why>); the exe runs on a desktop of its own` through `StdIo.ErrOut` (as the other `tblaunch: ...` messages). Not for `TB_BROKER=off` (the user asked for it; the note stays).
+
+**Build.** `LR_PREFIX=lr-r12a-build node build.mjs --ide <1007>` (`phase3/r12a-build.log`): exit 0, 9 built in 10.3 s, flags match 1007's `bin/` for the stubs; the retired `tb-ports.mjs` import and the optional `--port` caused no trouble. **New sha1: `out/launcher/tblaunch.exe` `b9f8b5d167739cf52136da269b6e73a1a8a8283e`, `tblaunch64.exe` `98dce56b9c04ded0b6623bd0ea49822486575dd6`** (r10a/B2: `80726f69...` / `3e2366ac...`, now replaced in `out/launcher/`; the main checkout and `out/launcher-1005/` untouched).
+
+**New tests** (`phase3/r12a-tests.mjs e|f`, options `--exe --exe64 --ide`; r11a-tests.mjs unchanged, it already takes `--exe`).
+| test | result | log |
+|---|---|---|
+| r11a a, tblaunch.exe / tblaunch64.exe | 8 of 8 each (lease `tblaunch run --exe codectest_win32` on the user's broker, `tbpool-`, held pid, gone afterwards) | `r12a-a-32.log`, `r12a-a-64.log` |
+| r11a b, tblaunch.exe / tblaunch64.exe (self-start on `tbbroker-r11a-test`) | 11 of 11 each (the log says 11 PASS; r11a had 12 lines counting its status check): broker from a `%LOCALAPPDATA%\tbbroker\tblaunch-broker-<size>-<hex>.exe` copy, version `1.0 tblaunch`, stop 0 / 4, bad option 2 | `r12a-b-32.log`, `r12a-b-64.log` |
+| e (1a): dummy `tblaunch-broker-1-1.exe`; a 32-bit broker running from its copy; `tblaunch64.exe broker start` on a second pipe | 12 of 12: the dummy is gone, the running 32-bit copy and its broker stay (`DeleteFileW` failed silently), the 64-bit copy is made, two copies left, `tbbroker.exe` size/time and `tbbroker.log` unchanged. The copy left by the earlier r11a b run (the 64-bit one) was deleted by the 32-bit start, as meant | `r12a-e.log` |
+| f (1b): `TBLAUNCH_BROKER_PIPE=tbbroker-r12a-f`, `TBLAUNCH_BROKER_OPTIONS=--max 999` (so `broker start` exits 2) | 8 of 8: exit 0, the exe printed its line, stderr has exactly one line `tblaunch: no broker (no broker answers at \\.\pipe\tbbroker-r12a-f and it could not be started (`broker start` exited 2)); the exe runs on a desktop of its own`, the JSON note is still there; with `TB_BROKER=off` stderr is empty and the note names it | `r12a-f.log` |
+Copies the tests left in `%LOCALAPPDATA%\tbbroker\`: none (`e` removes its two by literal path; the folder holds `tbbroker.exe` and `tbbroker.log` only). One heads-up for the harness: the `b` tests and `e` run no `Sub Main` console; the pipe names `tbbroker-r11a-test`, `tbbroker-r12a-e1/e2/f` are private.
+
+**Regression with the installed build** (all four phase-2 harness scripts take `--ide <1007>`, `TB_IDE` set, `phase2/*-r12a.log`).
+| check | B2 (1007) | r12a |
+|---|---|---|
+| compile-check | 10 of 10 agree | 10 of 10 agree, exit 0 |
+| ws-check | 377 of 377 | 377 of 377; Sample 6 `0.15.1007`, notes [], 20 of 20 |
+| spawn-matrix | 74 runs clean, median 137.5 ms | 74 runs clean, median 198.5 ms (CPU load 53% over the check, B2's 41%; the cold first four 323-236 ms) |
+| kill-check | 3 of 3 | all passed (3 of 3) |
+| handshake-check | 55 of 55 | 55 of 55 |
+| flake-loop 100 | 0 timeouts, 0 other, 105 s | 0 timeouts, 0 other, 95 s |
+| codec | PASS, failures 0 | PASS, failures 0 |
+| damaged pairs (both archs, 14) | 14 of 14 same | 14 of 14 same |
+| compile corpus, `--skip-oracle` | 280 pairs: 277 same, 3 explained, 0 unexplained | **274 pairs: 270 same, 3 explained, 1 unexplained.** Samples 64/64, bugs 200 same + 3 explained of 204, crash 6/6. The 3 explained are B2's (interface-extends-itself win32 and win64, static-ctor-args win64). |
+| plain exe win32 | r10a: 1072 of 1073; NEW Metafile#2; GONE List#3 | **1073 of 1074** (one more sample than r10a); NEW Metafile#2 (`FF000000` for `FFFF0000`); GONE List#3 |
+| plain exe win64 | r10a: 1071 of 1073 | **1072 of 1074**; NEW LinearGradientBrush#5 (`0 5 -0`), Metafile#2; GONE List#3 |
+Differences from B2 and r10a, with evidence:
+- **274 pairs, not 280.** The oracle cache has 280 keys; the 6 not in the run are `bugs/filed/{forecolor-invalid-value-stored,udt-watch-codegen-error,webview2-headers-clone-restarts}` on both archs, whose reproducers the docs repo retired since B2 (commit `81166938`, "retire the reproducers of the three closed issues"; none of the three folders exists any more). Not a tblaunch change. (The default `--bug-archs` is win32 only; the first corpus run without `--bug-archs win32,win64` had 169 pairs and is overwritten by the right one; a note for the next person: B2's 280 needs both options.)
+- **The 1 unexplained is `generic-body-error` win64**: tblaunch exit 0 counts [0,0,0,0], tbbuild exit 1, TB5092 in GenMax.twin. It is B2's intermittent false clean (B2 had it on win32 in the 1005 runs, same in 1007). Three runs of the pair alone (both archs, `cmp-corpus-run-r12a-gbe1..3.log`): 2 of 3 runs 2 same, 1 of 3 had one pair different. So intermittent, as before; not chased and not caused by the broker (no lease is taken in compile mode).
+- **Exe checks.** The same two new findings and the same gone one as r10a; counts are one higher because the corpus gained one sample (1074). Their exe runs lease on every batch (46 batches each); 0 batches not clean, 0 not run. First attempt and retry gave the same findings.
+- Timing is slower than B2 on the machine's load: corpus timing pass launch -> diagnostics median 548 ms (B2 445, 1005 513; load 25%), wall 974 ms (B2 817); spawn-matrix as above; the first corpus run (load 43%) gave 581 / 1073. Compile mode does not touch the broker, so I read this as the machine, not the build.
+
+**DWM handles** (`(Get-Process dwm).HandleCount`): 2126 before the build, 2136 after the broker tests (test f made two desktops of its own on purpose, `TB_BROKER`-less), 2170 at the start of the regression chain, 2153 after the whole regression (the exe checks: 2159 -> 2152 -> 2156 on the first attempt, 2154 -> 2156 -> 2152 on the retry). So no rise from the two exe runs of 46 broker-leased batches each, in line with r11a's test d (+0 for 20 broker runs). Other sessions were running at the same time (two `tail -f phase3/15a-llvm-loop.log` pids belong to an LLVM loop, and the docs repo's `node_modules` was being re-installed at 19:38), and handles of other tools go up and down the same, so the exact figure is only a bound.
+
+**Retry at the user's word.** The first attempt ran as one chain script (`scratchpad/r12a-regress.sh`): all phase-2 checks passed; the two exe checks died at once with exit 1 (`Cannot find package 'markdown-it'` imported from the docs repo's `scripts/lib/tb-fences.mjs`: the main docs checkout's `node_modules` was empty for a minute while another session re-installed it); the compile corpus ran with the wrong archs (169 pairs). I re-ran the exe checks (win32, then win64) when `node_modules` was back (`phase3/r12a-exe{32,64}-try1.log` are that run: 1073 / 1074 and 1072 / 1074); when the user's word came, I checked nothing of mine was running (the only matching processes were my own finished shells; two `tail -f phase3/15a-llvm-loop.log` belong to another session and were not touched), removed my leftover temp folders by literal path, and ran the exe checks, the 280-pair corpus (with both arch options) and the damaged pairs again from their start: the same findings as the first complete attempt, identical lists. The phase-2 checks were not repeated (they had passed and the retry word followed the exe runs). The first attempt's log of the `markdown-it` failure was overwritten by the retry; its text is quoted above.
+
+**Cleaned up.** `%TEMP%\lr-r12a-{handshake,kill,matrix,ws}`, `lr-r12ac-copy-*`, `lr-r12acc-copy-*` (the compile-check and corpus copies), `lr-r12a-run-ide` after each run, the ide/out folders of the tests: all by literal path, none left (`Get-ChildItem %TEMP% -Filter *r12a*` is empty). `%LOCALAPPDATA%\tbbroker\` holds `tbbroker.exe` and `tbbroker.log` only. No process of mine is running.
+
+**Not done.** No expect file written; no 1007 baseline for the exe results (`--write-expect` would add Metafile#2 and LinearGradientBrush#5 and drop List#3). No LLVM. The `generic-body-error` false clean was not chased. `RemoveOldCopies` has no test for a race between two starters of different builds. The build-mode corpus was not rerun (compile mode only). Changed tracked files: `src/launcher/Sources/Broker/BrokerMain.twin`, `src/launcher/Sources/ExeRun.twin`, this file; new: `phase3/r12a-tests.mjs`, `phase3/r12a-*` logs, `phase2/*-r12a*` logs and JSON (including `r12a-chain.txt`).
+
+## A deterministic end of compile (r13a)
+
+(One Sonnet agent, 2026-10-16, BETA 1007, `LR_PREFIX=lr-r13a`; about 55 tool calls. Not committed. Tracked files changed: `src/launcher/Sources/Session.twin`, this file; `RESUME.md` was modified by the coordinator, not by this agent. The installed `out/launcher/` (`tblaunch.exe` sha1 `b9f8b5d1`) is untouched, the user's broker was never touched.)
+
+**Redirected mid-task (the owner, via the coordinator): no barrier hunt; use tbbuild's mechanism.** Step 1 was therefore stopped early and gave no barrier. What was done before the redirect:
+- (b) How the IDE knows: `ide/main.js` has no compile-finished message. `event_compilationStarted` only stores `latestCompileId` (and resyncs an open form editor); `event_textDocument_publishDiagnostics` adds the difference between the new counts and the file's cached counts to the Problems list and status bar. There is no request the page sends after a compile either. So the page has no barrier. tbbuild's `waitForCompile` (`scripts/lib/tb-ide.mjs`) has none either: the wire's last source published, the page's counts agreeing, then `EARLY_QUIET_MS` = 300 ms of nothing new.
+- (c) The root socket after the third frame carries only push 250 (KeyValidationResult, the licence answer, in 38 of the 240 r8a traces and in the r13a ones, 0.3 to 1 s after the compile): nothing about the compile.
+- (a) A scratch build sent seven language requests (`foldingRange`, `getDecorations`, `getSemanticTokens`, `hover`, `definition`, `signatureHelp`, `custom/setObjectListVisibleRange`, with guessed parameters on a file the compiler had not been told is open) and three debugger commands (`threads`, `getFontsList`, `getListOfForms`) at the moment of "done". One of the language requests made the compiler crash with a NATIVE EXCEPTION in all 8 runs (win32, 4 lanes; exit 4), so **no candidate was tested**; which request crashed it was not isolated. The debugger commands were answered at once on their own thread, which says nothing for or against a barrier. No further candidate was tried. The probe code is not in the repository (it was in a scratch copy of `src/`).
+
+**Units: the late publish is about 0.1 ms after "done", not 73 to 196 ms.** The trace clock is in milliseconds with three decimals (the settle's 500 ms window shows as 582.148 to 1086.557). In the baseline GOOD trace the third publish is read at 751.955, 0.116 ms after `compile done` at 751.839. r8a's "73 to 196 ms" is that figure read in the wrong unit: 73 to 196 microseconds. So the race is the third frame not yet being in the socket when the second is handled, a gap of microseconds; any settle window of a few ms covers what was measured.
+
+**The fix** (`Session.twin`, r8a's patch applied by `git apply`, then changed): after "done", `RunStages` keeps reading until `SETTLE_MS` = 300 ms have passed since the compile was done or since the latest publish after it, whichever is later (a round is `WebSocket.Run(SETTLE_MS - quiet)`; at most `SETTLE_MAX_ROUNDS` = 20 rounds). 300 matches tbbuild's `EARLY_QUIET_MS` (named in the constant's comment). A first scratch build kept r8a's rule (a fresh full round after any publish read during a round) with 300 ms: it cost two rounds, about 600 ms, in 10 to 17 of every 40 runs, and its 1-lane medians were +514 and +509 ms. The exact rule costs 300 ms plus about 1 ms. `settling` keeps `StageCheck` from stopping the loop; `pubEvents` counts publishes; `doneTicks`, `lateTicks` and `lateCount` record the delay, and the trace has `settle late N publish(es) after done, the last X ms after` (X in ms) and `run settle end (...)`. Because build and run both go through `RunStages` (`Compile`: `RunStages`, then `RunBuild` when `rExit = 0`), the one change covers compile, build and run.
+
+**Build and run have the same race.** Installed build (`out/launcher`), `generic-body-error`, BAD = exit 0 (the right answer is exit 1: TB5092):
+
+| command | arch | lanes | BAD |
+|---|---|---|---|
+| compile | win32 | 4 / 1 | 6 of 40 / 5 of 20 |
+| compile | win64 | 4 / 1 | 11 of 40 / 10 of 20 |
+| build (`--no-register --out`) | win32 / win64 | 4 | 2 of 20 / 1 of 20 |
+| run (exported tree `bugs/generic-body-error/src`) | win32 / win64 | 4 | 0 of 20 / 0 of 20 |
+| run (the `.twinproj`) | win32 / win64 | 4 | 0 of 20 / 0 of 20 |
+
+A BAD build is the worst case: exit 0, `[LINKER] SUCCESS created output file`, an exe built from a project with a TB5092 error (`phase3/r13a-traces/base-build-win32-L4-run07-BAD.txt`: the late publish is read in phase 5, after the rows were taken). `run` showed no false clean in 80 runs; every `run` trace has all three publishes before the end, so its third frame lands in the same read as the others (timing differs there), but the path is the same code, so it is covered, not proved immune.
+
+**With the fix** (scratch build, `tblaunch.exe` sha1 `036b722c3d01bfc96f0416f13fbb9fe18c910369`, `tblaunch64.exe` `c85a06f8f61261b2482ade43dffa96085dd34a62`; built with `LR_PREFIX=lr-r13a-build node build.mjs launcher --out <scratchpad>/out --ide <1007>`): compile 0 of 40 at 4 lanes and 0 of 20 at 1 lane on each arch (0 of 120), build 0 of 40 at 4 lanes on each arch (0 of 80). Run was not looped with the fix (it had no false clean before).
+
+**Delay from "done" to the last publish, with the fix** (ms, from the traces' `settle late` lines; every run had at least one late publish, 100% of 240 runs; the first scratch build, same rule at 500 vs 300, gave compile 4 lanes win32 max 0.259, win64 0.269, 1 lane 0.298):
+
+| command, arch, lanes | runs | median | largest |
+|---|---|---|---|
+| compile win32, 4 | 40 | 0.111 | 0.317 |
+| compile win64, 4 | 40 | 0.116 | 0.215 |
+| compile win32, 1 | 20 | 0.093 | 0.166 |
+| compile win64, 1 | 20 | 0.115 | 0.209 |
+| build win32, 4 | 40 | 0.596 | 1.273 |
+| build win64, 4 | 40 | 0.527 | 1.504 |
+
+The largest at 4 lanes is **1.504 ms** (build, win64); nothing is near 250 ms (the margin to the window is 200-fold). In the 240 runs the rule needed one round plus a 1 ms top-up (`run settle end (3 publishes, 2 settleRound(s))`) in 195, a third round in 5. Build's delays are larger than compile's by a factor of five, reason not looked for.
+
+**Cost** (median wall time of one `compile --json` on the same project, 1 lane, 20 runs): win32 1073.5 ms to 1392 ms (+318), win64 1100 to 1389 (+289). 4 lanes: 1296.5 to 1709.5 (win32), 1352 to 1660 (win64). The 300 ms is almost all waiting for nothing: with the delay at about 0.1 ms, a window of 5 to 10 ms would catch the same publishes; the owner chose 300 to match tbbuild.
+
+**Regression with the scratch build** (`LR_TBLAUNCH`/`--tblaunch` the scratch exe): `phase2/compile-check-r13a.log` 10 of 10 same; `phase2/flake-loop-r13a.log` 100 runs, 0 timeouts, 0 other (134 s); `phase2/cmp-corpus-run-r13a.log`, `--skip-oracle --cache phase2/cmp-corpus-oracle-1007.json --sample-archs win32,win64 --bug-archs win32,win64 --tl-jobs 4`: **274 pairs, 271 same, 3 explained (interface-extends-itself win32 and win64, static-ctor-args win64), 0 unexplained**; samples 64/64, bugs 201 same + 3 explained of 204, crash 6/6. generic-body-error is in the 201 on both archs (r12a had win64 as the 1 unexplained). Timing pass median wall 1300 ms for the 32 samples (r12a: 974 ms in the main pass, a different measure; load 20%).
+
+**Cleaned up.** `%TEMP%\lr-r13a-*` lane folders (removed by the loop script by path), `lr-r13ac-copy-41696` (the corpus's, by literal path); `phase3/r13a-traces-tmp` (all traces; 15 are kept in `phase3/r13a-traces/`: base BAD and GOOD compile, base BAD build, one run, and the largest-delay trace of each fixed loop). No process of mine is running. New: `phase3/r13a-loop.mjs` (`--cmd compile|build|run`, `--packed`, `--probe` is for the scratch probe build only), `phase3/r13a-loop-*.log`, `phase3/r13a-regress-chain.txt`, `phase2/*-r13a*`.
+
+**Not done.** `out/launcher/` is not rebuilt: the installed exe still has the false clean (build included); install the scratch build (or rebuild into `out/launcher/`) when the owner agrees. No barrier was tested (the request probe crashed the compiler; the page has no signal). The build-mode corpus and the exe checks were not rerun with the fix (build only through the 80-run loop). SETTLE_MS = 300 is the owner's match to tbbuild; the data would allow far less. r8a's note "73 to 196 ms" above (section r8a) should be read as microseconds.
+
+## The 150 ms window installed and checked (r14a)
+
+(One Sonnet agent, 2026-10-16, BETA 1007, `LR_PREFIX=lr-r14a`; about 25 tool calls. Not committed. One API network error cut the agent off while the loops ran; they had finished, and their logs were read, not rerun. Tracked files changed: `src/launcher/Sources/Session.twin` (`SETTLE_MS` 150, set before this step; the comment names r13a), this file; `RESUME.md` was modified by the coordinator. The user's broker was not touched.)
+
+**Installed.** `LR_PREFIX=lr-r14a-build node build.mjs --ide <1007>` (`phase3/r14a-build.log`): exit 0, 9 built in 8.3 s, flags match. **`out/launcher/tblaunch.exe` sha1 `2c52163f658fb3f19cd38217e6880c20d2170133`, `tblaunch64.exe` `ae86877e2f589ec5db247e1d34d4a2e23f9d4cf6`** (r12a: `b9f8b5d1...` / `98dce56b...`; r13a scratch with 300 ms: `036b722c...` / `c85a06f8...`).
+
+**Loops** (`phase3/r14a-loop.mjs`, a copy of r13a-loop.mjs with its lane prefix `lr-r14a`; `generic-body-error`; BAD = exit 0; every loop used `tblaunch.exe` with `--arch`, `tblaunch64.exe` was not looped; logs `phase3/r14a-loop-<cmd>-<arch>-L<lanes>.log`):
+
+| command, arch, lanes | runs | BAD | median wall ms | largest "settle late" ms | median "settle late" ms |
+|---|---|---|---|---|---|
+| compile win32, 4 | 40 | 0 | 1402 | 0.220 | 0.094 |
+| compile win64, 4 | 40 | 0 | 1224 | 0.260 | 0.128 |
+| compile win32, 1 | 20 | 0 | 920 | 0.197 | 0.081 |
+| compile win64, 1 | 20 | 0 | 1201 | 0.232 | 0.097 |
+| build win32, 4 | 40 | 0 | 1306 | 0.357 | 0.194 |
+| build win64, 4 | 40 | 0 | 1351 | **0.478** | 0.212 |
+| run win32, 4 (exported tree) | 20 | 0 | 1344 | 0.204 | 0.103 |
+| run win64, 4 (exported tree) | 20 | 0 | 1358 | 0.240 | 0.125 |
+
+**0 false cleans in 240 runs; the largest delay of a late publish is 0.478 ms** (build win64; r13a's largest was 1.504 ms, also a 4-lane build), so the 150 ms window is about 300-fold the largest delay seen. Every one of the 240 traces has a `settle late` line (the late publish is always there). The 1-lane compile medians are 920 (win32) and 1201 ms (win64), against r13a's 1073.5 / 1100 before the fix and 1392 / 1389 with 300 ms. The win32 figure is below the unfixed one: the machine was quieter (the ranges of these runs overlap), so the cost of 150 ms cannot be read from two single runs on different loads; the expected +150 ms is inside the noise. Seven traces are kept in `phase3/r14a-traces/`: the largest-delay trace of each loop except run win32 (the six compile and build loops, and run win64); the rest stay in the scratchpad.
+
+**Regression with the installed build** (`TB_IDE` set, every check `--ide <1007>`; `phase2/*-r14a*`, `phase3/r14a-*`):
+
+| check | r12a | r13a (300 ms scratch) | r14a (150 ms, installed) |
+|---|---|---|---|
+| compile-check | 10 of 10 agree | 10 of 10 agree | 10 of 10 agree |
+| flake-loop 100 | 0 timeouts, 0 other, 95 s | 0, 0, 134 s | 0 timeouts, 0 other, 131 s |
+| compile corpus, `--skip-oracle` | 274 pairs: 270 same, 3 explained, 1 unexplained | 274: 271 same, 3 explained, 0 unexplained | **274: 271 same, 3 explained, 0 unexplained** (samples 64/64, bugs 201 + 3 explained, crash 6/6; timing pass tblaunch wall median 1417 ms, launch to diagnostics 676 ms, machine load 54%) |
+| build-mode corpus | (B2: 274 pairs, 261 same, 8 explained, 5 unexplained; with the two EXPLAINED_BUILD entries 261 / 13 / 0 by re-judging) | not run | **274 pairs: 261 same, 13 explained, 0 unexplained, 0 not built, 0 not run** (samples 59 + 5, bugs 196 + 8, crash 6; 915 s; the registry guard: 40 checks, 0 differences) |
+| plain exe win32 | 1073 of 1074 | not run | 1073 of 1074; NEW Metafile#2; GONE List#3 (same as r12a) |
+| plain exe win64 | 1072 of 1074 | not run | 1072 of 1074; NEW LinearGradientBrush#5, Metafile#2; GONE List#3 (same as r12a) |
+
+Notes on the differences and the unchanged:
+- **The build-mode corpus is the same total as B2 (274 pairs), not 6 fewer**: the three retired reproducers are in the compile corpus's 280 oracle cache keys only; the build-mode pair list was already 274. The explained count is 13, as B2's re-judging predicted.
+- **VBCCR (`samples/_Standard EXE (plus VBCCR v1.8)`):** the build-mode cache `phase2/cmp-corpus-oracle-1007-build.json` has no entry for it, so `--skip-oracle` refused it (the first attempt of the chain stopped at that, exit 2, in under a minute, with nothing built). I copied the cache to `phase2/cmp-corpus-oracle-1007-build-r14a.json` (the original is untouched) and ran without `--skip-oracle`: tbbuild ran only the two missing keys (VBCCR win32 and win64, both exit 0). **The fresh VBCCR win32 pair came out explained**: tblaunch's build log has 3 lines against tbbuild's 4, the missing one being `[PACKAGE CHECK] VBCCR18 1.8.0.96 -- v1.8.0.125 is available`, which the EXPLAINED_BUILD entry covers. The win64 pair is same. The new cache file holds those two entries and can replace the old one if the owner agrees.
+- **The 13 explained** are B2's (Sample 0, 1a, 1b, VBCCR win32; the constantfoldable-declare-crash, runbeforestartupobject-generic-crash and interface-extends-itself pairs; fastcall-delegate-stdcall win64; static-ctor-args win64), none new. generic-body-error is among the 196 same bugs on both archs.
+- Exe checks: the same findings as r12a on both archs, to the line; 46 batches each, 0 not clean, 0 not run.
+- Two stale local assumptions to know: the compile-mode pair list is 274 (r12a's), and an exe-run's `%TEMP%\lr-r14a-run-ide` is removed by the chain after each exe run.
+
+**DWM handles** (`(Get-Process dwm).HandleCount`): 2187 before the build, 2192 after the exe checks and before the build-mode corpus, 2137 after the whole chain. No rise (r12a: 2126 -> 2153; other sessions were running and move this number up and down).
+
+**Cleaned up.** `lr-r14a-build` lane folders and the loops' `lr-r14a-tmp-*` (by the loop script), `lr-r14a-bm-*` and `lr-r14a-run-ide` (the corpus and the chain), then by literal path `lr-r14ac-copy-7076` and `lr-r14acc-copy-39744-0` to `-3` (the compile-check and compile-corpus copies, left behind by the run). `Get-ChildItem %TEMP% -Filter *r14a*` is empty. `lr-p3c-built` and `lr-p3c-built-llvm` (the build-mode corpus's shared built-files folder, not my prefix) were left. No process of mine is running. An untracked `tools/` folder (`pack-stripped.mjs`, `pack-stripped.test.mjs`, written at 20:59-21:00) appeared in this worktree during the run; it is not mine and was not touched. Scratch (loop script, analysis script, all traces) is in the scratchpad.
+
+**Not done.** `tblaunch64.exe` was not looped for false cleans (only `tblaunch.exe`, with `--arch win64`). No LLVM. The 1-lane cost of 150 ms against the unfixed build was not measured on one load (no paired run). Nothing committed. New: `phase3/r14a-loop.mjs`, `phase3/r14a-*` logs and JSON, `phase3/r14a-traces/`, `phase2/*-r14a*`, `phase2/cmp-corpus-oracle-1007-build-r14a.json`.
+
+## BETA 1010 re-check, B1
+
+State, 2026-10-17, BETA 1010 (prefix `lr-r15b`, `--ide` explicit, since 1010 is not yet in `CHECKED_BETAS`). The installed gen3 build, `out/launcher/tblaunch.exe` (sha1 `6806eee239fd149a5ff9af80168e7f2a2dcc5013`, gated to 1010 and later), against a fresh 1010 tbbuild oracle: **274 pairs, 271 same, 3 explained, 0 unexplained**. Nothing was edited in `src/` or `phase2/*.mjs`; `CHECKED_BETAS` and `out/launcher/` are untouched (B2).
+
+```
+LR_PREFIX=lr-r15b node phase2/cmp-corpus.mjs --refresh-oracle --skip-tblaunch --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --tb-port 9980 --ide C:/Users/<user>/Desktop/twinBASIC_IDE_BETA_1010/twinBASIC.exe --work-name lr-r15b-cc --cache phase2/cmp-corpus-oracle-1010.json --out phase2/cmp-corpus-results-1010-oracle.json   # oracle only, 643 s, load 75%
+LR_PREFIX=lr-r15b node phase2/cmp-corpus.mjs --skip-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tl-jobs 4 --ide <same> --work-name lr-r15b-cc --cache phase2/cmp-corpus-oracle-1010.json --out phase2/cmp-corpus-results-1010.json   # 195 s
+```
+Logs: `phase2/cmp-corpus-oracle-run-1010.log`, `phase2/cmp-corpus-run-1010.log`; results `phase2/cmp-corpus-results-1010-oracle.json`, `phase2/cmp-corpus-results-1010.json`; oracle `phase2/cmp-corpus-oracle-1010.json`.
+
+### Oracle
+All 274 tbbuild answers are usable: exit 0 or 1 for the 252 compiled projects, exit 4 for `generic-array-type-argument-crash` (win32, win64), exit 2 in 0.1-0.3 s for the five damaged or unreadable files (`damaged-project-modal-box` cut, empty, firstbyte, garbage; `export-refused-partial-write`), each on both archs (the file is refused before any IDE starts, as in 1007). **No "debug port" or "did not restart" failure occurred, so no pair was rerun** and no oracle entry was replaced.
+
+### Totals
+| corpus | pairs | same | explained | unexplained |
+|---|---|---|---|---|
+| samples: 32, win32 and win64 | 64 | 64 | 0 | 0 |
+| bugs: 102 projects, win32 and win64 | 204 | 201 | 3 | 0 |
+| crash: the three recovered reproducers | 6 | 6 | 0 | 0 |
+
+1007's run had 280 pairs; the docs repo's `bugs/` now gives 204 bug pairs (1007: 210). The three explained pairs are the known ones, same causes as 1005 and 1007: `filed/interface-extends-itself` win32 and win64 (tbbuild exit 0, tblaunch exit 3 at the 60 s timeout) and `filed/static-ctor-args` win64 (tbbuild exit 0, tblaunch the one TB5074 row). The EXPLAINED texts name "995 and 997" or earlier; not edited.
+
+### Notes and the intermittent
+- **264 of 274 pairs carry the expected note** `the compiler is twinBASIC v0.15.1010, BETA 1010, which this tblaunch was not checked against (BETA 995, 997, 1005, 1007)...`, and no other note (the two crash projects read the version this time too). The other 10 are the damaged pairs (exit 2 on both sides, refused before any compiler starts). Not a difference; B2 adds 1010 to the list.
+- **`generic-body-error`** (the TB5092 false clean): exit 1 on both sides on win32 and win64, so `same`. One run of it each; not a repeat test.
+- Exit 4 crash pairs (`generic-array-type-argument-crash`): same on both sides, win32 and win64 (tblaunch 2.2 and 2.3 s).
+- Timing pass, 32 samples win32 one at a time (28% load): launch -> diagnostics median **532 ms** (min 208, p90 848, max 1144), handshake -> diagnostics 389 ms, wall 1,169 ms. 1007's was 445 ms / 817 ms at 27% load; the rise is to be read with the gate's added DLL read (5-13 ms) and a load the same; not chased. tbbuild median wall 9,454 ms.
+- Verdict pass: 4 lanes, 153 s, load 48%.
+
+### Cleaned up
+The script removed `lr-r15b-cc*` folders. An untracked `probe/run77.sock` is not mine (part A). No commit.
+
+## BETA 1010 re-check, B2 and build-mode corpus
+
+State, 2026-10-17, BETA 1010 (prefix `lr-r16a`; `TB_IDE` set to the 1010 install on the chains, no `--ide` needed otherwise). **Done; nothing left running; not committed.**
+
+**Files changed (tracked):** `src/launcher/Sources/CompilerVersion.twin` (`CHECKED_BETAS` `"995,997,1005,1007,1010"`, comment extended; the 1010 floor in `Install.twin`/`DllVersion.twin` untouched), `phase2/lib.mjs` (`CHECKED_BETAS` plus 1010), `phase2/ws-check.mjs` (a 1010 case: `COMPILER [Win32] v0.15.1010`, checked, no note), `phase2/handshake-check.mjs` (see below), this file. No other list of checked betas exists (grep over `*.twin`, `*.mjs`, `*.js`, `*.bat`; `ws-check` derives its note regexes from `CHECKED_BETAS`). **New (untracked):** logs and JSON under `phase2/` (`*-1010-rebuilt.log`, `cmp-corpus-run-1010-b2.log`, `cmp-corpus-results-1010-b2.json`, `cmp-corpus-results-1010-rebuilt-damaged.json`, `cmp-damaged-1010-rebuilt.log`, `handshake-check-1010-rebuilt2.log`, `cmp-corpus-oracle-1010-build.json`, `cmp-corpus-oracle-1010-build-rerun.json`) and `phase3/` (`corpus-build-1010.{json,log}`, `corpus-build-1010-rerun.{json,log}`, `r16a-build.log`, `r16a-chain1.sh`, `r16a-chain2.sh` and their `.status`). `bootstrap/` untouched.
+
+**Build.** `LR_PREFIX=lr-r16a-build node build.mjs` (9 built in 8.6 s, flags match; install 1010). **`out/launcher/tblaunch.exe` sha1 `2cdf6fb043d743a06435096cd45091ecfa1f487d`, `tblaunch64.exe` `3b1aedfa1c6b29fad7bef9d678026320a7de7dc8`** (B1's: `6806eee2...` / `13bdb624...`). Stripped packs regenerated with `tools/pack-stripped.mjs` for both: 33 of 33 files stripped, 1512 comments, 636115 -> 514729 bytes each.
+
+**Phase 2 checks on 1010 with the new build** (`phase2/*-1010-rebuilt.log`; `build-fakestub.mjs` run first):
+| check | result |
+|---|---|
+| compile-check | 10 of 10 pairs agree |
+| ws-check (`--runs 20`) | **529 of 529**; Sample 6: `compilerVersion 0.15.1010`, `notes []`, 20 of 20 runs |
+| spawn-matrix | all passed (win32 and win64 median 42 bytes -> compiler exit 15.9 / 25.9 ms; handshake 148 / 150 ms) |
+| kill-check | all passed |
+| handshake-check | 54 of 55 at first, **then 55 of 55** after a stale expectation was corrected (below) |
+| flake-loop, 100 runs | 0 timeouts, 0 other, 126 s |
+| codec (`tests/codec/run.mjs --beta 1010 --port 9984`) | PASS, failures 0 |
+| folder-check | **612 of 612**; build section: 36 pairs, 15 registrable one at a time, registry guard `classes 39964 -> 39964, vba 11 -> 11, office 2595 -> 2595`, 0 keys differ under what a registration touches |
+| damaged pairs (`cmp-corpus --only "damaged-project-modal-box\|export-refused-partial-write"`, with `--trace-dir`) | 14 of 14 same |
+
+**handshake-check, stale expectation (not a tblaunch change):** the case "Desktop search with only the dummies" expected the old rule, that with no real install the search takes the dummy `twinBASIC_IDE_BETA_12` and the spawn says "no such compiler stub" (exit 1). Since the 1010 floor, `Install.twin` passes over any install older than BETA 1010, so the search finds none: exit 2, `no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop`. The check now expects exit 2 and that text; the next case (no install at all) already did. Rerun: 55 of 55.
+
+**Compile corpus (`--skip-oracle` against `cmp-corpus-oracle-1010.json`; `phase2/cmp-corpus-run-1010-b2.log`, `-results-1010-b2.json`):** **274 pairs: 271 same, 3 explained, 0 unexplained** (samples 64/64, bugs 201 + 3 of 204, crash 6/6), the same three as B1 (interface-extends-itself win32 and win64, static-ctor-args win64). **No "not checked against" note anywhere** (0 occurrences). Timing pass, 32 samples win32 (18% load): launch -> diagnostics median 518 ms (B1, old build, 532), handshake -> diagnostics 389, wall 1,184, tbbuild wall 9,454. 198 s.
+
+**Build-mode corpus (`phase3/corpus-build-1010.{json,log}`, own cache `phase2/cmp-corpus-oracle-1010-build.json`, made in the same run with `--refresh-oracle`, 4 lanes a side, tb-port 9980, registry guard on; 2,236 s):**
+`LR_PREFIX=lr-r16a-build node phase2/cmp-corpus.mjs --build --refresh-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --tb-port 9980 --cache phase2/cmp-corpus-oracle-1010-build.json --work-name lr-r16a-bm --out phase3/corpus-build-1010.json`
+- **As run: 274 pairs, 262 same, 10 explained, 2 unexplained, 0 not built, 0 not run** (samples 60/4/0, bugs 196/6/2, crash 6/0/0). Exit pairs: tblaunch 0 / tbbuild 0: 215; 5 / 5: 16; 1 / 1: 27; 2 / 2: 10; 4 / 4: 2; the two 3 / 5 are interface-extends-itself; the two unexplained are 0 / 5 and 1 / 0 (below). **Registry: 80 guarded build checks, 0 with a difference under what a registration touches; whole run classes 39,964 -> 39,964, vba 11 -> 11, office 2,595 -> 2,595, 0 protected.** Cache server: the harness's own, 565 listings, foreign 0, strays none.
+- The 10 explained, all by existing `EXPLAINED_BUILD` entries: Sample 0 win32 (size units), Sample 1a win32 and win64, Sample 1b win64, constantfoldable-declare-crash win32 and win64 (the page's three post-crash lines), interface-extends-itself win32 and win64, err-info-live-view win64 (one 512-byte unit), static-ctor-args win64. The pairs that 1007 explained and are `same` now: Sample VBCCR win32, runbeforestartupobject-generic-crash (both archs), fastcall-delegate-stdcall win64 (the intermittents). No entry added.
+- **The 2 unexplained are tbbuild-side load flakes, both gone on a rerun alone** (`phase3/corpus-build-1010-rerun.{json,log}`, `--refresh-oracle --only "lset-long-codegen-error|form-event-error-continues"`, 2 lanes, both archs = 4 pairs, fresh oracle on a copy of the cache): (1) `lset-long-codegen-error` win32: both sides exit 5 with the same `[LINKER] compilation (codegen) error ... 'Startup.Mainrootmain' at line #5`; tbbuild's recorded message was instead `warning: could not tidy the IDE's registry entries ... Illegal operation attempted on a registry key that has been marked for deletion` (a registry-restore fault in tbbuild's tidy step, under load), so the message compared differently; (2) `form-event-error-continues` win64: tbbuild exit 5, `cannot click #buildIcon: its centre is covered by #appOverlay` (the IDE page's overlay, a load flake in tbbuild's click), tblaunch exit 0 (the same as tbbuild's 0 on win32 and in the rerun). **Rerun: 4 pairs, 4 same** (tbbuild exit 0/5/0/5 and tblaunch 0/5/0/5 as the first run's other archs). The four oracle entries of the main cache were replaced by the rerun's (the original run's JSON/log still say 2 unexplained). **Judged total: 274 pairs, 264 same, 10 explained, 0 unexplained.** No `EXPLAINED_BUILD` entry added (a cause shown on rerun is "tbbuild flaked", which is not an entry). The full corpus was not run a second time.
+- Timing pass (17 samples win32, 19% load): tblaunch build wall median 2,092 ms, launch -> built 1,627 ms; tbbuild --build wall 10,587 ms.
+
+**Cleaned up.** The scripts removed their `lr-r16a-*` folders; by literal path I removed `lr-r16a-dmtrace`, `-handshake`, `-kill`, `-matrix`, `-ws` and `lr-r16ac-copy-37740` from `%TEMP%`. `ls %TEMP% | grep r16a` is empty; no process under an `lr-r16a` path. `lr-p3c-built` (the build-mode corpus's fixed-name folder) is not prefixed and was left. The user's `tbbroker.exe` was not touched. `probe/run77.sock` is not mine and was not touched or added.
+
+**Not done.** No LLVM, no run checks, no second full build-mode run. `tblaunch64.exe` was built and hashed but the corpora run `tblaunch.exe` (with `--arch`), as before.
+
+
+## BETA 1010: run checks (r17a)
+
+(One Sonnet agent, 2026-10-17, about 30 tool calls; prefixes `lr-r17a-1` to `-9`; logs and JSON `phase3/r17a-*`; BETA 1010 (`%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_1010`, the default), installed `out/launcher/tblaunch.exe` sha1 `2cdf6fb0...`, 64-bit `3b1aedfa...`. **Docs repo main checkout HEAD at the start and the end: `ad149ffb`** (staging, clean). No tblaunch or script change. Nothing committed.)
+
+The corpus is **1,074 `check_run` samples** (r10a: 1,073; r12a had 1,074 as well), in 46 batches. Runs one at a time. Commands as in r10a, with `--ide` left to the default and `LR_PREFIX=lr-r17a-<n>`.
+
+| # | run (log `phase3/r17a-...`) | samples | ran | matched | expected | gone | new | left out | not run | r10a (ran / matched / not run) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 5 | plain compiler run win32, no expect (`compile32`) | 1074 | 1074 | 1074 | | | 0 | | 0 | 1073 / 1073 / 0 |
+| 1 | plain exe win32 `--expect exe-win32.expect.json` (`exe32`) | 1074 | 1074 | 1073 | 0 | 1 | 1 | 0 | 0 | 1073 / 1072 / 0 |
+| 2 | plain exe win64 `--expect exe-win64.expect.json` (`exe64`) | 1074 | 1074 | 1072 | 0 | 1 | 2 | 0 | 0 | 1073 / 1071 / 0 |
+| 3 | LLVM exe win32 `--no-bisect --run-timeout 40 --expect llvm-exe-win32.expect.json --skip-expected` (`llvm32`) | 1074 | 701 | 636 | 53 | 0 | 12 | 128 | 245 | 700 / 635 / 245 |
+| 4 | LLVM exe win64, the same with `--arch win64` and the win64 baseline (`llvm64`) | 1074 | 700 | 634 | 55 | 0 | 11 | 130 | 244 | 699 / 633 / 244 |
+
+Every total is r10a's, with the one extra sample (1,074 against 1,073) showing as one more ran and one more matched in each run. **Nothing is new against r10a and nothing is gone that r10a did not already report.**
+
+- **Gone** (plain exe, both archs): `TBMANLIB_Diagnostic/List.md#3`, because the page prints `Err.Number` only (docs commit `e8830bf2`), as in r10a. Not gone under LLVM: its entry is among the 53 / 55 expected.
+- **New** (every one a GdiPlus sample 1005 never ran, plus the tsJson swap), all as in r10a: plain exe both archs `GdiPlus/Metafile.md#2` (`FF000000` for `FFFF0000`); plain exe win64 `GdiPlus/LinearGradientBrush.md#5` (`0 5 -0` for `0 5 0`). LLVM both archs: the seven box-less c0000005 deaths (`ArrowCap#2`, `Bitmap#12`, `GdiPlusBase#5`, `Helpers#11`, `Image#2`, `Metafile#2`, `VBGraphics#1`; exit -1073741819, no box) and the four Types mismatches (`GpRect#3` `2,3,10,20`, `GpRectF#3` `2,3,4,5`, `GpSize#1` `3,4`, `GpSizeF#3` `3,4`); LLVM win32 only `tsJson/index.md#12` (`_TB_ERROR_HANDLER: unhandled error in JsonParser.Power10`, c0000005; the #11 / #12 swap of 1005 win64). The 12 / 11 new are exactly r10a's lists.
+- **Baseline entries**: all 53 (win32) and 55 (win64) LLVM entries still show, 0 gone; the 128 / 130 left out by `--skip-expected` are the same counts, so the tbRegExp build failure and the GoSub deaths are unchanged on 1010. The 245 / 244 samples still hidden behind the first GdiPlus death in each batch are the same counts.
+- No sample was new on 1010 against r10a, so no sample was rerun alone; the findings are the same twice over (r10a and here) and were not narrowed. Run 5 matched all 1,074: no page disagrees with the compiler's debug run.
+- Exit codes: runs 1 to 4 exit 1 (new findings, and the not-run samples in 3 and 4), run 5 exits 0.
+
+**1010 expect files.** The expect file is keyed by **mode** (`exe+win32`, `exe+llvm+win64`), not by beta, and the existing files hold 1005's entries (`exe-win32.expect.json`, `exe-win64.expect.json`, `llvm-exe-win32/64.expect.json`), which `--write-expect` would replace. So the 1010 data is in **new files** and the old ones are untouched:
+- `phase3/exe-win32-1010.expect.json` (mode `exe+win32`): `GdiPlus/Metafile.md#2`. Written by `--exe --write-expect` (`r17a-write32`), then `--expect` on it: 1 expected, 0 gone, 0 new, exit 0 (`r17a-verify32`).
+- `phase3/exe-win64-1010.expect.json` (mode `exe+win64`): `GdiPlus/LinearGradientBrush.md#5` and `Metafile.md#2`. Written by `r17a-write64`, verified: 2 expected, 0 gone, 0 new, exit 0 (`r17a-verify64`).
+- The two files are the same shape as the 1005 ones minus the dropped `List.md#3`. Pass them with `--expect` for a later beta; copy them over `exe-win32.expect.json` / `exe-win64.expect.json` if the 1005 data is no longer wanted.
+- **No 1010 LLVM files.** A written LLVM baseline needs the exclusion loop, since a plain `--write-expect` run stops at the first death of each batch. The loop (`phase3/15a-llvm-loop.mjs --baseline <new file> --prefix <p> --out-prefix <o> [--arch win64] --max N --run-timeout 40`) starts from the existing baseline (copy `llvm-exe-win32.expect.json` to a `-1010` name and pass it, or start from an empty `{"format":1,"modes":{}}`), runs one iteration for each dying sample in the largest batch (130 to 350 s each, 12 to 20 iterations on 1005; the GdiPlus batches may add more, because each exposes only the first death per batch), and then makes a final `--expect --skip-expected` run. It is a long job (an hour or more per arch) and was not run, as instructed.
+
+**Cleanup.** `%TEMP%\lr-r17a-<n>-run-ide` (n = 1 to 9) removed by literal path; `ls %TEMP% | grep r17a` is empty; no DocSamples or tblaunch process remains. The user's `tbbroker.exe` was not touched. **Files:** new `phase3/exe-win32-1010.expect.json`, `phase3/exe-win64-1010.expect.json`, `phase3/r17a-*` logs and JSON (and `r17a-chain1..3.txt`, the exit codes of the chained runs), this section.
+
+## BETA 1010: the launcher's reproducers re-checked (r18a)
+
+(One Sonnet agent, 2026-10-17, about 25 tool calls; `LR_PREFIX=lr-r18a`; BETA 1010 (`twinBASIC_IDE_BETA_1010`, the default install), `out/launcher/tblaunch.exe` as built that day. The docs repo's `bugs/` and `bug_repro verify` were not part of this job; its `tbrun` was used read-only for the controls. Nothing committed. The r18b agent ran LLVM builds on the same machine at the same time, see "Transient" below.)
+
+**Result: every reproducer of r9a Part 2 still reproduces on 1010, with the same fault, module and offset or the same wrong values; nothing is fixed.** Differences from 1007: only the address-dependent step values of `steps-ide` on win32. 1007 results are those of r9a Part 2 above; no 1007 control was needed, because no result differs in kind. Per-arch rows below are 1010.
+
+| reproducer | arch | mode | 1007 | 1010 |
+|---|---|---|---|---|
+| 16a `gosub-basic` `min` / `print` | win32 | LLVM exe | c0000005 `+40dd` | same, `+40dd` (both cases) |
+| 16a `min` | win64 | LLVM exe | c0000005 `+3c7b` | same `+3c7b` |
+| 16a `min` | win32, win64 | plain exe | `min back` | same |
+| 17a `gen5` | win32 | IDE | A1 and A4b `Automation error`, A2, A3, A4a `Invalid ...` | identical |
+| 17a `gen5` | win64 | IDE | all five `Invalid ...` | identical |
+| 17a `gen5-exe` | win32 | plain exe | all five `Invalid ...` | identical |
+| 17a `gen5` | win32 | IDE, LLVM | compiler ends, `ntdll.dll+40ECF`, box `unhandled error in MyList.SetItem3` | identical (same offset and box) |
+| 20a `insertspan` `variants` | win64 | LLVM exe | `full`, `fulllong` `[abcdefg]` | identical |
+| 20a `insertspan` | win32 LLVM, win64 plain | exe | all right | all right |
+| 22a `wctmb` `pkg` | win64, win32 | LLVM exe | n=5 | n=5 |
+| 22a `wctmb` `pkg2` | win64 | LLVM exe | c0000005 `KERNELBASE.dll+4c3fe` | same offset |
+| 22a `wctmb` `p8` | win64 | LLVM exe | c0000005 `ntdll.dll+527c3` | same offset |
+| 22a `wctmb` `p8` | win32 | LLVM exe | `OLEAUT32.dll+1f484` | same |
+| 22a `wctmb` `pkg2`, `p8` | win64 | plain exe | right | right (`p8 VarPtr(h)=0`) |
+| 22a `wctmb` `pkg2` | win32 | LLVM exe | n=5 | n=5 |
+| 22a `wctmb-dbg` | win64 | IDE, LLVM | ACCESS_VIOLATION `KERNELBASE.dll+4C3FE` | same |
+| 24a `stepx` `x` | win64, win32 | LLVM exe | `CountSteps(3, flag)` 1, `(1, flag)` 1; win64 `InsertSpan` `[abcdefg]`; the controls right | identical |
+| 24a `stepx` `x` | win64, win32 | plain exe | right | right |
+| 24a `stepx` `k` | win64 | LLVM exe | 21 (all six) | 21 (all six) |
+| 25a `steps` `addr` | win64 | LLVM exe | local step 20, module var 81922, array 78 | local 20, module 81922, array 84 (`addr` 54C260 >> 16): the law holds, only the address moved |
+| 25a `steps` `addr` | win32 | LLVM exe | local 25, module 66, array 115 | local 25, module 66, array 100 |
+| 25a `steps` `addr` | win64 | plain exe | 3 everywhere | 3 everywhere |
+| 25a `steps` `wk` | win64 | LLVM exe | `WK_y`, `WK_paren`, `WK_clng` wrong (`1,21,41,61,81`); the other three right | identical |
+| 25a `steps` `pstr1` | win32 | LLVM exe | c0000005 `ucrtbase.dll+5ffd0` | same (see Transient) |
+| 25a `steps-ide` `range` | win64 | IDE, LLVM | `G_1_100 [1]`, `G_5_500 [5]`, `G_0_1000 [0]`, `G_down [1000]`, n=1 each | identical |
+| 25a `steps-ide` `range` | win32 | IDE, LLVM | `[5,314]`, `[0,309,618,927]`, `1000,691,382,73` | wrong the same way, **new step values** (address-dependent): `G_5_500 [5,111,217,323,429]` (step 106), `G_0_1000 [0,106,...,954]`, `G_down 1000,894,...,46` |
+| 23a `br` `w1 w7 w8v w8rp w8rvar` | win64, win32 | LLVM exe | ok | ok |
+| 23a `br` `w8r0 w78r s-w8r0` | win64 | LLVM exe | crash `KERNELBASE+4c3fe` | same offset |
+| 23a `br` `np8r` | win64 | LLVM exe | crash `KERNELBASE+78b5c` | same offset |
+| 23a `br` `w8r0 w78r s-w8r0 np8r` | win32 | LLVM exe | ok (`np8r` n=1) | ok (`np8r` n=1; `s-w8r0` n=5 err=0) |
+| 23a `br` `w8r0`, `np8r` | win64 | plain exe | ok | ok |
+| 23a `brq` `q1 q8` | win64 | LLVM exe | USER32 fault `+5ac3c`, no print | same offset; `q1var`, `q8var` right |
+| 23a `brq` `q1 q8` | win32 | LLVM exe | OLEAUT32 `+1f484` after the Sub is skipped | same; `q1var`, `q8var` right |
+| 23a `brq` `q1 q8` | win32, win64 | plain exe | NULL passed, right | right |
+
+**Transient: "The LLVM cache process has terminated abruptly" (not a 1010 change).** In the first pass five win32 LLVM runs ended in the compiler, before any exe: `16a gosub-basic print`, `25a steps pstr1`, `23a br w7`, `23a brq q1` and `q8var` (console `[LLVM] The LLVM cache process has terminated abruptly.  Restarting the compiler...`, exit 4, root connection closed; for the two `brq` ones it printed the known `[LLVM] codegen error ... Call parameter type does not match function signature!` first). They were rerun alone, twice (`r18a-retry.log`): four gave the 1007 result both times. `pstr1` failed in both retry passes too (three times in all), then ran right in a fourth run, minutes later (`r18a-pstr1-tblaunch.log`: with the print sink off it is the harness's "feature not supported" error for `TbRun.Print`, with the sink on, the 1007 result `ucrtbase.dll+5ffd0`). The same project built through the docs repo's `tbrun` (a scratch copy with `TbRun.Print` renamed to `Out` and a `[RunAfterBuild]` wrapper), 1007 and 1010 side by side: identical, the compiler run prints `P_str: n=12` and the exe dies at `ucrtbase.dll+0x5ffd0` in both (`r18a-pstr1-control.log`, `r18a-pstr1-control-exe.log`). So the cache-process death is the compiler's LLVM cache process failing while another agent's LLVM builds ran on the machine; it is not a stable property of 1010 and no result was taken from the failed runs.
+
+**Commands.** `bash phase3/r18a-chain.sh` and `bash phase3/r18a-chain2.sh` (the r9a lists, with `phase3/r18a-run.mjs` in place of `16a-run.mjs`: the same, with its out folder named by `LR_PREFIX` instead of the fixed `lr-16a-out`), one at a time, then `bash phase3/r18a-retry.sh`. No `TB_IDE` set (the default install is 1010). Logs `phase3/r18a-chain.log`, `r18a-chain2.log`, `r18a-retry.log`, `r18a-pstr1-tblaunch.log`, `r18a-pstr1-control.log`, `r18a-pstr1-control-exe.log` (the Windows user name in a path is replaced by `<user>`). tblaunch refuses a compiler before 1010, so the controls used `scripts/tbrun.mjs --ide <1007>`, not tblaunch.
+
+**Cleaned up.** `%TEMP%\lr-r18a-ide` removed by its literal path; no `lr-r18a*` folder is left. `%TEMP%\tbrun\1` (tbrun's staging folder for the two controls) was left, since another agent's tbrun runs share that parent; the scratch copy of the project is in the session scratchpad. No process of this work is running (none started by PID, none killed); the user's `tbbroker.exe` was not touched.
+
+## An LLVM cache lease library (r19a)
+
+`phase2/llvm-cache.mjs`: `acquireLlvmCache({ install, threads = 4, allowForeign = false, log })` resolves `{ pipe, serverPid, started, release() }`; any tool that builds with LLVM acquires, builds, releases, and the library starts the server when no pipe answers. Wired into nothing yet (r18b was running `phase3/3-run-check.mjs`, `15a-llvm-loop.mjs`, `cmp-corpus.mjs` on the v6 server). Probes: `phase2/llvm-cache-probe.mjs q1|q2|q3|q4` (+ `llvm-cache-jobtest.ps1`), logs `phase2/llvm-cache-q1..q4.log`. Every probe ran on **BETA 997's install, pipe v5, `--threads=1 --keepalive=0`**; no v6 pipe was connected to, and only servers of the 997 image were ended, by pid.
+
+**Design.** The pipe name is read from the install's `bin\twinBASIC_win64.dll` (else `_win32.dll`) as UTF-16. Fast path: the pipe exists (a `\\.\pipe\` listing, no connection), no listed cache server serving that pipe runs from another install (else `FOREIGN_SERVER`, unless `allowForeign`), register. Slow path: take a lock (a Node named-pipe server, `\\.\pipe\lr-llvm-cache-start-lock-<suffix>`; a second holder gets EADDRINUSE and retries every 100 ms; the kernel frees it when the holder dies, that last part not probed), look again, else start `twinBASIC_win64.exe --threads=<n> --keepalive=0 --cache=1` (`spawn` detached, hidden, stdio ignored), wait up to 15 s for the pipe, register, free the lock. A registration that finds the pipe gone or closed is retried (four attempts), for a server in its last instants. A server of another install counts as foreign only when its image's own install names the same pipe: the 1010 server of r18b on v6 is no concern of a v5 install.
+
+**Answers (997, v5).**
+1. **The server counts the registered process, not the connection** (as `2c-cache-lanes/NOTES.md` read statically: a watcher thread waits on the client's process handle). Connection closed after 2 s with the registered pid alive: the server was still there at 45 s. Pid of a child that ended 3.5 s after registering, connection kept open: the server ended 15.1 s after the pid ended. A server that never had a client was still there at 25 s. The reply is the server's pid. So `release()` cannot be "close the handle": each lease registers the pid of a holder process of its own (an idle node child that exits at EOF on its stdin, which the kernel delivers when the leasing process dies), and `release()` ends the holder. The socket is kept open until release, as a compiler does. This is the one place the design the owner approved had to change.
+2. **Jobs.** The tool's own job here has KILL_ON_JOB_CLOSE, BREAKAWAY_OK and SILENT_BREAKAWAY_OK, so a child escapes it and a detached server outlives the Node process that started it (checked: alive 2 s after its starter ended). In a job of my own with KILL_ON_JOB_CLOSE and no breakaway (as `launchOnDesktop`'s), a server started by Node's detached `spawn` was ended when the job closed (libuv sets no CREATE_BREAKAWAY_FROM_JOB), while one started by `Invoke-CimMethod Win32_Process Create` (the WMI service makes the process, outside the job) survived. So the library's start works from a tool that is not in a no-breakaway job; for one that is, the route is the CIM start (not built).
+3. **Two concurrent acquires** started exactly one server (the loser waited 0.9 s on the lock, found the pipe and registered); both released: the server ended 15.2 s after the second holder ended. A holder killed by pid: the server (detached, so it outlives its starter) ended 15.1 s later. Release then acquire 3 s later: the same server. The 15 s runs from the first release, not the last: release 1, acquire at +4 s, release 2 at +4 s, the server ended 15.3 s after release 1 (11.5 s after release 2).
+4. **Foreign.** A running 997 server, an install copy holding only `bin\twinBASIC_win64.dll` (same pipe, other image path): `FOREIGN_SERVER` naming the pid and image, with nothing registered; `allowForeign` registered with the same server (`started` false).
+
+**To check on v6 with a real LLVM build.** (a) That the 1007/1010 server also counts the process and ends 15 s after the last (`--keepalive=0`), and that the holder pid's end is what a compiler's build waits on nothing else; (b) that a lease held across a real `tbbuild --llvm` / `tblaunch build --llvm` build lets the compiler find the server and not start its own (and that tblaunch's own `CacheServer.Ensure` finds it: state `found`); (c) that a compiler registering and ending its build does not end the server while a lease is held; (d) the lock under a killed holder; (e) the foreign test with 1007 against 1010 (same pipe, two images); (f) `--threads` the server needs for parallel builds (4 was the harness's default; probes used 1); (g) from inside a `launchOnDesktop` job, whether the start needs the CIM route.
+
+## BETA 1010: LLVM exe baselines (r18b), stopped
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r18b`; stopped by the main session at the user's word during its third win32
+attempt, before win64; it wrote no handoff. Its files are kept as a record in `phase3/r18b-attempt1/` to `attempt3/`,
+none of them a baseline: `llvm-exe-win32-1010.expect.json` and `-win64` do not exist yet.)
+
+- Each attempt is one full run of `15a-llvm-loop.mjs` from a starting baseline to convergence. Attempt 1 (6 runs,
+  17:01-17:17) settled with **599 samples left out** and attempt 2 (9 runs, from a smaller start) with **448**, against
+  128 on 1007 (r17a: 1007's baseline still fits 1010 exactly), so both are polluted.
+- The pollution is whole package groups lost in one run: attempt 3's runs 4 and 6 lost 35 and 60 samples
+  (TBMANLIB_Diagnostic, TBMANLIB_Dialog; Fmt) to `tblaunch run exited 4: the root connection closed (code 1006) during
+  the build: the compiler went away`, with no "LLVM cache process terminated abruptly" line; the agent's suspect list
+  held 91. Runs 1-3 and 5 found the expected two GdiPlus samples each (a box-less death hides the next sample of its
+  batch).
+- r18a's runs at the same time hit "[LLVM] The LLVM cache process has terminated abruptly" five times (above): every
+  LLVM build started or found a cache server that belonged to the job of whichever run started it.
+- **Next (the user's order):** the lease library on v6 with a real build; leases in `3-run-check.mjs`, the loop and
+  the chains; tblaunch on the shared pipe lock with a start that escapes a job; then the loop again. Whether the
+  "compiler went away" bursts are a cache effect is open: if they persist under one long-lived server, they are not.
+
+## The LLVM cache lease on v6, and wired in (r20a)
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r20a`. BETA 1010, pipe v6, `--keepalive=0`. Library: `tools/llvm-cache/`
+(README is the contract); the checks: `phase2/llvm-cache-v6.mjs a|b|d|e|f`, logs `phase2/llvm-cache-v6-*.log`; no
+v6 server ran when it began, and every server it ended was its own, by pid. tblaunch's `src/` and `out/launcher/` were
+not touched.)
+
+- **The start lock** is now `\\.\pipe\tbtools.llvm-cache.start-lock.v<n>` (`startLockName(pipe)`; the library holds it as
+  the first instance of a Node named-pipe server). **tblaunch's `CacheServer.twin` still holds its mutex**: it should
+  take that pipe name instead (`CreateNamedPipeW`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, held through check, start and
+  wait-for-the-pipe; refused means retry every 100 ms and look at the registration pipe again). Added to the library:
+  `lease.holderPid`, `lease.releaseSync()` (for an exit handler), exported `takeLock` and `startLockName`.
+- **Answers.** (a) The v6 server counts the registered process, not the connection: connection closed with the
+  process alive, still there at 25 s; the process ended with the connection open, server ended 15.06 s later; release
+  of a lease 15.17 s; a raw server with no client but the compiler of one real `tblaunch build --llvm` ended 15.11 s
+  after that build (so the compiler does register, and its process ending counts). (b) With a lease held tblaunch
+  reports `cacheServer.state` `found` (pid null), `listCacheServers` shows one server throughout, and a build with
+  `--no-cache-server` (state `off`) starts no server of its own. Without a lease and no server, `Ensure` reports
+  `started`, `inJob` true, `breakaway` false, and that server ends with tblaunch's job. (c) The server was alive 22 s
+  after a build whose compiler had ended, lease held. (d) The lock was free at once when its holder was killed by pid;
+  an acquirer queued behind it for 3 s started the server 70 ms after the kill. (e) A 1007 compiler (`tbrun --llvm
+  --exe`) and a 1010 compiler (`tblaunch run --exe --llvm`), at once, one server listed: both built, both exes exited
+  50 (the tree's expected value; `tbrun`/`tblaunch` call a non-zero exit 6). (f) `--threads` 1 against 4, two parallel
+  builds of the tiny tree `phase3/r20a-tree`, four pairs: 2.4 s either way; the tree is too small to say anything, so
+  it is still open. (g) A server started by the library in the Node parent outlived the `launchOnDesktop` job of every
+  tblaunch run (the parent is not in that job); the CIM route is only needed by a tool that is itself in a job without
+  breakaway, and is not built.
+- **Wired in** (no change except the lease; `phase3/r20a-lease.mjs` is the one helper: `takeCacheLease`, an exit handler
+  releases on any end, a failed acquire is a note on stderr and the tool goes on): `phase3/3-run-check.mjs` holds a
+  lease for the whole run when `--llvm` (from the `--ide` install or the default `installExe` finds), before the first
+  build; `phase3/15a-llvm-loop.mjs` one lease across all its runs (new options `--only` and `--ide`, passed to the
+  children); `phase3/r18a-run.mjs` with `--llvm`. `--no-cache-lease` turns it off in each (15a passes it on).
+  `phase2/cmp-corpus.mjs` is as it was: it has its own server start/wait/kill code, and replacing it is an
+  `acquireLlvmCache` before its first build, a `release()` after its last, and deleting that code.
+- **Smoke test.** Two `3-run-check.mjs --exe --llvm --no-bisect` runs at once (`--only tsJson` and `--only
+  TBMANLIB_Xml`, prefixes `lr-r20a-s1`/`-s2`, `phase3/r20a-smoke-*`): the first started the server, the second
+  registered with it; one server was listed throughout (`phase3/r20a-smoke-servers.log`) and it ended about 15 s after
+  both finished; neither log has "terminated abruptly" or "the compiler went away" (their findings are the exe deaths
+  the baseline already knows: `JsonParser.Power10`, `cXml.ParseElement`, fault c0000005). Only one or two batches each,
+  a short test, not the burst that r18b saw. `15a-llvm-loop.mjs --only tsJson --max 2` with a copy of
+  `llvm-exe-win32.expect.json` (`phase3/r20a-baseline.json`, `r20a-loop-*`): converged in two runs plus the final one,
+  exit 0, one server throughout, ended 15 s after the loop's release, no cache error.
+- **Next:** the CacheServer.twin change above; then the 15a loop in full under the lease, to see whether the "compiler
+  went away" bursts of r18b persist under one long-lived server.
+
+## tblaunch on the shared cache lock, with a start that escapes a job (r21a)
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r21a`; BETA 1010, pipe v6. Not committed. `bootstrap/` untouched. The contract
+is `tools/llvm-cache/README.md`; `CacheServer.twin`'s header now points at it.)
+
+**Changed (`src/launcher/Sources/CacheServer.twin`).**
+- **The start lock** is the library's: `\\.\pipe\tbtools.llvm-cache.start-lock.v<n>` (n = the trailing digits of the
+  registration pipe, as `startLockName` makes it), held by `CreateNamedPipeW` (`PIPE_ACCESS_INBOUND |
+  FILE_FLAG_FIRST_PIPE_INSTANCE`, byte mode, reject remote clients, **255 instances**: with a limit of one a Node creator
+  would get `ERROR_PIPE_BUSY`, which libuv does not report as `EADDRINUSE`) for the whole of re-check, start, wait for the
+  pipe and the anchor, and closed in `Ensure` after that. A refusal of `ERROR_ACCESS_DENIED` or `ERROR_PIPE_BUSY` retries
+  every 100 ms, up to `LOCK_MS` = 60 s (the old mutex wait was 10 s), and ends early when the registration pipe appears;
+  any other error, or the timeout, goes on without the lock (as the mutex timeout did). The mutex and its Declares are gone.
+- **The route.** `cacheServer.route`: `breakaway` (in a job that allows it, `CREATE_BREAKAWAY_FROM_JOB`), `plain` (not in a
+  job, or a silent-breakaway one), `wmi` (in a job that allows none: late-bound `GetObject("winmgmts:{impersonationLevel=
+  impersonate}!\\.\root\cimv2:Win32_Process").Create(cmd, Null, Null, pid)`, return 0, `pid` the server's), `wmi-failed`
+  (WMI failed or returned non-zero; the old start then runs in the job, `why` says what failed). The server's process
+  handle for the wait comes from `OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE)` by pid;
+  with no handle the loop sleeps 100 ms and polls the pipe. `cacheServer.lock` (`held`, `failed (error n)`, `timeout after
+  60 s`, `not needed, a server answered ...`) is new in the JSON. A refused breakaway still falls back to a plain start.
+- **Error codes.** A second creator of the lock pipe, against Node's holder (`phase2/r21a-lockprobe.ps1`, the same call
+  as tblaunch's): **error 5 (`ERROR_ACCESS_DENIED`)**. Node's `listen` against tblaunch's holder: `EADDRINUSE` (9 to 10 of
+  about 170 attempts at 10 ms intervals during one cold start).
+
+**Built.** `LR_PREFIX=lr-r21a node build.mjs` (9 built in 7.7 s, flags match). **`out/launcher/tblaunch.exe` sha1
+`71299cdfab112ac1dbcf12fcad1410bd54eaca42`, `tblaunch64.exe` `89d2e5e6c63b0e7d047afb31879fbef631d96778`** (r16a: `2cdf6fb0...`
+/ `3b1aedfa...`). Stripped packs regenerated for both (33 of 33 files, 1528 comments, 641789 -> 518794 bytes; the two
+files are byte-identical, sha1 `f48abaa7f1bcda044ec6b3f956a928aa707cd1d9`).
+
+**New checks: `phase2/llvm-cache-r21a.mjs a|b|c|e`** (logs `phase3/r21a-*.log`; `LR_TBLAUNCH=out/launcher/tblaunch64.exe` for
+the 64-bit exe; `R21A_OFFSETS` for `b`). Each starts only after `listCacheServers` shows no server that is not its own,
+and ends its own by pid.
+| check | tblaunch.exe | tblaunch64.exe |
+|---|---|---|
+| (a) no server, `build --llvm` inside the `launchOnDesktop` job | `route` `wmi`, `state` `started`, `anchored` true, `lock` `held`; the server was listed after tblaunch's job closed and ended **15.2 s** after tblaunch ended | the same (15.19 s) |
+| (b) tblaunch build and `acquireLlvmCache` started together, the library 0 to 2,400 ms after tblaunch or 150 ms before it | **exactly one server in all 25 rounds** (`b`, `b2`, `b3`). The race is only in a window around 2,000 ms: before it the library won (tblaunch `found`), from 2,000 ms on tblaunch won (`started`, `wmi`) and the library found its server (`started` false) | 5 rounds, one server each |
+| (c) outside a job | **not testable from this harness.** `launchOnDesktop(job: false)` makes no job of its own, but tblaunch still reports `inJob` true, `outsideJob` false, so the route is `wmi`: the harness's own ancestor job allows no breakaway. `breakaway` and `plain` were not exercised on this build | same |
+| (e) lock interop | Node holds the lock 3 s: no server started meanwhile, then tblaunch took the lock (`held`), started the server, build took 4.1 s; Node's `listen` against tblaunch's holder: `EADDRINUSE`; second creator: error 5 | the same |
+(d) is the two columns. Both exes: 0 checks failed.
+
+**Phase 2 on BETA 1010 with the new build** (`phase2/*-1010-r21a.log`, `build-fakestub` first): compile-check 10 of 10 pairs
+agree; ws-check `--runs 20` **529 of 529**; spawn-matrix all passed; kill-check all passed; handshake-check **55 of 55**;
+flake-loop 100 runs, 0 timeouts, 0 other; codec PASS (failures 0); folder-check **612 of 612**; damaged pairs 14 of 14 same.
+**Compile corpus** (`--skip-oracle` against `cmp-corpus-oracle-1010.json`, `phase2/cmp-corpus-1010-r21a.log`,
+`cmp-corpus-results-1010-r21a.json`): samples 64/64, bugs 201 same + 3 explained of 204, crash 6/6: **271 same, 3
+explained, 0 unexplained**, no "not checked against" note; 197 s. The corpus builds nothing with LLVM, so it does not
+touch the new code; it shows the rest of tblaunch is unchanged.
+
+**Left.** The `breakaway` and `plain` routes of the new code were not exercised (no process outside a no-breakaway job is
+available here); their code is the old code. The tools/llvm-cache library has no WMI route. A cache server with
+`--threads=4` that is not this work's (parent gone) was running when the work ended and was left alone.
+**Files:** `src/launcher/Sources/CacheServer.twin`, `tools/llvm-cache/README.md` (Open list and the start-route line),
+this file; new `phase2/llvm-cache-r21a.mjs`, `phase2/r21a-lockprobe.ps1`, `phase3/r21a-chain.sh`, logs.
+
+## BETA 1010: LLVM exe baselines on leases (r22a), stopped
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r22a`; stopped by the main session at the user's word during the win32 loop,
+before win64; it wrote no handoff. Its files are kept as a record in `phase3/r22a-stopped/`, none a baseline.)
+
+- **The leases worked**: one v6 server throughout (the loop found one running and joined it), and in 58 runs no
+  "terminated abruptly", no "the compiler went away", no suspect. So r18b's bursts came from servers dying with other
+  runs' jobs.
+- **GdiPlus never converges under LLVM exe**: the first run found the known seven box-less crashes; every later run
+  found two more GdiPlus crashes (25 runs, then a continued loop `r22a-llvm32c-*` to run 33), at moving positions in
+  their batch (18, 4, 29), in samples that do almost nothing (`Enumerations/GpSmoothingMode.md#1`, `HatchBrush.md#1`
+  and `#2`). Memory or stack corruption surfacing after its cause; the mismatched stdcall that the compiler's own LLVM
+  run refuses in `Bitmap.New`, and the LLVM build links silently, would explain it. At the stop: 758 ran, 695 matched,
+  74 not run, 62 expected, the baseline holding about 120 GdiPlus ids.
+- **Decided with the docs session and the owner** (its brief, `.claude/tooling-review-scratch/llvm-cache/BRIEF-exclusions-for-tblaunch.md`
+  in the docs repo): GdiPlus is excluded under `llvm` at `compiler-run` and `exe-run` with `"*"` ("no sample of the
+  package can be checked at that stage"), its canary the whole package in its batches. The list is
+  `test/example-exclusions.json` in the docs repo, which tblaunch's tools read and never write.
+- **Next**: the loops again with GdiPlus left out of the LLVM exe runs, starting from the stop's win32 baseline less
+  its GdiPlus entries.
+
+## BETA 1010: LLVM exe baselines without GdiPlus (r24a)
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r24a`, about 20 tool calls; BETA 1010; logs and JSON `phase3/r24a-llvm32-*` and `r24a-llvm64-*`; nothing committed, no tblaunch source changed, `out/launcher/` not rebuilt. New: `phase3/r24a-strip-gdiplus.mjs` (copies a baseline less its GdiPlus entries), `phase3/r24a-compare.mjs` (summary and diff of two baselines).)
+
+- **Left out**: `--only '^(?!Reference/Contributed/GdiPlus/)'` (matched against `fence.rel`, e.g. `Reference/Contributed/GdiPlus/Bitmap.md`). `3-run-check.mjs --list`: 1074 run samples in 46 batches without it, 791 in 39 batches with it, 0 GdiPlus lines left (283 left out). No GdiPlus sample lies outside `Reference/Contributed/GdiPlus/`.
+- **Starting baselines**: win32 = `r22a-stopped/llvm-exe-win32-1010.expect.at-stop.json` less 120 GdiPlus entries (116 kept; 0 in `buildFails`) as `phase3/llvm-exe-win32-1010.expect.json`; win64 = 1007's `phase3/llvm-exe-win64.expect.json` (it had no GdiPlus entry: 0 removed, 119 kept) as `phase3/llvm-exe-win64-1010.expect.json`.
+- **win32** (`--out-prefix r24a-llvm32`): one iteration exposed nothing new (no new dying, no new mismatch, no changed entry, no suspect); final run: 791 samples, 662 ran, 609 matched, 129 left out, 53 expected, 0 gone, 0 new, 0 not run, 31 batches, exit 0. **win64** (`r24a-llvm64`): one iteration, nothing new; final run: 791 samples, 661 ran, 606 matched, 130 left out, 55 expected, 0 gone, 0 new, 0 not run, 31 batches, exit 0. No "terminated abruptly", no "the compiler went away", no exit 4, so no sample needed a rerun alone.
+- **Baselines** (dies: boxed / box-less / timeouts; mismatches; buildFails): win32 1010: 63 dies (54 / 3 / 6), 53 mismatches, one group (tbRegExp `StaticRegex.AppendStr`, 42); 1007: 62 dies (53 / 3 / 6), 53 mismatches, the same group. The only difference: **1010 has `tsJson/index.md#12` (dies); 1007 lacks it** (1007 win32 had #11 only; #11 is in both; win64 1007 already had #11 as a match and #12 as a death). Nothing in 1007 that 1010 lacks; no entry differs. win64 1010 = 1007 exactly: 64 dies (51 / 7 / 6), 55 mismatches, the same group.
+- **Lease**: held throughout both loops (stderr: `LLVM cache lease held (server 64944, started by this tool: false)`, released at the end). One cache server listed at the start (pid 64944, 1010's, not started by this work) and one at the end, the same pid.
+- Temp folders `lr-r24a*`: none left.
+
+## Bitmap.New: an LLVM call the build accepts and the compiler's run refuses (r25a)
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r25a`, about 45 tool calls; BETA 1010; GdiPlus 0.9.45.0 from `%TEMP%\tb-twinserv\`. Nothing committed; no tblaunch source changed; `out/launcher/` not rebuilt. Reproducers `phase3/25a-repro/bn-min/`, `bn-exe/`, `bn-ide/` (the folder `25a-repro/` also holds the `steps` trees of the earlier round that used the prefix 25a, "For Step constant: follow-up (25a)"; they are untouched), README `phase3/25a-repro/README-r25a.md`; runner `phase3/r25a-run.sh <log> <tree> <arch> <llvm|plain|idellvm|ideplain> <token>` over `phase3/r25a-run.mjs` (a copy of `16a-run.mjs` that also prints the compile rows), `r25a-show.mjs`, `r25a-count.mjs`; logs `phase3/r25a-*.log`, `r25a-build-*.txt`. LLVM runs one at a time. Temp folders `lr-r25a*` removed.)
+
+- **It is the filed defect, twinbasic/twinbasic#2513 (`bugs/filed/llvm-byval-to-byref-sub-codegen`)**, not a new one: `Bitmap.New(width, height, format)` (and the `GpSizeF` overload) calls the private `NewImpl2(width, height, 0, format, ByVal 0)`, whose `scan0 As Byte` is ByRef. A numeric literal passed `ByVal` for a scalar `ByRef` parameter of a twinBASIC Sub is a codegen error ("Call parameter type does not match function signature!", the call `x86_stdcallcc void @"#0"(i8 0)`; the `i8` is the Byte). #2513 was narrowed with a `Long` in a module Sub; this adds a **constructor** (`Img.New`) and a `Byte`.
+- **Trigger, narrowed** (`bn-exe`/`bn-ide`, win32 and win64): `ByVal <numeric literal>` for a `ByRef` Byte (`i8 0`), Integer (`i16`), Long (`i32`), Double (`double 0.0`) or Object (`ByVal Nothing`: `i32`/`i64`). Not an error: a variable, an `Optional ByRef` left out, a `ByVal` parameter, `ByVal vbNullPtr` for a `ByRef` UDT. On win32 `ByVal vbNullPtr` for a `ByRef Byte` is a codegen error too; on win64 it is a compile error, TB5001 (cannot coerce `LongLong` to `Byte`). Without LLVM every case runs and prints 7 (`bn-exe` plain, win32 and win64). No Declare is involved: the GdiPlus API `Declare`s are not the cause.
+- **(1) the compiler's own run** (`run --llvm`, `bn-ide`): the build part prints the errors, `[LINKER] SUCCESS`, then after `[BUILD] Executing` the errors again, and the run ends (tblaunch exit 5) without printing anything, not even the first line of `Main`. Win32 and win64.
+- **(2) the build accepts it**: `tblaunch build --llvm` exits 0, writes the exe and prints no [LLVM] line (the lines are in the compiler's console channel; `run --json` holds them, `build` prints only the compile summary). **The earlier note that the build says nothing is true of `build`'s output; the build's own console does carry the codegen error lines before `[LINKER] SUCCESS`** (`r25a-b.log`, `r25a-f.log`). So a lane that reads the console for `[LLVM] codegen error` after the build sees it in an exe run too, and an LLVM exe run (`run --exe --llvm`) of GdiPlus could be refused on that line alone.
+- **(3) the exe goes wrong**: `bn-min` (a class with `Sub New(w)` calling `Impl w, ByVal 0`): the LLVM exe prints `=== start` and faults 0xC0000005 on entering `New`, win32 and win64 (`r25a-m.log`); with the second constructor, which passes a variable, the same exe runs (`Tag = 5`), though the codegen line is printed for the bad constructor all the same: only a procedure that contains the call is broken. Without LLVM `Tag = 5`. In `bn-exe` the broken module Functions do not fault but return garbage (`mod = 65535`, `lng = 65535`, `cmp = 65535`) and the class constructor faults at once. A procedure's breakage is not a stack imbalance that shows later in this shape; but the win32 `ByVal vbNullPtr` to `ByRef Byte` case ran `Main` again from its top 27,767 times before 0xC0000005 (`r25a-g.log`, `r25a-count.mjs`), so a broken procedure can send control anywhere, and its cause was not read. That fits GdiPlus's later, moving crashes: every `New Bitmap(w, h[, format])` in a sample is broken code, and what follows depends on what the stack held.
+- **Side finding, no LLVM**: `TakeD ByVal 0#` for a `ByRef Double` parameter in a 32-bit build (plain) ends the exe with 0xC0000005 at once (`bn-exe` token `dbl`); win64 not tried; `ByVal 0&` for a Long, `ByVal 0` for an Integer and a Byte are fine. Not narrowed further.
+- **The GdiPlus package would be fixed for the LLVM case** by changing the two lines to pass a Byte variable (or by making `scan0` `ByVal`/`As Any`); the other `ByVal vbNullPtr` sites (`GdiPlusUser.New`, `Metafile`, `Region`, `Graphics`) were not run; `GdiPlusUser.New`'s `NewImpl1(input, ByVal vbNullPtr)` is the UDT shape that `udt = 7` shows is fine.
+- **Harness note**: after a run whose exe crashed, `lr-r25a-ide\twinBASIC_IDE_BETA_1010` (the IDE copy `makeCopy` makes) could not be removed by the next run (EPERM, then "not an IDE copy this module made"); `r25a-run.sh` removes the folder before each run. A WebView2 data folder inside it was still locked a moment after the run ended.
+- **Draft defect entry** (kept here only; the existing entry for #2513 may simply get this as a comment):
+
+  > **LLVM: a literal passed `ByVal` for a `ByRef` Byte parameter is a codegen error in a constructor too; the build reports it as a log line and links, the compiler's own run refuses to run, and the exe faults on entering the procedure**
+  >
+  > Build: BETA 1010, win32 and win64. Related: twinbasic/twinbasic#2513 (the same mechanism, a `Long` in a module Sub).
+  >
+  > Steps: with LLVM on under Compiler Options (BUILD and DEBUG), take a class `Img` with `Sub New(ByVal w As Long)` that calls `Impl w, ByVal 0` for `Private Sub Impl(ByVal w As Long, scan0 As Byte)`, and `Set o = New Img(5)` in `Main`. Run it in the IDE (F5), then build and run the exe. (GdiPlus 0.9.45.0 from TWINSERV does this in `Bitmap.New(width, height, format)`.)
+  >
+  > Expected: as without LLVM (`Impl` is called with a NULL pointer; `o.Tag` is 5), or a compile error naming the call.
+  >
+  > Actual: the DEBUG CONSOLE shows `[LLVM] codegen error occurred when compiling 'Img.New': Call parameter type does not match function signature!` with `call x86_stdcallcc void @"#0"(i8 0)` (in the build, then again after `[BUILD] Executing`); the IDE run ends without running `Main`; the build still reports `[LINKER] SUCCESS`; the exe ends with 0xC0000005 when it enters `New`. A `Byte` variable instead of `ByVal 0` runs correctly.
+- **For the docs session**: GdiPlus is excluded under `llvm` at `compiler-run` and `exe-run` with `"*"` already; this gives the reason (#2513's mechanism in `Bitmap.New`, a package-source line, not a tblaunch fault), so the exclusion's note can name it. Nothing else of tblaunch follows.
+
+## The docs exclusion list in the run check, and run --exe after a failed compiler run (r26a)
+
+(One Sonnet agent, 2026-10-17, prefix `lr-r26a`, BETA 1010. Nothing committed; **`out/launcher/` not touched and the change is not installed**: the scratch build is `<scratchpad>/out/launcher/tblaunch.exe` and `tblaunch64.exe`, `LR_PREFIX=lr-r26a-build node build.mjs launcher --out <scratchpad>/out --ide <1010>`, `phase3/r26a-build.log`. Next: install (`node build.mjs`, the stripped packs, Phase 2 checks).)
+
+- **`tbrun --exe` after a failed compiler run** dies with 2 before `runExe` (scripts/tbrun.mjs: `buildFailed` / `lost` exit first), so it does not run the exe either; there was nothing to match. tblaunch now runs it: `RunCmd.twin` runs the exe when the code is 2 and `Session.ExeWrittenDespiteFailure()` (the build wrote its file, and `RunFinish` found failure lines in the console). The exit stays 2; `--json` has `run.compilerRun {failed, message}` (a failure line after `[BUILD] Executing`, or the compiler's `[LLVM] codegen error` line) and `run.buildLogFailure` (a failure line before it, in a build that linked), and the `exe` object as usual. `RunFinish` now reads every failure line when `rBuilt` is set (it stopped at the first). Compile errors, a build that wrote no exe, and a compiler crash (4) are as before: no exe.
+- **Where the lines sit (for the user's coming "an LLVM error before [LINKER] SUCCESS fails the build" rule)**, BETA 1010 win32, from `llvmLinePositions` in `3-run-check`'s result JSON: in an **exe** batch (`run --exe`, the IDE run is a Sub that prints one line) the lines are **before `[LINKER] SUCCESS`** for both: tbRegExp `LLVM compilation error in 'StaticRegex.AppendStr'` 10 times, GdiPlus (`Bitmap.md`, two batches) `[LLVM] codegen error occurred when compiling 'Bitmap.New': Call parameter type does not match function signature!` 3 and 4 times; none after Executing in that capture. In a **plain** `run --llvm` batch (with the probe wrapper, `phase3/r26a-llvm-run32.json`) the build log is `[BUILD] Starting`, `[LINKER] SUCCESS`, `Launch EXE`, `[BUILD] Executing` and the lines come **only after Executing**: tbRegExp 2, GdiPlus 1. So the position depends on the mode: tbRegExp's and GdiPlus's stage is `compiler-run` in tblaunch's plain run, and the same lines sit in the build log in its exe runs (the build there still links and the exe runs). A rule on "before `[LINKER] SUCCESS`" would make both fail at `build` in exe mode and leave the plain run as `compiler-run`.
+- **`3-run-check.mjs`**: reads the list with `git show staging:test/example-exclusions.json` (exit 2 on a read, parse or shape error, or a package with no template), uses the docs repo's own `applyExclusions` / `exclusionProblems` / `canaryVerdict`. Mode `llvm` with `--llvm`, else `build`; plain run: stages `build`, `compiler-run`; `--exe`: `build`, and `exe-run` (handed to `applyExclusions` as its `compiler-run`, the canary's stage named back). Excluded samples are left out of the batches (a `projname` group whole, hidden fences of a page with nothing left dropped); the canaries run after the batches through `execute` (no halving, no retry), each batch classified `build` / `compiler-run` / `exe-run` from tblaunch's JSON (`canaryStageOf`); the brief's two lines are printed (`FINDING  <pkg>: canary passed ...` / `canary failed at build, before ...` exit 1). **In an exe batch the compiler run's failure is a note, never a finding, and does not hide the exe's result** (`compilerRun` / `buildLogFailure` in the batch's note; the compiler-run stage is not one `--exe` judges). Flags: `--no-exclusions`, `--no-canaries`. Excluded samples keep their baseline entry on `--write-expect` (state `excluded`, counted apart from `--skip-expected`'s). `--list` prints the canaries. Unknown listed ids print a note (not with `--only`). Result JSON: `exclusions` {mode, stage, excluded, unknown, canaryLines, canaryFindings, canaryRuns}; each result has `compilerRun`, `built`, `runInfo`, `llvmLinePositions`.
+- **`15a-llvm-loop.mjs`**: counts `excluded` apart from `left out`, passes `--no-canaries` to the iterations and takes the canaries in the final run (printed as `[final] canary: ...`; a finding exits 1). It never had a GdiPlus default; r24a's `--only '^(?!Reference/Contributed/GdiPlus/)'` was on the command line, and is no longer needed.
+- **Results** (scratch build): tbRegExp under LLVM exe, win32 and win64, loops `phase3/r26a-tbre-<arch>-*` (`r26a-tbregexp-loop.mjs`, which loops on a scratch baseline and merges only the tbRegExp entries): 25 of 42 samples match their pages, 17 die with access violation `c0000005` (the same 17 ids on both arches: `MatchCollection/Item#2`, `PatternSyntax#1,#3`, `RegExp/Global#1`, `IsValid#1`, `LastError#1`, `LastErrorNumber#1`, `Pattern#1`, `Replace#1,#2`, `SearchStepLimit#1,#2`, `RegExp/index#1`, `SubMatches/Item#2`, `index#1,#2,#3`). Full LLVM exe runs with `--expect --skip-expected` (`phase3/r26a-llvm-exe{32,64}.log`): win32 53 expected, 0 gone, 0 new, 104 left out, 283 excluded, 0 not run, 687 ran / 634 matched; win64 55 expected, 0 gone, 0 new, 105 left out, 283 excluded, 686 ran / 631 matched; canary line `GdiPlus: canary failed at exe-run as expected, 283 samples not run`. Plain LLVM compiler run (`--only GdiPlus|tbRegExp`): `GdiPlus: canary failed at compiler-run as expected, 283 samples not run`, `tbRegExp: canary failed at compiler-run as expected, 42 samples not run`. Plain exe (`exe-win32-1010` baseline): 1 expected, 0 gone, 0 new, 0 excluded; plain compiler run: 1074 ran, 1074 matched, 0 excluded. 
+- **Baselines**: `llvm-exe-win32-1010.expect.json` 116 -> 133 samples, `llvm-exe-win64-1010.expect.json` 119 -> 136; the `contributed-tbRegExp: LLVM compilation error in 'StaticRegex.AppendStr'` buildFails group (42) is gone from both and 17 tbRegExp `dies` entries (`c0000005`) are added; every other entry is unchanged (checked entry by entry against HEAD).
+- **Left**: install; the compiler-crash (4) with a built exe still skips the exe; the exe-mode GdiPlus canary costs about a minute per final run; `--bisect` mode (not used by the loops) was not exercised with the new exit mapping beyond the code reading.

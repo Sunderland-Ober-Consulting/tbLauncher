@@ -1,0 +1,566 @@
+' Starting a compiler: which stub, the kill-on-close job, the pipe, and the
+' 42-byte handshake.
+'
+' A compiler stub (<install>\bin\twinBASIC_win32[_noDEP][_LAA].exe, or
+' twinBASIC_win64[_noDEP].exe) started with --compiler=<any number> binds its
+' sockets on 127.0.0.1 and writes its stdout a little-endian DWORD, the root
+' channel's port, and a 38-character braced GUID, the key every channel's URL
+' carries. Nothing else gives either: they are on no command line and in no
+' environment variable. Those 42 bytes are all that is read; what the stub
+' writes after them (its banner) stays in the pipe.
+'
+' The stub is chosen from the project's settings (ChooseStub), because DEP and
+' large-address-aware are the compiler process's own and must match the
+' project's: a wrong stub answers LoadProject with -4, -5 or -6.
+'
+' The compiler goes into a job of its own, created with
+' JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, before it runs its first instruction
+' (CREATE_SUSPENDED, assign, resume). So it, its native debugger and anything
+' else it starts end when the job's last handle closes, which is when this
+' process ends, however it ends. The job also has a completion port, so ending
+' a compiler can wait, on an event, until the job is empty.
+'
+' The stub's stdout is a pipe the launcher made, and the read is overlapped:
+' the wait is on the read's event and the stub's process handle together, with a
+' timeout. That gives a handshake that cannot hang, and an answer, not a
+' timeout, when the stub exits first. A pipe from CreatePipe cannot be read
+' that way, so the pair is a named pipe (unique name, first instance, no remote
+' clients) and a client handle opened for writing; the stub sees a pipe
+' handle and nothing else.
+Module Proc
+
+    Public Const HANDSHAKE_TIMEOUT_MS As Long = 10000
+    Private Const HANDSHAKE_BYTES As Long = 42
+    Private Const JOB_EMPTY_TIMEOUT_MS As Long = 5000
+    Private Const PIPE_REJECT_REMOTE_CLIENTS As Long = 8
+
+    ' A compiler. Key is the compiler's own key, the 38-character braced GUID: it
+    ' lets whoever holds it command the compiler, so it is never printed. The
+    ' handles are Proc's.
+    Public Type CompilerProcess
+        Stub As String
+        Pid As Long
+        Port As Long
+        Key As String
+        HandshakeUs As LongLong
+        hProcess As LongPtr
+        hJob As LongPtr
+        hPort As LongPtr
+        hPipe As LongPtr
+        Assigned As Boolean
+    End Type
+
+    Private freq As LongLong
+    Private pipeSeq As Long
+    ' True when the last StartCompiler failed at the version gate (the caller's exit code is 2 then, not its own).
+    Public StartRefused As Boolean
+
+    ' ---- the clock ----------------------------------------------------------------
+
+    Public Function NowTicks() As LongLong
+        Dim t As LongLong
+        QueryPerformanceCounter t
+        Return t
+    End Function
+
+    ' A span of performance-counter ticks in microseconds.
+    Public Function TicksToUs(ByVal Ticks As LongLong) As LongLong
+        If freq = 0 Then
+            QueryPerformanceFrequency freq
+            If freq = 0 Then freq = 1
+        End If
+        Return (Ticks * 1000000) \ freq
+    End Function
+
+    ' Milliseconds since T0, a NowTicks value.
+    Private Function ElapsedMs(ByVal T0 As LongLong) As Long
+        Return CLng(TicksToUs(NowTicks() - T0) \ 1000)
+    End Function
+
+    ' ---- the stub -----------------------------------------------------------------
+
+    ' The stub's name, without .exe, for a project's settings JSON and a target:
+    ' twinBASIC_win32 then _noDEP unless project.depAware is true then _LAA when
+    ' project.largeAddressAware is true; for win64 only the DEP part, since a
+    ' 64-bit process is always large-address-aware. A key that is absent, or not
+    ' exactly true, is false.
+    Public Function ChooseStub(ByVal SettingsJson As String, ByVal Arch As String) As String
+        Dim dep As Boolean = SettingsFlag(SettingsJson, "project.depAware")
+        Dim laa As Boolean = SettingsFlag(SettingsJson, "project.largeAddressAware")
+        Dim stub As String
+        If Arch = "win64" Then
+            stub = "twinBASIC_win64"
+            If Not dep Then stub = stub & "_noDEP"
+        Else
+            stub = "twinBASIC_win32"
+            If Not dep Then stub = stub & "_noDEP"
+            If laa Then stub = stub & "_LAA"
+        End If
+        Return stub
+    End Function
+
+    ' The value of the top-level key Key of a JSON object as a Boolean: True only
+    ' for the literal true. The text is scanned, not parsed: strings are skipped
+    ' whole, so a brace or a key's name inside one means nothing, and only a string
+    ' directly inside the outermost object that a colon follows is taken for a key.
+    ' As in JSON.parse, the last of a repeated key wins.
+    Public Function SettingsFlag(ByVal Json As String, ByVal Key As String) As Boolean
+        Dim p As LongPtr = StrPtr(Json)
+        Dim n As Long = Len(Json)
+        Dim klen As Long = Len(Key)
+        Dim i As Long = 0
+        Dim depth As Long = 0
+        Dim result As Boolean = False
+        Dim c As Integer
+        Dim at As Long
+        Dim j As Long
+        Do While i < n
+            c = CodeAt(p, i)
+            If c = 34 Then
+                at = i + 1
+                i = EndOfString(p, n, at)
+                If depth = 1 Then
+                    j = SkipSpace(p, n, i + 1)
+                    If j < n Then
+                        If CodeAt(p, j) = 58 And (i - at) = klen Then
+                            If SameText(p, at, Key) Then
+                                j = SkipSpace(p, n, j + 1)
+                                result = IsLiteral(p, n, j, "true")
+                            End If
+                        End If
+                    End If
+                End If
+            ElseIf c = 123 Or c = 91 Then
+                depth += 1
+            ElseIf c = 125 Or c = 93 Then
+                depth -= 1
+            End If
+            i += 1
+        Loop
+        Return result
+    End Function
+
+    Private Function CodeAt(ByVal p As LongPtr, ByVal i As Long) As Integer
+        Dim c As Integer
+        GetMem2 p + i * 2, c
+        Return c
+    End Function
+
+    ' The index of the quote that ends the string whose first character is at At,
+    ' or the end of the text when it is not closed.
+    Private Function EndOfString(ByVal p As LongPtr, ByVal n As Long, ByVal At As Long) As Long
+        Dim i As Long = At
+        Dim c As Integer
+        Do While i < n
+            c = CodeAt(p, i)
+            If c = 92 Then
+                i += 2
+            ElseIf c = 34 Then
+                Return i
+            Else
+                i += 1
+            End If
+        Loop
+        Return n
+    End Function
+
+    ' The index of the first character from At that is not a space, tab, CR or LF.
+    Private Function SkipSpace(ByVal p As LongPtr, ByVal n As Long, ByVal At As Long) As Long
+        Dim i As Long = At
+        Dim c As Integer
+        Do While i < n
+            c = CodeAt(p, i)
+            If c <> 32 And c <> 9 And c <> 13 And c <> 10 Then Exit Do
+            i += 1
+        Loop
+        Return i
+    End Function
+
+    ' True when the code units from At are exactly Word.
+    Private Function SameText(ByVal p As LongPtr, ByVal At As Long, ByVal Word As String) As Boolean
+        Dim i As Long
+        For i = 1 To Len(Word)
+            If CodeAt(p, At + i - 1) <> AscW(Mid$(Word, i, 1)) Then Return False
+        Next
+        Return True
+    End Function
+
+    ' True when Word starts at At and a letter or digit does not follow it.
+    Private Function IsLiteral(ByVal p As LongPtr, ByVal n As Long, ByVal At As Long, ByVal Word As String) As Boolean
+        If At + Len(Word) > n Then Return False
+        If Not SameText(p, At, Word) Then Return False
+        If At + Len(Word) = n Then Return True
+        Dim c As Integer = CodeAt(p, At + Len(Word))
+        Return Not ((c >= 48 And c <= 57) Or (c >= 65 And c <= 90) Or (c >= 97 And c <= 122))
+    End Function
+
+    ' ---- structure sizes ------------------------------------------------------------
+
+    ' True when the UDTs of Win32 are the size the C headers give them. They are
+    ' laid out by natural alignment, which should come out the same; this says so
+    ' before a wrong size reaches an API.
+    Public Function LayoutOk(ByRef Why As String) As Boolean
+        Dim sa As SECURITY_ATTRIBUTES
+        Dim si As STARTUPINFOW
+        Dim pi As PROCESS_INFORMATION
+        Dim ov As OVERLAPPED
+        Dim jp As JOBOBJECT_ASSOCIATE_COMPLETION_PORT
+        Dim wide As Boolean = (LenB(Of LongPtr) = 8)
+        If Not SizeIs(LenB(sa), IIf(wide, 24, 12), "SECURITY_ATTRIBUTES", Why) Then Return False
+        If Not SizeIs(LenB(si), IIf(wide, 104, 68), "STARTUPINFOW", Why) Then Return False
+        If Not SizeIs(LenB(pi), IIf(wide, 24, 16), "PROCESS_INFORMATION", Why) Then Return False
+        If Not SizeIs(LenB(ov), IIf(wide, 32, 20), "OVERLAPPED", Why) Then Return False
+        If Not SizeIs(LenB(jp), IIf(wide, 16, 8), "JOBOBJECT_ASSOCIATE_COMPLETION_PORT", Why) Then Return False
+        Return True
+    End Function
+
+    Private Function SizeIs(ByVal Actual As Long, ByVal Expected As Long, ByVal Name As String, ByRef Why As String) As Boolean
+        If Actual = Expected Then Return True
+        Why = Name & " is " & CStr(Actual) & " bytes here, and the API wants " & CStr(Expected)
+        Return False
+    End Function
+
+    ' ---- starting and ending a compiler -----------------------------------------------
+
+    ' Starts the stub Stub of the install whose twinBASIC.exe is IdeExe, with
+    ' --compiler=0, in a job of its own, and reads its handshake. True with C filled
+    ' in (Stub, Pid, Port, Key, HandshakeUs, the handles); False with Why, and
+    ' nothing left running, when the stub is missing, cannot be started, ends before
+    ' its handshake, or gives none within HANDSHAKE_TIMEOUT_MS.
+    '
+    ' HandshakeUs runs from just before CreateProcessW to the last of the 42 bytes.
+    Public Function StartCompiler(ByRef C As CompilerProcess, ByVal IdeExe As String, ByVal Stub As String, ByRef Why As String) As Boolean
+        Dim blank As CompilerProcess
+        C = blank
+        If Launch(C, IdeExe, Stub, Why) Then Return True
+        Abandon C
+        Return False
+    End Function
+
+    Private Function Launch(ByRef C As CompilerProcess, ByVal IdeExe As String, ByVal Stub As String, ByRef Why As String) As Boolean
+        StartRefused = False
+        If Not LayoutOk(Why) Then Return False
+        Dim ide As String = Install.FullPath(IdeExe)
+        Dim exe As String = Install.StubPath(ide, Stub)
+        If Not Install.FileExists(exe) Then
+            Why = "no such compiler stub: " & exe
+            Return False
+        End If
+        Dim binDir As String = Install.BinDir(ide)
+        ' The version gate (DllVersion.Gate), before any process exists: the DLL the stub hosts, twinBASIC_win64.dll
+        ' for a twinBASIC_win64* stub and twinBASIC_win32.dll for the rest. Every compiler start comes through here.
+        Dim dll As String = "twinBASIC_win32.dll"
+        If Left$(Stub, 15) = "twinBASIC_win64" Then dll = "twinBASIC_win64.dll"
+        Why = DllVersion.Gate(binDir & "\" & dll)
+        StartRefused = Len(Why) > 0
+        If StartRefused Then Return False
+        C.Stub = Stub
+
+        ' The job, with KILL_ON_JOB_CLOSE. JOBOBJECT_EXTENDED_LIMIT_INFORMATION is
+        ' 112 bytes on win32 and 144 on win64, and LimitFlags is at offset 16 in both.
+        Dim e As Long
+        C.hJob = CreateJobObjectW(0, 0)
+        If C.hJob = 0 Then
+            Why = Failed("CreateJobObjectW", Err.LastDllError)
+            Return False
+        End If
+        Dim lim(0 To 143) As Byte
+        Dim limSize As Long = 112
+        If LenB(Of LongPtr) = 8 Then limSize = 144
+        PutMem4 VarPtr(lim(0)) + 16, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        If SetInformationJobObject(C.hJob, JobObjectExtendedLimitInformation, VarPtr(lim(0)), limSize) = 0 Then
+            Why = Failed("SetInformationJobObject (limits)", Err.LastDllError)
+            Return False
+        End If
+
+        ' Its completion port: the job posts a message when its last process ends.
+        C.hPort = CreateIoCompletionPort(INVALID_HANDLE_VALUE, 0, 0, 1)
+        If C.hPort = 0 Then
+            Why = Failed("CreateIoCompletionPort", Err.LastDllError)
+            Return False
+        End If
+        Dim assoc As JOBOBJECT_ASSOCIATE_COMPLETION_PORT
+        assoc.CompletionKey = C.hJob
+        assoc.CompletionPort = C.hPort
+        If SetInformationJobObject(C.hJob, JobObjectAssociateCompletionPortInformation, VarPtr(assoc), LenB(assoc)) = 0 Then
+            Why = Failed("SetInformationJobObject (completion port)", Err.LastDllError)
+            Return False
+        End If
+
+        ' The pipe: the read end is ours, overlapped and not inheritable; the write
+        ' end is inheritable, and is the stub's stdout. The NUL device is its stdin
+        ' and stderr.
+        pipeSeq += 1
+        Dim pipeName As String = "\\.\pipe\tblaunch-" & CStr(GetCurrentProcessId()) & "-" & CStr(pipeSeq) & "-" & CStr(NowTicks() And &HFFFFFF)
+        C.hPipe = CreateNamedPipeW(StrPtr(pipeName), PIPE_ACCESS_INBOUND Or FILE_FLAG_OVERLAPPED Or FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS, 1, 1048576, 1048576, 0, 0)
+        If C.hPipe = INVALID_HANDLE_VALUE Then
+            e = Err.LastDllError
+            C.hPipe = 0
+            Why = Failed("CreateNamedPipeW", e)
+            Return False
+        End If
+        Dim sa As SECURITY_ATTRIBUTES
+        sa.nLength = LenB(sa)
+        sa.bInheritHandle = 1
+        Dim hWrite As LongPtr = CreateFileW(StrPtr(pipeName), GENERIC_WRITE Or FILE_READ_ATTRIBUTES, 0, VarPtr(sa), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If hWrite = INVALID_HANDLE_VALUE Then
+            Why = Failed("opening the compiler's end of the pipe", Err.LastDllError)
+            Return False
+        End If
+        Dim nulName As String = "NUL"
+        Dim hNul As LongPtr = CreateFileW(StrPtr(nulName), GENERIC_READ Or GENERIC_WRITE, FILE_SHARE_READ Or FILE_SHARE_WRITE, VarPtr(sa), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If hNul = INVALID_HANDLE_VALUE Then
+            e = Err.LastDllError
+            CloseHandle hWrite
+            Why = Failed("opening NUL", e)
+            Return False
+        End If
+
+        ' The process, suspended. The command line goes in a buffer of its own,
+        ' because CreateProcessW may write to it.
+        Dim si As STARTUPINFOW
+        si.cb = LenB(si)
+        si.dwFlags = STARTF_USESTDHANDLES
+        si.hStdInput = hNul
+        si.hStdOutput = hWrite
+        si.hStdError = hNul
+        Dim pi As PROCESS_INFORMATION
+        Dim cmd As String = """" & exe & """ --compiler=0"
+        Dim cmdBytes() As Byte
+        ReDim cmdBytes(Len(cmd) * 2 + 1)
+        RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
+        Dim t0 As LongLong = NowTicks()
+        Dim made As Long = CreateProcessW(StrPtr(exe), VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, StrPtr(binDir), VarPtr(si), VarPtr(pi))
+        e = Err.LastDllError
+        ' The stub has its own copies of both handles now.
+        CloseHandle hWrite
+        CloseHandle hNul
+        If made = 0 Then
+            Why = Failed("CreateProcessW for " & exe, e)
+            Return False
+        End If
+        C.hProcess = pi.hProcess
+        C.Pid = pi.dwProcessId
+        If AssignProcessToJobObject(C.hJob, pi.hProcess) = 0 Then
+            e = Err.LastDllError
+            TerminateProcess pi.hProcess, 1
+            CloseHandle pi.hThread
+            Why = Failed("AssignProcessToJobObject", e)
+            Return False
+        End If
+        C.Assigned = True
+        ResumeThread pi.hThread
+        CloseHandle pi.hThread
+
+        ' The handshake.
+        Dim hs(0 To 41) As Byte
+        If Not ReadHandshake(C.hPipe, C.hProcess, t0, VarPtr(hs(0)), Why) Then Return False
+        C.HandshakeUs = TicksToUs(NowTicks() - t0)
+        GetMem4 VarPtr(hs(0)), C.Port
+        Dim keyBytes(0 To 37) As Byte
+        RtlMoveMemory VarPtr(keyBytes(0)), VarPtr(hs(0)) + 4, 38
+        C.Key = StrConv(keyBytes, vbUnicode)
+        If C.Port < 1 Or C.Port > 65535 Then
+            Why = "the compiler's handshake holds no usable port"
+            Return False
+        End If
+        If Not IsBracedGuid(C.Key) Then
+            Why = "the compiler's handshake holds no braced GUID key"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' Reads exactly 42 bytes of the compiler's stdout into Buf, with no more than
+    ' HANDSHAKE_TIMEOUT_MS since T0 (a NowTicks value). The read is overlapped and
+    ' the wait is on its event and the process handle: no polling, and no byte read
+    ' past the 42.
+    Private Function ReadHandshake(ByVal hPipe As LongPtr, ByVal hProcess As LongPtr, ByVal T0 As LongLong, ByVal Buf As LongPtr, ByRef Why As String) As Boolean
+        Dim hEvent As LongPtr = CreateEventW(0, 1, 0, 0)
+        If hEvent = 0 Then
+            Why = Failed("CreateEventW", Err.LastDllError)
+            Return False
+        End If
+        Dim blank As OVERLAPPED
+        Dim ov As OVERLAPPED
+        Dim waits(0 To 1) As LongPtr
+        Dim got As Long = 0
+        Dim n As Long
+        Dim ok As Long
+        Dim e As Long
+        Dim w As Long
+        Dim remain As Long
+        Dim code As Long
+        Do While got < HANDSHAKE_BYTES
+            ov = blank
+            ov.hEvent = hEvent
+            n = 0
+            ok = ReadFile(hPipe, Buf + got, HANDSHAKE_BYTES - got, n, VarPtr(ov))
+            e = Err.LastDllError
+            If ok = 0 Then
+                If e <> ERROR_IO_PENDING Then
+                    CloseHandle hEvent
+                    If e = ERROR_BROKEN_PIPE Then
+                        Why = ClosedBeforeHandshake(hProcess)
+                    Else
+                        Why = Failed("reading the compiler's output", e)
+                    End If
+                    Return False
+                End If
+                waits(0) = hEvent
+                waits(1) = hProcess
+                remain = HANDSHAKE_TIMEOUT_MS - ElapsedMs(T0)
+                If remain < 0 Then remain = 0
+                w = WaitForMultipleObjects(2, VarPtr(waits(0)), 0, remain)
+                If w <> WAIT_OBJECT_0 Then
+                    ' The timeout, or the compiler ended first. The read is cancelled and
+                    ' waited for, so that nothing refers to ov or Buf afterwards; if the
+                    ' bytes arrived in the meantime they count.
+                    n = 0
+                    CancelIoEx hPipe, VarPtr(ov)
+                    ok = GetOverlappedResult(hPipe, VarPtr(ov), n, 1)
+                    If ok <> 0 And n > 0 Then
+                        got += n
+                        If got >= HANDSHAKE_BYTES Then Exit Do
+                    End If
+                    If w = WAIT_TIMEOUT Then
+                        Why = "no handshake from the compiler within " & CStr(HANDSHAKE_TIMEOUT_MS \ 1000) & " s"
+                    ElseIf w = WAIT_OBJECT_0 + 1 Then
+                        code = 0
+                        GetExitCodeProcess hProcess, code
+                        Why = "the compiler ended with exit code " & CStr(code) & " before its handshake"
+                    Else
+                        Why = Failed("waiting for the compiler", Err.LastDllError)
+                    End If
+                    CloseHandle hEvent
+                    Return False
+                End If
+            End If
+            n = 0
+            If GetOverlappedResult(hPipe, VarPtr(ov), n, 0) = 0 Then
+                e = Err.LastDllError
+                CloseHandle hEvent
+                If e = ERROR_BROKEN_PIPE Then
+                    Why = ClosedBeforeHandshake(hProcess)
+                Else
+                    Why = Failed("reading the compiler's output", e)
+                End If
+                Return False
+            End If
+            got += n
+        Loop
+        CloseHandle hEvent
+        Return True
+    End Function
+
+    ' The pipe broke before 42 bytes came: every handle to its write end is closed,
+    ' which is what a compiler that ends does. The process handle is waited for, a
+    ' second at most, to say with what exit code.
+    Private Function ClosedBeforeHandshake(ByVal hProcess As LongPtr) As String
+        Dim code As Long
+        If WaitForSingleObject(hProcess, 1000) = WAIT_OBJECT_0 Then
+            If GetExitCodeProcess(hProcess, code) <> 0 Then
+                Return "the compiler ended with exit code " & CStr(code) & " before its handshake"
+            End If
+        End If
+        Return "the compiler closed its output before its handshake"
+    End Function
+
+    ' True when Text is a braced GUID in capitals: {8-4-4-4-12}.
+    Private Function IsBracedGuid(ByVal Text As String) As Boolean
+        If Len(Text) <> 38 Then Return False
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To 38
+            c = AscW(Mid$(Text, i, 1))
+            Select Case i
+                Case 1
+                    If c <> 123 Then Return False
+                Case 38
+                    If c <> 125 Then Return False
+                Case 10, 15, 20, 25
+                    If c <> 45 Then Return False
+                Case Else
+                    If Not ((c >= 48 And c <= 57) Or (c >= 65 And c <= 70)) Then Return False
+            End Select
+        Next
+        Return True
+    End Function
+
+    Private Function Failed(ByVal What As String, ByVal Code As Long) As String
+        Return What & " failed (error " & CStr(Code) & ")"
+    End Function
+
+    ' True when the compiler's process has ended, after waiting up to TimeoutMs for
+    ' it to: INFINITE waits for ever. A wait on the process handle, so no polling.
+    Public Function WaitCompilerExit(ByRef C As CompilerProcess, ByVal TimeoutMs As Long) As Boolean
+        If C.hProcess = 0 Then Return True
+        Return WaitForSingleObject(C.hProcess, TimeoutMs) = WAIT_OBJECT_0
+    End Function
+
+    ' Ends the compiler, and everything else in its job, and waits until the job is
+    ' empty (up to 5 s), so that when this returns no process of the compiler's is
+    ' left. The handles are closed either way. True when the job emptied.
+    '
+    ' A process that was created but never went into the job (the assignment
+    ' failed) is ended by its own handle instead.
+    Public Function EndCompiler(ByRef C As CompilerProcess, ByRef Why As String) As Boolean
+        Dim emptied As Boolean = True
+        If C.Assigned Then
+            TerminateJobObject C.hJob, 1
+            emptied = WaitJobEmpty(C.hPort, JOB_EMPTY_TIMEOUT_MS)
+        ElseIf C.hProcess <> 0 Then
+            TerminateProcess C.hProcess, 1
+            emptied = (WaitForSingleObject(C.hProcess, JOB_EMPTY_TIMEOUT_MS) = WAIT_OBJECT_0)
+        End If
+        If Not emptied Then Why = "the compiler's processes did not end within " & CStr(JOB_EMPTY_TIMEOUT_MS \ 1000) & " s"
+        CloseHandles C
+        Return emptied
+    End Function
+
+    ' Test aid (TBLAUNCH_TEST_END_COMPILER=build, see NOTES.md): the compiler's process ended at once with
+    ' TerminateProcess on the handle held, as a crash would end it; its job is left to EndCompiler.
+    Public Sub TestTerminate(ByRef C As CompilerProcess)
+        If C.hProcess <> 0 Then TerminateProcess C.hProcess, 1
+    End Sub
+
+    ' Waits, on the job's completion port, for the message that its last process has
+    ' ended; the messages before it (a process started, a process ended) are read
+    ' and dropped.
+    Private Function WaitJobEmpty(ByVal hPort As LongPtr, ByVal TimeoutMs As Long) As Boolean
+        Dim t0 As LongLong = NowTicks()
+        Dim msg As Long
+        Dim key As LongPtr
+        Dim ovp As LongPtr
+        Dim remain As Long
+        Do
+            remain = TimeoutMs - ElapsedMs(t0)
+            If remain < 0 Then remain = 0
+            msg = 0
+            key = 0
+            ovp = 0
+            If GetQueuedCompletionStatus(hPort, msg, key, ovp, remain) = 0 Then Return False
+            If msg = JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO Then Return True
+        Loop
+    End Function
+
+    ' A start that failed: whatever is running is ended, and waited for, as
+    ' EndCompiler does it.
+    Private Sub Abandon(ByRef C As CompilerProcess)
+        Dim ignored As String
+        EndCompiler C, ignored
+    End Sub
+
+    Private Sub CloseHandles(ByRef C As CompilerProcess)
+        If C.hPipe <> 0 Then CloseHandle C.hPipe
+        If C.hProcess <> 0 Then CloseHandle C.hProcess
+        If C.hPort <> 0 Then CloseHandle C.hPort
+        If C.hJob <> 0 Then CloseHandle C.hJob
+        C.hPipe = 0
+        C.hProcess = 0
+        C.hPort = 0
+        C.hJob = 0
+        C.Assigned = False
+    End Sub
+
+End Module

@@ -1,0 +1,31 @@
+' Standard output and standard error. A console gets the text through
+' WriteConsoleW; a pipe or a file gets it as UTF-8 through WriteFile, which is
+' what a tool reading tblaunch's output sees.
+Module StdIo
+
+    Public Sub Out(ByVal Text As String)
+        WriteText STD_OUTPUT_HANDLE, Text & vbCrLf
+    End Sub
+
+    Public Sub ErrOut(ByVal Text As String)
+        WriteText STD_ERROR_HANDLE, Text & vbCrLf
+    End Sub
+
+    Private Sub WriteText(ByVal Which As Long, ByVal Text As String)
+        Dim h As LongPtr = GetStdHandle(Which)
+        If h = 0 Or h = -1 Then Exit Sub
+        Dim mode As Long
+        Dim done As Long
+        If GetConsoleMode(h, mode) <> 0 Then
+            WriteConsoleW h, StrPtr(Text), Len(Text), done, 0
+            Exit Sub
+        End If
+        Dim n As Long = WideCharToMultiByte(CP_UTF8, 0, StrPtr(Text), Len(Text), 0, 0, 0, 0)
+        If n = 0 Then Exit Sub
+        Dim bytes() As Byte
+        ReDim bytes(n - 1)
+        WideCharToMultiByte CP_UTF8, 0, StrPtr(Text), Len(Text), VarPtr(bytes(0)), n, 0, 0
+        WriteFile h, VarPtr(bytes(0)), n, done, 0
+    End Sub
+
+End Module

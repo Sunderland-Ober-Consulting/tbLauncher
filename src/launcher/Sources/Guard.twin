@@ -1,0 +1,45 @@
+' Guard.twin: no run-time error box, ever.
+'
+' An error that nothing handles is shown by twinBASIC's runtime in a message box ("Run-time error
+' '-2147352565'  Invalid index."), and once the box is closed the process ends with exit code 0. A
+' tool that runs tblaunch would wait on the box, and then read the 0 as success: that is how the
+' empty trace file's error (Trace.Flush, Phase 3 step 0 part B1) turned the exit 2 of a refused
+' project file into a hung run and an exit 0.
+'
+' So an error is never left to reach the runtime:
+'
+'   * Main handles whatever comes up to it. An error raised anywhere on Main's path, in any
+'     procedure that has no handler of its own, goes up the call chain to Main's.
+'   * Every procedure that the operating system calls (a window procedure, a timer procedure, a
+'     thread procedure) handles its own errors, because the system's frames lie between it and any
+'     handler above it. WebSocket.WndProc and Session.CrashTimerProc are the two tblaunch has; it
+'     has no thread procedure. A new one starts with `On Error GoTo Oops` and ends with
+'     `Oops: Guard.Die "<its name>"`.
+'
+' Both end the run in Die: the message on standard error, what the run holds put away, exit code 2
+' (the harness failed, as for a project file that cannot be read).
+Module Guard
+
+    Private dying As Boolean
+
+    ' Ends the process after an error that nothing handled. Call it from the error handler of Main or
+    ' of a procedure the operating system calls, with Where naming that procedure: Err still holds the
+    ' error. It never returns.
+    '
+    ' The message first, then the trace log (so that a --trace file shows what led here), then
+    ' Session's compiler and work folder (the compiler would end with the process anyway, through its
+    ' job, but not before the folder is free). Each of those is skipped if it fails: the exit is the
+    ' point.
+    Public Sub Die(ByVal Where As String)
+        Dim num As Long = Err.Number
+        Dim text As String = Err.Description
+        If dying Then ExitProcess 2
+        dying = True
+        On Error Resume Next
+        ErrOut "tblaunch: internal error in " & Where & ": " & text & " (error " & CStr(num) & ")"
+        Dim flushed As Boolean = Trace.Flush()
+        Session.EmergencyCleanup
+        ExitProcess 2
+    End Sub
+
+End Module

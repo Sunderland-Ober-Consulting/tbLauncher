@@ -1,0 +1,133 @@
+' The version of a twinBASIC compiler, read from its DLL before anything is started from it, and the
+' rule on which versions tblaunch and tbprobe run. Shared by both: each target's tBLaunch.json brings
+' it into the target's project; edit it here, never in a target.
+'
+' Both compiler DLLs (<install>\bin\twinBASIC_win32.dll and _win64.dll) hold the ASCII constant
+' {"compilerVersion":"0.15.1010","compatibleIDEVersion":11,...; BETA 1007 and 1010 were checked.
+' The file is read in one ReadFile into a String's bytes and searched with InStrB, so the read costs
+' what reading 7 MB costs and no per-byte loop runs.
+Module DllVersion
+
+    Private Const KEY As String = "{""compilerVersion"":"""
+    Private Const MAX_DLL As Long = 67108864
+    Private Const MAX_VERSION As Long = 24
+
+    ' Why the compiler in DllPath may not be used, or "" when it may. Fails closed: a DLL that cannot be read, or
+    ' that holds no version, is refused too.
+    Public Function Gate(ByVal DllPath As String) As String
+        Dim why As String
+        Dim ver As String = ReadVersion(DllPath, why)
+        If Len(ver) = 0 Then Return Refusal("") & " (" & why & ")"
+        Return Refusal(ver)
+    End Function
+
+    ' Why this compiler may not be used, or "" when it may. Ver is the compiler's version, "0.15.1010" ("" when nothing was read).
+    ' BETA 1010 is the oldest compiler this program runs (the user, 2026-10-17). Before it the licence was checked by
+    ' the IDE page and not by the compiler, so a client without the page could build on any licence, or none; 1010's
+    ' compiler checks it itself ("licence restriction - unable to compile autonomously with this licence" for a
+    ' build with no key). The gate fails closed: a version that was not read is refused too, and there is no switch.
+    ' Install.NewestOnDesktop has the same 1010.
+    Public Function Refusal(ByVal Ver As String) As String
+        If Len(Ver) = 0 Then
+            Return "the compiler's version was not read, and this program runs only a compiler of BETA 1010 or later, which checks the licence itself"
+        End If
+        Dim beta As String = BetaOf(Ver)
+        If BetaNumber(beta) < 1010 Then
+            Return "the compiler is twinBASIC v" & Ver & ", BETA " & beta & ", and this program runs only BETA 1010 or later: an older compiler leaves the licence check to the IDE"
+        End If
+        Return ""
+    End Function
+
+    ' The version in the compiler DLL at DllPath, "0.15.1010"; "" with Why when the file cannot be read or holds none.
+    Public Function ReadVersion(ByVal DllPath As String, ByRef Why As String) As String
+        Dim h As LongPtr = CreateFileW(StrPtr(DllPath), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "cannot open " & DllPath & " (error " & CStr(Err.LastDllError) & ")"
+            Return ""
+        End If
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Or total = 0 Or total > MAX_DLL Then
+            Why = "cannot use the size of " & DllPath
+            CloseHandle h
+            Return ""
+        End If
+        Dim size As Long = CLng(total)
+        Dim buf As String = String$((size + 1) \ 2, vbNullChar)
+        Dim done As Long = 0
+        Dim got As Long
+        Do While done < size
+            got = 0
+            If ReadFile(h, StrPtr(buf) + done, size - done, got, 0) = 0 Or got = 0 Then
+                Why = "cannot read " & DllPath & " (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle h
+                Return ""
+            End If
+            done += got
+        Loop
+        CloseHandle h
+
+        Dim pat As String = StrConv(KEY, vbFromUnicode)
+        Dim at As Long = InStrB(1, buf, pat)
+        If at = 0 Then
+            Why = DllPath & " holds no compilerVersion"
+            Return ""
+        End If
+        Dim start As Long = at + LenB(pat)
+        Dim b(0 To MAX_VERSION) As Byte
+        Dim n As Long = MAX_VERSION + 1
+        If start + n - 1 > size Then n = size - start + 1
+        If n <= 0 Then
+            Why = DllPath & " holds no compilerVersion"
+            Return ""
+        End If
+        RtlMoveMemory VarPtr(b(0)), StrPtr(buf) + start - 1, n
+        Dim ver As String
+        Dim i As Long
+        For i = 0 To n - 1
+            If b(i) = 34 Then Exit For
+            ver = ver & ChrW(b(i))
+        Next
+        If i >= n Or Not Plausible(ver) Then
+            Why = DllPath & " holds a compilerVersion that is not a version"
+            Return ""
+        End If
+        Return ver
+    End Function
+
+    ' Digits and dots, at least two dots, and a number after the last.
+    Private Function Plausible(ByVal Ver As String) As Boolean
+        Dim i As Long
+        Dim c As Long
+        Dim dots As Long
+        For i = 1 To Len(Ver)
+            c = AscW(Mid$(Ver, i, 1))
+            If c = 46 Then
+                dots += 1
+            ElseIf c < 48 Or c > 57 Then
+                Return False
+            End If
+        Next
+        Return dots >= 2 And BetaNumber(BetaOf(Ver)) > 0
+    End Function
+
+    ' The number at the start of a beta, 996 of "996a"; 0 when it does not start with a digit.
+    Public Function BetaNumber(ByVal Beta As String) As Long
+        Dim i As Long = 1
+        Dim c As Long
+        Do While i <= Len(Beta) And i <= 9
+            c = AscW(Mid$(Beta, i, 1))
+            If c < 48 Or c > 57 Then Exit Do
+            i += 1
+        Loop
+        If i = 1 Then Return 0
+        Return CLng(Left$(Beta, i - 1))
+    End Function
+
+    ' The beta of a version: the part after its last dot ("997" of "0.15.997", "996a" of "0.15.996a").
+    Public Function BetaOf(ByVal Ver As String) As String
+        Dim p As Long = InStrRev(Ver, ".")
+        If p = 0 Then Return ""
+        Return Mid$(Ver, p + 1)
+    End Function
+
+End Module

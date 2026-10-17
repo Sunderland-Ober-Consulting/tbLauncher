@@ -1,0 +1,2820 @@
+' Session.twin: the IDE page's part in a compile, played over the compiler's WebSockets.
+'
+' A compile needs no IDE (spike/headless.mjs is the reference, spike/RESUME.md says what it
+' established). The compiler is started with --compiler=0 (Proc), and this module does what the
+' page does, in the page's order:
+'
+'   root     PreInitialize (22) with the licence key, Initialize (0) with the packages' names and the
+'            language JSON, LoadProject (1) while the compiler pushes 243 (answered with 24) and 255
+'            (a package, answered with 4), AllProjectsLoaded (3)
+'   fs, language, debugger   all three connected before StartCompiler, because a compile can take 4 ms;
+'            the fs channel's folder tree (request 0) names the source files to wait for
+'   root     StartCompiler (40) with a private common folder
+'   debugger `threads`, right after StartCompiler as the page sends it: the reply names the
+'            compiler's thread, "COMPILER [Win32] v0.15.997", which is where the version comes from
+'   language the compile is done when every source file has published its diagnostics since the latest
+'            compilationStarted (the debugger channel's event); the page's problems panel is then these
+'            diagnostics, which is what the rows are
+'   root     Shutdown (9) ends the compiler; its job (Proc.EndCompiler) ends whatever is left
+'
+' Everything runs on the main thread inside WebSocket.Run, a GetMessage loop: a reply, a push, a
+' frame or a close is an event, and each handler sends the next request. The loop is run once per
+' stage (load, setup, compile) so that each has its own limit; a handler stops the loop when its
+' stage's condition holds (StageCheck). No wait in here polls.
+'
+' The licence key is read from the registry (never written), goes into PreInitialize's body, and
+' is never put in any text this module returns. Nor is the compiler's own key.
+'
+' Exit codes, as tbbuild's: 0 clean, 1 errors, 2 the harness failed, 3 the compile never settled,
+' 4 the compiler crashed (a NATIVE EXCEPTION on the debugger channel, or its connections closing).
+Module Session
+
+    Private Const LOAD_STAGE_MS As Long = 120000
+    Private Const SETUP_STAGE_MS As Long = 30000
+    ' After every source has published, the compile gets this long with no further publish before it counts as done:
+    ' the compiler publishes a file again when it instantiates a generic (NOTES.md, "generic-body-error false clean").
+    ' The late publish comes 0.07 to 1.5 ms after the others (r13a); the window only has to outlast the compiler being
+    ' descheduled between two publishes, so 150 ms (the owner's choice, 2026-10-16) is half of tbbuild's EARLY_QUIET_MS
+    ' (the docs repo's scripts/lib/tb-ide.mjs, waitForCompile), the same rule with a page to agree with.
+    Private Const SETTLE_MS As Long = 150
+    Private Const SETTLE_MAX_ROUNDS As Long = 20
+    Private Const CRASH_GRACE_MS As Long = 2000
+    Private Const EXIT_WAIT_MS As Long = 5000
+    Private Const MAX_MARKS As Long = 31
+    Private Const MAX_NOTES As Long = 31
+
+    Private Const PH_LOAD As Long = 1
+    Private Const PH_SETUP As Long = 2
+    Private Const PH_COMPILE As Long = 3
+    Private Const PH_END As Long = 4
+    Private Const PH_BUILD As Long = 5
+
+    ' tblaunch build: how long to wait for the licence result (root push 250), for the doBuild reply and
+    ' for push 236 after it. The page waits 5 s for the licence; tbbuild's Build press waits 60 s, as this does.
+    Private Const LICENCE_WAIT_MS As Long = 60000
+    Private Const LICENCE_MIN_LEN As Long = 84     ' a shorter key is Community without asking the compiler, as on the page
+    Private Const BUILD_WAIT_MS As Long = 120000
+    Private Const PUSH_WAIT_MS As Long = 3000
+    Private Const OK_PREFIX As String = "[LINKER] SUCCESS created output file '"
+    Private Const PKG_PREFIX As String = "[BUILD] Creating TWINPACK file '"
+    Private Const SS_ERROR_ALREADY_EXISTS As Long = 183
+
+    Private oBuild As Boolean            ' set by SetBuild: build after a clean compile
+    Private oOutDir As String            ' --out: a full path, or ""
+    Private oNoRegister As Boolean       ' --no-register
+    Private oLlvm As Boolean             ' --llvm: compiler.buildOptions and compiler.debugOptions are set to +llvm in request 24's answer
+    Private oCommunity As Boolean        ' --community: PreInitialize is sent an empty licence key, whatever IDESettings holds
+    Private bStage As Long               ' what the build waits for: 0 the licence result, 1 the doBuild reply, 2 push 236
+    Private bReplied As Boolean
+    Private bPushed As Boolean
+    Private bReply As String             ' the doBuild reply, as JSON
+    Private bLines() As String           ' every console line the build's output events made
+    Private bLineCount As Long
+    Private bPartial As String           ' the text after the last line feed
+    Private rBuilt As String             ' the file the build wrote
+    Private rCompRunFailed As Boolean    ' the build wrote an exe, and the compiler's own run of the procedure failed (RunFinish)
+    Private rCompRunMsg As String        ' that failure's line
+    Private rLogFailMsg As String        ' the build wrote its exe, and a failure line sits in its log before the Executing line (exit 2 all the same)
+    Private rBuildLog() As String        ' the log, from "[BUILD] Starting..." on
+    Private rBuildLogCount As Long
+    Private rBuildSeen As Boolean        ' doBuild was sent
+    Private bCrashTimer As LongPtr       ' running while a NATIVE EXCEPTION line has been in the build's console (CRASH_GRACE_MS)
+    Private bCrashed As Boolean          ' that timer ended the build's wait: FinishBuild reports the line
+    Private bCloseText As String         ' a connection closed during the build: the message FinishBuild gives when the log has no failure line
+
+    ' tblaunch run (Step 3, NOTES.md): the console of a [RunAfterBuild] procedure, as tbrun captures it.
+    ' bRaw() is bLines() untrimmed (a printed line keeps its leading and trailing blanks, as tbrun's capture does).
+    Private Const TBRUN_SENTINEL As String = "[tbrun] the probe returned"
+    Private Const AFTER_RETURN_TEXT As String = "[DEBUGGER] Waiting for remaining forms to close..."
+    Private Const EXECUTING_PREFIX As String = "[BUILD] Executing '"
+    Private Const MAX_OUTPUT_CHARS As Long = 16000000       ' the debuggee's text kept: 16 million characters, 32 MB in memory
+    Private Const MAX_DEBUGGER_MESSAGE As Long = 83886080   ' the longest message the debugger channel may send, 80 MB (a flood arrives as ever larger ones)
+    Private Const EXEC_START_MS As Long = 5000      ' how long after the build the Executing line may take (UNKNOWN: NOTES.md)
+    Private Const PUSH_SETTLE_MS As Long = 250     ' build: how long output is read after push 236 when no reply came
+    Private oRun As Boolean              ' set by SetRun: wait for the procedure and capture its console
+    Private oQuietMs As Long             ' --quiet: the capture is complete after this long with no output
+    Private oRunTimeoutMs As Long        ' --run-timeout: the longest wait for the procedure to finish, from its Executing line
+    Private oWrap As Boolean             ' the wrapper is added to a project folder's packed copy (Pack.SetWrap)
+    Private oExpectSentinel As Boolean  ' --expect-sentinel: the project was wrapped (tbrun's wrapper); no sentinel is exit 5
+    Private oSentinel As String          ' --sentinel: the line that says the procedure returned (TBRUN_SENTINEL; check_examples' dispatcher prints "[tbx-run] done")
+    Private bRaw() As String
+    Private bRawCount As Long
+    Private cStart As Long               ' index in bLines of the first line since the last clear
+    Private rErased() As String          ' every line a clearDebugConsole event removed, oldest first
+    Private rErasedCount As Long
+    Private eExecIdx As Long             ' index in rErased of the last Executing line there, -1 for none
+    Private bExecSeen As Boolean
+    Private bExecLine As String          ' the last Executing line
+    Private bSentinel As Boolean
+    Private bLastOut As LongLong         ' Proc.NowTicks of the last output or clear event
+    Private bStopped As Long             ' stopped_execution events seen during the build and the run (counted, not used)
+    Private bClears As Long
+    Private bRunTimedOut As Boolean
+    ' The output cap (--max-output): the debuggee's lines kept are at most oMaxLines and MAX_OUTPUT_CHARS characters;
+    ' past either, bTruncated is set, no line is stored and bDropped counts the line feeds that went by.
+    ' A run's debuggee lines (from bDebFrom on) are kept in bRaw only: bLines holds vbNullString there and
+    ' LineAt trims the raw line on demand, so each line costs one copy, not two.
+    Private oMaxLines As Long = 200000
+    Private bTruncated As Boolean
+    Private bDropped As Long
+    Private bStoredChars As Double
+    Private bFirstDeb As Long = -1       ' index of the first line after the Executing line
+    Private bDebFrom As Long = -1        ' the same, for a run: bLines is not filled from there on
+    Private bTruncNoted As Boolean
+    Private bMsgTooBig As Boolean       ' the debugger channel sent a message longer than MAX_DEBUGGER_MESSAGE (close code 1009)
+    Private bExecTicks As LongLong       ' Proc.NowTicks when the Executing line was seen
+    Private bWaitT0 As LongLong          ' Proc.NowTicks when RunWait began
+    Private rRunOut() As String          ' the capture: the console after the last clear, blank ends trimmed, the sentinel line removed
+    Private rRunOutCount As Long
+    Private rReturned As Long            ' 1 the procedure returned (the sentinel), 0 it did not, -1 not known (no wrapper)
+
+    Private Const RK_NONE As Long = 0
+    Private Const RK_PREINIT As Long = 1
+    Private Const RK_INIT As Long = 2
+    Private Const RK_LOAD As Long = 3
+    Private Const RK_ALLLOADED As Long = 4
+    Private Const RK_START As Long = 5
+    Private Const RK_PACKAGE As Long = 6
+    Private Const RK_MASSAGE As Long = 7
+
+    Private Const HKEY_CURRENT_USER_VALUE As LongPtr = &H80000001
+    Private Const RRF_RT_REG_SZ As Long = 2
+    Private Const FILE_ATTRIBUTE_DIR As Long = &H10
+
+    Private Declare PtrSafe Function SsRegGetValue Lib "advapi32" Alias "RegGetValueW" (ByVal hKey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByVal pdwType As LongPtr, ByVal pvData As LongPtr, ByRef pcbData As Long) As Long
+    Private Declare PtrSafe Function SsCreateDirectory Lib "kernel32" Alias "CreateDirectoryW" (ByVal lpPathName As LongPtr, ByVal lpSecurityAttributes As LongPtr) As Long
+    Private Declare PtrSafe Function SsRemoveDirectory Lib "kernel32" Alias "RemoveDirectoryW" (ByVal lpPathName As LongPtr) As Long
+    Private Declare PtrSafe Function SsDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
+    Private Declare PtrSafe Function SsSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Function SsKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
+
+    ' ---- the options and the result ---------------------------------------------------
+
+    Private oTimeoutMs As Long
+    Private rExit As Long
+    Private rMessage As String
+    Private rFailed As Boolean
+    Private rStub As String
+    Private rDep As Boolean
+    Private rLaa As Boolean
+    Private rPid As Long
+    Private rRootPort As Long
+    Private rPorts(0 To 4) As Long
+    Private rHaveInit As Boolean
+    Private rHaveLoad As Boolean
+    Private rProjName As String
+    Private rProjVersion As String
+    Private rProjVisibility As String
+    Private rBuildPath As String
+    Private rHaveBuildPath As Boolean
+    Private rRowCount As Long
+    Private rRows() As String
+    Private rCounts(0 To 3) As Long
+    Private rPublished As Long
+    Private rExited As Boolean
+    Private rExitCode As Long
+    Private rLeftover As String
+    Private rLangKeys As Long
+    Private rLangChars As Long
+    Private rLangBytes As Long
+    Private rLangFnv As String
+    Private rLicenceResult As Long
+    Private rHaveLicenceResult As Boolean
+    Private rLicenceLocal As Boolean     ' the result is the page's own rule (no key, or a short one), not push 250
+
+    Private mkNames(0 To 31) As String
+    Private mkTicks(0 To 31) As LongLong
+    Private mkCount As Long
+    Private tStart As LongLong
+    Private tLaunch As LongLong
+    Private tPkgFirst As LongLong
+    Private tPkgLast As LongLong
+    Private pkgCount As Long
+    Private pkgBytes As Long
+
+    Private noteList() As String
+    Private noteCount As Long
+
+    ' The compiler started for this compile (the one CompilerProcess of the run, so that
+    ' EmergencyCleanup can end what Compile started), and the version its thread's name carries
+    ' (the reply to `threads`, which is sent right after StartCompiler).
+    Private cp As CompilerProcess
+    Private rVersion As String
+    Private threadsSent As Boolean
+
+    ' ---- the connections ---------------------------------------------------------------
+
+    Private chId(0 To 3) As Long
+    Private chOpen(0 To 3) As Boolean
+    Private chWasOpen(0 To 3) As Boolean
+    Private chNext(0 To 3) As Long
+    Private chWhy(0 To 3) As String
+    Private chDec(0 To 3) As CodecDecoder
+    Private rootKind() As Long
+    Private fsTreeId As Long
+    Private auxOpened As Long
+    Private noBytes() As Byte
+
+    Private projectPath As String        ' what LoadProject is sent: a full path, as the page sends it
+    Private inFolder As Boolean          ' the project is a folder: LoadProjectFromMemory (2) sends its container
+    Private inPacked() As Byte           ' that container, until it is sent (the folder's virtual path is projectPath)
+    Private phase As Long
+    Private inRun As Boolean
+    Private waitingFor As String
+    Private allLoaded As Boolean
+    Private startReplied As Boolean
+    Private compilerPid As Long
+
+    ' ---- what the page computes before it talks to the compiler -----------------------
+
+    Private licence As String
+    Private installRoot As String
+    Private workDir As String
+    Private commonDir As String
+    Private langBytes() As Byte
+    Private folderBytes() As Byte
+
+    ' ---- the compile-done rule ------------------------------------------------------------
+
+    Private srcUri() As String
+    Private srcCount As Long
+    Private fileUri() As String
+    Private fileCount As Long
+    Private pubUri() As String
+    Private pubDoc() As JsonValue
+    Private pubCount As Long
+    Private startIds() As String
+    Private startCount As Long
+    Private haveTree As Boolean
+    Private haveCompile As Boolean
+    Private isDone As Boolean
+    Private settling As Boolean
+    Private pubEvents As Long
+    Private doneTicks As LongLong        ' when the compile was first done (every source published)
+    Private lateTicks As LongLong        ' when the latest publish after that was read
+    Private lateCount As Long            ' publishes read after the compile was done
+    Private crashText As String
+    Private crashTimer As LongPtr
+
+    ' ================================================================================
+    ' Compile
+    ' ================================================================================
+
+    ' Compiles the project and keeps the result for ResultJson and ResultText. Returns the exit code.
+    Public Function Compile(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutS As Long) As Long
+        ResetState
+        oTimeoutMs = TimeoutS * 1000
+        tStart = Proc.NowTicks()
+        rExit = 2
+        Dim why As String
+        Dim settings As String
+        If Not Container.Resolve(Project, settings, projectPath, inFolder, inPacked, why) Then
+            sFail 2, why
+            Return rExit
+        End If
+        If oRun And oWrap Then
+            If Pack.WasWrapped() Then
+                oExpectSentinel = True
+            ElseIf Not inFolder Then
+                sNote "not wrapped: a packed project file is not rewritten; the probe must print its own sentinel"
+            ElseIf Len(Pack.WrapNote()) > 0 Then
+                sNote Pack.WrapNote()
+            End If
+        End If
+        ' the LLVM cache server (CacheServer.twin): whether the project may use LLVM is read now, before a folder's
+        ' packed bytes are sent and erased
+        If oBuild And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked
+        rStub = Proc.ChooseStub(settings, Arch)
+        rDep = Proc.SettingsFlag(settings, "project.depAware")
+        rLaa = Proc.SettingsFlag(settings, "project.largeAddressAware")
+        installRoot = Install.ParentDir(Install.FullPath(IdeExe))
+        If Not PrepareInputs(why) Then
+            sFail 2, why
+            Return rExit
+        End If
+        Mark "settings read, stub chosen"
+
+        If Not MakeWorkFolder(why) Then
+            sFail 2, why
+            Return rExit
+        End If
+        tLaunch = Proc.NowTicks()
+        Mark "launch"
+        If Not Proc.StartCompiler(cp, IdeExe, rStub, why) Then
+            sFail 2, why
+            RemoveTree workDir, 0
+            Return rExit
+        End If
+        rPid = cp.Pid
+        compilerPid = cp.Pid
+        rRootPort = cp.Port
+        Mark "handshake"
+
+        RunStages cp
+        ' The version gate (CompilerVersion.Refusal), before anything is built or run: a clean compile or one with
+        ' errors becomes exit 2; a crash or a harness failure keeps its own code, and the refusal is a note then.
+        Dim refusal As String = CompilerVersion.Refusal(rVersion)
+        If Len(refusal) > 0 Then
+            If rExit = 0 Or rExit = 1 Then
+                rFailed = True
+                rExit = 2
+                rMessage = refusal
+            Else
+                sNote refusal
+            End If
+        End If
+        If rExit = 0 And oBuild Then RunBuild
+        If oRun And rBuildSeen Then RunFinish
+        NoteVersion
+        EndSession cp
+        Return rExit
+    End Function
+
+    ' The compiler's version is rVersion, set by the reply to `threads` (ThreadsReply), which nobody
+    ' waits for: it arrives about 0.1 ms after the request and the request goes out right after
+    ' StartCompiler, long before a compile is done. A note when it is not a beta this program was
+    ' checked against, or when no version could be read (CompilerVersion). Noted after a failed run
+    ' too: a compiler of another beta is the likely reason one fails.
+    Private Sub NoteVersion()
+        If Trace.IsOn() Then Trace.Log "compiler version: " & IIf(Len(rVersion) > 0, rVersion, "not read") & " (threads request sent: " & CStr(threadsSent) & ")"
+        If Len(CompilerVersion.Refusal(rVersion)) > 0 Then Exit Sub   ' the gate has said it, as the message or a note
+        Dim note As String = CompilerVersion.NoteFor(rVersion)
+        If Len(note) > 0 Then sNote note
+    End Sub
+
+    ' For Guard.Die: puts away what a run that ended on an unhandled error holds, the compiler (its
+    ' job, which also ends the native debugger) and the work folder. Safe to call twice and when
+    ' nothing was started: an ended compiler's handles are zero.
+    Public Sub EmergencyCleanup()
+        On Error Resume Next
+        Dim why As String
+        Dim ended As Boolean = Proc.EndCompiler(cp, why)
+        RemoveTree workDir, 0
+    End Sub
+
+    Private Sub ResetState()
+        Dim i As Long
+        Dim blank As CompilerProcess
+        cp = blank
+        rVersion = ""
+        threadsSent = False
+        rExit = 2
+        rMessage = ""
+        rFailed = False
+        rHaveInit = False
+        rHaveLoad = False
+        rHaveBuildPath = False
+        rRowCount = 0
+        rPublished = 0
+        rExited = False
+        rLeftover = ""
+        rHaveLicenceResult = False
+        rLicenceLocal = False
+        mkCount = 0
+        noteCount = 0
+        pkgCount = 0
+        pkgBytes = 0
+        tPkgFirst = 0
+        tPkgLast = 0
+        For i = 0 To 3
+            rCounts(i) = 0
+            chId(i) = 0
+            chOpen(i) = False
+            chWasOpen(i) = False
+            chNext(i) = 0
+            chWhy(i) = ""
+        Next
+        ReDim rootKind(63)
+        fsTreeId = -1
+        auxOpened = 0
+        phase = PH_LOAD
+        inRun = False
+        waitingFor = ""
+        allLoaded = False
+        startReplied = False
+        srcCount = 0
+        fileCount = 0
+        pubCount = 0
+        startCount = 0
+        haveTree = False
+        haveCompile = False
+        isDone = False
+        settling = False
+        pubEvents = 0
+        doneTicks = 0
+        lateTicks = 0
+        lateCount = 0
+        crashText = ""
+        crashTimer = 0
+    End Sub
+
+    ' The stages. A stage's Run returns when its handlers stop the loop (StageCheck, or a failure),
+    ' or when its limit passes.
+    Private Sub RunStages(ByRef C As CompilerProcess)
+        Dim why As String
+        Dim ok As Boolean
+        Dim i As Long
+        For i = 0 To 3
+            Set chDec(i) = New CodecDecoder
+            chDec(i).Init i
+        Next
+
+        ' -- load: the root channel, to AllProjectsLoaded's reply
+        phase = PH_LOAD
+        waitingFor = "the root connection"
+        Dim url As String = "ws://127.0.0.1:" & CStr(C.Port) & "/" & C.Key & "/root"
+        chId(ccRoot) = WebSocket.Connect(url, AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
+        If chId(ccRoot) = 0 Then
+            sFail 2, "root: connect failed (" & why & ")"
+            Exit Sub
+        End If
+        inRun = True
+        If Trace.IsOn() Then Trace.Log "run load begin"
+        ok = WebSocket.Run(LOAD_STAGE_MS)
+        If Trace.IsOn() Then Trace.Log "run load end ok=" & CStr(ok) & " allLoaded=" & CStr(allLoaded)
+        inRun = False
+        If rFailed Then Exit Sub
+        If Not ok Then
+            sFail 2, "no answer from the compiler within " & CStr(LOAD_STAGE_MS \ 1000) & " s (waiting for " & waitingFor & ")"
+            Exit Sub
+        End If
+        If Not allLoaded Then
+            sFail 2, "the message loop stopped before the project was loaded"
+            Exit Sub
+        End If
+
+        ' -- setup: the other three channels, the file tree, StartCompiler's reply
+        phase = PH_SETUP
+        waitingFor = "the fs, language and debugger connections"
+        Dim names(1 To 3) As String
+        names(1) = "fs"
+        names(2) = "language"
+        names(3) = "debugger"
+        For i = 1 To 3
+            url = "ws://127.0.0.1:" & CStr(PortOf(i)) & "/" & C.Key & "/" & names(i)
+            chId(i) = WebSocket.Connect(url, AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
+            If chId(i) = 0 Then
+                sFail 2, names(i) & ": connect failed (" & why & ")"
+                Exit Sub
+            End If
+        Next
+        inRun = True
+        If Trace.IsOn() Then Trace.Log "run setup begin (fs, language, debugger connecting)"
+        ok = WebSocket.Run(SETUP_STAGE_MS)
+        If Trace.IsOn() Then Trace.Log "run setup end ok=" & CStr(ok) & " startReplied=" & CStr(startReplied) & " isDone=" & CStr(isDone)
+        inRun = False
+        If rFailed Then Exit Sub
+        If Not ok Then
+            sFail 2, "no answer from the compiler within " & CStr(SETUP_STAGE_MS \ 1000) & " s (waiting for " & waitingFor & ")"
+            Exit Sub
+        End If
+        If Not startReplied Then
+            sFail 2, "the message loop stopped before StartCompiler was answered"
+            Exit Sub
+        End If
+
+        ' -- compile: until every source file has published since the latest compilationStarted
+        phase = PH_COMPILE
+        waitingFor = "the compile"
+        If Not isDone Then
+            inRun = True
+            If Trace.IsOn() Then Trace.Log "run compile begin"
+            ok = WebSocket.Run(oTimeoutMs)
+            If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(isDone)
+            inRun = False
+            If rFailed Then Exit Sub
+            If Not ok And Not isDone Then
+                If Len(crashText) > 0 Then
+                    sFail 4, "the compiler crashed: " & crashText
+                Else
+                    sFail 3, NeverSettledMessage()
+                End If
+                Exit Sub
+            End If
+        End If
+        If Not isDone Then
+            sFail 2, "the message loop stopped before the compile was done"
+            Exit Sub
+        End If
+        ' Settle: the compiler publishes a file again when it instantiates a generic, after every source has published
+        ' once. Keep reading until SETTLE_MS pass since the compile was done or since the latest publish after it,
+        ' whichever is later; the diagnostics are the latest of each file.
+        settling = True
+        Dim settleRound As Long
+        For settleRound = 1 To SETTLE_MAX_ROUNDS
+            Dim lastEvent As LongLong = doneTicks
+            If lateTicks > lastEvent Then lastEvent = lateTicks
+            Dim quietMs As Long = CLng(Proc.TicksToUs(Proc.NowTicks() - lastEvent) \ 1000)
+            If quietMs >= SETTLE_MS Then Exit For
+            inRun = True
+            If Trace.IsOn() Then Trace.Log "run settle settleRound " & CStr(settleRound) & " begin (" & CStr(pubEvents) & " publishes so far, quiet " & CStr(quietMs) & " ms)"
+            WebSocket.Run SETTLE_MS - quietMs
+            inRun = False
+            If rFailed Then Exit Sub
+        Next
+        If Trace.IsOn() Then
+            Trace.Log "run settle end (" & CStr(pubEvents) & " publishes, " & CStr(settleRound) & " settleRound(s))"
+            If lateCount > 0 Then
+                Trace.Log "settle late " & CStr(lateCount) & " publish(es) after done, the last " & MsBetween(doneTicks, lateTicks) & " ms after"
+            Else
+                Trace.Log "settle late 0 publishes after done"
+            End If
+        End If
+        settling = False
+        phase = PH_END
+        If crashTimer <> 0 Then
+            SsKillTimer 0, crashTimer
+            crashTimer = 0
+        End If
+        BuildRows
+        If Len(crashText) > 0 Then
+            rExit = 4
+            rMessage = "the compiler crashed: " & crashText
+            rFailed = True
+        ElseIf rCounts(0) > 0 Then
+            rExit = 1
+        Else
+            rExit = 0
+        End If
+    End Sub
+
+    Private Function NeverSettledMessage() As String
+        Dim m As String = "no finished compile within " & CStr(oTimeoutMs) & " ms (latest compilationStarted "
+        If startCount > 0 Then m = m & startIds(startCount - 1) Else m = m & "none"
+        If haveTree Then
+            m = m & ", " & CStr(srcCount) & " source file(s)"
+            If haveCompile Then
+                Dim i As Long
+                Dim missing As String
+                For i = 0 To srcCount - 1
+                    If FindPub(srcUri(i)) < 0 Then missing = missing & " " & srcUri(i)
+                Next
+                If Len(missing) > 0 Then m = m & ", unpublished:" & missing
+            End If
+        Else
+            m = m & ", fs tree not read"
+        End If
+        Return m & ")"
+    End Function
+
+    Private Function PortOf(ByVal Ch As Long) As Long
+        ' ports: fs, debugger, language, formImage, liveBackup (Initialize's reply)
+        Select Case Ch
+            Case ccFs
+                Return rPorts(0)
+            Case ccDebugger
+                Return rPorts(1)
+            Case Else
+                Return rPorts(2)
+        End Select
+    End Function
+
+    ' Ends the compiler: Shutdown (request 9) after a compile that was seen through, then its job
+    ' (which also ends the native debugger), then the work folder.
+    Private Sub EndSession(ByRef C As CompilerProcess)
+        Dim why As String
+        Dim ok As Boolean
+        If Not rFailed And phase = PH_END And chOpen(ccRoot) Then
+            Dim frame() As Byte = Codec.BuildRequest(9, NextId(ccRoot), shNone, 0, 0, noBytes, noBytes)
+            ok = WebSocket.SendBinary(chId(ccRoot), frame, Codec.ByteCount(frame))
+            If ok Then
+                If Proc.WaitCompilerExit(C, EXIT_WAIT_MS) Then
+                    Dim code As Long
+                    GetExitCodeProcess C.hProcess, code
+                    rExited = True
+                    rExitCode = code
+                Else
+                    sNote "the compiler did not end within " & CStr(EXIT_WAIT_MS \ 1000) & " s of Shutdown; ended with its job"
+                End If
+            Else
+                sNote "the Shutdown request could not be sent; the compiler was ended with its job"
+            End If
+        End If
+        If Not Proc.EndCompiler(C, why) Then
+            rLeftover = why
+            sNote why
+        End If
+        RemoveTree workDir, 0
+    End Sub
+
+    ' ================================================================================
+    ' The page's inputs: licence, packages, language JSON, the private folder
+    ' ================================================================================
+
+    Private Function PrepareInputs(ByRef Why As String) As Boolean
+        If oCommunity Then
+            licence = ""
+            sNote "--community: PreInitialize is sent with an empty licence key"
+        Else
+            licence = ReadLicence()
+            If Len(licence) = 0 Then sNote "no LicenceKey in IDESettings; PreInitialize is sent with an empty one"
+        End If
+        If Not BuildFolderList(Why) Then Return False
+        If Not BuildLanguage(installRoot & "\locale\en-gb.lang", Why) Then Return False
+        Return True
+    End Function
+
+    ' IDESettings\LicenceKey, read only. "" when there is none.
+    Private Function ReadLicence() As String
+        Dim subKey As String = "Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings"
+        Dim valueName As String = "LicenceKey"
+        Dim cb As Long = 0
+        Dim rc As Long = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, 0, cb)
+        If rc <> 0 Or cb < 2 Then Return ""
+        Dim buf As String = String$(cb \ 2 + 1, vbNullChar)
+        rc = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, StrPtr(buf), cb)
+        If rc <> 0 Then Return ""
+        Dim z As Long = InStr(buf, vbNullChar)
+        If z > 0 Then Return Left$(buf, z - 1)
+        Return buf
+    End Function
+
+    ' The names of the built-in package folders, sorted by UTF-16 code unit as the page lists them,
+    ' each followed by "?", as Initialize's packages string (UTF-8 in folderBytes).
+    Private Function BuildFolderList(ByRef Why As String) As Boolean
+        Dim pattern As String = installRoot & "\packages\*"
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "cannot list the packages of the install: " & installRoot & "\packages (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim names() As String
+        Dim n As Long = 0
+        Dim found As String
+        Do
+            found = WStr(VarPtr(data(44)))
+            If (CLng(data(0)) And FILE_ATTRIBUTE_DIR) <> 0 And found <> "." And found <> ".." Then
+                If n = 0 Then
+                    ReDim names(31)
+                ElseIf n > UBound(names) Then
+                    ReDim Preserve names(n * 2 - 1)
+                End If
+                names(n) = found
+                n += 1
+            End If
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        If n = 0 Then
+            Why = "the install has no packages folder content: " & installRoot & "\packages"
+            Return False
+        End If
+        Dim i As Long
+        Dim j As Long
+        Dim tmp As String
+        For i = 1 To n - 1
+            tmp = names(i)
+            j = i - 1
+            Do While j >= 0
+                If Json.CompareUnits(names(j), tmp) <= 0 Then Exit Do
+                names(j + 1) = names(j)
+                j -= 1
+            Loop
+            names(j + 1) = tmp
+        Next
+        Dim b As New JsonBuf
+        For i = 0 To n - 1
+            b.Append names(i)
+            b.Append "?"
+        Next
+        folderBytes = Codec.StringToUtf8(b.Value())
+        Return True
+    End Function
+
+    ' The page's applyLanguagePack for en-gb (no inheritance) and JSON.stringify of its result: the
+    ' .lang text to one JSON object of keys and values, UTF-8 in langBytes. An empty one opens a modal
+    ' box in the compiler that nobody can answer.
+    Private Function BuildLanguage(ByVal LangPath As String, ByRef Why As String) As Boolean
+        Dim raw() As Byte
+        Dim size As Long
+        If Not SReadFile(LangPath, raw, size, Why) Then Return False
+        Dim text As String = Codec.Utf8ToString(raw)
+        If Len(text) > 0 Then
+            If (AscW(Left$(text, 1)) And &HFFFF&) = &HFEFF& Then text = Mid$(text, 2)
+        End If
+        text = StripBlockComments(text & vbCrLf)
+        text = Replace(text, "; ", "%;%", 1, -1, vbBinaryCompare)
+        text = Replace(text, ";" & vbTab, "%;%", 1, -1, vbBinaryCompare)
+        text = Replace(text, ";" & vbLf, "%;%", 1, -1, vbBinaryCompare)
+        text = Replace(text, ";" & vbCrLf, "%;%", 1, -1, vbBinaryCompare)
+        Dim parts() As String = Split(text, "%;%")
+        Dim obj As JsonValue = Json.NewObject()
+        Dim i As Long
+        Dim colon As Long
+        Dim key As String
+        For i = 0 To UBound(parts)
+            colon = InStr(parts(i), ":")
+            If colon > 0 Then
+                key = JsTrim(Left$(parts(i), colon - 1))
+                obj.SetMember key, Json.NewString(ParseQuoted(Mid$(parts(i), colon + 1)))
+            End If
+        Next
+        Dim langText As String = Json.Serialize(obj)
+        langBytes = Codec.StringToUtf8(langText)
+        rLangKeys = obj.Count
+        rLangChars = Len(langText)
+        rLangBytes = Codec.ByteCount(langBytes)
+        rLangFnv = Fnv1a(langBytes)
+        Return True
+    End Function
+
+    ' The page's parseQuotedString2: what is inside the double quotes, a doubled quote being one
+    ' quote; outside the quotes only a carriage return is kept.
+    Private Function ParseQuoted(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim inQuote As Boolean = False
+        Dim justClosed As Boolean = False
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To Len(Text)
+            c = AscW(Mid$(Text, i, 1)) And &HFFFF&
+            If Not inQuote Then
+                If c = 34 Then
+                    inQuote = True
+                    If justClosed Then b.AppendUnit 34
+                ElseIf c = 13 Then
+                    b.AppendUnit 13
+                End If
+                justClosed = False
+            ElseIf c = 34 Then
+                inQuote = False
+                justClosed = True
+            Else
+                b.AppendUnit c
+            End If
+        Next
+        Return b.Value()
+    End Function
+
+    ' The text with every /* ... */ removed (an unterminated one stays).
+    Private Function StripBlockComments(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim pos As Long = 1
+        Dim a As Long
+        Dim z As Long
+        Do
+            a = InStr(pos, Text, "/*", vbBinaryCompare)
+            If a = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            z = InStr(a + 2, Text, "*/", vbBinaryCompare)
+            If z = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            b.Append Mid$(Text, pos, a - pos)
+            pos = z + 2
+        Loop
+        Return b.Value()
+    End Function
+
+    ' JavaScript's \s: what String.prototype.trim and the page's regular expressions call white space.
+    Private Function IsJsSpace(ByVal C As Long) As Boolean
+        Select Case C
+            Case 9 To 13, 32, 160, &H1680&, &H2000& To &H200A&, &H2028&, &H2029&, &H202F&, &H205F&, &H3000&, &HFEFF&
+                Return True
+        End Select
+        Return False
+    End Function
+
+    Private Function JsTrim(ByVal Text As String) As String
+        Dim a As Long = 1
+        Dim z As Long = Len(Text)
+        Do While a <= z
+            If Not IsJsSpace(AscW(Mid$(Text, a, 1)) And &HFFFF&) Then Exit Do
+            a += 1
+        Loop
+        Do While z >= a
+            If Not IsJsSpace(AscW(Mid$(Text, z, 1)) And &HFFFF&) Then Exit Do
+            z -= 1
+        Loop
+        Return Mid$(Text, a, z - a + 1)
+    End Function
+
+    ' The row text as the problems panel shows it: every <...> becomes a space, runs of white space
+    ' become one space, and the ends are trimmed.
+    Private Function CleanText(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim pos As Long = 1
+        Dim lt As Long
+        Dim gt As Long
+        Do
+            lt = InStr(pos, Text, "<", vbBinaryCompare)
+            If lt = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            gt = InStr(lt + 1, Text, ">", vbBinaryCompare)
+            If gt = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            b.Append Mid$(Text, pos, lt - pos)
+            b.Append " "
+            pos = gt + 1
+        Loop
+        Dim t As String = b.Value()
+        Dim o As New JsonBuf
+        Dim i As Long
+        Dim c As Long
+        Dim gap As Boolean = False
+        For i = 1 To Len(t)
+            c = AscW(Mid$(t, i, 1)) And &HFFFF&
+            If IsJsSpace(c) Then
+                gap = True
+            Else
+                If gap And o.Length > 0 Then o.AppendUnit 32
+                gap = False
+                o.AppendUnit c
+            End If
+        Next
+        Return o.Value()
+    End Function
+
+    ' FNV-1a (32 bits) of the bytes, as 8 hex digits.
+    Private Function Fnv1a(ByRef Data() As Byte) As String
+        Dim m32 As LongLong = 4294967296
+        Dim h As LongLong = 2166136261
+        Dim i As Long
+        For i = 0 To UBound(Data)
+            h = h Xor CLngLng(Data(i))
+            h = h * 16777619
+            h = h - (h \ m32) * m32
+        Next
+        Return Right$("00000000" & LCase$(Hex$(h)), 8)
+    End Function
+
+    ' ================================================================================
+    ' Files and folders
+    ' ================================================================================
+
+    ' The whole file. Data holds exactly its Size bytes.
+    Private Function SReadFile(ByVal Path As String, ByRef Data() As Byte, ByRef Size As Long, ByRef Why As String) As Boolean
+        Dim h As LongPtr = CreateFileW(StrPtr(Path), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Then
+            Why = "cannot read the size of " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            CloseHandle h
+            Return False
+        End If
+        If total = 0 Or total > 1073741824 Then
+            Why = Path & " is empty or too large"
+            CloseHandle h
+            Return False
+        End If
+        Size = CLng(total)
+        ReDim Data(Size - 1)
+        Dim done As Long = 0
+        Dim got As Long
+        Dim ok As Long
+        Do While done < Size
+            got = 0
+            ok = ReadFile(h, VarPtr(Data(0)) + done, Size - done, got, 0)
+            If ok = 0 Or got = 0 Then
+                Why = "cannot read " & Path & " (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle h
+                Return False
+            End If
+            done += got
+        Loop
+        CloseHandle h
+        Return True
+    End Function
+
+    ' %TEMP%\tblaunch-<pid>-<n>\common\ with the sub-folders the page's common folder has: the
+    ' compiler is told this one, never the user's %APPDATA%\twinBASIC.
+    Private Function MakeWorkFolder(ByRef Why As String) As Boolean
+        Dim tmp As String = Environ$("TEMP")
+        If Len(tmp) = 0 Then tmp = Environ$("TMP")
+        If Len(tmp) = 0 Then tmp = "C:\Windows\Temp"
+        If Right$(tmp, 1) = "\" Then tmp = Left$(tmp, Len(tmp) - 1)
+        workDir = tmp & "\tblaunch-" & CStr(GetCurrentProcessId()) & "-" & CStr(CLng(Proc.NowTicks() Mod 1000000))
+        commonDir = workDir & "\common\"
+        Dim subs() As String = Split("|common|common\packages|common\themes|common\locale|common\addins|common\addins\win32|common\addins\win64", "|")
+        Dim i As Long
+        Dim p As String
+        For i = 1 To UBound(subs)
+            p = workDir & "\" & subs(i)
+            If i = 1 Then
+                ' the work folder itself first
+                If SsCreateDirectory(StrPtr(workDir), 0) = 0 Then
+                    Why = "cannot create " & workDir & " (error " & CStr(Err.LastDllError) & ")"
+                    Return False
+                End If
+            End If
+            If SsCreateDirectory(StrPtr(p), 0) = 0 Then
+                Why = "cannot create " & p & " (error " & CStr(Err.LastDllError) & ")"
+                RemoveTree workDir, 0
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' Removes a folder and everything in it: the work folder, which this module made.
+    Private Sub RemoveTree(ByVal Dir As String, ByVal Depth As Long)
+        If Len(Dir) = 0 Or Depth > 12 Then Exit Sub
+        Dim pattern As String = Dir & "\*"
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
+        If h <> INVALID_HANDLE_VALUE Then
+            Dim kids() As String
+            Dim isDir() As Boolean
+            Dim n As Long = 0
+            Dim found As String
+            Do
+                found = WStr(VarPtr(data(44)))
+                If found <> "." And found <> ".." Then
+                    If n = 0 Then
+                        ReDim kids(15)
+                        ReDim isDir(15)
+                    ElseIf n > UBound(kids) Then
+                        ReDim Preserve kids(n * 2 - 1)
+                        ReDim Preserve isDir(n * 2 - 1)
+                    End If
+                    kids(n) = found
+                    isDir(n) = ((CLng(data(0)) And FILE_ATTRIBUTE_DIR) <> 0)
+                    n += 1
+                End If
+            Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+            FindClose h
+            Dim i As Long
+            Dim child As String
+            For i = 0 To n - 1
+                child = Dir & "\" & kids(i)
+                If isDir(i) Then
+                    RemoveTree child, Depth + 1
+                Else
+                    SsDeleteFile StrPtr(child)
+                End If
+            Next
+        End If
+        SsRemoveDirectory StrPtr(Dir)
+    End Sub
+
+    ' ================================================================================
+    ' Marks, notes, failure
+    ' ================================================================================
+
+    Private Sub Mark(ByVal Label As String)
+        If mkCount > MAX_MARKS Then Exit Sub
+        mkNames(mkCount) = Label
+        mkTicks(mkCount) = Proc.NowTicks()
+        mkCount += 1
+    End Sub
+
+    ' The Proc.NowTicks of the first mark with this label, 0 when there is none.
+    Private Function MarkTicks(ByVal Label As String) As LongLong
+        Dim i As Long
+        For i = 0 To mkCount - 1
+            If mkNames(i) = Label Then Return mkTicks(i)
+        Next
+        Return 0
+    End Function
+
+    Private Sub sNote(ByVal Text As String)
+        If noteCount > MAX_NOTES Then Exit Sub
+        AddTo noteList, noteCount, Text
+    End Sub
+
+    ' A note from another module (ExeRun's: why a run had no broker desktop).
+    Public Sub AddNote(ByVal Text As String)
+        sNote Text
+    End Sub
+
+    ' Records the first failure and stops the loop that is running.
+    Private Sub sFail(ByVal Code As Long, ByVal Message As String)
+        If rFailed Then Exit Sub
+        rFailed = True
+        rExit = Code
+        rMessage = Message
+        If inRun Then WebSocket.StopLoop
+    End Sub
+
+    Private Sub AddTo(ByRef List() As String, ByRef Count As Long, ByVal Item As String)
+        If Count = 0 Then
+            ReDim List(15)
+        ElseIf Count > UBound(List) Then
+            ReDim Preserve List(Count * 2 - 1)
+        End If
+        List(Count) = Item
+        Count += 1
+    End Sub
+
+    ' ================================================================================
+    ' Sending
+    ' ================================================================================
+
+    Private Function NextId(ByVal Ch As Long) As Long
+        Dim id As Long = chNext(Ch)
+        chNext(Ch) = id + 1
+        Return id
+    End Function
+
+    Private Sub SetRootKind(ByVal Id As Long, ByVal Kind As Long)
+        If Id > UBound(rootKind) Then ReDim Preserve rootKind(Id * 2 + 1)
+        rootKind(Id) = Kind
+    End Sub
+
+    Private Function RootKindOf(ByVal Id As Long) As Long
+        If Id < 0 Or Id > UBound(rootKind) Then Return RK_NONE
+        Return rootKind(Id)
+    End Function
+
+    ' A request on the root channel; Kind says what its reply means. False, and the run failed, when
+    ' the frame could not be sent.
+    Private Function SendRoot(ByVal Op As Long, ByVal Shape As Long, ByVal I As Long, ByVal J As Long, ByRef A() As Byte, ByRef B() As Byte, ByVal Kind As Long) As Boolean
+        Dim id As Long = NextId(ccRoot)
+        SetRootKind id, Kind
+        Dim frame() As Byte = Codec.BuildRequest(Op, id, Shape, I, J, A, B)
+        If Trace.IsOn() Then Trace.Log "tx root op=" & CStr(Op) & " id=" & CStr(id) & " frame=" & CStr(Codec.ByteCount(frame)) & " bytes (body not logged)"
+        If Not WebSocket.SendBinary(chId(ccRoot), frame, Codec.ByteCount(frame)) Then
+            sFail 2, "root: request " & CStr(Op) & " could not be sent"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' ================================================================================
+    ' The handlers
+    ' ================================================================================
+
+    Private Function ChannelOf(ByVal Id As Long) As Long
+        Dim i As Long
+        If Id = 0 Then Return -1
+        For i = 0 To 3
+            If chId(i) = Id Then Return i
+        Next
+        Return -1
+    End Function
+
+    Private Sub StageCheck()
+        Select Case phase
+            Case PH_LOAD
+                If allLoaded Then WebSocket.StopLoop
+            Case PH_SETUP
+                If startReplied Then WebSocket.StopLoop
+            Case PH_COMPILE
+                If isDone And Not settling Then WebSocket.StopLoop
+        End Select
+    End Sub
+
+    Private Sub SOpen(ByVal Id As Long)
+        On Error GoTo Oops
+        Dim ch As Long = ChannelOf(Id)
+        If ch < 0 Then Exit Sub
+        chOpen(ch) = True
+        chWasOpen(ch) = True
+        If ch = ccDebugger Then WebSocket.SetMaxMessage Id, MAX_DEBUGGER_MESSAGE
+        If Trace.IsOn() Then Trace.Log "open " & Codec.ChannelName(ch) & " (ws" & CStr(Id) & ") phase=" & CStr(phase)
+        If ch = ccRoot Then
+            Mark "root connected"
+            waitingFor = "PreInitialize's reply"
+            ' PreInitialize: dpi * 96, then "<trace>,<llvmThreads>,<slowMs>,<keepCache>,<licenceKey>"
+            Dim b() As Byte = Codec.StringToUtf8("0,1,10000,1," & licence)
+            SendRoot 22, shI32Raw, 144, 0, noBytes, b, RK_PREINIT
+        Else
+            auxOpened += 1
+            If auxOpened = 3 Then
+                Mark "fs, language, debugger connected"
+                waitingFor = "the file tree"
+                fsTreeId = NextId(ccFs)
+                Dim frame() As Byte = Codec.BuildRequest(0, fsTreeId, shNone, 0, 0, noBytes, noBytes)
+                If Trace.IsOn() Then Trace.Log "tx fs op=0 id=" & CStr(fsTreeId) & " frame=" & CStr(Codec.ByteCount(frame)) & " bytes"
+                If Not WebSocket.SendBinary(chId(ccFs), frame, Codec.ByteCount(frame)) Then sFail 2, "fs: request 0 could not be sent"
+            End If
+        End If
+        Exit Sub
+Oops:
+        sFail 2, "internal error in the open handler: " & Err.Description
+    End Sub
+
+    Private Sub SError(ByVal Id As Long, ByVal Why As String)
+        Dim ch As Long = ChannelOf(Id)
+        If ch < 0 Then Exit Sub
+        If Len(chWhy(ch)) = 0 Then chWhy(ch) = Why
+    End Sub
+
+    Private Sub SClose(ByVal Id As Long, ByVal Code As Long, ByVal Reason As String, ByVal Clean As Boolean)
+        On Error GoTo Oops
+        Dim ch As Long = ChannelOf(Id)
+        If ch < 0 Then Exit Sub
+        Dim wasOpen As Boolean = chWasOpen(ch)
+        chOpen(ch) = False
+        chId(ch) = 0
+        If phase = PH_END Then Exit Sub
+        If phase = PH_COMPILE And isDone Then Exit Sub
+        If Not wasOpen Then
+            sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")"
+            Exit Sub
+        End If
+        If phase = PH_BUILD And ch = ccDebugger And bExecSeen And Code = WebSocket.WS_CLOSE_TOO_BIG Then
+            ' the debugger channel sent a message longer than MAX_DEBUGGER_MESSAGE: a flood of the procedure's
+            ' output (the compiler batches what it has not sent, so the messages grow). Not a crash: the capture
+            ' ends here, as when the cap is reached.
+            bMsgTooBig = True
+            bTruncated = True
+            phase = PH_END
+            FinishBuild
+            rFailed = True
+            If inRun Then WebSocket.StopLoop
+            Exit Sub
+        End If
+        If phase = PH_BUILD Then
+            ' a connection that closes while the build runs: the compiler went away (a crash writes
+            ' NATIVE EXCEPTION to the console first, and tbbuild reports that line as the failure)
+            ' The log decides, as for a build that ends on its own (tbbuild reads the console only): a success line
+            ' wins, otherwise the first failure line is the message and the log is the result's. That line is not always
+            ' the crash's: an LLVM build that cannot compile a procedure writes "LLVM compilation error in '<proc>'"
+            ' first, then crashes the compiler (BETA 997, three projects of the docs repo's bugs/), and tbbuild reports
+            ' the LLVM line. The connection text is the message only when the log holds no failure line.
+            If Len(bCloseText) = 0 Then bCloseText = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & ") during the build: the compiler went away"
+            phase = PH_END
+            FinishBuild
+            rFailed = True
+            If inRun Then WebSocket.StopLoop
+            Exit Sub
+        End If
+        If Trace.IsOn() Then Trace.Log "close " & Codec.ChannelName(ch) & " code=" & CStr(Code) & " clean=" & CStr(Clean) & " reason=" & Reason
+        Dim msg As String = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & ")"
+        If Len(crashText) > 0 Then
+            sFail 4, "the compiler crashed: " & crashText & " (" & msg & ")"
+        Else
+            sFail 4, msg & ": the compiler went away during the load or the compile"
+        End If
+        Exit Sub
+Oops:
+        sFail 2, "internal error in the close handler: " & Err.Description
+    End Sub
+
+    Private Sub SMessage(ByVal Id As Long, ByVal IsText As Boolean, ByRef Data() As Byte, ByVal Length As Long)
+        On Error GoTo Oops
+        Dim ch As Long = ChannelOf(Id)
+        If ch < 0 Then Exit Sub
+        If phase = PH_END Then Exit Sub
+        RunClockCheck
+        Dim frame() As Byte = Codec.Slice(Data, 0, Length)
+        If ch = ccRoot Or ch = ccFs Then
+            BinaryFrame ch, frame, Length
+        Else
+            JsonFrame ch, frame
+        End If
+        Exit Sub
+Oops:
+        sFail 2, "internal error in the " & Codec.ChannelName(ch) & " message handler: " & Err.Description
+    End Sub
+
+    ' A frame of the root or fs channel: i32 request id (-1 for a push), i32 code, payload.
+    Private Sub BinaryFrame(ByVal Ch As Long, ByRef Frame() As Byte, ByVal Length As Long)
+        If Length < 8 Then Exit Sub
+        Dim pos As Long = 0
+        Dim id As Long = Codec.RdI32(Frame, pos, Length)
+        Dim code As Long = Codec.RdI32(Frame, pos, Length)
+        Dim payload() As Byte = Codec.Slice(Frame, 8, Length - 8)
+        If Trace.IsOn() Then Trace.Log "rx " & Codec.ChannelName(Ch) & " id=" & CStr(id) & " code=" & CStr(code) & " payload=" & CStr(Length - 8) & " bytes"
+        If Ch = ccRoot Then
+            If id = -1 Then RootPush code, payload Else RootReply id, code, payload
+        Else
+            If id <> -1 Then FsReply id, code, payload
+        End If
+    End Sub
+
+    Private Sub RootPush(ByVal Code As Long, ByRef Payload() As Byte)
+        Select Case Code
+            Case 243
+                ' MassageSettings: [i32 flags][settings JSON]. The page answers 24; empty keeps the project's own.
+                SendMassage Payload
+            Case 255
+                AnswerPackage Codec.Utf8ToString(Payload)
+            Case 250
+                If Codec.ByteCount(Payload) >= 4 Then
+                    Dim pos As Long = 0
+                    rLicenceResult = Codec.RdI32(Payload, pos, Codec.ByteCount(Payload))
+                    rHaveLicenceResult = True
+                End If
+                BuildCheck
+            Case 236
+                ' BuildCompleted: ends a build (a compile does not build)
+                bPushed = True
+                BuildCheck
+            Case Else
+                sNote "unhandled root push " & CStr(Code) & ", " & CStr(Codec.ByteCount(Payload)) & " bytes"
+        End Select
+    End Sub
+
+    ' Push 255: the compiler asks for a package by its folder name; the answer is request 4 with the
+    ' name and the package.twinproj as base64, as the page sends it.
+    Private Sub AnswerPackage(ByVal PackageId As String)
+        If tPkgFirst = 0 Then tPkgFirst = Proc.NowTicks()
+        If Len(PackageId) = 0 Or InStr(PackageId, "\") > 0 Or InStr(PackageId, "/") > 0 Or InStr(PackageId, ":") > 0 Or PackageId = ".." Then
+            sFail 2, "the compiler asked for a package that is not a folder name: " & Json.Quote(PackageId)
+            Exit Sub
+        End If
+        Dim path As String = installRoot & "\packages\" & PackageId & "\package.twinproj"
+        If Not Install.FileExists(path) Then
+            sFail 2, "the compiler asked for package " & Json.Quote(PackageId) & ", which the install does not have"
+            Exit Sub
+        End If
+        Dim raw() As Byte
+        Dim size As Long
+        Dim why As String
+        If Not SReadFile(path, raw, size, why) Then
+            sFail 2, why
+            Exit Sub
+        End If
+        Dim b64() As Byte = Base64.EncodeToBytes(raw)
+        Dim idBytes() As Byte = Codec.StringToUtf8(PackageId)
+        pkgCount += 1
+        pkgBytes += size
+        SendRoot 4, shAB, 0, 0, idBytes, b64, RK_PACKAGE
+    End Sub
+
+    Private Sub RootReply(ByVal Id As Long, ByVal Code As Long, ByRef Payload() As Byte)
+        Dim n As Long = Codec.ByteCount(Payload)
+        Dim pos As Long = 0
+        Select Case RootKindOf(Id)
+            Case RK_PREINIT
+                If Code <> 0 Or n < 4 Then
+                    sFail 2, "PreInitialize failed (code " & CStr(Code) & ")"
+                    Exit Sub
+                End If
+                Dim pid As Long = Codec.RdI32(Payload, pos, n)
+                If pid <> compilerPid Then sNote "PreInitialize returned pid " & CStr(pid) & ", not the " & CStr(compilerPid) & " that was started"
+                Mark "PreInit reply"
+                waitingFor = "Initialize's reply"
+                ' Initialize: flags 0x10, 0, the packages' names, the language JSON
+                SendRoot 0, shIJAB, &H10&, 0, folderBytes, langBytes, RK_INIT
+            Case RK_INIT
+                If Code <> 0 Then
+                    sFail 2, "Initialize failed (code " & CStr(Code) & ", " & ErrName(Code) & ")"
+                    Exit Sub
+                End If
+                Dim k As Long
+                For k = 0 To 4
+                    rPorts(k) = Codec.RdI32(Payload, pos, n)
+                Next
+                rHaveInit = True
+                Mark "Initialize reply"
+                waitingFor = "LoadProject's reply"
+                Dim proj() As Byte = Codec.StringToUtf8(projectPath)
+                If inFolder Then
+                    ' a folder: request 2 sends the container itself, as base64 text, and the virtual path
+                    Dim memB64() As Byte = Base64.EncodeToBytes(inPacked)
+                    Erase inPacked
+                    SendRoot 2, shAB, 0, 0, memB64, proj, RK_LOAD
+                Else
+                    SendRoot 1, shRaw, 0, 0, noBytes, proj, RK_LOAD
+                End If
+            Case RK_LOAD
+                If Code <> 0 Then
+                    Dim hint As String = ""
+                    If Code <= -4 And Code >= -6 Then hint = " -- the stub " & rStub & " does not match the project's DEP/LAA settings"
+                    sFail 2, "LoadProject replied " & CStr(Code) & " " & ErrName(Code) & hint
+                    Exit Sub
+                End If
+                Dim f() As String = Split(Codec.Utf8ToString(Payload), "|||")
+                If UBound(f) >= 5 Then
+                    rProjName = f(5)
+                    rProjVersion = f(0) & "." & f(1) & "." & f(2) & "." & f(3)
+                    If UBound(f) >= 8 Then rProjVisibility = f(8) Else rProjVisibility = ""
+                    rHaveLoad = True
+                End If
+                Mark "LoadProject reply"
+                waitingFor = "AllProjectsLoaded's reply"
+                SendRoot 3, shNone, 0, 0, noBytes, noBytes, RK_ALLLOADED
+            Case RK_ALLLOADED
+                If Code <> 0 Then
+                    sFail 2, "AllProjectsLoaded failed (code " & CStr(Code) & ")"
+                    Exit Sub
+                End If
+                rBuildPath = Codec.Utf8ToString(Payload)
+                rHaveBuildPath = True
+                Mark "AllProjectsLoaded reply"
+                allLoaded = True
+                StageCheck
+            Case RK_START
+                If Code <> 0 Then
+                    sFail 2, "StartCompiler failed (code " & CStr(Code) & ")"
+                    Exit Sub
+                End If
+                Mark "StartCompiler reply"
+                startReplied = True
+                StageCheck
+            Case RK_PACKAGE
+                tPkgLast = Proc.NowTicks()
+            Case Else
+                ' the answer to a 24, or a reply nobody waits for
+        End Select
+    End Sub
+
+    ' The page's names for a reply code, "(unknown error)" when it has none.
+    Private Function ErrName(ByVal Code As Long) As String
+        Select Case Code
+            Case -1
+                Return "generic"
+            Case -2
+                Return "file not found"
+            Case -3
+                Return "bad file format"
+            Case -4
+                Return "wrong DEP awareness"
+            Case -5
+                Return "wrong LAA awareness"
+            Case -6
+                Return "wrong DEP and LAA awareness"
+        End Select
+        Return "(unknown error)"
+    End Function
+
+    ' The fs channel's only request, DownloadFolderStructure: a reply of [i64 version][folder tree JSON].
+    Private Sub FsReply(ByVal Id As Long, ByVal Code As Long, ByRef Payload() As Byte)
+        If Id <> fsTreeId Then Exit Sub
+        If Code <> 0 Then
+            sFail 2, "fs DownloadFolderStructure failed (code " & CStr(Code) & ")"
+            Exit Sub
+        End If
+        Dim n As Long = Codec.ByteCount(Payload)
+        If n < 8 Then
+            sFail 2, "fs DownloadFolderStructure answered with " & CStr(n) & " bytes"
+            Exit Sub
+        End If
+        Dim body() As Byte = Codec.Slice(Payload, 8, n - 8)
+        Dim tree As JsonValue
+        Dim msg As String
+        If Not Json.TryParse(Codec.Utf8ToString(body), tree, msg) Then
+            sFail 2, "the file tree did not parse (" & msg & ")"
+            Exit Sub
+        End If
+        Dim entries As JsonValue = tree.Find("entries")
+        Dim i As Long
+        If Not entries Is Nothing Then
+            If entries.Kind = jkArray Then
+                For i = 0 To entries.Count - 1
+                    WalkTree entries.ItemAt(i), "", False
+                Next
+            End If
+        End If
+        haveTree = True
+        Mark "fs tree read"
+        TrkCheck
+        ' StartCompiler, with the private common folder
+        waitingFor = "StartCompiler's reply"
+        Mark "StartCompiler sent"
+        Dim common() As Byte = Codec.StringToUtf8(commonDir)
+        SendRoot 40, shRaw, 0, 0, noBytes, common, RK_START
+        SendThreads
+    End Sub
+
+    ' The debugger channel's first request, `threads`, exactly as the page sends it right after
+    ' StartCompiler (seq 0). The compiler answers with its threads, one of them its own, named with
+    ' the version: ThreadsReply reads it. If it cannot be sent, the version stays unread and the
+    ' compile says so in a note; the socket's own failure is reported by its close handler.
+    Private Sub SendThreads()
+        threadsSent = WebSocket.SendText(chId(ccDebugger), "{""seq"":0,""type"":""request"",""command"":""threads"",""arguments"":{}}")
+        If Trace.IsOn() Then Trace.Log "tx debugger threads seq=0 sent=" & CStr(threadsSent)
+    End Sub
+
+    ' fs 0's tree: the sources are the .twin files outside References (special item 1) and Packages
+    ' (7), which the compile-done rule waits for; every file is a node the page's problems panel can
+    ' show rows for.
+    Private Sub WalkTree(ByVal E As JsonValue, ByVal ParentPath As String, ByVal Excluded As Boolean)
+        If E.Kind <> jkObject Then Exit Sub
+        Dim nm As String = ""
+        Dim v As JsonValue = E.Find("name")
+        If Not v Is Nothing Then
+            If v.Kind = jkString Then nm = v.StrValue
+        End If
+        Dim q As String = ParentPath & "/" & nm
+        Dim excl As Boolean = Excluded
+        Dim sp As JsonValue = E.Find("specialItemId")
+        If Not sp Is Nothing Then
+            If sp.Kind = jkNumber And sp.IsInteger Then
+                If sp.IntValue = 1 Or sp.IntValue = 7 Then excl = True
+            End If
+        End If
+        Dim kids As JsonValue = E.Find("entries")
+        Dim isFolder As Boolean = False
+        If Not kids Is Nothing Then
+            If kids.Kind = jkArray Or kids.Kind = jkObject Then isFolder = True
+        End If
+        If isFolder Then
+            Dim i As Long
+            If kids.Kind = jkArray Then
+                For i = 0 To kids.Count - 1
+                    WalkTree kids.ItemAt(i), q, excl
+                Next
+            End If
+        Else
+            AddUnique fileUri, fileCount, "twinbasic:" & q
+            If Not excl And LCase$(Right$(nm, 5)) = ".twin" Then AddUnique srcUri, srcCount, "twinbasic:" & q
+        End If
+    End Sub
+
+    ' The page keeps the files and the sources in Sets: a URI that is in the tree twice counts once.
+    Private Sub AddUnique(ByRef List() As String, ByRef Count As Long, ByVal Item As String)
+        Dim i As Long
+        For i = 0 To Count - 1
+            If StrComp(List(i), Item, vbBinaryCompare) = 0 Then Exit Sub
+        Next
+        AddTo List, Count, Item
+    End Sub
+
+    ' A frame of the language or debugger channel: one JSON object, or a batch of them.
+    Private Sub JsonFrame(ByVal Ch As Long, ByRef Frame() As Byte)
+        Dim n As Long = chDec(Ch).Decode(Frame, False)
+        Dim i As Long
+        Dim it As CodecItem
+        If Trace.IsOn() Then Trace.Log "rx " & Codec.ChannelName(Ch) & " json frame " & CStr(Codec.ByteCount(Frame)) & " bytes, " & CStr(n) & " item(s)"
+        For i = 0 To n - 1
+            Set it = chDec(Ch).ItemAt(i)
+            If Trace.IsOn() Then
+                If it.Kind = ckJson Then
+                    Trace.Log "  item " & it.JsonKindName & " " & it.Name
+                Else
+                    Trace.Log "  item kind " & CStr(it.Kind)
+                End If
+            End If
+            If it.Kind = ckJson Then
+                If Ch = ccLanguage Then LanguageItem it Else DebuggerItem it
+            ElseIf it.Kind = ckUnparsed Then
+                sNote "the " & Codec.ChannelName(Ch) & " channel: a frame did not parse (" & it.ErrorText & ")"
+            End If
+        Next
+    End Sub
+
+    Private Sub LanguageItem(ByVal It As CodecItem)
+        If It.Name <> "textDocument/publishDiagnostics" Then Exit Sub
+        Dim p As JsonValue = It.JsonDoc.Find("params")
+        If p Is Nothing Then Exit Sub
+        Dim u As JsonValue = p.Find("uri")
+        If u Is Nothing Then Exit Sub
+        If u.Kind <> jkString Then Exit Sub
+        TrkPublished u.StrValue, p
+    End Sub
+
+    ' The reply to `threads`: {"body":{"threads":[{"id":0,"name":"COMPILER [Win32] v0.15.997"},
+    ' {"id":102,"name":"MAIN_THREAD [IDLE]"}]}}. The first thread name that has a version gives it.
+    Private Sub ThreadsReply(ByVal It As CodecItem)
+        If Len(rVersion) > 0 Then Exit Sub
+        Dim body As JsonValue = It.JsonDoc.Find("body")
+        If body Is Nothing Then Exit Sub
+        Dim list As JsonValue = body.Find("threads")
+        If list Is Nothing Then Exit Sub
+        If list.Kind <> jkArray Then Exit Sub
+        Dim i As Long
+        Dim th As JsonValue
+        Dim nm As JsonValue
+        For i = 0 To list.Count - 1
+            Set th = list.ItemAt(i)
+            If th.Kind = jkObject Then
+                Set nm = th.Find("name")
+                If Not nm Is Nothing Then
+                    If nm.Kind = jkString Then
+                        rVersion = CompilerVersion.FromThreadName(nm.StrValue)
+                        If Len(rVersion) > 0 Then Exit For
+                    End If
+                End If
+            End If
+        Next
+        If Trace.IsOn() Then Trace.Log "threads reply: " & CStr(list.Count) & " thread(s), version " & IIf(Len(rVersion) > 0, rVersion, "not found")
+    End Sub
+
+    Private Sub DebuggerItem(ByVal It As CodecItem)
+        If It.JsonKindName = "resp" Then
+            If It.Name = "threads" Then ThreadsReply It
+            If It.Name = "doBuild" Then BuildReply It
+            Exit Sub
+        End If
+        If It.JsonKindName <> "event" Then Exit Sub
+        Dim body As JsonValue = It.JsonDoc.Find("body")
+        If It.Name = "compilationStarted" Then
+            Dim idText As String = "null"
+            If Not body Is Nothing Then
+                Dim cid As JsonValue = body.Find("compileId")
+                If Not cid Is Nothing Then idText = Json.Serialize(cid)
+            End If
+            TrkStarted idText
+        ElseIf It.Name = "output" Then
+            If body Is Nothing Then Exit Sub
+            Dim o As JsonValue = body.Find("output")
+            If o Is Nothing Then Exit Sub
+            If o.Kind <> jkString Then Exit Sub
+            If phase = PH_BUILD Then
+                BuildOutput o.StrValue
+                Exit Sub
+            End If
+            If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 And Len(crashText) = 0 Then
+                ' The compiler runs user code and the compile in one process: a crash is in the
+                ' console and the sockets close a moment later. The compile gets 2 s to finish anyway.
+                crashText = Left$(CleanText(o.StrValue), 160)
+                If Len(crashText) = 0 Then crashText = "NATIVE EXCEPTION"
+                crashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf CrashTimerProc)
+            End If
+        ElseIf It.Name = "clearDebugConsole" Then
+            ' Debug.Cls (PROTOCOL-verified.md: a bodiless event between the outputs around it)
+            If phase = PH_BUILD Then BuildClear
+        ElseIf It.Name = "stopped_execution" Then
+            ' counted only: F5 sends a bodiless started/stopped pair at the start of a run as well as at its end
+            ' (PROTOCOL-verified.md 11), so it cannot say that the procedure has ended
+            If phase = PH_BUILD Then bStopped += 1
+        End If
+    End Sub
+
+    ' Windows calls this, so it handles its own errors (Guard.twin): an error raised here could not
+    ' reach a handler above it, only the runtime's box.
+    Private Sub CrashTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        On Error GoTo Oops
+        SsKillTimer 0, TimerId
+        crashTimer = 0
+        If phase = PH_END Then Exit Sub
+        sFail 4, "the compiler crashed: " & crashText
+        Exit Sub
+Oops:
+        Guard.Die "the crash timer procedure (Session.twin)"
+    End Sub
+
+    ' ================================================================================
+    ' The compile-done rule: every source file has published since the latest compilationStarted
+    ' ================================================================================
+
+    Private Sub TrkStarted(ByVal IdText As String)
+        If Trace.IsOn() Then Trace.Log "track compilationStarted id=" & IdText & " phase=" & CStr(phase) & " haveTree=" & CStr(haveTree)
+        AddTo startIds, startCount, IdText
+        ' The compile is already done when every source has published since a start, and a start read after
+        ' that does not undo it: the events travel on different sockets (language, debugger, root), and the
+        ' compile's own start can be read after its publishes. That was the flake: the compile that StartCompiler
+        ' starts (id 1; id 0 is sent when the debugger socket attaches) had its three publishes read before its
+        ' compilationStarted, the start then emptied them, and nothing more came (NOTES.md, "The flake").
+        If isDone Then
+            If Trace.IsOn() Then Trace.Log "track compilationStarted read after done: kept"
+            Exit Sub
+        End If
+        ' A later compile starts afresh. What was published before the first compilationStarted belongs
+        ' to that first compile: the two events travel on different sockets (language, debugger), and a
+        ' compile of a few milliseconds can have its publishes read first.
+        If haveCompile Then pubCount = 0
+        haveCompile = True
+        isDone = False
+        TrkCheck
+    End Sub
+
+    Private Sub TrkPublished(ByVal Uri As String, ByVal Parms As JsonValue)
+        If Trace.IsOn() Then Trace.Log "track publishDiagnostics " & Uri & " phase=" & CStr(phase) & " haveCompile=" & CStr(haveCompile)
+        If Not haveCompile Then sNote "publishDiagnostics for " & Uri & " arrived before compilationStarted (kept for the first compile)"
+        pubEvents += 1
+        If isDone Then
+            lateTicks = Proc.NowTicks()
+            lateCount += 1
+        End If
+        Dim at As Long = FindPub(Uri)
+        If at < 0 Then
+            If pubCount = 0 Then
+                ReDim pubUri(15)
+                ReDim pubDoc(15)
+            ElseIf pubCount > UBound(pubUri) Then
+                ReDim Preserve pubUri(pubCount * 2 - 1)
+                ReDim Preserve pubDoc(pubCount * 2 - 1)
+            End If
+            pubUri(pubCount) = Uri
+            Set pubDoc(pubCount) = Parms
+            pubCount += 1
+        Else
+            Set pubDoc(at) = Parms
+        End If
+        TrkCheck
+    End Sub
+
+    Private Function FindPub(ByVal Uri As String) As Long
+        Dim i As Long
+        For i = 0 To pubCount - 1
+            If StrComp(pubUri(i), Uri, vbBinaryCompare) = 0 Then Return i
+        Next
+        Return -1
+    End Function
+
+    Private Sub TrkCheck()
+        If Not haveCompile Or isDone Or Not haveTree Or srcCount = 0 Then Exit Sub
+        Dim i As Long
+        For i = 0 To srcCount - 1
+            If FindPub(srcUri(i)) < 0 Then Exit Sub
+        Next
+        isDone = True
+        doneTicks = Proc.NowTicks()
+        Mark "compile done"
+        If Trace.IsOn() Then Trace.Log "track compile done (" & CStr(srcCount) & " sources published since compilationStarted)"
+        StageCheck
+    End Sub
+
+    ' Whether the page has a node for this file: the fs tree knows it.
+    Private Function IsKnownFile(ByVal Uri As String) As Boolean
+        Dim i As Long
+        If Not haveTree Then Return True
+        For i = 0 To fileCount - 1
+            If StrComp(fileUri(i), Uri, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    Private Function BaseName(ByVal Uri As String) As String
+        Return Mid$(Uri, InStrRev(Uri, "/") + 1)
+    End Function
+
+    Private Function SeverityLabel(ByVal Sev As JsonValue) As String
+        If Sev Is Nothing Then Return "{SEVERITYundefined}"
+        If Sev.Kind = jkNumber And Sev.IsInteger Then
+            Select Case Sev.IntValue
+                Case 1
+                    Return "{ERROR}"
+                Case 2
+                    Return "{WARNING}"
+                Case 3
+                    Return "{INFO}"
+                Case 4
+                    Return "{HINT}"
+            End Select
+            Return "{SEVERITY" & CStr(Sev.IntValue) & "}"
+        End If
+        Return "{SEVERITY" & Json.Serialize(Sev) & "}"
+    End Function
+
+    ' tbbuild's rows: {SEVERITY} <path> [line,col]: <TBnnnn message>, as the problems panel shows them.
+    ' The panel keeps a file's diagnostics in the order the compiler published them and sorts the files
+    ' by their lower-cased base name, a file with an equal name going in before the existing one; the
+    ' counts are the compiler's own, from the files the panel has a node for.
+    Private Sub BuildRows()
+        Dim ordered() As String
+        Dim nOrdered As Long = 0
+        Dim i As Long
+        Dim k As Long
+        Dim u As String
+        Dim d As JsonValue
+        Dim diags As JsonValue
+        Dim cv As JsonValue
+        Dim key As String
+        For i = 0 To pubCount - 1
+            u = pubUri(i)
+            rPublished = pubCount
+            If IsKnownFile(u) Then
+                Set diags = pubDoc(i).Find("diagnostics")
+                If Not diags Is Nothing Then
+                    If diags.Kind = jkArray And diags.Count > 0 Then
+                        key = LCase$(BaseName(u))
+                        k = 0
+                        Do While k < nOrdered
+                            If Json.CompareUnits(key, LCase$(BaseName(ordered(k)))) > 0 Then k += 1 Else Exit Do
+                        Loop
+                        If nOrdered = 0 Then
+                            ReDim ordered(15)
+                        ElseIf nOrdered > UBound(ordered) Then
+                            ReDim Preserve ordered(nOrdered * 2 - 1)
+                        End If
+                        Dim m As Long
+                        For m = nOrdered To k + 1 Step -1
+                            ordered(m) = ordered(m - 1)
+                        Next
+                        ordered(k) = u
+                        nOrdered += 1
+                    End If
+                End If
+                rCounts(0) += CountOf(pubDoc(i), "errorCount")
+                rCounts(1) += CountOf(pubDoc(i), "warningCount")
+                rCounts(2) += CountOf(pubDoc(i), "hintCount")
+                rCounts(3) += CountOf(pubDoc(i), "infoCount")
+            End If
+        Next
+        Dim seen(0 To 3) As Long
+        Dim j As Long
+        Dim doc As JsonValue
+        Dim code As String
+        Dim text As String
+        Dim lineNo As Long
+        Dim colNo As Long
+        Dim msgv As JsonValue
+        Dim msg As String
+        Dim sev As JsonValue
+        For i = 0 To nOrdered - 1
+            Set doc = pubDoc(FindPub(ordered(i)))
+            Set diags = doc.Find("diagnostics")
+            For j = 0 To diags.Count - 1
+                Set d = diags.ItemAt(j)
+                code = "TB5000"
+                msg = "undefined"
+                lineNo = 1
+                colNo = 1
+                Set sev = Nothing
+                If d.Kind = jkObject Then
+                    Set cv = d.Find("code")
+                    If Not cv Is Nothing Then
+                        If cv.Kind = jkString Then
+                            If Len(cv.StrValue) > 0 Then code = cv.StrValue
+                        ElseIf cv.Kind = jkNumber Then
+                            If cv.DblValue <> 0 Then code = cv.StrValue
+                        End If
+                    End If
+                    Set msgv = d.Find("message")
+                    If Not msgv Is Nothing Then
+                        If msgv.Kind = jkString Then msg = msgv.StrValue Else msg = Json.Serialize(msgv)
+                    End If
+                    Set sev = d.Find("severity")
+                    LineAndColumn d, lineNo, colNo
+                End If
+                text = CleanText("<span>" & code & "</span>" & msg)
+                AddTo rRows, rRowCount, SeverityLabel(sev) & " " & Mid$(ordered(i), Len("twinbasic:") + 1) & " [" & CStr(lineNo) & "," & CStr(colNo) & "]: " & text
+                If Not sev Is Nothing Then
+                    If sev.Kind = jkNumber And sev.IsInteger Then
+                        Select Case sev.IntValue
+                            Case 1
+                                seen(0) += 1
+                            Case 2
+                                seen(1) += 1
+                            Case 4
+                                seen(2) += 1
+                            Case 3
+                                seen(3) += 1
+                        End Select
+                    End If
+                End If
+            Next
+        Next
+        For i = 0 To 3
+            If seen(i) <> rCounts(i) Then
+                sNote "rows by severity " & CStr(seen(0)) & "/" & CStr(seen(1)) & "/" & CStr(seen(2)) & "/" & CStr(seen(3)) & " disagree with the compiler's counts " & CStr(rCounts(0)) & "/" & CStr(rCounts(1)) & "/" & CStr(rCounts(2)) & "/" & CStr(rCounts(3))
+                Exit For
+            End If
+        Next
+        Dim unknown As String
+        For i = 0 To pubCount - 1
+            If Not IsKnownFile(pubUri(i)) Then unknown = unknown & " " & pubUri(i)
+        Next
+        If Len(unknown) > 0 Then sNote "published for files that are not in the fs tree, left out:" & unknown
+    End Sub
+
+    ' A diagnostic's range.start.line and .character, plus one each, as the panel shows them.
+    Private Sub LineAndColumn(ByVal D As JsonValue, ByRef LineNo As Long, ByRef ColNo As Long)
+        Dim r As JsonValue = D.Find("range")
+        If r Is Nothing Then Exit Sub
+        If r.Kind <> jkObject Then Exit Sub
+        Dim s As JsonValue = r.Find("start")
+        If s Is Nothing Then Exit Sub
+        If s.Kind <> jkObject Then Exit Sub
+        Dim v As JsonValue = s.Find("line")
+        If Not v Is Nothing Then
+            If v.Kind = jkNumber And v.IsInteger Then LineNo = CLng(v.IntValue) + 1
+        End If
+        Set v = s.Find("character")
+        If Not v Is Nothing Then
+            If v.Kind = jkNumber And v.IsInteger Then ColNo = CLng(v.IntValue) + 1
+        End If
+    End Sub
+
+    Private Function CountOf(ByVal Doc As JsonValue, ByVal Member As String) As Long
+        Dim v As JsonValue = Doc.Find(Member)
+        If v Is Nothing Then Return 0
+        If v.Kind = jkNumber And v.IsInteger Then Return CLng(v.IntValue)
+        Return 0
+    End Function
+
+    ' ================================================================================
+    ' The result
+    ' ================================================================================
+
+    Public Function FailureMessage() As String
+        Return rMessage
+    End Function
+
+    ' The notes, one to a line (the run's observations that are not failures).
+    Public Function NoteText() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        For i = 0 To noteCount - 1
+            b.Append noteList(i)
+            If i < noteCount - 1 Then b.Append vbCrLf
+        Next
+        Return b.Value()
+    End Function
+
+    Private Function JsonOrNull(ByVal Text As String) As String
+        If Len(Text) = 0 Then Return "null"
+        Return Json.Quote(Text)
+    End Function
+
+    Private Function BoolJson(ByVal V As Boolean) As String
+        If V Then Return "true"
+        Return "false"
+    End Function
+
+    ' Milliseconds between two Proc.NowTicks values, "null" when either never happened.
+    Private Function MsBetween(ByVal TFrom As LongLong, ByVal TTo As LongLong) As String
+        If TFrom = 0 Or TTo = 0 Then Return "null"
+        Return Fmt.MsText(Proc.TicksToUs(TTo - TFrom))
+    End Function
+
+    ' The object of headless.mjs's --json, one run of it, for tblaunch's own run: the same keys where
+    ' there is the same thing to say, on one line.
+    Public Function ResultJson(ByVal Project As String) As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append "{""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(rExit)
+        b.Append ",""message"":" & JsonOrNull(rMessage)
+        b.Append ",""stub"":" & JsonOrNull(rStub)
+        b.Append ",""settings"":{""depAware"":" & BoolJson(rDep) & ",""largeAddressAware"":" & BoolJson(rLaa) & "}"
+        If rPid <> 0 Then b.Append ",""compilerPid"":" & CStr(rPid) & ",""rootPort"":" & CStr(rRootPort)
+        b.Append ",""compilerVersion"":" & JsonOrNull(rVersion)
+        If rHaveInit Then b.Append ",""ports"":{""fs"":" & CStr(rPorts(0)) & ",""debugger"":" & CStr(rPorts(1)) & ",""language"":" & CStr(rPorts(2)) & ",""formImage"":" & CStr(rPorts(3)) & ",""liveBackup"":" & CStr(rPorts(4)) & "}"
+        If rHaveLoad Then b.Append ",""projectInfo"":{""name"":" & Json.Quote(rProjName) & ",""version"":" & Json.Quote(rProjVersion) & ",""visibility"":" & Json.Quote(rProjVisibility) & "}"
+        If rHaveBuildPath Then b.Append ",""buildPath"":" & Json.Quote(rBuildPath)
+        If haveTree Then
+            b.Append ",""sources"":["
+            For i = 0 To srcCount - 1
+                If i > 0 Then b.Append ","
+                b.Append Json.Quote(Mid$(srcUri(i), Len("twinbasic:") + 1))
+            Next
+            b.Append "],""fileCount"":" & CStr(fileCount)
+        End If
+        b.Append ",""compilationStarts"":["
+        For i = 0 To startCount - 1
+            If i > 0 Then b.Append ","
+            b.Append startIds(i)
+        Next
+        b.Append "]"
+        If isDone Then
+            b.Append ",""sourcesPublished"":" & CStr(rPublished)
+            b.Append ",""rows"":["
+            For i = 0 To rRowCount - 1
+                If i > 0 Then b.Append ","
+                b.Append Json.Quote(rRows(i))
+            Next
+            b.Append "],""counts"":[" & CStr(rCounts(0)) & "," & CStr(rCounts(1)) & "," & CStr(rCounts(2)) & "," & CStr(rCounts(3)) & "]"
+        End If
+        b.Append ",""stageMarks"":" & StageJson()
+        b.Append ",""marks"":["
+        For i = 0 To mkCount - 1
+            If i > 0 Then b.Append ","
+            b.Append "{""name"":" & Json.Quote(mkNames(i)) & ",""ms"":" & MsBetween(tStart, mkTicks(i)) & "}"
+        Next
+        b.Append "],""pkg"":{""n"":" & CStr(pkgCount) & ",""bytes"":" & CStr(pkgBytes) & ",""firstPushToLastReplyMs"":" & MsBetween(tPkgFirst, tPkgLast) & "}"
+        b.Append ",""language"":{""keys"":" & CStr(rLangKeys) & ",""chars"":" & CStr(rLangChars) & ",""bytes"":" & CStr(rLangBytes) & ",""fnv1a"":" & Json.Quote(rLangFnv) & "}"
+        If rHaveLicenceResult Then b.Append ",""licenceResult"":" & CStr(rLicenceResult)
+        If rLicenceLocal Then b.Append ",""licenceLocal"":true"
+        b.Append ",""notes"":["
+        For i = 0 To noteCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(noteList(i))
+        Next
+        b.Append "],""dialogs"":[],""leftover"":[" & IIf(Len(rLeftover) > 0, Json.Quote(rLeftover), "") & "]"
+        If rFailed And rExit >= 2 Then b.Append ",""failed"":true"
+        If rExited Then b.Append ",""exited"":{""code"":" & CStr(rExitCode) & "}"
+        b.Append "}]}"
+        Return b.Value()
+    End Function
+
+    ' headless.mjs's stage table: label, milliseconds from the stage's first mark to its last, and the
+    ' time of its end from the launch.
+    Private Function StageJson() As String
+        Dim spec() As String = Split("launch to the 42-byte handshake|launch|handshake;root connect|handshake|root connected;PreInitialize|root connected|PreInit reply;Initialize|PreInit reply|Initialize reply;LoadProject (incl. packages)|Initialize reply|LoadProject reply;AllProjectsLoaded|LoadProject reply|AllProjectsLoaded reply;fs/language/debugger connect|AllProjectsLoaded reply|fs, language, debugger connected;fs tree|fs, language, debugger connected|fs tree read;StartCompiler to compile done|StartCompiler sent|compile done", ";")
+        Dim b As New JsonBuf
+        Dim i As Long
+        Dim f() As String
+        Dim ta As LongLong
+        Dim tb As LongLong
+        b.Append "["
+        For i = 0 To UBound(spec)
+            f = Split(spec(i), "|")
+            ta = MarkTicks(f(1))
+            tb = MarkTicks(f(2))
+            If i > 0 Then b.Append ","
+            b.Append "{""stage"":" & Json.Quote(f(0)) & ",""ms"":" & MsBetween(ta, tb) & ",""at"":" & MsBetween(tLaunch, tb) & "}"
+            If i = 4 Then
+                b.Append ",{""stage"":""  packages: first request to last reply"",""ms"":" & MsBetween(tPkgFirst, tPkgLast) & ",""at"":null}"
+            End If
+        Next
+        Dim tDone As LongLong = MarkTicks("compile done")
+        b.Append ",{""stage"":""total, launch to compile done"",""ms"":" & MsBetween(tLaunch, tDone) & ",""at"":null}"
+        b.Append ",{""stage"":""total, start to compile done"",""ms"":" & MsBetween(tStart, tDone) & ",""at"":null}"
+        b.Append ",{""stage"":""total, handshake to compile done"",""ms"":" & MsBetween(MarkTicks("handshake"), tDone) & ",""at"":null}"
+        b.Append "]"
+        Return b.Value()
+    End Function
+
+    ' ================================================================================
+    ' Build (tblaunch build): after a clean compile, what the page's Build button does
+    ' ================================================================================
+
+    ' The options of `build`, set before Compile. OutDir is a full path, or "" to build where the project's
+    ' own settings say. NoRegister turns project.dllRegisterAfterBuild off in the settings the compiler hands
+    ' over (push 243), so that an ActiveX project is not registered by its build.
+    ' Llvm (--llvm) sets compiler.buildOptions and compiler.debugOptions to "+llvm" there too, as tbbuild --llvm
+    ' stages them; RunBuild refuses it, before doBuild, on a licence that does not allow LLVM (LlvmRefusal).
+    ' --community (compile, build, run): PreInitialize gets an empty licence key, as on a machine with none, so the
+    ' run is a Community edition one, as the IDE page decides it (RunBuild). The registry is only ever read.
+    Public Sub SetCommunity(ByVal Community As Boolean)
+        oCommunity = Community
+    End Sub
+
+    Public Sub SetBuild(ByVal DoBuild As Boolean,ByVal OutDir As String, ByVal NoRegister As Boolean, ByVal Llvm As Boolean)
+        oBuild = DoBuild
+        oOutDir = OutDir
+        oNoRegister = NoRegister
+        oLlvm = Llvm
+    End Sub
+
+    ' tbbuild's llvmLicence (scripts/lib/tb-ide.mjs): a Community licence ignores the LLVM options and a Personal one
+    ' applies them only to the built-in packages, so on either the build would be a default-compiler build and --llvm
+    ' says nothing. The tier is root push 250's result as the page reads it: 4 Professional, 2 Ultimate, 1 Personal, any
+    ' other value (-1 expired or revoked included) Community. Returns "" when LLVM may be used, else the sentence why not.
+    Private Function LlvmRefusal() As String
+        Dim tier As String
+        If rLicenceResult = 4 Or rLicenceResult = 2 Then Return ""
+        If rLicenceResult = 1 Then tier = "personal edition" Else tier = "community edition"
+        Return "this IDE has a " & tier & " licence, which does not compile user code with LLVM, so --llvm would build with the default compiler. --llvm needs a Professional or Ultimate licence."
+    End Function
+
+    ' Makes the --out folder when it is missing (its parent must exist): the compiler is not asked to.
+    Public Function PrepareOut(ByRef Why As String) As Boolean
+        If Len(oOutDir) = 0 Then Return True
+        If SsCreateDirectory(StrPtr(oOutDir), 0) <> 0 Then Return True
+        Dim e As Long = Err.LastDllError
+        If e = SS_ERROR_ALREADY_EXISTS Then Return True
+        Why = "cannot create the --out folder " & oOutDir & " (error " & CStr(e) & ")"
+        Return False
+    End Function
+
+    ' The answer to push 243 (MassageSettings: [i32 flags][settings JSON]). Without --out and --no-register it
+    ' is empty and the project keeps its own settings, as for a compile. With either, the settings the compiler
+    ' handed over come back with project.buildPath and/or project.dllRegisterAfterBuild changed. The project
+    ' file is never written.
+    Private Sub SendMassage(ByRef Payload() As Byte)
+        If Len(oOutDir) = 0 And Not oNoRegister And Not oLlvm Then
+            If Trace.IsOn() Then Trace.Log "massage out: empty (no --out, no --no-register, no --llvm)"
+            SendRoot 24, shI32Raw, 0, 0, noBytes, noBytes, RK_MASSAGE
+            Exit Sub
+        End If
+        Dim n As Long = Codec.ByteCount(Payload)
+        Dim raw() As Byte
+        Dim text As String
+        If n > 4 Then
+            raw = Codec.Slice(Payload, 4, n - 4)
+            text = Codec.Utf8ToString(raw)
+        End If
+        If Trace.IsOn() Then
+            ' the settings as the compiler sent them and, below, the body sent back: base64 of the UTF-8 text
+            Dim fpos As Long = 0
+            Dim flags As Long = 0
+            If n >= 4 Then flags = Codec.RdI32(Payload, fpos, n)
+            If n > 4 Then
+                Trace.Log "massage in: flags=" & CStr(flags) & " bytes=" & CStr(n - 4) & " utf8-base64=" & Base64.Encode(raw)
+            Else
+                Trace.Log "massage in: flags=" & CStr(flags) & " bytes=0"
+            End If
+        End If
+        If Len(text) > 0 Then
+            If AscW(Left$(text, 1)) = -257 Then text = Mid$(text, 2)
+        End If
+        Dim doc As JsonValue
+        Dim why As String
+        If Not Json.TryParse(text, doc, why) Then
+            sFail 2, "the settings the compiler handed over cannot be read: " & why
+            Exit Sub
+        End If
+        If doc.Kind <> jkObject Then
+            sFail 2, "the settings the compiler handed over are not a JSON object"
+            Exit Sub
+        End If
+        If Len(oOutDir) > 0 Then doc.SetMember "project.buildPath", Json.NewString(oOutDir & "\${ProjectName}_${Architecture}.${FileExtension}")
+        If oNoRegister Then doc.SetMember "project.dllRegisterAfterBuild", Json.NewBool(False)
+        ' --llvm: tbbuild stages "compiler.debugOptions" and "compiler.buildOptions" as "+llvm", the value replacing any
+        ' the project has (a run and the exe alike)
+        If oLlvm Then
+            doc.SetMember "compiler.debugOptions", Json.NewString("+llvm")
+            doc.SetMember "compiler.buildOptions", Json.NewString("+llvm")
+        End If
+        ' the page answers with JSON.stringify(settings, null, "\t"): a key that is set keeps its place when the
+        ' settings have it and goes at the end when they do not (SetMember), as an assignment in JavaScript does
+        Dim body() As Byte = Codec.StringToUtf8(Json.SerializeIndented(doc))
+        If Trace.IsOn() Then Trace.Log "massage out: bytes=" & CStr(Codec.ByteCount(body)) & " utf8-base64=" & Base64.Encode(body)
+        SendRoot 24, shI32Raw, 0, 0, noBytes, body, RK_MASSAGE
+    End Sub
+
+    ' Stops the loop of the build's current wait when what it waits for has come.
+    Private Sub BuildCheck()
+        If phase <> PH_BUILD Then Exit Sub
+        If Not inRun Then Exit Sub
+        If bStage = 0 And rHaveLicenceResult Then WebSocket.StopLoop
+        ' The 120 s wait (Step 3): with a [RunAfterBuild] procedure the doBuild reply never comes (buildReply null
+        ' after 120 s in phase3/verify-build-1c.json) but push 236 does (buildPush true), so push 236 ends this
+        ' wait as well as the reply.
+        If bStage = 1 And (bReplied Or bPushed) Then WebSocket.StopLoop
+        If bStage = 2 And bPushed Then WebSocket.StopLoop
+        If bStage = 3 And bSentinel Then WebSocket.StopLoop
+    End Sub
+
+    ' The build, after a compile with no errors (a warning does not stop it, as in tbbuild). The page waits for
+    ' the licence result (push 250) before it sends doBuild, and so does this: doBuild is never sent before
+    ' that push. If it never comes the build does not happen, and the result is exit 5 with tbbuild's message
+    ' for the same case. Then doBuild goes out on the debugger channel and the build ends with its reply and
+    ' push 236; its console lines are the output events' text.
+    Private Sub RunBuild()
+        Dim ok As Boolean
+        phase = PH_BUILD
+        bStage = 0
+        ' The page's own rule (main.js, on debugger connect; the same in BETA 1010): with no key, or one shorter than
+        ' 84 characters, it declares COMMUNITY itself and does not wait, and the compiler sends no push 250 then.
+        If Not rHaveLicenceResult And Len(licence) < LICENCE_MIN_LEN Then
+            rLicenceResult = 0
+            rHaveLicenceResult = True
+            rLicenceLocal = True
+            sNote "the licence key is empty or shorter than " & CStr(LICENCE_MIN_LEN) & " characters, so the edition is Community, as the IDE page decides it, and push 250 is not waited for"
+        End If
+        If Not rHaveLicenceResult Then
+            waitingFor = "the licence result (root push 250)"
+            inRun = True
+            If Trace.IsOn() Then Trace.Log "run build: waiting for the licence result"
+            ok = WebSocket.Run(LICENCE_WAIT_MS)
+            inRun = False
+            If rFailed Then Exit Sub
+            If bCrashed Then
+                phase = PH_END
+                FinishBuild
+                Exit Sub
+            End If
+            If Not rHaveLicenceResult Then
+                phase = PH_END
+                rExit = 5
+                rMessage = "cannot build: the compiler had not answered the licence key's validation after " & CStr(LICENCE_WAIT_MS \ 1000) & " s, so no build was asked for"
+                Exit Sub
+            End If
+        End If
+        Mark "licence result"
+        If oLlvm Then
+            ' a licence that does not allow LLVM is refused before doBuild: the compiler would ignore the options
+            ' and build with the default compiler without a word (never edited, never worked around)
+            Dim refusal As String = LlvmRefusal()
+            If Len(refusal) > 0 Then
+                phase = PH_END
+                sFail 2, refusal
+                Exit Sub
+            End If
+        End If
+        ' a server registered before the compiler's first LLVM build, outside this process's compiler job
+        CacheServer.Ensure installRoot, oLlvm
+        bStage = 1
+        waitingFor = "the build's reply"
+        Dim req As String = "{""seq"":1,""type"":""request"",""command"":""doBuild"",""arguments"":{""projectFullPath"":" & Json.Quote(projectPath) & ",""cleanOnly"":false,""ignoreOldBuild"":false}}"
+        Dim hook As String = Environ$("TBLAUNCH_TEST_END_COMPILER")
+        If hook = "native-exception" Then
+            ' test aid (NOTES.md): a crash's NATIVE EXCEPTION line in the console, the compiler left up with its
+            ' connections open, and doBuild not sent
+            BuildOutput "[BUILD] Starting..." & vbLf & "7 12:00:00 NATIVE EXCEPTION: ACCESS_VIOLATION (written by the test hook)" & vbLf
+        ElseIf Not WebSocket.SendText(chId(ccDebugger), req) Then
+            sFail 2, "debugger: the doBuild request could not be sent"
+            Exit Sub
+        End If
+        rBuildSeen = True
+        Mark "doBuild sent"
+        If Trace.IsOn() Then Trace.Log "tx debugger doBuild"
+        If hook = "build" Then
+            ' test aid (NOTES.md): the compiler is ended as a crash would end it, right after doBuild went out
+            If Trace.IsOn() Then Trace.Log "test hook: TerminateProcess on the compiler"
+            Proc.TestTerminate cp
+        End If
+        inRun = True
+        ok = WebSocket.Run(BUILD_WAIT_MS)
+        inRun = False
+        If rFailed Then Exit Sub
+        If oRun And bExecSeen Then
+            ' the procedure is running: RunWait below waits for it, not for the reply or push 236
+            bStage = 3
+        ElseIf bReplied Then
+            bStage = 2
+            ' push 236 follows a reply that says success; after a failed build it does not come (checked on
+            ' Sample 23), so that wait is skipped. The reply only shortens the wait: the log decides the result.
+            If Not bPushed And InStr(bReply, """success"":true") > 0 Then
+                waitingFor = "the build's completion push (236)"
+                inRun = True
+                ok = WebSocket.Run(PUSH_WAIT_MS)
+                inRun = False
+                If rFailed Then Exit Sub
+            End If
+        ElseIf bPushed And Not oRun Then
+            ' Push 236 without a reply: the project has a [RunAfterBuild] procedure (Step 3). The linker's lines
+            ' are in, and the "[BUILD] Executing" line and the procedure's first output follow within
+            ' milliseconds (tbbuild's log has them); read for a moment longer, so that the log is not cut short,
+            ' and do not wait for the procedure to end (build does not wait for it).
+            bStage = 4
+            waitingFor = "the first output of a [RunAfterBuild] procedure"
+            inRun = True
+            ok = WebSocket.Run(PUSH_SETTLE_MS)
+            inRun = False
+            If rFailed Then Exit Sub
+        End If
+        If oRun Then
+            If HasSuccessLine() Then
+                RunWait
+                If rFailed Then Exit Sub
+            End If
+        End If
+        Mark "build done"
+        phase = PH_END
+        FinishBuild
+    End Sub
+
+    ' ================================================================================
+    ' Run (tblaunch run, Step 3): the output of the [RunAfterBuild] procedure
+    ' ================================================================================
+
+    ' Set before Compile, after SetBuild. QuietMs: the capture is complete after this long with no output
+    ' (tbrun --quiet, 2500). RunTimeoutMs: the longest wait from the procedure's Executing line (tbrun
+    ' --timeout, 120 s). ExpectSentinel: the project was wrapped by tbrun's wrapper (scripts/lib/tb-probe.mjs),
+    ' so a missing sentinel line means the procedure ended before it returned (exit 5).
+    ' Sentinel: the line that says the procedure returned, "" for tbrun's.
+    ' Wrap: tblaunch run adds tbrun's wrapper to the packed copy of a project folder (Pack.SetWrap), which
+    ' then expects the sentinel. False with --no-wrap or a --sentinel of the caller's own.
+    Public Sub SetRun(ByVal QuietMs As Long, ByVal RunTimeoutMs As Long, ByVal ExpectSentinel As Boolean, ByVal Sentinel As String, ByVal Wrap As Boolean, Optional ByVal MaxLines As Long = 0)
+        oRun = True
+        oWrap = Wrap
+        If Wrap Then Pack.SetWrap TBRUN_SENTINEL Else Pack.SetWrap ""
+        If Len(Sentinel) > 0 Then oSentinel = Sentinel Else oSentinel = TBRUN_SENTINEL
+        oQuietMs = QuietMs
+        oRunTimeoutMs = RunTimeoutMs
+        If MaxLines > 0 Then oMaxLines = MaxLines
+        oExpectSentinel = ExpectSentinel
+        eExecIdx = -1
+        rReturned = -1
+    End Sub
+
+    Private Function ElapsedMs(ByVal TFrom As LongLong) As Long
+        Dim us As LongLong = Proc.TicksToUs(Proc.NowTicks() - TFrom)
+        If us > 2000000000 Then Return 2000000
+        Return CLng(us \ 1000)
+    End Function
+
+    ' A binary's linker success line is in the console: the procedure can run. (A package does not run one.)
+    Private Function HasSuccessLine() As Boolean
+        Dim i As Long
+        For i = 0 To bLineCount - 1
+            If sStarts(bLines(i), OK_PREFIX) Then Return True
+        Next
+        Return False
+    End Function
+
+    ' Waits for the [RunAfterBuild] procedure, as tbrun does: first for its "[BUILD] Executing" line, then until the
+    ' sentinel line, or the console has been quiet for oQuietMs, or oRunTimeoutMs have passed since the Executing
+    ' line. Polls in 100 ms slices of the message loop (a handler stops a slice early on the sentinel); the clock
+    ' is the performance counter, so a slice that returns late cannot shorten a wait.
+    Private Sub RunWait()
+        Dim ok As Boolean
+        Dim t0 As LongLong = Proc.NowTicks()
+        Dim tExec As LongLong
+        bStage = 3
+        waitingFor = "the [RunAfterBuild] procedure's Executing line"
+        If bLastOut = 0 Then bLastOut = t0
+        bWaitT0 = t0
+        Do While Not bExecSeen
+            If ElapsedMs(t0) >= EXEC_START_MS Then Exit Do
+            If bCrashed Then Exit Do
+            inRun = True
+            ok = WebSocket.Run(100)
+            inRun = False
+            If rFailed Then Exit Sub
+        Loop
+        If Not bExecSeen Then Exit Sub
+        tExec = bExecTicks
+        waitingFor = "the [RunAfterBuild] procedure's output"
+        Do
+            If bSentinel Or bCrashed Or bTruncated Then Exit Do
+            If ElapsedMs(bLastOut) >= oQuietMs Then Exit Do
+            If ElapsedMs(tExec) >= oRunTimeoutMs Then
+                bRunTimedOut = True
+                Exit Do
+            End If
+            inRun = True
+            ok = WebSocket.Run(100)
+            inRun = False
+            If rFailed Then Exit Sub
+        Loop
+        Mark "run done"
+    End Sub
+
+    ' Called for every frame received while RunWait waits: ends the loop when the wait's own limits have passed.
+    ' The loop's 100 ms slice is a WM_TIMER, and Windows delivers a timer message only when no other message is
+    ' waiting, so a stream of socket messages (a procedure printing in an endless loop) starves it. RunWait
+    ' re-evaluates its conditions when the loop returns, so this only has to return the loop.
+    Private Sub RunClockCheck()
+        If Not inRun Then Exit Sub
+        If bStage <> 3 Then Exit Sub
+        If Not bExecSeen Then
+            If ElapsedMs(bWaitT0) >= EXEC_START_MS Then WebSocket.StopLoop
+        ElseIf ElapsedMs(bExecTicks) >= oRunTimeoutMs Then
+            WebSocket.StopLoop
+        ElseIf ElapsedMs(bLastOut) >= oQuietMs Then
+            WebSocket.StopLoop
+        End If
+    End Sub
+
+    ' A clearDebugConsole event (Debug.Cls sends one between the outputs around it): the console's lines so far
+    ' move to rErased, as tbrun's keepClears keeps what each clear erases.
+    Private Sub BuildClear()
+        Dim i As Long
+        bClears += 1
+        bLastOut = Proc.NowTicks()
+        If Len(JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
+        bPartial = ""
+        For i = cStart To bLineCount - 1
+            If sStarts(LineAt(i), EXECUTING_PREFIX) Then eExecIdx = rErasedCount
+            AddTo rErased, rErasedCount, bRaw(i)
+        Next
+        cStart = bLineCount
+    End Sub
+
+    Private Sub AddBuildLine(ByVal Raw As String)
+        Dim s As String = Raw
+        If Right$(s, 1) = vbCr Then s = Left$(s, Len(s) - 1)
+        If bExecSeen Then
+            ' the debuggee's lines: the cap
+            If bTruncated Then
+                bDropped += 1
+                Exit Sub
+            End If
+            If bLineCount - bFirstDeb >= oMaxLines Or bStoredChars + Len(s) > MAX_OUTPUT_CHARS Then
+                bTruncated = True
+                bDropped = 1
+                Exit Sub
+            End If
+            bStoredChars += Len(s)
+        End If
+        AddTo bRaw, bRawCount, s
+        If bDebFrom >= 0 Then AddTo bLines, bLineCount, vbNullString Else AddTo bLines, bLineCount, JsTrim(Raw)
+    End Sub
+
+    ' What a truncated capture says about itself (the message of exit 5, and the one line on standard error).
+    Private Function TruncatedText() As String
+        Dim t As String = "the procedure printed more than the capture keeps (" & CStr(oMaxLines) & " lines or " & CStr(MAX_OUTPUT_CHARS \ 1000000) & " million characters: --max-output)"
+        If bMsgTooBig Then t = "the procedure printed faster than the capture can take it (the debugger sent a message of more than " & CStr(MAX_DEBUGGER_MESSAGE \ 1048576) & " MB)"
+        Return t & "; the capture ends there and the run was stopped as a run timeout stops it; " & CStr(bDropped) & " later line(s) were dropped"
+    End Function
+
+    ' The trimmed line I: bLines holds it, except for a run's debuggee lines, which only bRaw holds.
+    Private Function LineAt(ByVal I As Long) As String
+        If bDebFrom >= 0 And I >= bDebFrom Then Return JsTrim(bRaw(I))
+        Return bLines(I)
+    End Function
+
+    ' The line feeds in Text from position From on.
+    Private Function CountLf(ByRef Text As String, ByVal From As Long) As Long
+        Dim n As Long = 0
+        Dim p As Long = InStr(From, Text, vbLf)
+        Do While p > 0
+            n += 1
+            p = InStr(p + 1, Text, vbLf)
+        Loop
+        Return n
+    End Function
+
+    ' tbrun's judgement of a capture (scripts/tbrun.mjs, checkCapture and the code after it), once the build
+    ' is finished. rExit 5 (the build failed) becomes 2, a crash 4, as tbrun's exit codes say. The capture
+    ' is kept in rRunOut whatever the exit code.
+    Private Sub RunFinish()
+        Dim i As Long
+        Dim lo As Long = cStart
+        Dim hi As Long = bLineCount - 1
+        Dim sentAt As Long = -1
+        Dim afterOk As Boolean = True
+        Dim bad As String
+        Dim printed As Long
+        ' the capture: lines since the last clear, blank ends trimmed (tbrun's strip)
+        Do While lo <= hi
+            If Len(LineAt(lo)) > 0 Then Exit Do
+            lo += 1
+        Loop
+        Do While hi >= lo
+            If Len(LineAt(hi)) > 0 Then Exit Do
+            hi -= 1
+        Loop
+        For i = lo To hi
+            If sSame(bRaw(i), oSentinel) Then sentAt = i
+        Next
+        If sentAt >= 0 Then
+            For i = sentAt + 1 To hi
+                If Not sSame(bRaw(i), AFTER_RETURN_TEXT) Then afterOk = False
+            Next
+        End If
+        If sentAt >= 0 And afterOk Then
+            rReturned = 1
+        ElseIf oExpectSentinel Then
+            rReturned = 0
+        Else
+            rReturned = -1
+        End If
+        rRunOutCount = 0
+        For i = lo To hi
+            If Not (i = sentAt And rReturned = 1) Then AddTo rRunOut, rRunOutCount, bRaw(i)
+        Next
+        If rReturned = 1 Then printed = sentAt - lo Else printed = rRunOutCount
+        ' a crash: the compiler is the process the procedure runs in
+        If Len(bCloseText) > 0 Or bCrashed Then
+            bad = CrashLineInBuild()
+            rExit = 4
+            If Len(bad) > 0 Then
+                rMessage = bad
+            ElseIf Len(bCloseText) > 0 Then
+                rMessage = bCloseText
+            Else
+                rMessage = "the compiler crashed during the run"
+            End If
+            Exit Sub
+        End If
+        If rExit = 5 Then rExit = 2
+        If rExit <> 0 Then Exit Sub
+        ' the build or the procedure's code generation failed: the failure line is still in the console, because
+        ' the procedure's Debug.Cls never ran (tbrun: buildFailed), or a clear erased it after the run started (lost)
+        ' When the build wrote its file and the failure line sits after the Executing line (or is the compiler's codegen
+        ' line), the exe has linked and the line comes from the compiler compiling again for its own run: that is the
+        ' compiler's run failing, not the build (CompilerRunFailed; `run --exe` still runs the exe).
+        ' A build that linked (rBuilt) can still have failure lines before its Executing line (tbRegExp under LLVM on
+        ' BETA 1010 writes "LLVM compilation error in 'StaticRegex.AppendStr'" there as well): they are kept apart as
+        ' the build log's (BuildLogFailure), and every line is read, so that a later one after Executing is found.
+        Dim firstFail As Long = -1
+        For i = lo To hi
+            If IsFailureLine(LineAt(i)) Then
+                If firstFail < 0 Then firstFail = i
+                If Len(rBuilt) = 0 Then Exit For
+                If FailureIsCompilerRun(i, lo) Then
+                    If Not rCompRunFailed Then
+                        rCompRunFailed = True
+                        rCompRunMsg = LineAt(i)
+                    End If
+                ElseIf Len(rLogFailMsg) = 0 Then
+                    rLogFailMsg = LineAt(i)
+                End If
+            End If
+        Next
+        If firstFail >= 0 Then
+            rExit = 2
+            rMessage = "the build or the procedure's code generation failed, so the procedure never ran; the console holds the IDE's build log, not its output: " & LineAt(firstFail)
+            Exit Sub
+        End If
+        If eExecIdx >= 0 Then
+            For i = eExecIdx + 1 To rErasedCount - 1
+                If IsFailureLine(JsTrim(rErased(i))) Then
+                    rExit = 2
+                    rMessage = "the procedure's Debug.Cls erased a failure the IDE reported as the procedure started: " & JsTrim(rErased(i))
+                    If Len(rBuilt) > 0 Then
+                        rCompRunFailed = True
+                        rCompRunMsg = JsTrim(rErased(i))
+                    End If
+                    Exit Sub
+                End If
+            Next
+        End If
+        If Not bExecSeen Then
+            rExit = 3
+            rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & CStr(EXEC_START_MS \ 1000) & " s after the build"
+            Exit Sub
+        End If
+        If bTruncated Then
+            rExit = 5
+            rMessage = TruncatedText()
+            Exit Sub
+        End If
+        If printed = 0 And eExecIdx >= 0 And rReturned <> 0 Then
+            rExit = 3
+            rMessage = "the procedure ran but printed nothing after its last Debug.Cls"
+            Exit Sub
+        End If
+        If rReturned = 0 Then
+            rExit = 5
+            rMessage = "the procedure ended before it returned (End, or an error that ended the run), or it was still running and silent after " & CStr(oQuietMs) & " ms; what it printed is printed all the same"
+        End If
+    End Sub
+
+    ' The file the build wrote (the path of "[BUILD] Launch EXE '...'"), "" when it wrote none.
+    Public Function BuiltFile() As String
+        Return rBuilt
+    End Function
+
+    ' True when the build wrote its file and the compiler's own run of the procedure failed code generation (exit 2):
+    ' the failure is the run's stage, not the build's, and the exe the build wrote is good to run.
+    Public Function CompilerRunFailed() As Boolean
+        Return rCompRunFailed
+    End Function
+
+    ' True when `run` ended with exit 2 on failure lines although the build wrote its exe: the compiler's run failed
+    ' (CompilerRunFailed), or the build log holds a failure line before the Executing line that the build went on
+    ' past ("buildLogFailure" in --json). `run --exe` runs the exe then.
+    Public Function ExeWrittenDespiteFailure() As Boolean
+        Return Len(rBuilt) > 0 And (rCompRunFailed Or Len(rLogFailMsg) > 0)
+    End Function
+
+    ' Whether the failure line at index I (the capture starts at Lo) belongs to the compiler's own run: the compiler's
+    ' codegen line anywhere, or any failure line after the "[BUILD] Executing" line (in the capture, or erased by a clear).
+    Private Function FailureIsCompilerRun(ByVal I As Long, ByVal Lo As Long) As Boolean
+        Dim j As Long
+        If sStarts(LineAt(I), "[LLVM] codegen error occurred when compiling ") Then Return True
+        If eExecIdx >= 0 Then Return True
+        For j = Lo To I - 1
+            If sStarts(LineAt(j), EXECUTING_PREFIX) Then Return True
+        Next
+        Return False
+    End Function
+
+    ' What `run` prints on standard output: the capture, a line each. Nothing for exit 1, whose diagnostics are
+    ' compile's text.
+    Public Function RunText() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        For i = 0 To rRunOutCount - 1
+            If i > 0 Then b.Append vbCrLf
+            b.Append rRunOut(i)
+        Next
+        Return b.Value()
+    End Function
+
+    ' The fields `run --json` adds after build's: the capture and what judged it.
+    Public Function RunJsonFields() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append ",""run"":{""output"":["
+        For i = 0 To rRunOutCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(rRunOut(i))
+        Next
+        b.Append "],""erased"":["
+        For i = 0 To rErasedCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(rErased(i))
+        Next
+        b.Append "],""executing"":" & JsonOrNull(bExecLine)
+        b.Append ",""returned"":" & IIf(rReturned < 0, "null", IIf(rReturned = 1, "true", "false"))
+        b.Append ",""timedOut"":" & BoolJson(bRunTimedOut)
+        b.Append ",""truncated"":" & BoolJson(bTruncated) & ",""droppedLines"":" & CStr(bDropped) & ",""maxOutputLines"":" & CStr(oMaxLines)
+        b.Append ",""clears"":" & CStr(bClears)
+        b.Append ",""compilerRun"":{""failed"":" & BoolJson(rCompRunFailed) & ",""message"":" & JsonOrNull(rCompRunMsg) & "}"
+        b.Append ",""buildLogFailure"":" & JsonOrNull(rLogFailMsg)
+        b.Append ",""stoppedExecution"":" & CStr(bStopped)
+        b.Append ",""quietMs"":" & CStr(oQuietMs) & ",""runTimeoutMs"":" & CStr(oRunTimeoutMs) & "}"
+        Return b.Value()
+    End Function
+
+    ' One output event of the build: the compiler's lines (up to the Executing line) as the console shows them
+    ' (tags dropped, character references decoded); the debuggee's lines after it are taken raw, because the
+    ' debugger channel carries a Debug.Print as written (the pages state "<r/>", not "" or "&lt;r/&gt;"). Split
+    ' into lines at the line feeds, each trimmed as tbbuild's console reader trims.
+    Private Sub BuildOutput(ByVal Html As String)
+        Dim text As String = Html
+        If Not bExecSeen Then text = PlainText(Html)
+        Dim p As Long
+        Dim ln As String
+        If Trace.IsOn() Then Trace.Log "build output: " & Left$(Replace(text, vbCrLf, "|"), 200)
+        bLastOut = Proc.NowTicks()
+        If bTruncated Then
+            ' past the cap: the lines are only counted (a flood's frames are large, so nothing else is done with them)
+            bDropped += CountLf(text, 1)
+            If oRun And inRun Then WebSocket.StopLoop
+            Exit Sub
+        End If
+        bPartial = bPartial & text
+        Dim start As Long = 1
+        Do
+            p = InStr(start, bPartial, vbLf)
+            If p = 0 Then Exit Do
+            AddBuildLine Mid$(bPartial, start, p - start)
+            start = p + 1
+            If bTruncated Then
+                bDropped += CountLf(bPartial, start)
+                start = Len(bPartial) + 1
+                If oRun And inRun Then WebSocket.StopLoop
+                Exit Do
+            End If
+            ln = LineAt(bLineCount - 1)
+            If InStr(ln, "NATIVE EXCEPTION:") > 0 Then StartBuildCrashTimer
+            If sStarts(ln, EXECUTING_PREFIX) Then
+                If Not bExecSeen Then
+                    bFirstDeb = bLineCount
+                    If oRun Then bDebFrom = bLineCount
+                End If
+                bExecSeen = True
+                bExecLine = ln
+                bExecTicks = Proc.NowTicks()
+                ' end the wait for this line at once: under a flood the 100 ms slice's timer message never comes
+                ' (a run's build wait ends here too: push 236 and the doBuild reply come only after the procedure
+                ' has ended, so a procedure that never ends would otherwise keep the wait for BUILD_WAIT_MS and
+                ' --run-timeout would never start)
+                If inRun And (bStage = 3 Or (bStage = 1 And oRun)) Then WebSocket.StopLoop
+            End If
+            If oRun Then
+                If sSame(bRaw(bRawCount - 1), oSentinel) Then bSentinel = True
+            End If
+        Loop
+        bPartial = Mid$(bPartial, start)
+        If InStr(bPartial, "NATIVE EXCEPTION:") > 0 Then StartBuildCrashTimer
+        If bSentinel Then BuildCheck
+    End Sub
+
+    ' A NATIVE EXCEPTION line in the build's console: the compiler crashed, and the connections may stay open
+    ' (the crash writes the line, then the compiler restarts). tbbuild decides after two seconds with no success
+    ' line after it; so does this, through BuildCrashTimerProc.
+    Private Sub StartBuildCrashTimer()
+        If bCrashTimer <> 0 Then Exit Sub
+        bCrashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf BuildCrashTimerProc)
+        If Trace.IsOn() Then Trace.Log "build: a NATIVE EXCEPTION line; the build's wait ends in " & CStr(CRASH_GRACE_MS) & " ms unless it finishes first"
+    End Sub
+
+    ' Windows calls this, so it handles its own errors (Guard.twin). It only ends the wait: FinishBuild reads the
+    ' log, where a success line wins and otherwise the first failure line (a NATIVE EXCEPTION one included) is the
+    ' message, with exit 5.
+    Private Sub BuildCrashTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        On Error GoTo Oops
+        SsKillTimer 0, TimerId
+        bCrashTimer = 0
+        If phase <> PH_BUILD Then Exit Sub
+        bCrashed = True
+        If inRun Then WebSocket.StopLoop
+        Exit Sub
+Oops:
+        Guard.Die "the build's crash timer procedure (Session.twin)"
+    End Sub
+
+    Private Sub BuildReply(ByVal It As CodecItem)
+        bReply = Json.Serialize(It.JsonDoc)
+        If Trace.IsOn() Then Trace.Log "rx debugger doBuild reply: " & Left$(bReply, 300)
+        If Not bReplied Then Mark "doBuild reply"
+        bReplied = True
+        BuildCheck
+    End Sub
+
+    ' tbbuild's rule on the log: it starts at "[BUILD] Starting..."; a binary has succeeded at its linker's
+    ' SUCCESS line, a package at "[BUILD] successful." after its TWINPACK line; otherwise the first failure line
+    ' is the message, except the bare "[BUILD] failed" line, which says nothing: the message is then the lines
+    ' between the last "[BUILD] Starting..." and it ("[BUILD] error binding to subroutine Main()", "[BUILD] licence
+    ' restriction - ..."), joined with " | ", and "[BUILD] failed" itself only when there are none. A success line wins over a
+    ' failure line, as in tbbuild, since a build goes on after "[BUILD] failed to use project.iconForm setting". The console
+    ' lines, not the reply's success flag, decide.
+    Private Sub FinishBuild()
+        Dim i As Long
+        Dim line As String
+        Dim start As Long = -1
+        Dim failing As String
+        Dim failAt As Long = -1
+        Dim pkgFile As String
+        Dim havePkg As Boolean = False
+        If Len(JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
+        bPartial = ""
+        If bTruncated And Not bTruncNoted Then
+            bTruncNoted = True
+            StdIo.ErrOut "tblaunch: " & TruncatedText()
+        End If
+        For i = 0 To bLineCount - 1
+            If sSame(bLines(i), "[BUILD] Starting...") Then
+                start = i
+                Exit For
+            End If
+        Next
+        If start >= 0 Then
+            For i = start To bLineCount - 1
+                line = LineAt(i)
+                ' a run keeps the debuggee's lines in its capture only; the log stops at the Executing line
+                If bDebFrom < 0 Or i < bDebFrom Then AddTo rBuildLog, rBuildLogCount, line
+                If Len(rBuilt) = 0 Then
+                    If sStarts(line, OK_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(OK_PREFIX) + 1 Then
+                        rBuilt = Mid$(line, Len(OK_PREFIX) + 1, Len(line) - Len(OK_PREFIX) - 1)
+                    ElseIf Not havePkg And sStarts(line, PKG_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(PKG_PREFIX) + 1 Then
+                        havePkg = True
+                        pkgFile = Mid$(line, Len(PKG_PREFIX) + 1, Len(line) - Len(PKG_PREFIX) - 1)
+                    ElseIf havePkg And sSame(line, "[BUILD] successful.") Then
+                        rBuilt = pkgFile
+                    End If
+                End If
+                If Len(failing) = 0 Then
+                    If IsFailureLine(line) Then
+                        failing = line
+                        failAt = i
+                    End If
+                End If
+            Next
+        End If
+        ' a crash line before "[BUILD] Starting..." (tbbuild would wait for the start): reported all the same
+        If start < 0 And Len(failing) = 0 Then failing = CrashLineInBuild()
+        If Len(rBuilt) > 0 Then Exit Sub
+        rExit = 5
+        If Len(failing) > 0 Then
+            rMessage = failing
+            If failAt >= 0 And sSame(failing, "[BUILD] failed") Then
+                Dim lead As String = LinesBeforeFailure(failAt)
+                If Len(lead) > 0 Then rMessage = lead
+            End If
+        ElseIf Len(bCloseText) > 0 Then
+            rMessage = bCloseText
+        ElseIf Not bReplied Then
+            If start >= 0 Then
+                rMessage = "the build started and reported nothing for " & CStr(BUILD_WAIT_MS \ 1000) & " s"
+            Else
+                rMessage = "the build did not start in " & CStr(BUILD_WAIT_MS \ 1000) & " s"
+            End If
+        ElseIf start < 0 Then
+            rMessage = "the compiler answered doBuild but wrote no build log (no [BUILD] Starting... line)"
+        Else
+            rMessage = "the build ended with neither a success line nor a failure line; its last line was: " & rBuildLog(rBuildLogCount - 1)
+        End If
+    End Sub
+
+    ' The non-empty console lines from the last "[BUILD] Starting..." before line FailAt up to it, joined with " | "; "" when none.
+    Private Function LinesBeforeFailure(ByVal FailAt As Long) As String
+        Dim j As Long = FailAt - 1
+        Do While j >= 0
+            If sSame(LineAt(j), "[BUILD] Starting...") Then Exit Do
+            j -= 1
+        Loop
+        Dim text As String
+        Dim line As String
+        For j = j + 1 To FailAt - 1
+            line = JsTrim(LineAt(j))
+            If Len(line) > 0 Then
+                If Len(text) > 0 Then text = text & " | "
+                text = text & line
+            End If
+        Next
+        Return text
+    End Function
+
+    ' tbbuild's BUILD_FAILED and BUILD_CRASHED.
+    Private Function IsFailureLine(ByVal L As String) As Boolean
+        Dim rest As String = ""
+        If sStarts(L, "[LINKER] ") Then
+            rest = Mid$(L, Len("[LINKER] ") + 1)
+        ElseIf sStarts(L, "[BUILD] ") Then
+            rest = Mid$(L, Len("[BUILD] ") + 1)
+        End If
+        If Len(rest) > 0 Then
+            If WordStart(rest, "FAILED") Or WordStart(rest, "ERROR") Or WordStart(rest, "failed") Then Return True
+        End If
+        If sStarts(L, "[LINKER] compilation (codegen) error") Then Return True
+        If sStarts(L, "LLVM compilation error in ") Then Return True
+        If InStr(L, "NATIVE EXCEPTION:") > 0 Then Return True
+        Return False
+    End Function
+
+    ' S starts with W and the next character, if any, is not a word character (a regular expression's \b).
+    Private Function WordStart(ByVal S As String, ByVal W As String) As Boolean
+        If Not sStarts(S, W) Then Return False
+        If Len(S) = Len(W) Then Return True
+        Dim c As String = Mid$(S, Len(W) + 1, 1)
+        Return InStr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", c) = 0
+    End Function
+
+    Private Function sStarts(ByVal S As String, ByVal P As String) As Boolean
+        Return StrComp(Left$(S, Len(P)), P, vbBinaryCompare) = 0
+    End Function
+
+    Private Function sSame(ByVal A As String, ByVal B As String) As Boolean
+        Return StrComp(A, B, vbBinaryCompare) = 0
+    End Function
+
+    Private Function CrashLineInBuild() As String
+        Dim i As Long
+        For i = 0 To bLineCount - 1
+            If InStr(LineAt(i), "NATIVE EXCEPTION:") > 0 Then Return LineAt(i)
+        Next
+        Return ""
+    End Function
+
+    ' What an element's textContent would be: tags dropped, character references decoded.
+    Private Function PlainText(ByVal Html As String) As String
+        Dim b As New JsonBuf
+        Dim i As Long = 1
+        Dim n As Long = Len(Html)
+        Dim ch As String
+        Dim j As Long
+        Dim v As Long
+        Do While i <= n
+            ch = Mid$(Html, i, 1)
+            If ch = "<" Then
+                j = InStr(i + 1, Html, ">")
+                If j = 0 Then
+                    b.Append Mid$(Html, i)
+                    Exit Do
+                End If
+                i = j + 1
+            ElseIf ch = "&" Then
+                j = InStr(i + 1, Html, ";")
+                v = -1
+                If j > 0 And j - i <= 10 Then v = EntityCode(Mid$(Html, i + 1, j - i - 1))
+                If v > 0 Then
+                    b.AppendUnit v
+                    i = j + 1
+                Else
+                    b.Append ch
+                    i += 1
+                End If
+            Else
+                b.Append ch
+                i += 1
+            End If
+        Loop
+        Return b.Value()
+    End Function
+
+    ' The code of an HTML character reference (the five named ones, nbsp, &#nn; and &#xhh;), or -1.
+    Private Function EntityCode(ByVal E As String) As Long
+        Select Case E
+            Case "amp"
+                Return 38
+            Case "lt"
+                Return 60
+            Case "gt"
+                Return 62
+            Case "quot"
+                Return 34
+            Case "apos"
+                Return 39
+            Case "nbsp"
+                Return 160
+        End Select
+        Dim v As Long = 0
+        Dim i As Long
+        Dim c As Long
+        If Left$(E, 2) = "#x" Or Left$(E, 2) = "#X" Then
+            If Len(E) < 3 Or Len(E) > 6 Then Return -1
+            For i = 3 To Len(E)
+                c = AscW(Mid$(E, i, 1))
+                If c >= 48 And c <= 57 Then
+                    v = v * 16 + (c - 48)
+                ElseIf c >= 97 And c <= 102 Then
+                    v = v * 16 + (c - 87)
+                ElseIf c >= 65 And c <= 70 Then
+                    v = v * 16 + (c - 55)
+                Else
+                    Return -1
+                End If
+            Next
+        ElseIf Left$(E, 1) = "#" Then
+            If Len(E) < 2 Or Len(E) > 6 Then Return -1
+            For i = 2 To Len(E)
+                c = AscW(Mid$(E, i, 1))
+                If c < 48 Or c > 57 Then Return -1
+                v = v * 10 + (c - 48)
+            Next
+        Else
+            Return -1
+        End If
+        If v < 1 Or v > 65535 Then Return -1
+        Return v
+    End Function
+
+    ' What `build` prints after the compile's text: the file written, and for exit 5 the log (tbbuild prints
+    ' the log of a failed build on standard output).
+    Public Function BuildText() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        If Len(rBuilt) > 0 Then b.Append "built: " & rBuilt
+        If rExit = 5 Then
+            For i = 0 To rBuildLogCount - 1
+                If b.Length > 0 Then b.Append vbCrLf
+                b.Append rBuildLog(i)
+            Next
+        End If
+        Return b.Value()
+    End Function
+
+    ' The fields `build --json` adds to the compile's object, tbbuild's `built` and `buildLog` among them.
+    Public Function BuildJsonFields() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        Dim tDone As LongLong = MarkTicks("build done")
+        b.Append ",""built"":" & JsonOrNull(rBuilt)
+        b.Append ",""buildLog"":["
+        For i = 0 To rBuildLogCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(rBuildLog(i))
+        Next
+        b.Append "],""buildAttempted"":" & BoolJson(rBuildSeen)
+        b.Append ",""buildReply"":" & IIf(Len(bReply) > 0, bReply, "null")
+        b.Append ",""buildPush"":" & BoolJson(bPushed)
+        b.Append ",""cacheServer"":" & CacheServer.JsonObject()
+        b.Append ",""buildMs"":{""doBuildToDone"":" & MsBetween(MarkTicks("doBuild sent"), tDone) & ",""launchToDone"":" & MsBetween(tLaunch, tDone) & ",""startToDone"":" & MsBetween(tStart, tDone) & "}"
+        If rExit = 5 And Not rFailed Then b.Append ",""failed"":true"
+        Return b.Value()
+    End Function
+
+    ' What tbbuild prints: the rows, then the counts; the message and the timing after.
+    Public Function ResultText() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        If isDone Then
+            For i = 0 To rRowCount - 1
+                b.Append rRows(i) & vbCrLf
+            Next
+            b.Append "--- " & CStr(rCounts(0)) & " error(s), " & CStr(rCounts(1)) & " warning(s), " & CStr(rCounts(2)) & " hint(s), " & CStr(rCounts(3)) & " info" & vbCrLf
+        End If
+        Dim tDone As LongLong = MarkTicks("compile done")
+        If tDone <> 0 Then
+            b.Append "compile done: " & MsBetween(tLaunch, tDone) & " ms after the launch, " & MsBetween(tStart, tDone) & " ms after the start"
+        End If
+        Return b.Value()
+    End Function
+
+End Module

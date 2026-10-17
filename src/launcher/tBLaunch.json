@@ -1,0 +1,6 @@
+{
+	"include": [
+		["../shared/Sources/Win32.twin", "Sources/Win32.twin"],
+		["../shared/Sources/DllVersion.twin", "Sources/DllVersion.twin"]
+	]
+}

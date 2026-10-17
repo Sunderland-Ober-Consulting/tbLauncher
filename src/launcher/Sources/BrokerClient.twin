@@ -1,0 +1,281 @@
+' BrokerClient.twin: tblaunch as a client of the private-desktop broker (the contract is WIP.Broker.md of the
+' docs repo; the broker's own code is Sources/Broker/).
+'
+' One connection to the broker's pipe per process, opened on first use and kept until the process ends
+' (closing it would end every lease it holds that is not held by a process). Lines of JSON, one reply for
+' each request, matched by id. When the pipe does not answer, this exe is run as `broker start` (with the same
+' --pipe when TBLAUNCH_BROKER_PIPE names one, and the options of TBLAUNCH_BROKER_OPTIONS, such as --prefix r11a-), waited for, and the pipe tried again: the broker is a copy of
+' tblaunch itself, so no tbbroker.exe need be installed.
+'
+' The pipe is \\.\pipe\tbbroker-<USERNAME> unless TBLAUNCH_BROKER_PIPE names another (tb-broker.mjs reads no
+' environment variable for it; this one is tblaunch's own). TB_BROKER=off does without the broker.
+'
+' A caller that cannot lease (the broker is off, cannot be reached or started, refused) gets False and a Why,
+' and makes the desktop it needs itself, as before.
+Module BrokerClient
+
+    Private Type BcStartup
+        cb As Long
+        lpReserved As LongPtr
+        lpDesktop As LongPtr
+        lpTitle As LongPtr
+        dwX As Long
+        dwY As Long
+        dwXSize As Long
+        dwYSize As Long
+        dwXCountChars As Long
+        dwYCountChars As Long
+        dwFillAttribute As Long
+        dwFlags As Long
+        wShowWindow As Integer
+        cbReserved2 As Integer
+        lpReserved2 As LongPtr
+        hStdInput As LongPtr
+        hStdOutput As LongPtr
+        hStdError As LongPtr
+    End Type
+
+    Private Type BcProcess
+        hProcess As LongPtr
+        hThread As LongPtr
+        dwProcessId As Long
+        dwThreadId As Long
+    End Type
+
+    Private Declare PtrSafe Function BcCreateFile Lib "kernel32" Alias "CreateFileW" (ByVal lpFileName As LongPtr, ByVal dwDesiredAccess As Long, ByVal dwShareMode As Long, ByVal lpSecurityAttributes As LongPtr, ByVal dwCreationDisposition As Long, ByVal dwFlagsAndAttributes As Long, ByVal hTemplateFile As LongPtr) As LongPtr
+    Private Declare PtrSafe Function BcWriteFile Lib "kernel32" Alias "WriteFile" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function BcReadFile Lib "kernel32" Alias "ReadFile" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByRef lpNumberOfBytesRead As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function BcPeek Lib "kernel32" Alias "PeekNamedPipe" (ByVal hNamedPipe As LongPtr, ByVal lpBuffer As LongPtr, ByVal nBufferSize As Long, ByVal lpBytesRead As LongPtr, ByRef lpTotalBytesAvail As Long, ByVal lpBytesLeftThisMessage As LongPtr) As Long
+    Private Declare PtrSafe Function BcClose Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function BcWaitPipe Lib "kernel32" Alias "WaitNamedPipeW" (ByVal lpNamedPipeName As LongPtr, ByVal nTimeOut As Long) As Long
+    Private Declare PtrSafe Function BcCreateProcess Lib "kernel32" Alias "CreateProcessW" (ByVal lpApplicationName As LongPtr, ByVal lpCommandLine As LongPtr, ByVal lpProcessAttributes As LongPtr, ByVal lpThreadAttributes As LongPtr, ByVal bInheritHandles As Long, ByVal dwCreationFlags As Long, ByVal lpEnvironment As LongPtr, ByVal lpCurrentDirectory As LongPtr, ByRef lpStartupInfo As BcStartup, ByRef lpProcessInformation As BcProcess) As Long
+    Private Declare PtrSafe Function BcWait Lib "kernel32" Alias "WaitForSingleObject" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function BcExitCode Lib "kernel32" Alias "GetExitCodeProcess" (ByVal hProcess As LongPtr, ByRef lpExitCode As Long) As Long
+    Private Declare PtrSafe Function BcModuleName Lib "kernel32" Alias "GetModuleFileNameW" (ByVal hModule As LongPtr, ByVal lpFilename As LongPtr, ByVal nSize As Long) As Long
+    Private Declare PtrSafe Function BcTick Lib "kernel32" Alias "GetTickCount64" () As LongLong
+    Private Declare PtrSafe Sub BcSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+
+    Private Const BC_GENERIC_READ As Long = &H80000000
+    Private Const BC_GENERIC_WRITE As Long = &H40000000
+    Private Const BC_OPEN_EXISTING As Long = 3
+    Private Const BC_ERROR_PIPE_BUSY As Long = 231
+    Private Const BC_CREATE_NO_WINDOW As Long = &H8000000
+    Private Const BC_TIMEOUT As Long = 258
+    ' How long `broker start` may take, how long an ordinary reply may take, and how long a waiting lease may.
+    Private Const START_MS As Long = 20000
+    Private Const REPLY_MS As Long = 10000
+    Private Const WAIT_LEASE_MS As Long = 600000
+
+    Private cPipe As LongPtr
+    Private cIn As BrokerConn
+    Private cWhy As String
+    Private cNextId As Long
+    Private cStartNote As String
+
+    ' The pipe to use: TBLAUNCH_BROKER_PIPE, else the broker's default.
+    Public Function ResolvePipe() As String
+        Dim p As String = BrokerText.Env("TBLAUNCH_BROKER_PIPE")
+        If Len(p) = 0 Then Return BrokerMain.DefaultPipe()
+        If Left$(p, 9) <> "\\.\pipe\" Then p = "\\.\pipe\" & p
+        Return p
+    End Function
+
+    ' Takes a lease that waits for a free slot. False, with Why, when there is none to be had.
+    Public Function TakeLease(ByVal Tag As String, ByRef Slot As Long, ByRef Desktop As String, ByRef LeaseId As Long, ByRef Why As String) As Boolean
+        If Not Connect(Why) Then Return False
+        Dim r As BrokerRequest
+        If Not Ask("""op"":""lease"",""wait"":true,""tag"":" & BrokerText.Quote(Tag), r, WAIT_LEASE_MS, Why) Then Return False
+        If Not r.Flag("ok") Then
+            Why = "the broker refused the lease: " & r.StringOf("error") & ": " & r.StringOf("message")
+            Return False
+        End If
+        Slot = CLng(r.Number("slot"))
+        Desktop = r.StringOf("desktop")
+        LeaseId = CLng(r.Number("lease"))
+        If Len(Desktop) = 0 Or LeaseId = 0 Then
+            Why = "the broker's reply had no desktop"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' The lease is kept for as long as the process runs.
+    Public Function HoldLease(ByVal LeaseId As Long, ByVal Pid As Long, ByRef Why As String) As Boolean
+        Dim r As BrokerRequest
+        If Not Ask("""op"":""hold"",""lease"":" & CStr(LeaseId) & ",""pid"":" & CStr(Pid), r, REPLY_MS, Why) Then Return False
+        If Not r.Flag("ok") Then
+            Why = "the broker refused the hold: " & r.StringOf("error") & ": " & r.StringOf("message")
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' This connection no longer keeps the lease; it ends once the processes held for it have.
+    Public Function ReleaseLease(ByVal LeaseId As Long, ByRef Why As String) As Boolean
+        Dim r As BrokerRequest
+        If Not Ask("""op"":""release"",""lease"":" & CStr(LeaseId), r, REPLY_MS, Why) Then Return False
+        If Not r.Flag("ok") Then
+            Why = "the broker refused the release: " & r.StringOf("error") & ": " & r.StringOf("message")
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' ---- the connection ----------------------------------------------------------------------
+
+    Private Function OpenPipe(ByVal Pipe As String) As LongPtr
+        Dim tries As Long = 0
+        Dim h As LongPtr
+        Do
+            h = BcCreateFile(StrPtr(Pipe), BC_GENERIC_READ Or BC_GENERIC_WRITE, 0, 0, BC_OPEN_EXISTING, 0, 0)
+            If h <> -1 Then Return h
+            If Err.LastDllError <> BC_ERROR_PIPE_BUSY Or tries >= 5 Then Return -1
+            tries += 1
+            BcWaitPipe StrPtr(Pipe), 1000
+        Loop
+    End Function
+
+    Private Function Connect(ByRef Why As String) As Boolean
+        If cPipe <> 0 Then Return True
+        If Len(cWhy) > 0 Then
+            Why = cWhy
+            Return False
+        End If
+        If BrokerText.Env("TB_BROKER") = "off" Then
+            cWhy = "TB_BROKER=off"
+            Why = cWhy
+            Return False
+        End If
+        Dim pipe As String = ResolvePipe()
+        Dim h As LongPtr = OpenPipe(pipe)
+        If h = -1 Then
+            Dim started As String
+            If Not StartBroker(pipe, started) Then
+                cWhy = "no broker answers at " & pipe & " and it could not be started (" & started & ")"
+                Why = cWhy
+                Return False
+            End If
+            h = OpenPipe(pipe)
+            If h = -1 Then
+                cWhy = "no broker answers at " & pipe & " after `broker start`"
+                Why = cWhy
+                Return False
+            End If
+            cStartNote = "started the broker"
+        End If
+        cPipe = h
+        Set cIn = New BrokerConn
+        Dim r As BrokerRequest
+        If Not Ask("""op"":""hello"",""client"":""tblaunch""", r, REPLY_MS, Why) Then Return False
+        If Not r.Flag("ok") Or r.Number("protocol") <> 1 Then
+            Lose "the broker at " & pipe & " does not speak protocol 1"
+            Why = cWhy
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' Runs `<this exe> broker start [--pipe <pipe>]` and waits for it; True when it exits 0.
+    Private Function StartBroker(ByVal Pipe As String, ByRef Result As String) As Boolean
+        Dim exe As String = Space$(32768)
+        Dim n As Long = BcModuleName(0, StrPtr(exe), 32768)
+        exe = Left$(exe, n)
+        Dim cmd As String = """" & exe & """ broker start"
+        If Len(BrokerText.Env("TBLAUNCH_BROKER_PIPE")) > 0 Then cmd &= " --pipe """ & Pipe & """"
+        If Len(BrokerText.Env("TBLAUNCH_BROKER_OPTIONS")) > 0 Then cmd &= " " & BrokerText.Env("TBLAUNCH_BROKER_OPTIONS")
+        Dim si As BcStartup
+        si.cb = LenB(si)
+        Dim pi As BcProcess
+        Dim cmdBytes() As Byte
+        ReDim cmdBytes(Len(cmd) * 2 + 1)
+        RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
+        If BcCreateProcess(StrPtr(exe), VarPtr(cmdBytes(0)), 0, 0, 0, BC_CREATE_NO_WINDOW, 0, 0, si, pi) = 0 Then
+            Result = "CreateProcessW failed, error " & CStr(Err.LastDllError)
+            Return False
+        End If
+        BcClose pi.hThread
+        If BcWait(pi.hProcess, START_MS) = BC_TIMEOUT Then
+            BcClose pi.hProcess
+            Result = "`broker start` did not end within " & CStr(START_MS \ 1000) & " s"
+            Return False
+        End If
+        Dim code As Long
+        BcExitCode pi.hProcess, code
+        BcClose pi.hProcess
+        If code <> 0 Then
+            Result = "`broker start` exited " & CStr(code)
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' The connection is no longer usable.
+    Private Sub Lose(ByVal Why As String)
+        If cPipe <> 0 Then BcClose cPipe
+        cPipe = 0
+        cWhy = Why
+    End Sub
+
+    ' Sends {"id":n,<Members>} and reads the reply that has that id.
+    Private Function Ask(ByVal Members As String, ByRef Reply As BrokerRequest, ByVal TimeoutMs As Long, ByRef Why As String) As Boolean
+        If cPipe = 0 Then
+            Why = IIf(Len(cWhy) > 0, cWhy, "no connection to the broker")
+            Return False
+        End If
+        cNextId += 1
+        Dim id As Long = cNextId
+        Dim b() As Byte
+        Dim n As Long = BrokerText.ToUtf8("{""id"":" & CStr(id) & "," & Members & "}" & vbLf, b)
+        Dim done As Long
+        If BcWriteFile(cPipe, VarPtr(b(0)), n, done, 0) = 0 Then
+            Lose "the connection to the broker was lost (write error " & CStr(Err.LastDllError) & ")"
+            Why = cWhy
+            Return False
+        End If
+        Dim line As String
+        Do
+            If Not ReadLine(TimeoutMs, line, Why) Then Return False
+            Set Reply = New BrokerRequest
+            Reply.Parse line
+            If Reply.Valid Then
+                If Reply.Number("id", -1) = id Then Return True
+            End If
+        Loop
+    End Function
+
+    ' The next line from the pipe; polls with PeekNamedPipe so that a broker that does not answer cannot hang
+    ' the caller for ever.
+    Private Function ReadLine(ByVal TimeoutMs As Long, ByRef Line As String, ByRef Why As String) As Boolean
+        Dim deadline As LongLong = BcTick() + TimeoutMs
+        Dim buf(0 To 4095) As Byte
+        Dim avail As Long
+        Dim got As Long
+        Do
+            If cIn.TakeLine(Line) Then Return True
+            avail = 0
+            If BcPeek(cPipe, 0, 0, 0, avail, 0) = 0 Then
+                Lose "the connection to the broker was lost (error " & CStr(Err.LastDllError) & ")"
+                Why = cWhy
+                Return False
+            End If
+            If avail > 0 Then
+                If avail > 4096 Then avail = 4096
+                got = 0
+                If BcReadFile(cPipe, VarPtr(buf(0)), avail, got, 0) = 0 Or got = 0 Then
+                    Lose "the connection to the broker was lost (read error " & CStr(Err.LastDllError) & ")"
+                    Why = cWhy
+                    Return False
+                End If
+                cIn.Append VarPtr(buf(0)), got
+            Else
+                If BcTick() > deadline Then
+                    Lose "the broker did not answer within " & CStr(TimeoutMs \ 1000) & " s"
+                    Why = cWhy
+                    Return False
+                End If
+                BcSleep 2
+            End If
+        Loop
+    End Function
+
+End Module

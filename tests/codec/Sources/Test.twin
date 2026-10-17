@@ -1,0 +1,485 @@
+' Test.twin: replays the fixture (make-fixture.mjs) through the codec and writes what compare.mjs checks.
+'
+' The exe (tbrun --exe) runs Sub Main. Job.twin, written by run.mjs into the staged copy, holds the paths.
+' Output, under Job.OutDir:
+'   tb-canon.txt    one canonical line per decoded item (NOTES.md has the grammar), to equal node-canon.txt
+'   tb-json.txt     one line per JSON item: tB's serialisation of the object, keys in their original order
+'   tb-summary.txt  key=value lines: counts, failures, times
+' Standard output (TbRun.Out) gets the same summary. The exit code is the number of failed checks, at most 100.
+
+' A growable byte buffer that is written to a file in pieces.
+Class OutSink
+    Private buf() As Byte
+    Private n As Long
+    Private cap As Long
+    Private fileNo As Long
+    Private hexd() As Byte
+
+    Private Declare PtrSafe Sub SinkMove Lib "kernel32" Alias "RtlMoveMemory" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
+
+    Public Sub OpenFile(ByVal path As String)
+        If Len(Dir$(path)) > 0 Then Kill path
+        fileNo = FreeFile
+        Open path For Binary Access Write As #fileNo
+        hexd = StrConv("0123456789abcdef", vbFromUnicode)
+    End Sub
+
+    Private Sub Ensure(ByVal extra As Long)
+        If n + extra <= cap Then Exit Sub
+        Dim ncap As Long = cap * 2
+        If ncap < 65536 Then ncap = 65536
+        Do While ncap < n + extra
+            ncap = ncap * 2
+        Loop
+        If cap = 0 Then
+            ReDim buf(ncap - 1)
+        Else
+            ReDim Preserve buf(ncap - 1)
+        End If
+        cap = ncap
+    End Sub
+
+    ' Appends text as UTF-8.
+    Public Sub AddText(ByVal s As String)
+        If Len(s) = 0 Then Exit Sub
+        Dim b() As Byte = StrConv(s, vbUTF8)
+        Dim k As Long = UBound(b) + 1
+        Ensure k
+        SinkMove VarPtr(buf(n)), VarPtr(b(0)), k
+        n = n + k
+    End Sub
+
+    Public Sub AddHex(ByRef b() As Byte)
+        If Not IsArrayInitialized(b) Then Exit Sub
+        Dim cnt As Long = UBound(b) + 1
+        If cnt = 0 Then Exit Sub
+        Ensure cnt * 2
+        Dim i As Long
+        Dim v As Long
+        Dim p As Long = n
+        For i = 0 To cnt - 1
+            v = b(i)
+            buf(p) = hexd(v \ 16)
+            buf(p + 1) = hexd(v And 15)
+            p = p + 2
+        Next
+        n = p
+    End Sub
+
+    Public Sub NewLine()
+        Ensure 1
+        buf(n) = 10
+        n = n + 1
+        If n > 4000000 Then Flush
+    End Sub
+
+    Public Sub Flush()
+        If n = 0 Then Exit Sub
+        Dim chunk() As Byte
+        ReDim chunk(n - 1)
+        SinkMove VarPtr(chunk(0)), VarPtr(buf(0)), n
+        Put #fileNo, , chunk
+        n = 0
+    End Sub
+
+    Public Sub CloseFile()
+        Flush
+        Close #fileNo
+    End Sub
+End Class
+
+Module Replay
+
+    Private Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef lpPerformanceCount As LongLong) As Long
+    Private Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef lpFrequency As LongLong) As Long
+    Private Declare PtrSafe Function RtlCompareMemory Lib "ntdll" (ByVal Source1 As LongPtr, ByVal Source2 As LongPtr, ByVal Length As LongPtr) As LongPtr
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+
+    Private freq As LongLong
+    Private summary As OutSink
+    Private failures As Long
+
+    Public Sub Main()
+        Dim code As Long = RunAll()
+        If code > 100 Then code = 100
+        ExitProcess code
+    End Sub
+
+    ' In the IDE the exe's work is not repeated: tbrun runs the exe next.
+    [RunAfterBuild]
+    Public Sub IdeRun()
+        Debug.Cls
+        TbRun.Out "codec test: the work is done by the exe (tbrun --exe)"
+    End Sub
+
+    Private Function Ticks() As LongLong
+        Dim t As LongLong
+        QueryPerformanceCounter t
+        Return t
+    End Function
+
+    Private Function Ms(ByVal dt As LongLong) As String
+        Return Format$(CDbl(dt) * 1000# / CDbl(freq), "0.000")
+    End Function
+
+    Private Sub Note(ByVal line As String)
+        TbRun.Out line
+        summary.AddText line
+        summary.NewLine
+    End Sub
+
+    Private Sub Check(ByVal ok As Boolean, ByVal what As String)
+        If Not ok Then
+            failures = failures + 1
+            Note "FAIL " & what
+        End If
+    End Sub
+
+    Private Function ReadAll(ByVal path As String) As Byte()
+        Dim f As Long = FreeFile
+        Open path For Binary Access Read As #f
+        Dim n As Long = LOF(f)
+        If n = 0 Then
+            Close #f
+            Return Codec.NoBytes()
+        End If
+        Dim b() As Byte
+        ReDim b(n - 1)
+        Get #f, , b
+        Close #f
+        Return b
+    End Function
+
+    Private Function SameBytes(ByRef a() As Byte, ByRef b() As Byte) As Boolean
+        Dim na As Long = Codec.ByteCount(a)
+        If na <> Codec.ByteCount(b) Then Return False
+        If na = 0 Then Return True
+        Return RtlCompareMemory(VarPtr(a(0)), VarPtr(b(0)), na) = na
+    End Function
+
+    Private Function Fnv1a(ByRef b() As Byte) As String
+        Dim h As LongLong = 2166136261^
+        Dim n As Long = Codec.ByteCount(b)
+        Dim i As Long
+        For i = 0 To n - 1
+            h = (h Xor b(i)) * 16777619^
+            h = h And 4294967295^
+        Next
+        Return LCase$(Right$("00000000" & Hex$(h), 8))
+    End Function
+
+    Private Function B64Info(ByRef ascii() As Byte) As String
+        Dim raw() As Byte
+        If Not Base64.TryDecodeBytes(ascii, raw) Then Return "b64(invalid)"
+        Return "b64(" & Codec.ByteCount(raw) & "," & Fnv1a(raw) & ")"
+    End Function
+
+    Private Sub WriteFields(ByVal sink As OutSink, ByVal item As CodecItem)
+        If item.FieldCount = 0 Then
+            sink.AddText "-"
+            Exit Sub
+        End If
+        Dim i As Long
+        For i = 0 To item.FieldCount - 1
+            Dim f As CodecField = item.FieldAt(i)
+            If i > 0 Then sink.AddText " "
+            sink.AddText f.Name & "="
+            Select Case f.Kind
+                Case fkInt
+                    sink.AddText CStr(f.IntValue)
+                Case fkText
+                    sink.AddText Json.Quote(f.TextValue)
+                Case fkJson
+                    sink.AddText Json.Serialize(f.JsonDoc, True)
+                Case fkJsonOpt
+                    If f.JsonDoc Is Nothing Then sink.AddText "-" Else sink.AddText Json.Serialize(f.JsonDoc, True)
+                Case fkHex
+                    Dim hb() As Byte = f.Bytes
+                    sink.AddHex hb
+                Case fkB64
+                    Dim ab() As Byte = f.Bytes
+                    sink.AddText B64Info(ab)
+            End Select
+        Next
+    End Sub
+
+    Private Sub WriteCanon(ByVal sink As OutSink, ByVal item As CodecItem)
+        Dim head As String = Codec.ChannelName(item.Channel)
+        If item.FromClient Then head = head & " C>S" Else head = head & " S>C"
+        Dim pl() As Byte
+        Select Case item.Kind
+            Case ckRequest
+                sink.AddText head & " req op=" & item.Op & " name=" & item.Name & " id=" & item.RequestId & " body="
+                pl = item.Payload
+                sink.AddHex pl
+                sink.AddText " | "
+                WriteFields sink, item
+            Case ckReply
+                Dim opText As String = "-"
+                If item.Op >= 0 Then opText = CStr(item.Op)
+                Dim nmText As String = "-"
+                If Len(item.Name) > 0 Then nmText = item.Name
+                sink.AddText head & " rep id=" & item.RequestId & " op=" & opText & " name=" & nmText & " code=" & item.Code & " payload="
+                pl = item.Payload
+                sink.AddHex pl
+                sink.AddText " | "
+                WriteFields sink, item
+            Case ckPush
+                Dim pnText As String = "-"
+                If Len(item.Name) > 0 Then pnText = item.Name
+                sink.AddText head & " push code=" & item.Code & " name=" & pnText & " payload="
+                pl = item.Payload
+                sink.AddHex pl
+                sink.AddText " | "
+                WriteFields sink, item
+            Case ckJson
+                Dim jn As String = "-"
+                If Len(item.Name) > 0 Then jn = item.Name
+                sink.AddText head & " json " & item.JsonKindName & " name=" & jn & " id=" & item.IdText & " | " & Json.Serialize(item.JsonDoc, True)
+                If item.HasAppended Then sink.AddText " | appended=" & Json.Quote(item.Appended)
+            Case Else
+                sink.AddText head & " UNPARSED"
+        End Select
+        sink.NewLine
+    End Sub
+
+    Private Function RunAll() As Long
+        Dim fq As LongLong
+        QueryPerformanceFrequency fq
+        freq = fq
+        Set summary = New OutSink
+        summary.OpenFile Job.OutDir & "tb-summary.txt"
+        Dim t0 As LongLong = Ticks()
+
+        ' --- the fixture ---------------------------------------------------------------------
+        Dim fx() As Byte = ReadAll(Job.FixturePath)
+        Dim total As Long = Codec.ByteCount(fx)
+        Note "fixture bytes=" & total & " read ms=" & Ms(Ticks() - t0)
+        Check total > 12, "the fixture is empty"
+        Dim pos As Long = 0
+        Dim magic As Long = Codec.RdI32(fx, pos, total)
+        Dim version As Long = Codec.RdI32(fx, pos, total)
+        Dim count As Long = Codec.RdI32(fx, pos, total)
+        Check magic = &H46434254, "fixture magic"
+        Check version = 1, "fixture version"
+
+        Dim canon As New OutSink
+        canon.OpenFile Job.OutDir & "tb-canon.txt"
+        Dim jsonOut As New OutSink
+        jsonOut.OpenFile Job.OutDir & "tb-json.txt"
+        Dim tabOut As New OutSink
+        tabOut.OpenFile Job.OutDir & "tb-json-tab.txt"
+
+        Dim decs() As CodecDecoder
+        ReDim decs(255)
+        Dim decodeTicks(3) As LongLong
+        Dim frames(3) As Long
+        Dim items As Long = 0
+        Dim unparsed As Long = 0
+        Dim reencoded As Long = 0
+        Dim reencodeBad As Long = 0
+        Dim jsonItems As Long = 0
+        Dim jsonBad As Long = 0
+        Dim kindCount(9) As Long
+        Dim rec As Long
+        For rec = 0 To count - 1
+            Dim conn As Long = Codec.RdI32(fx, pos, total)
+            Dim capture As Long = fx(pos)
+            Dim chIdx As Long = fx(pos + 1)
+            Dim fromClient As Boolean = (fx(pos + 2) = 0)
+            pos = pos + 4
+            Dim ln As Long = Codec.RdI32(fx, pos, total)
+            Dim frame() As Byte = Codec.Slice(fx, pos, ln)
+            pos = pos + ln
+            If decs(conn) Is Nothing Then
+                Set decs(conn) = New CodecDecoder
+                decs(conn).Init chIdx
+            End If
+            Dim ta As LongLong = Ticks()
+            Dim k As Long = decs(conn).Decode(frame, fromClient)
+            Dim tb As LongLong = Ticks()
+            decodeTicks(capture) = decodeTicks(capture) + (tb - ta)
+            frames(capture) = frames(capture) + 1
+            Dim i As Long
+            For i = 0 To k - 1
+                Dim item As CodecItem = decs(conn).ItemAt(i)
+                items = items + 1
+                kindCount(item.Kind) = kindCount(item.Kind) + 1
+                If item.Kind = ckUnparsed Then
+                    unparsed = unparsed + 1
+                    Note "unparsed: record " & rec & " " & Codec.ChannelName(item.Channel) & ": " & item.ErrorText
+                End If
+                WriteCanon canon, item
+                If item.FromClient And (item.Kind = ckRequest Or item.Kind = ckJson) Then
+                    reencoded = reencoded + 1
+                    Dim enc() As Byte = Codec.EncodeItem(item)
+                    If Not SameBytes(enc, frame) Then
+                        reencodeBad = reencodeBad + 1
+                        If reencodeBad <= 5 Then Note "re-encode differs: record " & rec & " " & Codec.ChannelName(item.Channel) & " " & item.Name
+                    End If
+                End If
+                If item.Kind = ckJson Then
+                    jsonItems = jsonItems + 1
+                    Dim s1 As String = Json.Serialize(item.JsonDoc, False)
+                    Dim again As JsonValue = Json.Parse(s1)
+                    If Json.Serialize(again, False) <> s1 Then
+                        jsonBad = jsonBad + 1
+                        If jsonBad <= 5 Then Note "JSON not idempotent: record " & rec
+                    End If
+                    jsonOut.AddText s1
+                    jsonOut.NewLine
+                    ' the page's layout (a tab per level), as one JSON string literal per line
+                    tabOut.AddText Json.Quote(Json.SerializeIndented(item.JsonDoc))
+                    tabOut.NewLine
+                End If
+            Next
+        Next
+        Check pos = total, "the fixture was not read to its end (" & pos & " of " & total & ")"
+        canon.CloseFile
+        jsonOut.CloseFile
+        Dim names() As String = Split("run10 run15 run36 run62", " ")
+        Dim c As Long
+        For c = 0 To 3
+            Note "decode " & names(c) & " frames=" & frames(c) & " ms=" & Ms(decodeTicks(c))
+        Next
+        Note "items=" & items & " request=" & kindCount(ckRequest) & " reply=" & kindCount(ckReply) & " push=" & kindCount(ckPush) & " json=" & kindCount(ckJson) & " unparsed=" & unparsed
+        Check unparsed = 0, "unparsed items"
+        Note "reencode checked=" & reencoded & " different=" & reencodeBad
+        Check reencodeBad = 0, "client frames that do not re-encode to their bytes"
+        Note "json round trip items=" & jsonItems & " not idempotent=" & jsonBad
+        Check jsonBad = 0, "JSON objects whose tB round trip is not stable"
+        tabOut.CloseFile
+
+        ' --- the same layout on the edge cases of edge-cases.mjs (run.mjs writes them, one JSON text a line)
+        Dim edgeOut As New OutSink
+        edgeOut.OpenFile Job.OutDir & "tb-json-edge.txt"
+        Dim edgeBytes() As Byte = ReadAll(Job.OutDir & "edge-json.txt")
+        Dim edgeLines() As String = Split(Codec.Utf8ToString(edgeBytes), vbLf)
+        Dim edgeCount As Long = 0
+        Dim li As Long
+        For li = 0 To UBound(edgeLines)
+            If Len(edgeLines(li)) > 0 Then
+                Dim ev As JsonValue
+                Dim ewhy As String
+                If Json.TryParse(edgeLines(li), ev, ewhy) Then
+                    edgeOut.AddText Json.Quote(Json.SerializeIndented(ev))
+                Else
+                    edgeOut.AddText Json.Quote("!parse error: " & ewhy)
+                End If
+                edgeOut.NewLine
+                edgeCount = edgeCount + 1
+            End If
+        Next
+        edgeOut.CloseFile
+        Note "indented serialisation: replay objects=" & jsonItems & " edge cases=" & edgeCount
+
+        ' run10's frames again, warm: five passes with fresh decoders and no output
+        Dim reps(4) As LongLong
+        Dim rep As Long
+        For rep = 0 To 4
+            reps(rep) = TimeDecodeRun10(fx, total, count)
+        Next
+        Dim a As Long
+        Dim b As Long
+        For a = 0 To 3
+            For b = 0 To 3 - a
+                If reps(b) > reps(b + 1) Then
+                    Dim swap As LongLong = reps(b)
+                    reps(b) = reps(b + 1)
+                    reps(b + 1) = swap
+                End If
+            Next
+        Next
+        Note "decode run10 warm, 5 passes: min ms=" & Ms(reps(0)) & " median ms=" & Ms(reps(2)) & " max ms=" & Ms(reps(4))
+
+        TestBase64
+        Note "failures=" & failures & " total ms=" & Ms(Ticks() - t0)
+        summary.CloseFile
+        Return failures
+    End Function
+
+    ' The time Decode takes over capture 0's frames (run10), with fresh decoders: no output, no re-encoding.
+    Private Function TimeDecodeRun10(ByRef fx() As Byte, ByVal total As Long, ByVal count As Long) As LongLong
+        Dim decs() As CodecDecoder
+        ReDim decs(255)
+        Dim pos As Long = 12
+        Dim sum As LongLong = 0
+        Dim rec As Long
+        For rec = 0 To count - 1
+            Dim conn As Long = Codec.RdI32(fx, pos, total)
+            Dim capture As Long = fx(pos)
+            Dim chIdx As Long = fx(pos + 1)
+            Dim fromClient As Boolean = (fx(pos + 2) = 0)
+            pos = pos + 4
+            Dim ln As Long = Codec.RdI32(fx, pos, total)
+            If capture = 0 Then
+                Dim frame() As Byte = Codec.Slice(fx, pos, ln)
+                If decs(conn) Is Nothing Then
+                    Set decs(conn) = New CodecDecoder
+                    decs(conn).Init chIdx
+                End If
+                Dim ta As LongLong = Ticks()
+                Dim k As Long = decs(conn).Decode(frame, fromClient)
+                sum = sum + (Ticks() - ta)
+            End If
+            pos = pos + ln
+        Next
+        Return sum
+    End Function
+
+    Private Sub TestBase64()
+        Dim i As Long
+        For i = 0 To 3
+            Dim raw() As Byte = ReadAll(Job.OutDir & "b64\pkg" & i & ".bin")
+            Dim want() As Byte = ReadAll(Job.OutDir & "b64\pkg" & i & ".b64")
+            Dim ta As LongLong = Ticks()
+            Dim enc() As Byte = Base64.EncodeToBytes(raw)
+            Dim tb As LongLong = Ticks()
+            Dim dec() As Byte = Base64.DecodeBytes(want)
+            Dim tc As LongLong = Ticks()
+            Dim encOk As Boolean = SameBytes(enc, want)
+            Dim decOk As Boolean = SameBytes(dec, raw)
+            Note "base64 pkg" & i & " raw=" & Codec.ByteCount(raw) & " b64=" & Codec.ByteCount(want) & " encode ms=" & Ms(tb - ta) & " decode ms=" & Ms(tc - tb) & " encodeOk=" & encOk & " decodeOk=" & decOk
+            Check encOk, "base64 encode of package " & i
+            Check decOk, "base64 decode of package " & i
+            If i = 0 Then
+                Dim asText As String = Base64.Encode(raw)
+                Dim wantText As String = StrConv(want, vbUnicode)
+                Check asText = wantText, "base64 Encode (String) of package 0"
+                Dim dec2() As Byte = Base64.Decode(wantText)
+                Check SameBytes(dec2, raw), "base64 Decode (String) of package 0"
+            End If
+        Next
+        Dim smallFile() As Byte = ReadAll(Job.OutDir & "b64-small.txt")
+        Dim lines() As String = Split(Codec.Utf8ToString(smallFile), vbLf)
+        Dim n As Long = 0
+        For i = 0 To UBound(lines)
+            If Len(lines(i)) > 0 Then
+                Dim parts() As String = Split(lines(i), " ")
+                Dim inp() As Byte = Codec.NoBytes()
+                If parts(1) <> "-" Then inp = HexToBytes(parts(1))
+                Dim expected As String = ""
+                If parts(2) <> "-" Then expected = parts(2)
+                Check Base64.Encode(inp) = expected, "base64 Encode of " & parts(0) & " bytes " & parts(1)
+                Dim eb() As Byte = Base64.EncodeToBytes(inp)
+                Check Codec.Utf8ToString(eb) = expected, "base64 EncodeToBytes of " & parts(0) & " bytes " & parts(1)
+                Dim back() As Byte = Base64.Decode(expected)
+                Check SameBytes(back, inp), "base64 Decode of " & parts(0) & " bytes " & parts(1)
+                n = n + 1
+            End If
+        Next
+        Note "base64 small inputs=" & n
+    End Sub
+
+    Private Function HexToBytes(ByVal h As String) As Byte()
+        Dim n As Long = Len(h) \ 2
+        Dim b() As Byte
+        ReDim b(n - 1)
+        Dim i As Long
+        For i = 0 To n - 1
+            b(i) = CByte("&H" & Mid$(h, i * 2 + 1, 2))
+        Next
+        Return b
+    End Function
+
+End Module

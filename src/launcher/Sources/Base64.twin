@@ -1,0 +1,106 @@
+' Base64.twin: base64 through crypt32 (CryptBinaryToString, CryptStringToBinary).
+'
+' Standard alphabet with '=' padding and no line breaks on output (CRYPT_STRING_BASE64 with
+' CRYPT_STRING_NOCRLF); the decoder accepts line breaks. The Declares are private to this module.
+' An empty input gives an empty (initialised, zero-length) array or "".
+'
+'   Encode(data)             Byte()  -> String
+'   EncodeToBytes(data)      Byte()  -> Byte() of ASCII, with no String made (a 3 MB input)
+'   Decode(text)             String  -> Byte()      raises error vbObjectError + 3200 on bad input
+'   DecodeBytes(ascii)       Byte() of ASCII -> Byte()
+'   TryDecodeBytes(ascii, out)    the same, False instead of an error
+Module Base64
+
+    Private Const CRYPT_STRING_BASE64 As Long = 1
+    Private Const CRYPT_STRING_NOCRLF As Long = &H40000000
+
+    Private Declare PtrSafe Function CryptBinaryToStringA Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
+    Private Declare PtrSafe Function CryptBinaryToStringW Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
+    Private Declare PtrSafe Function CryptStringToBinaryA Lib "crypt32" (ByVal pszString As LongPtr, ByVal cchString As Long, ByVal dwFlags As Long, ByVal pbBinary As LongPtr, ByRef pcbBinary As Long, ByRef pdwSkip As Long, ByRef pdwFlags As Long) As Long
+    Private Declare PtrSafe Function CryptStringToBinaryW Lib "crypt32" (ByVal pszString As LongPtr, ByVal cchString As Long, ByVal dwFlags As Long, ByVal pbBinary As LongPtr, ByRef pcbBinary As Long, ByRef pdwSkip As Long, ByRef pdwFlags As Long) As Long
+
+    Public Function EncodeToBytes(ByRef data() As Byte) As Byte()
+        Dim n As Long = Count(data)
+        If n = 0 Then Return NoBytes()
+        Dim cch As Long
+        Dim flags As Long = CRYPT_STRING_BASE64 Or CRYPT_STRING_NOCRLF
+        If CryptBinaryToStringA(VarPtr(data(LBound(data))), n, flags, 0, cch) = 0 Then Fail "CryptBinaryToString failed"
+        Dim out() As Byte
+        ReDim out(cch - 1)
+        If CryptBinaryToStringA(VarPtr(data(LBound(data))), n, flags, VarPtr(out(0)), cch) = 0 Then Fail "CryptBinaryToString failed"
+        ' cch is now the length without the terminating NUL
+        If cch = 0 Then Return NoBytes()
+        ReDim Preserve out(cch - 1)
+        Return out
+    End Function
+
+    Public Function Encode(ByRef data() As Byte) As String
+        Dim n As Long = Count(data)
+        If n = 0 Then Return ""
+        Dim cch As Long
+        Dim flags As Long = CRYPT_STRING_BASE64 Or CRYPT_STRING_NOCRLF
+        If CryptBinaryToStringW(VarPtr(data(LBound(data))), n, flags, 0, cch) = 0 Then Fail "CryptBinaryToString failed"
+        Dim s As String = Space$(cch)
+        If CryptBinaryToStringW(VarPtr(data(LBound(data))), n, flags, StrPtr(s), cch) = 0 Then Fail "CryptBinaryToString failed"
+        Return Left$(s, cch)
+    End Function
+
+    Public Function TryDecodeBytes(ByRef ascii() As Byte, ByRef result() As Byte) As Boolean
+        Dim n As Long = Count(ascii)
+        If n = 0 Then
+            result = NoBytes()
+            Return True
+        End If
+        Dim cb As Long
+        Dim skip As Long
+        Dim fl As Long
+        If CryptStringToBinaryA(VarPtr(ascii(LBound(ascii))), n, CRYPT_STRING_BASE64, 0, cb, skip, fl) = 0 Then Return False
+        If cb = 0 Then
+            result = NoBytes()
+            Return True
+        End If
+        Dim out() As Byte
+        ReDim out(cb - 1)
+        If CryptStringToBinaryA(VarPtr(ascii(LBound(ascii))), n, CRYPT_STRING_BASE64, VarPtr(out(0)), cb, skip, fl) = 0 Then Return False
+        If cb < UBound(out) + 1 Then ReDim Preserve out(cb - 1)
+        result = out
+        Return True
+    End Function
+
+    Public Function DecodeBytes(ByRef ascii() As Byte) As Byte()
+        Dim out() As Byte
+        If Not TryDecodeBytes(ascii, out) Then Fail "not valid base64"
+        Return out
+    End Function
+
+    Public Function Decode(ByVal text As String) As Byte()
+        Dim n As Long = Len(text)
+        If n = 0 Then Return NoBytes()
+        Dim cb As Long
+        Dim skip As Long
+        Dim fl As Long
+        If CryptStringToBinaryW(StrPtr(text), n, CRYPT_STRING_BASE64, 0, cb, skip, fl) = 0 Then Fail "not valid base64"
+        If cb = 0 Then Return NoBytes()
+        Dim out() As Byte
+        ReDim out(cb - 1)
+        If CryptStringToBinaryW(StrPtr(text), n, CRYPT_STRING_BASE64, VarPtr(out(0)), cb, skip, fl) = 0 Then Fail "not valid base64"
+        If cb < UBound(out) + 1 Then ReDim Preserve out(cb - 1)
+        Return out
+    End Function
+
+    Private Function Count(ByRef a() As Byte) As Long
+        If Not IsArrayInitialized(a) Then Return 0
+        Return UBound(a) - LBound(a) + 1
+    End Function
+
+    ' A zero-length initialised array (ReDim a(-1) raises an error in BETA 995).
+    Private Function NoBytes() As Byte()
+        Dim e() As Byte = StrConv("", vbUTF8)
+        Return e
+    End Function
+
+    Private Sub Fail(ByVal msg As String)
+        Err.Raise vbObjectError + 3200, "Base64", msg
+    End Sub
+
+End Module

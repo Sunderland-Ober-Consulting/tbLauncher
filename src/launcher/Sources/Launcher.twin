@@ -1,0 +1,471 @@
+' tblaunch: the twinBASIC launcher, rewritten in twinBASIC.
+'
+' Phase 2, the first part: how it starts a compiler.
+'
+'     tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]
+'     tblaunch settings <file>...
+'     tblaunch pack <folder> <file>                   (a test aid: the container compile loads)
+'     tblaunch echo [<argument>...] [--exit <n>]      (Phase 0's skeleton)
+'
+' Commands, in order of use: Container reads the project's Settings (for a project folder it has Pack
+' pack the folder in memory first), Proc chooses the stub from them and starts it, Install says where
+' the install is.
+Module Launcher
+
+    Private Const Q As String = """"
+
+    ' Main handles every error that reaches it, so that none reaches the runtime's own box (Guard.twin).
+    Public Sub Main()
+        On Error GoTo Oops
+        Dim args() As String = Arguments()
+        Dim code As Long
+        If UBound(args) < 1 Then
+            ErrOut "tblaunch: no command given"
+            ErrOut Usage()
+            ExitProcess 2
+        End If
+        Select Case args(1)
+            Case "--help", "-h", "help"
+                Out Usage()
+                code = 0
+            Case "spawn"
+                code = CmdSpawn(args)
+            Case "settings"
+                code = CmdSettings(args)
+            Case "pack"
+                code = CmdPack(args)
+            Case "echo"
+                code = CmdEcho(args)
+            Case "wstest"
+                code = WsCheck.CmdWsTest(args)
+            Case "wsexit"
+                code = WsCheck.CmdWsExit(args)
+            Case "errtest"
+                code = WsCheck.CmdErrTest(args)
+            Case "versiontest"
+                code = WsCheck.CmdVersionTest(args)
+            Case "compile"
+                code = CompileCmd.CmdCompile(args)
+            Case "build"
+                code = BuildCmd.CmdBuild(args)
+            Case "run"
+                code = RunCmd.CmdRun(args)
+            Case "broker"
+                code = BrokerMain.Dispatch(args)
+            Case Else
+                ErrOut "tblaunch: unknown command " & args(1)
+                ErrOut Usage()
+                code = 2
+        End Select
+        ExitProcess code
+        Exit Sub
+Oops:
+        Guard.Die "Main"
+    End Sub
+
+    Public Function Usage() As String
+        Dim t As String
+        t = "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--timeout <s>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm] [--no-cache-server] [--cache-threads <n>] [--json] [--timeout <s>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--timeout <s>] [--run-timeout <s>] [--quiet <ms>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
+        t = t & "       tblaunch settings <project, package or project folder>..." & vbCrLf
+        t = t & "       tblaunch pack <project folder> <file>" & vbCrLf
+        t = t & "       tblaunch echo [<argument>...] [--exit <n>]" & vbCrLf
+        t = t & "       tblaunch broker [start|status|stop] [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
+        t = t & "       tblaunch broker --serve [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
+        t = t & "       tblaunch wstest <ws-url> [--sizes a,b,..] [--kinds text,binary] [--burst]" & vbCrLf
+        t = t & "                       [--close client|server|none] [--timeout <ms>] [--listen] [--sndbuf <bytes>]" & vbCrLf
+        t = t & "       tblaunch wsexit <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--timeout <ms>]" & vbCrLf
+        t = t & "       tblaunch errtest <main|raise|wndproc|timer|timer-bare|compile> [<project>] [--ide <twinBASIC.exe>] [--trace <file>]" & vbCrLf
+        t = t & "       tblaunch versiontest <thread name>..." & vbCrLf
+        t = t & "       tblaunch --help" & vbCrLf
+        t = t & vbCrLf
+        t = t & "<project>  Is a packed .twinproj file, or an exported project folder: the top folder of a" & vbCrLf
+        t = t & "           tree, the one that holds Settings, as the IDE's export or impexp export writes" & vbCrLf
+        t = t & "           it, or as it comes out of git. A folder is packed in memory, as impexp's import" & vbCrLf
+        t = t & "           packs it: the standard folders (ImportedTypeLibraries, Miscellaneous, Packages," & vbCrLf
+        t = t & "           Resources, Sources) are added where they are missing, at the root and in each" & vbCrLf
+        t = t & "           package under Packages; .git is left out; names are sorted by UTF-16 code unit;" & vbCrLf
+        t = t & "           .twin, .bas and .cls files get CRLF line ends. The compiler loads that from" & vbCrLf
+        t = t & "           memory (root request 2) as if it were <parent of the folder>\<folder name>.twinproj," & vbCrLf
+        t = t & "           a file that is never written (compile --import writes it): ${SourcePath} is its" & vbCrLf
+        t = t & "           folder, and a later build puts its output where building that file would. The" & vbCrLf
+        t = t & "           folder itself is never written to, nor anything beside it. A tBLaunch.json in the" & vbCrLf
+        t = t & "           folder, {""include"":[[""<input file>"",""<path in the project>""]]}, packs the files it" & vbCrLf
+        t = t & "           names too (an input is relative to the JSON) and is not packed itself." & vbCrLf
+        t = t & vbCrLf
+        t = t & "compile    Compiles the project with no IDE: starts the compiler stub the settings call" & vbCrLf
+        t = t & "           for and plays the IDE page's part over its WebSockets (the licence key is" & vbCrLf
+        t = t & "           read from the registry and sent to the compiler, never printed). Prints the" & vbCrLf
+        t = t & "           rows and the counts as tbbuild does, or with --json one line, the object of" & vbCrLf
+        t = t & "           spike/headless.mjs --json. --timeout (default 60 s) limits the wait for the" & vbCrLf
+        t = t & "           compile to finish. Exit 0 clean, 1 errors, 2 the harness failed, 3 the compile" & vbCrLf
+        t = t & "           never settled, 4 the compiler crashed. --trace writes every socket event, with" & vbCrLf
+        t = t & "           its time, to a file (a test aid: neither key is in it). The compiler's" & vbCrLf
+        t = t & "           version, read from its reply to the debugger channel's threads request (the" & vbCrLf
+        t = t & "           page asks the same right after StartCompiler), is in the --json" & vbCrLf
+        t = t & "           as compilerVersion (null if it was not read); a note says when the beta is" & vbCrLf
+        t = t & "           not one this tblaunch was checked against. A compiler older than BETA 1010, or" & vbCrLf
+        t = t & "           one whose version was not read, is refused: exit 2 and no process started, for every" & vbCrLf
+        t = t & "           command that starts a compiler (the version is read first from the install's" & vbCrLf
+        t = t & "           bin\twinBASIC_win32.dll or _win64.dll, then from the threads reply; a crash" & vbCrLf
+        t = t & "           keeps its own code). Without --ide or TB_IDE, an install on" & vbCrLf
+        t = t & "           the Desktop older than BETA 1010 is never chosen." & vbCrLf
+        t = t & "           An error nothing handles ends the run with exit 2 and" & vbCrLf
+        t = t & "           the message on standard error, never in a box." & vbCrLf
+        t = t & "           --community runs as the Community edition: the compiler gets an empty licence" & vbCrLf
+        t = t & "                      key, as on a machine with none (the registry is only read, never" & vbCrLf
+        t = t & "                      changed); build and run take it too" & vbCrLf
+        t = t & "           --import   with a project folder: writes the packed project to the virtual" & vbCrLf
+        t = t & "                      path <parent>\<folder name>.twinproj before any compiler starts, so" & vbCrLf
+        t = t & "                      that it is on disk even when the compile fails or crashes. A file" & vbCrLf
+        t = t & "                      there with the same bytes is left as it is; a different one refuses" & vbCrLf
+        t = t & "                      the command (exit 2) unless --overwrite replaces it. With a" & vbCrLf
+        t = t & "                      .twinproj, --import and --overwrite write nothing; --overwrite" & vbCrLf
+        t = t & "                      without --import is refused" & vbCrLf
+        t = t & vbCrLf
+        t = t & "build      Compiles the project as compile does and, when the compile has no errors, builds it as" & vbCrLf
+        t = t & "           the IDE's Build button does (a warning does not stop the build): waits for the compiler's" & vbCrLf
+        t = t & "           licence result, then asks it to build. The build goes where the project's settings say;" & vbCrLf
+        t = t & "           --out <dir> sets project.buildPath to <dir>\${ProjectName}_${Architecture}.${FileExtension}" & vbCrLf
+        t = t & "           in the settings the compiler hands over, and the project file is not written. --no-register" & vbCrLf
+        t = t & "           turns project.dllRegisterAfterBuild off the same way, so that an ActiveX project is not" & vbCrLf
+        t = t & "           registered by its build; without it the build registers as the IDE's does. --arch, --json," & vbCrLf
+        t = t & "           --llvm builds with LLVM, as tbbuild --llvm does: it sets compiler.buildOptions and" & vbCrLf
+        t = t & "           compiler.debugOptions to +llvm in the same answer. The compiler applies them only on a" & vbCrLf
+        t = t & "           Professional or Ultimate licence, so on any other the command is refused (exit 2) before the" & vbCrLf
+        t = t & "           build is asked for; the licence is never changed." & vbCrLf
+        t = t & "           When LLVM may be used (--llvm, or a source of the project has an attribute line (it starts with [)" & vbCrLf
+        t = t & "           with CompilerOptions and then llvm in it, or its settings name llvm) a build and a run make sure the machine's LLVM cache server is" & vbCrLf
+        t = t & "           registered before the build is asked for: the pipe's name is read from the install, a server" & vbCrLf
+        t = t & "           that is registered is used, and else one is started outside this process's compiler job with" & vbCrLf
+        t = t & "           --keepalive=0 (it ends 15 s after its last client), so that another tblaunch's build does not" & vbCrLf
+        t = t & "           lose its server when this process ends. --cache-threads <n> (default 1) is its --threads;" & vbCrLf
+        t = t & "           --no-cache-server leaves it to the compiler, which starts a server inside its job. --json" & vbCrLf
+        t = t & "           says what was done in cacheServer {pipe, state, pid, inJob, breakaway, outsideJob, threads, why}," & vbCrLf
+        t = t & "           state being found, started, none, unknown-pipe, off or not-needed." & vbCrLf
+        t = t & "           --timeout (the compile wait), --ide, --trace, --import and --overwrite are compile's." & vbCrLf
+        t = t & "           A [RunAfterBuild] procedure is not waited for. Prints compile's output, then built: <file>;" & vbCrLf
+        t = t & "           --json adds built (the file written, or null) and buildLog (the console lines from the" & vbCrLf
+        t = t & "           build's first line), and for exit 5 message. Exit codes are compile's, and 5: the build failed" & vbCrLf
+        t = t & "           after a clean compile (the message is the lines of the log before its [BUILD] failed line, joined with "" | "", or that line when there are none; or that the licence result" & vbCrLf
+        t = t & "           never came, and then no build was asked for; or that the build reported nothing in 120 s)" & vbCrLf
+        t = t & vbCrLf
+        t = t & "run        Builds as build does, then waits for the project's [RunAfterBuild] procedure and prints what" & vbCrLf
+        t = t & "           it wrote to the debug console (Debug.Cls empties the capture). The wait ends at the sentinel" & vbCrLf
+        t = t & "           line the wrapper prints, after --quiet ms (default 2500) with no output, or" & vbCrLf
+        t = t & "           --max-output lines (default 200000, or 16 million characters) is the most the capture keeps: past it the run ends as a run" & vbCrLf
+        t = t & "           timeout ends it (exit 5), --json says truncated and droppedLines." & vbCrLf
+        t = t & "           --run-timeout s (default 120) after the procedure started. A project folder is wrapped as" & vbCrLf
+        t = t & "           tbrun wraps a probe (in its packed copy only; a missing sentinel is then exit 5); --no-wrap," & vbCrLf
+        t = t & "           --sentinel <line> (the project prints its own) and a packed file leave it as it is, and" & vbCrLf
+        t = t & "           --expect-sentinel makes a missing sentinel exit 5 then. --timeout, --llvm, --out, --no-register, --json are build's; --json adds a" & vbCrLf
+        t = t & "           run object. Exit codes are tbrun's: 0 captured, 1 compile errors, 2 refused or failed (a" & vbCrLf
+        t = t & "           failed build included), 3 no output, 4 the compiler crashed, 5 the procedure ended before it" & vbCrLf
+        t = t & "           returned. Exit 2 after a build that wrote its exe, when the failure is the compiler's own run's, says so in" & vbCrLf
+        t = t & "           run.compilerRun {failed, message} (after the Executing line) or run.buildLogFailure (before it), and --exe still runs the exe." & vbCrLf
+        t = t & "           --exe also runs the exe the build wrote (give --out) on a private desktop, in a kill-on-close job, with" & vbCrLf
+        t = t & "           TbRun.Out (a module added to a project folder) writing to the file TBRUN_OUT names; every box it opens is" & vbCrLf
+        t = t & "           closed with OK and recorded, and the event log's fault record is read. --run-timeout ends it. Exit 6: the" & vbCrLf
+        t = t & "           exe exited with a code other than 0, faulted, opened a box, or timed out. --json adds an exe object." & vbCrLf
+        t = t & "           --print-sink (with --exe) adds, in place of the TbRun module, a predeclared class TbRun that implements" & vbCrLf
+        t = t & "           VB.IVBPrint (so that TbRun.Print does the statements layout; Out, Cls and tbrun_InIDE as well) and sets" & vbCrLf
+        t = t & "           overrideSymbol *VB on the VB reference in the packed copy of Settings (the folder is never written)." & vbCrLf
+        t = t & vbCrLf
+        t = t & "broker     The private-desktop broker (WIP.Broker.md of the docs repo; the same program as tbbroker.exe): hands" & vbCrLf
+        t = t & "           out the desktops, slots and ports that tools need to start programs out of the user's sight, each" & vbCrLf
+        t = t & "           desktop made once and kept until logoff, because every CreateDesktop leaves handles in dwm.exe that" & vbCrLf
+        t = t & "           are never freed. run --exe leases its desktop from it. start (the default) starts the broker unless" & vbCrLf
+        t = t & "           it runs, from a copy of this exe under %LOCALAPPDATA%\tbbroker, with no window and out of the job" & vbCrLf
+        t = t & "           when the job allows; status prints its state as one line of JSON; stop ends it. The pipe is" & vbCrLf
+        t = t & "           \\.\pipe\tbbroker-<user name>; run uses TBLAUNCH_BROKER_PIPE instead when it is set, and starts" & vbCrLf
+        t = t & "           the broker itself when none answers. TB_BROKER=off makes run use a desktop of its own." & vbCrLf
+        t = t & "           --pipe <name>   --prefix <text> (default tbpool-)   --max <n> (default 32, at most 256)" & vbCrLf
+        t = t & "           --ports <a-b>|none (default 48000-48199)   --log <file>|none (default %LOCALAPPDATA%\tbbroker\tbbroker.log)" & vbCrLf
+        t = t & "           Exit 0 done, 1 failed, 2 a mistake in the command line, 3 --serve: another broker serves the pipe," & vbCrLf
+        t = t & "           4 status, stop: no broker runs." & vbCrLf
+        t = t & vbCrLf
+        t = t & "spawn      Starts the compiler stub that the project's settings call for, with" & vbCrLf
+        t = t & "           --compiler=0, in a job that ends it with this process; reads its port and" & vbCrLf
+        t = t & "           key; prints {""stub"":...,""pid"":...,""port"":...,""ms"":...} on one line, ms" & vbCrLf
+        t = t & "           being CreateProcessW to the 42 handshake bytes; then ends the compiler and" & vbCrLf
+        t = t & "           everything it started. The key is never printed." & vbCrLf
+        t = t & "           --arch    win32 (the default) or win64" & vbCrLf
+        t = t & "           --ide     the twinBASIC.exe of the install; else the TB_IDE environment" & vbCrLf
+        t = t & "                     variable; else the newest twinBASIC_IDE_BETA_<n> on the Desktop" & vbCrLf
+        t = t & "           --hold    keep the compiler running this many ms (or until it exits)" & vbCrLf
+        t = t & "                     before ending it; for tests" & vbCrLf
+        t = t & vbCrLf
+        t = t & "settings   Prints, for each file or folder, one line {""file"":...,""dep"":...,""laa"":...," & vbCrLf
+        t = t & "           ""settings"":...} with the text of its Settings, or {""file"":...,""error"":...};" & vbCrLf
+        t = t & "           for tests of the container reader" & vbCrLf
+        t = t & vbCrLf
+        t = t & "pack       Test aid: packs a project folder as compile loads it and writes the container" & vbCrLf
+        t = t & "           to <file>, which must not exist; prints {""bytes"":...,""ms"":...}, ms being the" & vbCrLf
+        t = t & "           packing alone. Exit 0 done, 2 a refused command line, a folder that is not a" & vbCrLf
+        t = t & "           project folder, or a file that exists" & vbCrLf
+        t = t & vbCrLf
+        t = t & "echo       Prints each argument on a line of its own and exits with --exit's value" & vbCrLf
+        t = t & vbCrLf
+        t = t & "wstest     Test aid for the WebSocket client: sends text and binary messages of the" & vbCrLf
+        t = t & "           given sizes to an echo server and checks every echo (JSON lines); --listen" & vbCrLf
+        t = t & "           only prints what arrives. Exit 0 all echoed and closed as asked, 1 not, 2 a" & vbCrLf
+        t = t & "           refused command line or URL, 3 no end within --timeout" & vbCrLf
+        t = t & vbCrLf
+        t = t & "wsexit     Test aid: starts the compiler, connects to its root channel, sends request 9" & vbCrLf
+        t = t & "           (Shutdown) and prints the times to the upgrade's reply and to the exit. Exit 0" & vbCrLf
+        t = t & "           the compiler exited with code 0, 1 not" & vbCrLf
+        t = t & vbCrLf
+        t = t & "Exit codes:" & vbCrLf
+        t = t & "  0  done" & vbCrLf
+        t = t & "  1  spawn: the compiler could not be started, gave no handshake within 10 s, or" & vbCrLf
+        t = t & "     did not end" & vbCrLf
+        t = t & "  2  a refused command line, or an input it names that cannot be used: no install," & vbCrLf
+        t = t & "     a file that is not a project, a project with no Settings, a folder with no" & vbCrLf
+        t = t & "     Settings file"
+        Return t
+    End Function
+
+    ' ---- the command line ------------------------------------------------------------
+
+    ' The command line, split as CommandLineToArgvW splits it. Element 0 is the
+    ' program.
+    Private Function Arguments() As String()
+        Dim n As Long
+        Dim argv As LongPtr = CommandLineToArgvW(GetCommandLineW(), n)
+        Dim result() As String
+        If argv = 0 Or n < 1 Then
+            ReDim result(0)
+            Return result
+        End If
+        ReDim result(n - 1)
+        Dim p As LongPtr
+        Dim i As Long
+        For i = 0 To n - 1
+            GetMemPtr argv + i * LenB(p), p
+            result(i) = WStr(p)
+        Next
+        LocalFree argv
+        Return result
+    End Function
+
+    ' Whether args(i) is the option Name, as "--name value" or "--name=value".
+    ' 0: it is not. 1: it is, Value is set and i has moved past it. -1: it is, with
+    ' no usable value, and the message is printed. A value that starts with a dash
+    ' has to be given in the "=" spelling, as parseArgs wants.
+    Public Function TakeOption(ByRef args() As String, ByRef i As Long, ByVal Name As String, ByRef Value As String) As Long
+        Dim a As String = args(i)
+        If a = Name Then
+            If i >= UBound(args) Then
+                ErrOut "tblaunch: " & Name & " needs a value"
+                Return -1
+            End If
+            Value = args(i + 1)
+            If Left$(Value, 1) = "-" Then
+                ErrOut "tblaunch: " & Name & " needs a value, and " & Value & " looks like an option (a value that starts with a dash goes after an equals sign)"
+                Return -1
+            End If
+            i += 2
+        ElseIf Left$(a, Len(Name) + 1) = Name & "=" Then
+            Value = Mid$(a, Len(Name) + 2)
+            i += 1
+        Else
+            Return 0
+        End If
+        If Len(Value) = 0 Then
+            ErrOut "tblaunch: " & Name & " needs a value that is not empty"
+            Return -1
+        End If
+        Return 1
+    End Function
+
+    ' ---- spawn ---------------------------------------------------------------------------
+
+    Private Function CmdSpawn(ByRef args() As String) As Long
+        Dim project As String
+        Dim arch As String = "win32"
+        Dim ideArg As String
+        Dim holdText As String
+        Dim hold As Long = 0
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        Do While i <= UBound(args)
+            a = args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Usage()
+                Return 0
+            End If
+            r = TakeOption(args, i, "--arch", arch)
+            If r = 0 Then r = TakeOption(args, i, "--ide", ideArg)
+            If r = 0 Then r = TakeOption(args, i, "--hold", holdText)
+            If r < 0 Then Return 2
+            If r = 0 Then
+                If Left$(a, 1) = "-" And Len(a) > 1 Then
+                    ErrOut "tblaunch: unknown option " & a
+                    Return 2
+                End If
+                If Len(project) > 0 Then
+                    ErrOut "tblaunch: spawn takes one project, and got a second: " & a
+                    Return 2
+                End If
+                project = a
+                i += 1
+            End If
+        Loop
+        If Len(project) = 0 Then
+            ErrOut "tblaunch: spawn needs a project"
+            Return 2
+        End If
+        If arch <> "win32" And arch <> "win64" Then
+            ErrOut "tblaunch: --arch is win32 or win64, not " & arch
+            Return 2
+        End If
+        If Len(holdText) > 0 Then
+            If Not Install.AllDigits(holdText) Or Len(holdText) > 7 Then
+                ErrOut "tblaunch: --hold is a number of milliseconds, up to 9999999, not " & holdText
+                Return 2
+            End If
+            hold = CLng(holdText)
+        End If
+
+        Dim ide As String = Install.ResolveIde(ideArg)
+        If Len(ide) = 0 Then
+            ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
+            Return 2
+        End If
+        ide = Install.FullPath(ide)
+        If Not Install.FileExists(ide) Then
+            ErrOut "tblaunch: no such file: " & ide
+            Return 2
+        End If
+
+        Dim json As String
+        Dim why As String
+        If Not Container.ReadSettings(project, json, why) Then
+            ErrOut "tblaunch: " & why
+            Return 2
+        End If
+        Dim stub As String = Proc.ChooseStub(json, arch)
+
+        Dim c As CompilerProcess
+        If Not Proc.StartCompiler(c, ide, stub, why) Then
+            ErrOut "tblaunch: " & why
+            If Proc.StartRefused Then Return 2
+            Return 1
+        End If
+        Out "{" & Q & "stub" & Q & ":" & Fmt.JsonQuote(c.Stub) & "," & Q & "pid" & Q & ":" & CStr(c.Pid) & "," & Q & "port" & Q & ":" & CStr(c.Port) & "," & Q & "ms" & Q & ":" & Fmt.MsText(c.HandshakeUs) & "}"
+        If hold > 0 Then
+            Dim exited As Boolean = Proc.WaitCompilerExit(c, hold)
+        End If
+        If Not Proc.EndCompiler(c, why) Then
+            ErrOut "tblaunch: " & why
+            Return 1
+        End If
+        Return 0
+    End Function
+
+    ' ---- settings ------------------------------------------------------------------------
+
+    Private Function CmdSettings(ByRef args() As String) As Long
+        Dim i As Long
+        Dim json As String
+        Dim why As String
+        Dim code As Long = 0
+        If UBound(args) < 2 Then
+            ErrOut "tblaunch: settings needs at least one project, package or project folder"
+            Return 2
+        End If
+        For i = 2 To UBound(args)
+            If args(i) = "--help" Or args(i) = "-h" Then
+                Out Usage()
+                Return 0
+            End If
+            If Left$(args(i), 1) = "-" And Len(args(i)) > 1 Then
+                ErrOut "tblaunch: unknown option " & args(i)
+                Return 2
+            End If
+        Next
+        For i = 2 To UBound(args)
+            If Container.ReadSettings(args(i), json, why) Then
+                Out "{" & Q & "file" & Q & ":" & Fmt.JsonQuote(args(i)) & "," & Q & "dep" & Q & ":" & BoolText(Proc.SettingsFlag(json, "project.depAware")) & "," & Q & "laa" & Q & ":" & BoolText(Proc.SettingsFlag(json, "project.largeAddressAware")) & "," & Q & "settings" & Q & ":" & Fmt.JsonQuote(json) & "}"
+            Else
+                Out "{" & Q & "file" & Q & ":" & Fmt.JsonQuote(args(i)) & "," & Q & "error" & Q & ":" & Fmt.JsonQuote(why) & "}"
+                code = 2
+            End If
+        Next
+        Return code
+    End Function
+
+    Private Function BoolText(ByVal Value As Boolean) As String
+        If Value Then Return "true"
+        Return "false"
+    End Function
+
+    ' ---- pack (test aid) -----------------------------------------------------------------
+
+    ' tblaunch pack <folder> <file>: the container compile would load for the folder, in a new file.
+    Private Function CmdPack(ByRef args() As String) As Long
+        Dim folder As String
+        Dim target As String
+        Dim i As Long
+        Dim a As String
+        For i = 2 To UBound(args)
+            a = args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Usage()
+                Return 0
+            End If
+            If Left$(a, 1) = "-" And Len(a) > 1 Then
+                ErrOut "tblaunch: unknown option " & a
+                Return 2
+            End If
+            If Len(folder) = 0 Then
+                folder = a
+            ElseIf Len(target) = 0 Then
+                target = a
+            Else
+                ErrOut "tblaunch: pack takes a folder and a file, and got a third argument: " & a
+                Return 2
+            End If
+        Next
+        If Len(target) = 0 Then
+            ErrOut "tblaunch: pack needs a project folder and the file to write"
+            Return 2
+        End If
+        Dim attrs As Long = GetFileAttributesW(StrPtr(folder))
+        If attrs = INVALID_FILE_ATTRIBUTES Or (attrs And FILE_ATTRIBUTE_DIRECTORY) = 0 Then
+            ErrOut "tblaunch: pack takes an exported project folder, and " & folder & " is not one"
+            Return 2
+        End If
+        Dim settings As String
+        Dim loadPath As String
+        Dim isFolder As Boolean
+        Dim packed() As Byte
+        Dim why As String
+        If Not Container.Resolve(folder, settings, loadPath, isFolder, packed, why) Then
+            ErrOut "tblaunch: " & why
+            Return 2
+        End If
+        If Not Pack.WriteNewFile(Install.FullPath(target), packed, why) Then
+            ErrOut "tblaunch: " & why
+            Return 2
+        End If
+        Out "{" & Q & "bytes" & Q & ":" & CStr(Codec.ByteCount(packed)) & "," & Q & "ms" & Q & ":" & Fmt.MsText(Pack.LastMicroseconds()) & "}"
+        Return 0
+    End Function
+
+    ' ---- echo (Phase 0) --------------------------------------------------------------------
+
+    Private Function CmdEcho(ByRef args() As String) As Long
+        Dim code As Long
+        Dim i As Long
+        For i = 2 To UBound(args)
+            If args(i) = "--exit" And i < UBound(args) Then code = CLng(Val(args(i + 1)))
+            Out args(i)
+        Next
+        Return code
+    End Function
+
+End Module

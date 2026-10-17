@@ -1,0 +1,61 @@
+' launcher-re procmon: scenarios/procmon.mjs runs Main with the IDE's "Show
+' memory and resource usage" option on. Each phase prints its name, then holds
+' for HOLD_SECONDS in a DoEvents loop, so the status bar's counts can be read
+' against it. The program runs in the compiler's process, so its GDI and USER
+' objects and its memory are the compiler's.
+Module Startup
+    Private Declare Function CreateSolidBrush Lib "gdi32" (ByVal crColor As Long) As LongPtr
+    Private Declare Function DeleteObject Lib "gdi32" (ByVal hObject As LongPtr) As Long
+    Private Declare Function CreateWindowExW Lib "user32" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal x As Long, ByVal y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
+    Private Declare Function DestroyWindow Lib "user32" (ByVal hWnd As LongPtr) As Long
+
+    Private Const HOLD_SECONDS As Double = 3
+
+    Private Sub Hold(ByVal label As String)
+        Debug.Print "phase " & label
+        Dim t As Double
+        t = Timer
+        Do While Timer - t < HOLD_SECONDS
+            DoEvents
+        Loop
+    End Sub
+
+    Public Sub Main()
+        Dim brushes() As LongPtr
+        Dim windows(49) As LongPtr
+        Dim big() As Byte
+        Dim i As Long
+        Dim n As Long
+        Hold "baseline"
+        ReDim brushes(499)
+        For i = 0 To 499
+            brushes(i) = CreateSolidBrush(i)
+        Next
+        For i = 0 To 49
+            windows(i) = CreateWindowExW(0, StrPtr("STATIC"), StrPtr("probe"), 0, 0, 0, 10, 10, 0, 0, 0, 0)
+        Next
+        Hold "500 brushes, 50 windows"
+        ReDim big(49999999)
+        For i = 0 To UBound(big) Step 4096
+            big(i) = 1
+        Next
+        Hold "50 MB"
+        Erase big
+        ReDim Preserve brushes(19999)
+        n = 500
+        Do While n <= UBound(brushes)
+            brushes(n) = CreateSolidBrush(n)
+            If brushes(n) = 0 Then Exit Do
+            n = n + 1
+        Loop
+        Hold n & " brushes, then refused"
+        For i = 0 To n - 1
+            If brushes(i) <> 0 Then DeleteObject brushes(i)
+        Next
+        For i = 0 To 49
+            DestroyWindow windows(i)
+        Next
+        Hold "all freed"
+        Debug.Print "main end"
+    End Sub
+End Module

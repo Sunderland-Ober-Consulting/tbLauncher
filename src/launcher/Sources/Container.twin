@@ -1,0 +1,296 @@
+' Reading a twinBASIC project or package file (.twinproj, .twinpack) far enough
+' to return its Settings JSON.
+'
+' The file is a tree: four magic bytes (1c a5 0b ea), then the root entry. Every
+' entry is
+'     i16   kind: the root's is the format version, 1; below the root 1 is a file
+'           and anything else a folder
+'     u32   name length, then the name, UTF-8
+'     u64   revision
+'     u32   flags
+'     u8    category
+' and then, for a file, u32 length, the bytes, u32 revision count and that many
+' u32; for a folder, u32 child count and the children. All of it little-endian.
+' scripts/impexp.mjs in the docs repo reads the same format and is the
+' reference.
+'
+' The Settings file is a child of the root, matched by name without regard to
+' case, the first one if there are several, as impexp's `settings` verb does.
+' The file is read whole and walked in memory, skipping what it does not need
+' by length, so a project that embeds a 3 MB package costs one read.
+Module Container
+
+    Private Const MAGIC As Long = &HEA0BA51C
+    Private Const FORMAT_VERSION As Long = 1
+    Private Const MAX_DEPTH As Long = 64
+    Private Const MAX_FILE As Long = 1073741824
+    Private Const ENDS_TOO_SOON As String = "the file ends too soon"
+
+    ' The file in memory, and where the walk is in it.
+    Private Type Cur
+        p As LongPtr
+        size As Long
+        pos As Long
+    End Type
+
+    ' Whether Resolve writes a folder's container to its virtual path as well (compile's --import), and
+    ' whether it may replace a different file there (--overwrite). Both are off when a process starts.
+    Private importFolders As Boolean
+    Private importOverwrite As Boolean
+
+    Public Sub SetImport(ByVal DoImport As Boolean, ByVal DoOverwrite As Boolean)
+        importFolders = DoImport
+        importOverwrite = DoOverwrite
+    End Sub
+
+    ' What a command that takes <project> makes of its argument, which is a packed project or package
+    ' file, or an exported project folder (the top folder of a tree, the one that holds Settings):
+    '   a file    Settings is its Settings text, LoadPath its full path, Packed is left empty;
+    '   a folder  Pack packs it in memory and Settings is the text of the packed Settings; LoadPath is
+    '             the virtual path <parent of the folder>\<folder name>.twinproj, which nothing writes
+    '             unless SetImport asked for it; IsFolder is True and Packed holds the container.
+    ' False, with Why, when the argument cannot be used.
+    Public Function Resolve(ByVal Arg As String, ByRef Settings As String, ByRef LoadPath As String, ByRef IsFolder As Boolean, ByRef Packed() As Byte, ByRef Why As String) As Boolean
+        IsFolder = False
+        Erase Packed
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Arg))
+        If attrs = INVALID_FILE_ATTRIBUTES Or (attrs And FILE_ATTRIBUTE_DIRECTORY) = 0 Then
+            LoadPath = Install.FullPath(Arg)
+            Return ReadFileSettings(Arg, Settings, Why)
+        End If
+        Dim full As String = Install.FullPath(Arg)
+        Do While Right$(full, 1) = "\"
+            full = Left$(full, Len(full) - 1)
+        Loop
+        Dim slash As Long = InStrRev(full, "\")
+        Dim slashes As Long = Len(full) - Len(Replace(full, "\", ""))
+        If slash = 0 Or (Left$(full, 2) = "\\" And slashes <= 3) Then
+            Why = Arg & " is the root of a drive or share, which has no folder name to load a project under; give a project folder"
+            Return False
+        End If
+        Dim folderName As String = Mid$(full, slash + 1)
+        LoadPath = Left$(full, slash) & folderName & ".twinproj"
+        If Not Pack.PackFolder(full, folderName, Packed, Why) Then Return False
+        IsFolder = True
+        Dim reason As String
+        If Not SettingsFromBytes(Packed, Settings, reason) Then
+            Why = full & ": the packed folder has no readable Settings: " & reason
+            Return False
+        End If
+        If importFolders Then
+            If Not Pack.ImportFile(LoadPath, Packed, importOverwrite, Why) Then Return False
+        End If
+        Return True
+    End Function
+
+    ' The Settings text of the project Arg names (see Resolve), for the commands that need nothing else.
+    Public Function ReadSettings(ByVal Arg As String, ByRef Json As String, ByRef Why As String) As Boolean
+        Dim loadPath As String
+        Dim isFolder As Boolean
+        Dim packed() As Byte
+        Return Resolve(Arg, Json, loadPath, isFolder, packed, Why)
+    End Function
+
+    ' The Settings text of a container held in memory, as ReadFileSettings finds it in a file.
+    Private Function SettingsFromBytes(ByRef Data() As Byte, ByRef Json As String, ByRef Reason As String) As Boolean
+        Dim r As Cur
+        r.p = VarPtr(Data(0))
+        r.size = UBound(Data) + 1
+        Return Walk(r, Json, Reason)
+    End Function
+
+    ' The text of the Settings file of the project or package at Path, without a
+    ' leading byte order mark. False, with Why saying what is wrong, when the file
+    ' cannot be read, is not a project file, or holds no Settings.
+    Private Function ReadFileSettings(ByVal Path As String, ByRef Json As String, ByRef Why As String) As Boolean
+        Dim data() As Byte
+        Dim size As Long
+        Json = ""
+        If Not ReadAll(Path, data, size, Why) Then Return False
+        Dim r As Cur
+        r.p = VarPtr(data(0))
+        r.size = size
+        Dim reason As String
+        If Not Walk(r, Json, reason) Then
+            Json = ""
+            Why = Path & " is damaged or is not a project file: " & reason
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' The whole file. Data holds its Size bytes.
+    Public Function ReadAll(ByVal Path As String, ByRef Data() As Byte, ByRef Size As Long, ByRef Why As String) As Boolean
+        Dim h As LongPtr = CreateFileW(StrPtr(Path), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Then
+            Why = "cannot read the size of " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            CloseHandle h
+            Return False
+        End If
+        If total = 0 Then
+            Why = Path & " is empty"
+            CloseHandle h
+            Return False
+        End If
+        If total > MAX_FILE Then
+            Why = Path & " is too large to be a project file"
+            CloseHandle h
+            Return False
+        End If
+        Size = CLng(total)
+        ReDim Data(Size - 1)
+        Dim done As Long = 0
+        Dim got As Long
+        Dim ok As Long
+        Do While done < Size
+            got = 0
+            ok = ReadFile(h, VarPtr(Data(0)) + done, Size - done, got, 0)
+            If ok = 0 Or got = 0 Then
+                Why = "cannot read " & Path & " (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle h
+                Return False
+            End If
+            done += got
+        Loop
+        CloseHandle h
+        Return True
+    End Function
+
+    ' True when Count bytes are left at the walk's position.
+    Private Function Have(ByRef r As Cur, ByVal Count As LongLong) As Boolean
+        Return Count >= 0 And CLngLng(r.pos) + Count <= CLngLng(r.size)
+    End Function
+
+    ' A u32 that fits a Long, which every count and length here has to.
+    Private Function ReadU32(ByRef r As Cur, ByRef Value As Long) As Boolean
+        If Not Have(r, 4) Then Return False
+        GetMem4 r.p + r.pos, Value
+        r.pos += 4
+        Return Value >= 0
+    End Function
+
+    ' One entry's header: its kind, and where its name is and how long. The walk is
+    ' left at the entry's body.
+    Private Function ReadHead(ByRef r As Cur, ByRef Kind As Long, ByRef NameAt As Long, ByRef NameLen As Long) As Boolean
+        If Not Have(r, 2) Then Return False
+        Dim k As Integer
+        GetMem2 r.p + r.pos, k
+        r.pos += 2
+        If Not ReadU32(r, NameLen) Then Return False
+        If Not Have(r, NameLen) Then Return False
+        NameAt = r.pos
+        r.pos += NameLen
+        ' revision (8), flags (4), category (1)
+        If Not Have(r, 13) Then Return False
+        r.pos += 13
+        Kind = k
+        Return True
+    End Function
+
+    ' Past an entry's body, whose header has been read.
+    Private Function SkipBody(ByRef r As Cur, ByVal Kind As Long, ByVal Depth As Long, ByRef Reason As String) As Boolean
+        Dim n As Long
+        Dim i As Long
+        Dim k As Long
+        Dim at As Long
+        Dim ln As Long
+        If Kind = 1 Then
+            If Not ReadU32(r, n) Then Reason = ENDS_TOO_SOON: Return False
+            If Not Have(r, n) Then Reason = ENDS_TOO_SOON: Return False
+            r.pos += n
+            If Not ReadU32(r, n) Then Reason = ENDS_TOO_SOON: Return False
+            If Not Have(r, CLngLng(n) * 4) Then Reason = ENDS_TOO_SOON: Return False
+            r.pos += n * 4
+            Return True
+        End If
+        If Depth >= MAX_DEPTH Then Reason = "the folders are nested too deeply": Return False
+        If Not ReadU32(r, n) Then Reason = ENDS_TOO_SOON: Return False
+        For i = 1 To n
+            If Not ReadHead(r, k, at, ln) Then Reason = ENDS_TOO_SOON: Return False
+            If Not SkipBody(r, k, Depth + 1, Reason) Then Return False
+        Next
+        Return True
+    End Function
+
+    ' True when the name at NameAt is "Settings", in any case.
+    Private Function IsSettings(ByRef r As Cur, ByVal NameAt As Long, ByVal NameLen As Long) As Boolean
+        If NameLen <> 8 Then Return False
+        Dim want As String = "settings"
+        Dim i As Long
+        Dim b As Byte
+        For i = 0 To 7
+            GetMem1 r.p + NameAt + i, b
+            If b >= 65 And b <= 90 Then b += 32
+            If b <> AscW(Mid$(want, i + 1, 1)) Then Return False
+        Next
+        Return True
+    End Function
+
+    ' The walk: the header, the root entry, and the root's children up to Settings.
+    Private Function Walk(ByRef r As Cur, ByRef Json As String, ByRef Reason As String) As Boolean
+        ' Not "magic": identifiers do not differ by case, and a local of that name would
+        ' hide the constant MAGIC, so that the check compared it with itself.
+        Dim firstWord As Long
+        If Not Have(r, 4) Then Reason = ENDS_TOO_SOON: Return False
+        GetMem4 r.p, firstWord
+        r.pos = 4
+        If firstWord <> MAGIC Then
+            Reason = "Bad magic: 0x" & Right$("0000000" & Hex$(firstWord), 8) & ", expected 0xEA0BA51C"
+            Return False
+        End If
+        Dim kind As Long
+        Dim at As Long
+        Dim ln As Long
+        If Not ReadHead(r, kind, at, ln) Then Reason = ENDS_TOO_SOON: Return False
+        If kind <> FORMAT_VERSION Then
+            Reason = "Unsupported file format version: " & CStr(kind) & ", expected 1"
+            Return False
+        End If
+        Dim count As Long
+        If Not ReadU32(r, count) Then Reason = ENDS_TOO_SOON: Return False
+        Dim i As Long
+        For i = 1 To count
+            If Not ReadHead(r, kind, at, ln) Then Reason = ENDS_TOO_SOON: Return False
+            If kind = 1 And IsSettings(r, at, ln) Then Return ReadText(r, Json, Reason)
+            If Not SkipBody(r, kind, 1, Reason) Then Return False
+        Next
+        Reason = "it holds no Settings"
+        Return False
+    End Function
+
+    ' The file entry's body at the walk's position, as text: UTF-8 without a leading
+    ' byte order mark, an invalid sequence becoming U+FFFD.
+    Private Function ReadText(ByRef r As Cur, ByRef Json As String, ByRef Reason As String) As Boolean
+        Dim n As Long
+        If Not ReadU32(r, n) Then Reason = ENDS_TOO_SOON: Return False
+        If Not Have(r, n) Then Reason = ENDS_TOO_SOON: Return False
+        Dim bodyAt As Long = r.pos
+        Dim b1 As Byte
+        Dim b2 As Byte
+        Dim b3 As Byte
+        If n >= 3 Then
+            GetMem1 r.p + bodyAt, b1
+            GetMem1 r.p + bodyAt + 1, b2
+            GetMem1 r.p + bodyAt + 2, b3
+            If b1 = &HEF And b2 = &HBB And b3 = &HBF Then
+                bodyAt += 3
+                n -= 3
+            End If
+        End If
+        If n = 0 Then
+            Json = ""
+            Return True
+        End If
+        Dim bytes() As Byte
+        ReDim bytes(n - 1)
+        RtlMoveMemory VarPtr(bytes(0)), r.p + bodyAt, n
+        Json = StrConv(bytes, vbFromUTF8)
+        Return True
+    End Function
+
+End Module

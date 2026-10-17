@@ -1,0 +1,72 @@
+' Text for tblaunch's own output: JSON string literals and millisecond figures.
+' Both are built from integers and code units, so no locale reaches them.
+Module Fmt
+
+    ' Text as a JSON string literal, quotes included: the quote, the backslash and
+    ' every control character below U+0020 are escaped; everything else is kept as
+    ' it is, and StdIo writes it out as UTF-8.
+    Public Function JsonQuote(ByVal Text As String) As String
+        Dim n As Long = Len(Text)
+        ' Six characters at most for each input character (\u00XX), and the quotes.
+        Dim buf As String = String$(n * 6 + 2, vbNullChar)
+        Dim src As LongPtr = StrPtr(Text)
+        Dim dst As LongPtr = StrPtr(buf)
+        Dim at As Long = 0
+        Dim i As Long
+        Dim c As Integer
+        PutMem2 dst, 34
+        at = 1
+        For i = 0 To n - 1
+            GetMem2 src + i * 2, c
+            Select Case c
+                Case 34
+                    at = Put2(dst, at, 92, 34)
+                Case 92
+                    at = Put2(dst, at, 92, 92)
+                Case 8
+                    at = Put2(dst, at, 92, 98)
+                Case 9
+                    at = Put2(dst, at, 92, 116)
+                Case 10
+                    at = Put2(dst, at, 92, 110)
+                Case 12
+                    at = Put2(dst, at, 92, 102)
+                Case 13
+                    at = Put2(dst, at, 92, 114)
+                Case 0 To 31
+                    ' \u00XX
+                    at = Put2(dst, at, 92, 117)
+                    at = Put2(dst, at, 48, 48)
+                    at = Put2(dst, at, HexDigit(c \ 16), HexDigit(c And 15))
+                Case Else
+                    PutMem2 dst + at * 2, c
+                    at += 1
+            End Select
+        Next
+        PutMem2 dst + at * 2, 34
+        at += 1
+        Return Left$(buf, at)
+    End Function
+
+    ' Two code units written at index at; returns the index after them.
+    Private Function Put2(ByVal dst As LongPtr, ByVal at As Long, ByVal a As Integer, ByVal b As Integer) As Long
+        PutMem2 dst + at * 2, a
+        PutMem2 dst + (at + 1) * 2, b
+        Return at + 2
+    End Function
+
+    ' The code of the hexadecimal digit for 0 to 15, in capitals.
+    Private Function HexDigit(ByVal v As Long) As Integer
+        If v < 10 Then Return 48 + v
+        Return 55 + v
+    End Function
+
+    ' A span of microseconds as milliseconds with three decimals, "143.217".
+    Public Function MsText(ByVal Micros As LongLong) As String
+        If Micros < 0 Then Micros = 0
+        Dim whole As LongLong = Micros \ 1000
+        Dim frac As Long = CLng(Micros - whole * 1000)
+        Return CStr(whole) & "." & Right$("00" & CStr(frac), 3)
+    End Function
+
+End Module

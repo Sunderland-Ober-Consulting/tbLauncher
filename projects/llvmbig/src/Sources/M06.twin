@@ -1,0 +1,515 @@
+Module M06
+    Public Function RunAll(ByVal n As Long) As Double
+        RunAll = RunAll + P1(n)
+        RunAll = RunAll + P2(n)
+        RunAll = RunAll + P3(n)
+        RunAll = RunAll + P4(n)
+        RunAll = RunAll + P5(n)
+        RunAll = RunAll + P6(n)
+        RunAll = RunAll + P7(n)
+        RunAll = RunAll + P8(n)
+        RunAll = RunAll + P9(n)
+        RunAll = RunAll + P10(n)
+        RunAll = RunAll + P11(n)
+        RunAll = RunAll + P12(n)
+        RunAll = RunAll + P13(n)
+        RunAll = RunAll + P14(n)
+        RunAll = RunAll + P15(n)
+        RunAll = RunAll + P16(n)
+        RunAll = RunAll + P17(n)
+        RunAll = RunAll + P18(n)
+        RunAll = RunAll + P19(n)
+        RunAll = RunAll + P20(n)
+        RunAll = RunAll + P21(n)
+        RunAll = RunAll + P22(n)
+        RunAll = RunAll + P23(n)
+        RunAll = RunAll + P24(n)
+        RunAll = RunAll + P25(n)
+        RunAll = RunAll + P26(n)
+        RunAll = RunAll + P27(n)
+        RunAll = RunAll + P28(n)
+        RunAll = RunAll + P29(n)
+        RunAll = RunAll + P30(n)
+    End Function
+
+    Private Function P1(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 1 + (i Mod 7)
+            If i Mod 2 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 2
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P1 = s
+    End Function
+
+    Private Function P2(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 2 + (i Mod 7)
+            If i Mod 3 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 3
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P2 = s
+    End Function
+
+    Private Function P3(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 3 + (i Mod 7)
+            If i Mod 4 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 4
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P3 = s
+    End Function
+
+    Private Function P4(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 4 + (i Mod 7)
+            If i Mod 5 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 5
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P4 = s
+    End Function
+
+    Private Function P5(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 5 + (i Mod 7)
+            If i Mod 6 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 6
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P5 = s
+    End Function
+
+    Private Function P6(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 6 + (i Mod 7)
+            If i Mod 7 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 7
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P6 = s
+    End Function
+
+    Private Function P7(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 7 + (i Mod 7)
+            If i Mod 8 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 8
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P7 = s
+    End Function
+
+    Private Function P8(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 8 + (i Mod 7)
+            If i Mod 9 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 9
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P8 = s
+    End Function
+
+    Private Function P9(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 9 + (i Mod 7)
+            If i Mod 10 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 10
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P9 = s
+    End Function
+
+    Private Function P10(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 10 + (i Mod 7)
+            If i Mod 11 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 11
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P10 = s
+    End Function
+
+    Private Function P11(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 11 + (i Mod 7)
+            If i Mod 12 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 12
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P11 = s
+    End Function
+
+    Private Function P12(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 12 + (i Mod 7)
+            If i Mod 13 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 13
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P12 = s
+    End Function
+
+    Private Function P13(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 13 + (i Mod 7)
+            If i Mod 14 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 14
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P13 = s
+    End Function
+
+    Private Function P14(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 14 + (i Mod 7)
+            If i Mod 15 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 15
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P14 = s
+    End Function
+
+    Private Function P15(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 15 + (i Mod 7)
+            If i Mod 16 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 16
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P15 = s
+    End Function
+
+    Private Function P16(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 16 + (i Mod 7)
+            If i Mod 17 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 17
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P16 = s
+    End Function
+
+    Private Function P17(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 17 + (i Mod 7)
+            If i Mod 18 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 18
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P17 = s
+    End Function
+
+    Private Function P18(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 18 + (i Mod 7)
+            If i Mod 19 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 19
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P18 = s
+    End Function
+
+    Private Function P19(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 19 + (i Mod 7)
+            If i Mod 20 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 20
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P19 = s
+    End Function
+
+    Private Function P20(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 20 + (i Mod 7)
+            If i Mod 21 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 21
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P20 = s
+    End Function
+
+    Private Function P21(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 21 + (i Mod 7)
+            If i Mod 22 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 22
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P21 = s
+    End Function
+
+    Private Function P22(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 22 + (i Mod 7)
+            If i Mod 23 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 23
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P22 = s
+    End Function
+
+    Private Function P23(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 23 + (i Mod 7)
+            If i Mod 24 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 24
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P23 = s
+    End Function
+
+    Private Function P24(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 24 + (i Mod 7)
+            If i Mod 25 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 25
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P24 = s
+    End Function
+
+    Private Function P25(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 25 + (i Mod 7)
+            If i Mod 26 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 26
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P25 = s
+    End Function
+
+    Private Function P26(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 26 + (i Mod 7)
+            If i Mod 27 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 27
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P26 = s
+    End Function
+
+    Private Function P27(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 27 + (i Mod 7)
+            If i Mod 28 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 28
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P27 = s
+    End Function
+
+    Private Function P28(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 28 + (i Mod 7)
+            If i Mod 29 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 29
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P28 = s
+    End Function
+
+    Private Function P29(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 29 + (i Mod 7)
+            If i Mod 30 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 30
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P29 = s
+    End Function
+
+    Private Function P30(ByVal n As Long) As Double
+        Dim i As Long
+        Dim s As Double
+        Dim t As String
+        For i = 1 To n
+            s = s + Sqr(i) * 30 + (i Mod 7)
+            If i Mod 31 = 0 Then t = t & CStr(i)
+        Next
+        Select Case Len(t) Mod 3
+            Case 0: s = s / 31
+            Case 1: s = s * 6
+            Case Else: s = s - Len(t)
+        End Select
+        P30 = s
+    End Function
+
+End Module

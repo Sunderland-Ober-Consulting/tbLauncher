@@ -1,0 +1,15 @@
+' launcher-re idlebreak: scenarios/idle-break.mjs breaks into this loop, which
+' spends nearly all its time in DoEvents, and evaluates while stopped there.
+Module Startup
+    Public KeepGoing As Boolean
+
+    Public Sub Main()
+        Dim n As Long
+        KeepGoing = True
+        Do While KeepGoing
+            n = n + 1
+            DoEvents
+        Loop
+        Debug.Print "loop end " & n
+    End Sub
+End Module

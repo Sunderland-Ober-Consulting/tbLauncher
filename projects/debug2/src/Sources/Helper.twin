@@ -1,0 +1,6 @@
+' launcher-re debug2: the second file, with a breakpoint on the HELP line.
+Module Helper
+    Public Sub Touch(ByVal n As Long)
+        Debug.Print "touch " & n ' HELP
+    End Sub
+End Module

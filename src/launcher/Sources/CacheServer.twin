@@ -1,0 +1,542 @@
+' The LLVM cache server that `build` and `run` make sure is registered before they ask for a build.
+'
+' The compiler starts its LLVM cache server (<install>\bin\twinBASIC_win64.exe --threads=<n> --keepalive=<0|1>
+' --cache=1) at its first LLVM build. The server registers on a machine-wide pipe,
+' \\.\pipe\twinBASIC.LLVMCache.Registration.v<n>, and every compiler on the machine uses whichever server is
+' registered (phase3/2c-cache-lanes/NOTES.md). A compiler tblaunch starts is in tblaunch's kill-on-close job
+' (Proc), so a server that compiler started ends with this tblaunch, and a build another tblaunch has in progress
+' then fails with "LLVM cache process has terminated abruptly" (exit 5).
+'
+' So, when LLVM may be used (--llvm, or a source of the project has an attribute line [CompilerOptions(...)] with llvm in it, or
+' the project's settings name llvm), Ensure runs before doBuild:
+'   - the pipe's name is read from the install (the UTF-16 text in twinBASIC_win64.dll or _win32.dll; the suffix
+'     changes between builds), not written down; if it is not found nothing is done (state "unknown-pipe");
+'   - if the pipe exists, nothing is started (state "found");
+'   - else, under the machine-wide start lock (a named pipe, \\.\pipe\tbtools.llvm-cache.start-lock.v<n>, held as its
+'     first instance, so that two starters, tblaunch or a tool of tools/llvm-cache, do not both start a server), the
+'     install's own twinBASIC_win64.exe is started with --keepalive=0 (it ends 15 s after its last client) OUTSIDE this
+'     process's job: hidden, no inherited handles, with CREATE_BREAKAWAY_FROM_JOB when this process is in a job
+'     that allows it, through Win32_Process.Create (WMI) when it is in a job that does not (the WMI service makes
+'     the process, so it is in no job of ours), else plain. The route taken is cacheServer.route in --json. Then
+'     Ensure waits for the pipe to appear (up to 3 s, on the server's process handle, 100 ms at a time). State
+'     "started" with the pid, or "none". The lock is held until the server is registered and this process has
+'     registered as its client (the anchor).
+'
+' THE CONTRACT for all of this (the pipe, its registration, the start lock's name and rules, what the server counts,
+' the start route) is tools/llvm-cache/README.md; this module follows it and must change with it.
+Module CacheServer
+
+    Private Const PIPE_PREFIX As String = "twinBASIC.LLVMCache.Registration.v"
+    Private Const LOCK_PREFIX As String = "\\.\pipe\tbtools.llvm-cache.start-lock.v"
+    Private Const CREATE_BREAKAWAY_FROM_JOB As Long = &H1000000
+    Private Const JOB_OBJECT_LIMIT_BREAKAWAY_OK As Long = &H800
+    Private Const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK As Long = &H1000
+    Private Const ERROR_FILE_NOT_FOUND As Long = 2
+    Private Const ERROR_ACCESS_DENIED As Long = 5
+    Private Const APPEAR_MS As Long = 3000
+    Private Const POLL_MS As Long = 100
+    Private Const LOCK_MS As Long = 60000
+    Private Const LOCK_POLL_MS As Long = 100
+    Private Const MAX_THREADS As Long = 64
+    Private Const ERROR_PIPE_BUSY As Long = 231
+    Private Const CS_FIRST_PIPE_INSTANCE As Long = &H80000
+    Private Const CS_PIPE_ACCESS_INBOUND As Long = 1
+    Private Const CS_PIPE_REJECT_REMOTE_CLIENTS As Long = 8
+    Private Const CS_PIPE_UNLIMITED_INSTANCES As Long = 255
+    Private Const CS_SYNCHRONIZE As Long = &H100000
+    Private Const CS_PROCESS_TERMINATE As Long = 1
+    Private Const CS_PROCESS_QUERY_LIMITED_INFORMATION As Long = &H1000
+
+    Private Declare PtrSafe Function CsIsProcessInJob Lib "kernel32" Alias "IsProcessInJob" (ByVal hProcess As LongPtr, ByVal hJob As LongPtr, ByRef Result As Long) As Long
+    Private Declare PtrSafe Function CsQueryInformationJobObject Lib "kernel32" Alias "QueryInformationJobObject" (ByVal hJob As LongPtr, ByVal InfoClass As Long, ByVal lpInfo As LongPtr, ByVal cbInfo As Long, ByVal lpReturnLength As LongPtr) As Long
+    Private Declare PtrSafe Function CsWaitNamedPipeW Lib "kernel32" Alias "WaitNamedPipeW" (ByVal lpNamedPipeName As LongPtr, ByVal nTimeOut As Long) As Long
+    Private Declare PtrSafe Function CsCreateNamedPipeW Lib "kernel32" Alias "CreateNamedPipeW" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
+    Private Declare PtrSafe Function CsOpenProcess Lib "kernel32" Alias "OpenProcess" (ByVal dwDesiredAccess As Long, ByVal bInheritHandle As Long, ByVal dwProcessId As Long) As LongPtr
+    Private Declare PtrSafe Sub CsSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+    Private Declare PtrSafe Function CsCoCreateGuid Lib "ole32" Alias "CoCreateGuid" (ByVal pguid As LongPtr) As Long
+    Private Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+
+    Private cEnabled As Boolean = True
+    Private cThreads As Long = 1
+    Private cMayLlvm As Boolean
+    Private cState As String = "not-needed"
+    Private cPipe As String
+    Private cPid As Long
+    Private cInJob As Boolean
+    Private cBreakaway As Boolean
+    Private cOutside As Boolean
+    Private cWhy As String
+    Private cBreakFlag As Boolean
+    Private cAnchored As Boolean
+    Private cAnchorWhy As String
+    Private cRoute As String
+    Private cLock As String
+
+    ' --no-cache-server (Enabled False) and --cache-threads (the server's --threads=).
+    Public Sub SetOptions(ByVal Enabled As Boolean, ByVal Threads As Long)
+        cEnabled = Enabled
+        If Threads >= 1 Then cThreads = Threads
+    End Sub
+
+    ' --cache-threads <n>: a whole number from 1 to 64. Text "" leaves N as it is.
+    Public Function ParseThreads(ByVal Text As String, ByRef N As Long) As Boolean
+        If Len(Text) = 0 Then Return True
+        If Not Install.AllDigits(Text) Or Len(Text) > 3 Then
+            ErrOut "tblaunch: --cache-threads is a whole number from 1 to " & CStr(MAX_THREADS) & ", not " & Text
+            Return False
+        End If
+        Dim v As Long = CLng(Text)
+        If v < 1 Or v > MAX_THREADS Then
+            ErrOut "tblaunch: --cache-threads is a whole number from 1 to " & CStr(MAX_THREADS) & ", not " & Text
+            Return False
+        End If
+        N = v
+        Return True
+    End Function
+
+    ' ---- does the project use LLVM? ----------------------------------------------------------
+
+    ' Called by Session.Compile before the project is sent (a folder's packed bytes are erased once sent). The
+    ' project may use LLVM when its settings text holds llvm anywhere, or when any byte of the packed project
+    ' (file or folder) has an attribute line (its first non-blank character is `[`) holding CompilerOptions and then
+    ' llvm, in either case ignoring case. A comment or a string literal does not count. A false positive (such as a
+    ' string literal on an attribute line) only starts a server that nobody uses.
+    Public Sub ScanProject(ByVal Settings As String, ByVal Path As String, ByVal IsFolder As Boolean, ByRef Packed() As Byte)
+        cMayLlvm = False
+        If Not cEnabled Then Exit Sub
+        If InStr(LCase$(Settings), "llvm") > 0 Then
+            cMayLlvm = True
+            Exit Sub
+        End If
+        If IsFolder Then
+            cMayLlvm = ScanBytes(Packed, UBound(Packed) + 1)
+        Else
+            Dim data() As Byte
+            Dim size As Long
+            Dim why As String
+            If Container.ReadAll(Path, data, size, why) Then cMayLlvm = ScanBytes(data, size)
+        End If
+    End Sub
+
+    Private Function ScanBytes(ByRef D() As Byte, ByVal Size As Long) As Boolean
+        Dim pat(0 To 14) As Byte
+        Dim word As String = "compileroptions"
+        Dim i As Long
+        Dim j As Long
+        Dim k As Long
+        Dim c As Long
+        For i = 0 To 14
+            pat(i) = AscW(Mid$(word, i + 1, 1))
+        Next
+        For i = 0 To Size - 20
+            If (D(i) Or &H20) = 99 Then
+                j = 1
+                Do While j < 15
+                    If (D(i + j) Or &H20) <> pat(j) Then Exit Do
+                    j += 1
+                Loop
+                If j = 15 Then
+                    If IsAttributeLine(D, i) Then
+                        k = i + 15
+                        Do While k < Size - 3 And k < i + 400
+                            c = D(k)
+                            If c = 10 Or c = 13 Then Exit Do
+                            If (c Or &H20) = 108 Then
+                                If (D(k + 1) Or &H20) = 108 And (D(k + 2) Or &H20) = 118 And (D(k + 3) Or &H20) = 109 Then Return True
+                            End If
+                            k += 1
+                        Loop
+                    End If
+                End If
+            End If
+        Next
+        Return False
+    End Function
+
+    ' True when the line holding the byte at At (looked for back to the line's start, at most 400 bytes) has a
+    ' first non-blank character `[`: an attribute line, which may hold several bracketed attributes. A comment or
+    ' a string literal that mentions CompilerOptions and llvm is not one.
+    Private Function IsAttributeLine(ByRef D() As Byte, ByVal At As Long) As Boolean
+        Dim p As Long = At
+        Do While p > 0
+            If p <= At - 400 Then Exit Do
+            If D(p - 1) = 10 Or D(p - 1) = 13 Then Exit Do
+            p -= 1
+        Loop
+        Do While p < At
+            If D(p) <> 32 And D(p) <> 9 Then Exit Do
+            p += 1
+        Loop
+        Return D(p) = 91
+    End Function
+
+    ' ---- the pipe's name -----------------------------------------------------------------------
+
+    ' \\.\pipe\twinBASIC.LLVMCache.Registration.v<n>, from the install's compiler DLLs; "" when neither holds it.
+    Private Function FindPipeName(ByVal BinDir As String) As String
+        Dim names(0 To 1) As String
+        names(0) = "twinBASIC_win64.dll"
+        names(1) = "twinBASIC_win32.dll"
+        Dim i As Long
+        Dim data() As Byte
+        Dim size As Long
+        Dim why As String
+        Dim found As String
+        For i = 0 To 1
+            If Container.ReadAll(BinDir & "\" & names(i), data, size, why) Then
+                found = PipeInBytes(data, size)
+                If Len(found) > 0 Then Return "\\.\pipe\" & found
+            End If
+        Next
+        Return ""
+    End Function
+
+    ' PIPE_PREFIX followed by decimal digits, as UTF-16 text anywhere in D.
+    Private Function PipeInBytes(ByRef D() As Byte, ByVal Size As Long) As String
+        Dim n As Long = Len(PIPE_PREFIX) * 2
+        Dim pat() As Byte
+        ReDim pat(0 To n - 1)
+        RtlMoveMemory VarPtr(pat(0)), StrPtr(PIPE_PREFIX), n
+        Dim i As Long
+        Dim j As Long
+        Dim c As Long
+        Dim digits As String
+        For i = 0 To Size - n - 2
+            If D(i) = pat(0) Then
+                j = 1
+                Do While j < n
+                    If D(i + j) <> pat(j) Then Exit Do
+                    j += 1
+                Loop
+                If j = n Then
+                    digits = ""
+                    j = i + n
+                    Do While j + 1 < Size
+                        If D(j + 1) <> 0 Then Exit Do
+                        c = D(j)
+                        If c < 48 Or c > 57 Then Exit Do
+                        digits = digits & Chr$(c)
+                        j += 2
+                    Loop
+                    If Len(digits) > 0 Then Return PIPE_PREFIX & digits
+                End If
+            End If
+        Next
+        Return ""
+    End Function
+
+    ' True when the pipe exists: WaitNamedPipe fails with "file not found" only when there is no such pipe (a busy
+    ' pipe times out with another error). It connects to nothing.
+    Private Function PipeExists(ByVal Name As String) As Boolean
+        If CsWaitNamedPipeW(StrPtr(Name), 1) <> 0 Then Return True
+        Return Err.LastDllError <> ERROR_FILE_NOT_FOUND
+    End Function
+
+    ' ---- this process's job --------------------------------------------------------------------
+
+    ' cInJob, and whether a child may leave the job: SILENT_BREAKAWAY_OK needs no flag, BREAKAWAY_OK needs
+    ' CREATE_BREAKAWAY_FROM_JOB; with neither, a child stays in the job.
+    Private Sub ProbeJob()
+        cInJob = False
+        cBreakFlag = False
+        cOutside = True
+        Dim inJob As Long
+        If CsIsProcessInJob(-1, 0, inJob) = 0 Then Exit Sub
+        If inJob = 0 Then Exit Sub
+        cInJob = True
+        cOutside = False
+        Dim lim(0 To 143) As Byte
+        Dim limSize As Long = 112
+        If LenB(Of LongPtr) = 8 Then limSize = 144
+        If CsQueryInformationJobObject(0, JobObjectExtendedLimitInformation, VarPtr(lim(0)), limSize, 0) = 0 Then Exit Sub
+        Dim flags As Long
+        GetMem4 VarPtr(lim(0)) + 16, flags
+        If (flags And JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) <> 0 Then
+            cOutside = True
+        ElseIf (flags And JOB_OBJECT_LIMIT_BREAKAWAY_OK) <> 0 Then
+            cBreakFlag = True
+            cOutside = True
+        End If
+    End Sub
+
+    ' ---- making sure a server is registered -----------------------------------------------------
+
+    ' Called by Session.RunBuild just before doBuild. InstallRoot is the folder of twinBASIC.exe; LlvmOn is --llvm.
+    Public Sub Ensure(ByVal InstallRoot As String, ByVal LlvmOn As Boolean)
+        cState = "not-needed"
+        cPipe = ""
+        cPid = 0
+        cWhy = ""
+        cBreakaway = False
+        cAnchored = False
+        cAnchorWhy = ""
+        cRoute = ""
+        cLock = ""
+        ProbeJob
+        If Not cEnabled Then
+            cState = "off"
+            Exit Sub
+        End If
+        If Not (LlvmOn Or cMayLlvm) Then Exit Sub
+        Dim binDir As String = InstallRoot & "\bin"
+        cPipe = FindPipeName(binDir)
+        If Len(cPipe) = 0 Then
+            cState = "unknown-pipe"
+            Exit Sub
+        End If
+        If PipeExists(cPipe) Then
+            cState = "found"
+            Exit Sub
+        End If
+        ' Two starters (tblaunch, or a tool of tools/llvm-cache): the second waits here, then finds the first one's server.
+        Dim hLock As LongPtr = TakeStartLock(cPipe)
+        If PipeExists(cPipe) Then
+            cState = "found"
+        Else
+            StartServer binDir
+        End If
+        If hLock <> 0 Then CloseHandle hLock
+    End Sub
+
+    ' ---- the start lock (tools/llvm-cache/README.md) ----------------------------------------------
+
+    ' \\.\pipe\tbtools.llvm-cache.start-lock.v<n>, n the trailing digits of the registration pipe's name.
+    Private Function StartLockName(ByVal Pipe As String) As String
+        Dim i As Long = Len(Pipe)
+        Do While i > 0
+            If Mid$(Pipe, i, 1) < "0" Or Mid$(Pipe, i, 1) > "9" Then Exit Do
+            i -= 1
+        Loop
+        Return LOCK_PREFIX & Mid$(Pipe, i + 1)
+    End Function
+
+    ' Holds the start lock: the first instance of the lock's named pipe, which the kernel frees when this process
+    ' ends. A second creator is refused with ERROR_ACCESS_DENIED (ERROR_PIPE_BUSY is taken the same way); it retries
+    ' every 100 ms for up to LOCK_MS and gives up early when the registration pipe appears. Returns the handle, or 0
+    ' (cLock says why: the start then goes on without the lock, as the old mutex's timeout did).
+    Private Function TakeStartLock(ByVal Pipe As String) As LongPtr
+        Dim name As String = StartLockName(Pipe)
+        Dim t0 As LongLong = Proc.NowTicks()
+        Dim h As LongPtr
+        Dim e As Long
+        Do
+            h = CsCreateNamedPipeW(StrPtr(name), CS_PIPE_ACCESS_INBOUND Or CS_FIRST_PIPE_INSTANCE, CS_PIPE_REJECT_REMOTE_CLIENTS, CS_PIPE_UNLIMITED_INSTANCES, 512, 512, 0, 0)
+            e = Err.LastDllError
+            If h <> INVALID_HANDLE_VALUE Then
+                cLock = "held"
+                Return h
+            End If
+            If e <> ERROR_ACCESS_DENIED And e <> ERROR_PIPE_BUSY Then
+                cLock = "failed (error " & CStr(e) & ")"
+                Return 0
+            End If
+            If PipeExists(Pipe) Then
+                cLock = "not needed, a server answered while the lock was held by another"
+                Return 0
+            End If
+            If Proc.TicksToUs(Proc.NowTicks() - t0) \ 1000 >= LOCK_MS Then
+                cLock = "timeout after " & CStr(LOCK_MS \ 1000) & " s"
+                Return 0
+            End If
+            CsSleep LOCK_POLL_MS
+        Loop
+    End Function
+
+    ' ---- starting the server ------------------------------------------------------------------------
+
+    ' Win32_Process.Create: the WMI service makes the process, so it is in none of this process's jobs. Pid is the
+    ' server's. Why says what failed.
+    Private Function StartViaWmi(ByVal Cmd As String, ByRef Pid As Long, ByRef Why As String) As Boolean
+        Dim svc As Object
+        Dim newPid As Variant
+        Dim rc As Variant
+        On Error GoTo Failed
+        Set svc = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2:Win32_Process")
+        rc = svc.Create(Cmd, Null, Null, newPid)
+        If CLng(rc) <> 0 Then
+            Why = "Win32_Process.Create returned " & CStr(CLng(rc))
+            Return False
+        End If
+        Pid = CLng(newPid)
+        Return Pid <> 0
+Failed:
+        Why = "WMI: error " & CStr(Err.Number) & " " & Err.Description
+        Return False
+    End Function
+
+    Private Sub StartServer(ByVal BinDir As String)
+        cState = "none"
+        Dim exe As String = BinDir & "\twinBASIC_win64.exe"
+        If Not Install.FileExists(exe) Then
+            cWhy = "no such file: " & exe
+            Exit Sub
+        End If
+        Dim cmd As String = """" & exe & """ --threads=" & CStr(cThreads) & " --keepalive=0 --cache=1"
+        Dim hProc As LongPtr
+        Dim pid As Long
+        Dim e As Long
+        Dim why As String
+        Dim ok As Boolean
+
+        ' In a job that allows no breakaway a CreateProcessW child stays in the job and ends with it: WMI instead.
+        If Not cOutside Then
+            If StartViaWmi(cmd, pid, why) Then
+                cRoute = "wmi"
+                hProc = CsOpenProcess(CS_SYNCHRONIZE Or CS_PROCESS_QUERY_LIMITED_INFORMATION Or CS_PROCESS_TERMINATE, 0, pid)
+                ok = True
+            Else
+                cRoute = "wmi-failed"
+                cWhy = why & "; started inside the job"
+            End If
+        End If
+
+        If Not ok Then
+            Dim si As STARTUPINFOW
+            Dim pi As PROCESS_INFORMATION
+            si.cb = LenB(si)
+            Dim cmdBytes() As Byte
+            ReDim cmdBytes(Len(cmd) * 2 + 1)
+            RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
+            Dim flags As Long = NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW
+            If cBreakFlag Then flags = flags Or CREATE_BREAKAWAY_FROM_JOB
+            Dim made As Long = CreateProcessW(StrPtr(exe), VarPtr(cmdBytes(0)), 0, 0, 0, flags, 0, 0, VarPtr(si), VarPtr(pi))
+            e = Err.LastDllError
+            If made = 0 And cBreakFlag Then
+                ' the job refused the breakaway: start it without, in the job
+                cBreakFlag = False
+                cOutside = False
+                cWhy = "breakaway refused (error " & CStr(e) & "), started inside the job"
+                ReDim cmdBytes(Len(cmd) * 2 + 1)
+                RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
+                made = CreateProcessW(StrPtr(exe), VarPtr(cmdBytes(0)), 0, 0, 0, NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, 0, VarPtr(si), VarPtr(pi))
+                e = Err.LastDllError
+            End If
+            If made = 0 Then
+                cWhy = "CreateProcessW failed (error " & CStr(e) & ")"
+                Exit Sub
+            End If
+            CloseHandle pi.hThread
+            hProc = pi.hProcess
+            pid = pi.dwProcessId
+            cBreakaway = cBreakFlag
+            If cRoute <> "wmi-failed" Then
+                If cBreakFlag Then cRoute = "breakaway" Else cRoute = "plain"
+            End If
+        End If
+
+        cPid = pid
+        Dim t0 As LongLong = Proc.NowTicks()
+        Dim code As Long
+        Do
+            If PipeExists(cPipe) Then
+                cState = "started"
+                cAnchored = Anchor(cPipe, cAnchorWhy)
+                Exit Do
+            End If
+            If Proc.TicksToUs(Proc.NowTicks() - t0) \ 1000 >= APPEAR_MS Then
+                cWhy = "the registration pipe did not appear within " & CStr(APPEAR_MS \ 1000) & " s"
+                If hProc <> 0 Then TerminateProcess hProc, 1
+                cPid = 0
+                Exit Do
+            End If
+            If hProc = 0 Then
+                ' no handle (OpenProcess by pid failed): poll the pipe
+                CsSleep POLL_MS
+            ElseIf WaitForSingleObject(hProc, POLL_MS) = WAIT_OBJECT_0 Then
+                code = 0
+                GetExitCodeProcess hProc, code
+                cPid = 0
+                If PipeExists(cPipe) Then
+                    cState = "found"
+                    cWhy = "another server registered first; the one started ended with exit code " & CStr(code)
+                Else
+                    cWhy = "the server ended with exit code " & CStr(code) & " before it registered"
+                End If
+                Exit Do
+            End If
+        Loop
+        If hProc <> 0 Then CloseHandle hProc
+    End Sub
+
+    ' Registers THIS process as a client of the server it started (the protocol of phase3/2c-cache-lanes/NOTES.md:
+    ' two fresh GUIDs and our pid in one message; the server answers with its pid), and keeps the pipe open until
+    ' this process ends. With --keepalive=0 a server ends 15 s after its LAST client has ended, and a server that no
+    ' compiler ever connected to (the scan of the sources guessed wrong: a Community licence, a comment) has had no
+    ' client, so it would never end. This client's end starts that 15 s. The answer is waited for 2 s at most.
+    Private Function Anchor(ByVal Pipe As String, ByRef Why As String) As Boolean
+        Dim h As LongPtr = CreateFileW(StrPtr(Pipe), GENERIC_READ Or GENERIC_WRITE, 0, 0, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "opening the pipe failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim msg(0 To 35) As Byte
+        CsCoCreateGuid VarPtr(msg(0))
+        CsCoCreateGuid VarPtr(msg(16))
+        PutMem4 VarPtr(msg(32)), GetCurrentProcessId()
+        Dim ev As LongPtr = CreateEventW(0, 1, 0, 0)
+        Dim ov As OVERLAPPED
+        Dim n As Long
+        Dim ok As Long
+        Dim reply(0 To 3) As Byte
+        ov.hEvent = ev
+        ok = WriteFile(h, VarPtr(msg(0)), 36, n, VarPtr(ov))
+        If ok = 0 Then
+            If Err.LastDllError <> ERROR_IO_PENDING Then
+                Why = "writing the registration failed (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle ev
+                CloseHandle h
+                Return False
+            End If
+            If WaitForSingleObject(ev, 2000) <> WAIT_OBJECT_0 Then
+                CancelIoEx h, VarPtr(ov)
+                GetOverlappedResult h, VarPtr(ov), n, 1
+                Why = "the server did not take the registration within 2 s"
+                CloseHandle ev
+                CloseHandle h
+                Return False
+            End If
+        End If
+        Dim ov2 As OVERLAPPED
+        ov2.hEvent = ev
+        ResetEvent ev
+        ok = ReadFile(h, VarPtr(reply(0)), 4, n, VarPtr(ov2))
+        If ok = 0 Then
+            If Err.LastDllError <> ERROR_IO_PENDING Then
+                Why = "reading the answer failed (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle ev
+                CloseHandle h
+                Return False
+            End If
+            If WaitForSingleObject(ev, 2000) <> WAIT_OBJECT_0 Then
+                CancelIoEx h, VarPtr(ov2)
+                GetOverlappedResult h, VarPtr(ov2), n, 1
+                Why = "the server did not answer the registration within 2 s"
+                CloseHandle ev
+                CloseHandle h
+                Return False
+            End If
+        End If
+        CloseHandle ev
+        ' h stays open: it is closed when this process ends
+        Return True
+    End Function
+
+    ' The `cacheServer` object of --json.
+    Public Function JsonObject() As String
+        Dim s As String = "{""pipe"":"
+        If Len(cPipe) > 0 Then s = s & Json.Quote(cPipe) Else s = s & "null"
+        s = s & ",""state"":" & Json.Quote(cState)
+        If cPid <> 0 Then s = s & ",""pid"":" & CStr(cPid) Else s = s & ",""pid"":null"
+        s = s & ",""inJob"":" & IIf(cInJob, "true", "false")
+        s = s & ",""breakaway"":" & IIf(cBreakaway, "true", "false")
+        s = s & ",""outsideJob"":" & IIf(cOutside, "true", "false")
+        s = s & ",""threads"":" & CStr(cThreads)
+        If Len(cRoute) > 0 Then s = s & ",""route"":" & Json.Quote(cRoute)
+        If Len(cLock) > 0 Then s = s & ",""lock"":" & Json.Quote(cLock)
+        If cState = "started" Then s = s & ",""anchored"":" & IIf(cAnchored, "true", "false")
+        If Len(cAnchorWhy) > 0 Then s = s & ",""anchorWhy"":" & Json.Quote(cAnchorWhy)
+        If Len(cWhy) > 0 Then s = s & ",""why"":" & Json.Quote(cWhy)
+        Return s & "}"
+    End Function
+
+End Module

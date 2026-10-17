@@ -1,0 +1,102 @@
+' Where the twinBASIC install is, and the paths in it. No install path is
+' written down anywhere: one is given (--ide), or named by TB_IDE, or found as
+' the newest twinBASIC_IDE_BETA_<n> folder on the Desktop, which is where the
+' IDE's own zip says to unpack it.
+Module Install
+
+    Private Const IDE_PREFIX As String = "twinBASIC_IDE_BETA_"
+
+    ' The IDE executable to use: Explicit when it is not empty, else the TB_IDE
+    ' environment variable, else the newest install on the Desktop. "" when none
+    ' is found.
+    Public Function ResolveIde(ByVal Explicit As String) As String
+        If Len(Explicit) > 0 Then Return Explicit
+        Dim named As String = Environ$("TB_IDE")
+        If Len(named) > 0 Then Return named
+        Return NewestOnDesktop()
+    End Function
+
+    ' The twinBASIC.exe of the highest-numbered <USERPROFILE>\Desktop\twinBASIC_IDE_BETA_<n>
+    ' that holds one and is not older than BETA 1010 (CompilerVersion.Refusal refuses an older one once its
+    ' compiler names its version, so it is never chosen). The name is the prefix and digits only, so a folder such as
+    ' twinBASIC_IDE_BETA_996a is not an install of its own.
+    Public Function NewestOnDesktop() As String
+        Dim home As String = Environ$("USERPROFILE")
+        If Len(home) = 0 Then home = Environ$("HOMEDRIVE") & Environ$("HOMEPATH")
+        If Len(home) = 0 Then Return ""
+        Dim desktop As String = home & "\Desktop"
+        Dim pattern As String = desktop & "\" & IDE_PREFIX & "*"
+        ' WIN32_FIND_DATAW is 592 bytes; cFileName starts at offset 44.
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then Return ""
+        Dim best As Long = -1
+        Dim bestExe As String
+        Dim found As String
+        Dim digits As String
+        Dim exe As String
+        Dim n As Long
+        Do
+            found = WStr(VarPtr(data(44)))
+            digits = Mid$(found, Len(IDE_PREFIX) + 1)
+            If Left$(found, Len(IDE_PREFIX)) = IDE_PREFIX And AllDigits(digits) And Len(digits) <= 9 Then
+                exe = desktop & "\" & found & "\twinBASIC.exe"
+                n = CLng(digits)
+                If n > best And n >= 1010 And FileExists(exe) Then
+                    best = n
+                    bestExe = exe
+                End If
+            End If
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        Return bestExe
+    End Function
+
+    ' True when Text is one or more of 0 to 9.
+    Public Function AllDigits(ByVal Text As String) As Boolean
+        Dim i As Long
+        Dim c As Long
+        If Len(Text) = 0 Then Return False
+        For i = 1 To Len(Text)
+            c = AscW(Mid$(Text, i, 1))
+            If c < 48 Or c > 57 Then Return False
+        Next
+        Return True
+    End Function
+
+    ' True when Path names a file that exists (a folder does not count).
+    Public Function FileExists(ByVal Path As String) As Boolean
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Path))
+        If attrs = INVALID_FILE_ATTRIBUTES Then Return False
+        Return (attrs And FILE_ATTRIBUTE_DIRECTORY) = 0
+    End Function
+
+    ' Path as an absolute path with backslashes, or Path itself when Windows cannot
+    ' make one.
+    Public Function FullPath(ByVal Path As String) As String
+        Dim n As Long = GetFullPathNameW(StrPtr(Path), 0, 0, 0)
+        If n = 0 Then Return Path
+        Dim buf As String = String$(n, vbNullChar)
+        Dim got As Long = GetFullPathNameW(StrPtr(Path), n, StrPtr(buf), 0)
+        If got = 0 Or got >= n Then Return Path
+        Return Left$(buf, got)
+    End Function
+
+    ' The folder part of an absolute path, with no trailing backslash.
+    Public Function ParentDir(ByVal Path As String) As String
+        Dim at As Long = InStrRev(Path, "\")
+        If at <= 1 Then Return Path
+        Return Left$(Path, at - 1)
+    End Function
+
+    ' <install>\bin\<Stub>.exe, for the install whose twinBASIC.exe is IdeExe.
+    Public Function StubPath(ByVal IdeExe As String, ByVal Stub As String) As String
+        Return BinDir(IdeExe) & "\" & Stub & ".exe"
+    End Function
+
+    ' <install>\bin, for the install whose twinBASIC.exe is IdeExe.
+    Public Function BinDir(ByVal IdeExe As String) As String
+        Return ParentDir(IdeExe) & "\bin"
+    End Function
+
+End Module

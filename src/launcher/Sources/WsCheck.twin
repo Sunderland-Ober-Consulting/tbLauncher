@@ -1,0 +1,683 @@
+' The two test verbs of the WebSocket client (WebSocket.twin). Neither is part of
+' the compile path; both exist so that phase2/ws-check.mjs can drive the client.
+'
+'     tblaunch wstest <ws-url> [--sizes a,b,..] [--kinds text,binary] [--burst]
+'                     [--close client|server|none] [--timeout <ms>] [--listen]
+'     tblaunch wsexit <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--timeout <ms>]
+'
+' wstest connects to an echo server, sends a text and a binary message of each
+' size (patterns that it can regenerate, with multi-byte UTF-8 in the text ones),
+' and checks that every echo comes back byte for byte and in order. One message
+' at a time, or all at once with --burst. Then it closes (--close client, the
+' default), or waits for the server to (server), or just stops (none). --listen
+' sends nothing and prints what arrives. One JSON line per event, then a summary.
+'
+' wsexit starts the compiler through Proc, connects to its root channel, sends
+' root request 9 (Shutdown, no body: 09 00 00 00 00), and waits for the compiler
+' to exit; it prints the times from the 42 handshake bytes to the TCP connection,
+' to the upgrade's 101 reply, to the connection's close and to the compiler's exit.
+' The key is part of the URL and is never printed: no message of WebSocket.twin
+' repeats the URL.
+Module WsCheck
+
+    Private Const Q As String = """"
+    Private Const MAX_SIZE As Long = 16777216
+
+    Private Declare PtrSafe Function RtlCompareMemory Lib "ntdll" (ByVal Source1 As LongPtr, ByVal Source2 As LongPtr, ByVal Length As LongPtr) As LongPtr
+    Private Declare PtrSafe Function ErSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+
+    Private Type Planned
+        Kind As Long
+        Size As Long
+        Data() As Byte
+        SentAt As LongLong
+    End Type
+
+    ' wstest
+    Private plan() As Planned
+    Private nPlan As Long
+    Private nextRecv As Long
+    Private nBad As Long
+    Private nErr As Long
+    Private nListen As Long
+    Private burst As Boolean
+    Private listenOnly As Boolean
+    Private closeMode As String
+    Private wsId As Long
+    Private opened As Boolean
+    Private closedSeen As Boolean
+    Private closeCode As Long
+    Private closeClean As Boolean
+    Private closeReason As String
+    Private tStart As LongLong
+
+    ' wsexit. The connection's own times are read in OnOpen, because a connection that has
+    ' ended is gone from the module.
+    Private exMsgs As Long
+    Private exConnAt As LongLong
+    Private exOpenAt As LongLong
+    Private exClosedAt As LongLong
+    Private exCloseCode As Long
+    Private exWhy As String
+
+    ' ================================================================================
+    ' wstest
+    ' ================================================================================
+
+    Public Function CmdWsTest(ByRef args() As String) As Long
+        Dim url As String
+        Dim sizesText As String = "0,1,125,126,127,65535,65536,1048576,4194304"
+        Dim kindsText As String = "text,binary"
+        Dim closeText As String = "client"
+        Dim timeoutText As String
+        Dim sndBufText As String
+        Dim timeoutMs As Long = 60000
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        burst = False
+        listenOnly = False
+        Do While i <= UBound(args)
+            a = args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Launcher.Usage()
+                Return 0
+            End If
+            If a = "--burst" Then
+                burst = True
+                i += 1
+            ElseIf a = "--listen" Then
+                listenOnly = True
+                i += 1
+            Else
+                r = Launcher.TakeOption(args, i, "--sizes", sizesText)
+                If r = 0 Then r = Launcher.TakeOption(args, i, "--kinds", kindsText)
+                If r = 0 Then r = Launcher.TakeOption(args, i, "--close", closeText)
+                If r = 0 Then r = Launcher.TakeOption(args, i, "--timeout", timeoutText)
+                If r = 0 Then r = Launcher.TakeOption(args, i, "--sndbuf", sndBufText)
+                If r < 0 Then Return 2
+                If r = 0 Then
+                    If Left$(a, 1) = "-" And Len(a) > 1 Then
+                        ErrOut "tblaunch: unknown option " & a
+                        Return 2
+                    End If
+                    If Len(url) > 0 Then
+                        ErrOut "tblaunch: wstest takes one URL, and got a second: " & a
+                        Return 2
+                    End If
+                    url = a
+                    i += 1
+                End If
+            End If
+        Loop
+        If Len(url) = 0 Then
+            ErrOut "tblaunch: wstest needs a ws:// URL"
+            Return 2
+        End If
+        closeMode = closeText
+        If closeMode <> "client" And closeMode <> "server" And closeMode <> "none" Then
+            ErrOut "tblaunch: --close is client, server or none, not " & closeMode
+            Return 2
+        End If
+        If Len(timeoutText) > 0 Then
+            If Not Install.AllDigits(timeoutText) Or Len(timeoutText) > 7 Then
+                ErrOut "tblaunch: --timeout is a number of milliseconds, up to 9999999, not " & timeoutText
+                Return 2
+            End If
+            timeoutMs = CLng(timeoutText)
+        End If
+        If Len(sndBufText) > 0 Then
+            If Not Install.AllDigits(sndBufText) Or Len(sndBufText) > 8 Then
+                ErrOut "tblaunch: --sndbuf is a number of bytes, not " & sndBufText
+                Return 2
+            End If
+            WebSocket.SetSendBufferBytes CLng(sndBufText)
+        End If
+
+        ' The plan: every size, for every kind.
+        Dim sizes() As String = Split(sizesText, ",")
+        Dim kinds() As String = Split(kindsText, ",")
+        Dim s As Long
+        Dim k As Long
+        nPlan = 0
+        If Not listenOnly Then
+            ReDim plan(0 To (UBound(sizes) + 1) * (UBound(kinds) + 1) - 1)
+            For s = 0 To UBound(sizes)
+                If Not Install.AllDigits(sizes(s)) Or Len(sizes(s)) > 8 Then
+                    ErrOut "tblaunch: --sizes is a list of byte counts, and " & sizes(s) & " is not one"
+                    Return 2
+                End If
+                If CLng(sizes(s)) > MAX_SIZE Then
+                    ErrOut "tblaunch: a size is at most " & CStr(MAX_SIZE) & " bytes, not " & sizes(s)
+                    Return 2
+                End If
+                For k = 0 To UBound(kinds)
+                    If kinds(k) <> "text" And kinds(k) <> "binary" Then
+                        ErrOut "tblaunch: --kinds is text, binary or both, not " & kinds(k)
+                        Return 2
+                    End If
+                    plan(nPlan).Size = CLng(sizes(s))
+                    If kinds(k) = "text" Then plan(nPlan).Kind = 1 Else plan(nPlan).Kind = 2
+                    nPlan += 1
+                Next
+            Next
+        End If
+
+        nextRecv = 0
+        nBad = 0
+        nErr = 0
+        nListen = 0
+        opened = False
+        closedSeen = False
+        closeClean = False
+        closeCode = 0
+        closeReason = ""
+        Dim why As String
+        tStart = Proc.NowTicks()
+        wsId = WebSocket.Connect(url, AddressOf TOpen, AddressOf TMessage, AddressOf TClose, AddressOf TError, why)
+        If wsId = 0 Then
+            Out "{" & Q & "event" & Q & ":" & Q & "refused" & Q & "," & Q & "why" & Q & ":" & Fmt.JsonQuote(why) & "}"
+            Return 2
+        End If
+        Dim finished As Boolean = WebSocket.Run(timeoutMs)
+        Dim cbErr As String = WebSocket.CallbackError()
+        Out "{" & Q & "summary" & Q & ":{" & Q & "planned" & Q & ":" & CStr(nPlan) & "," & Q & "echoed" & Q & ":" & CStr(nextRecv) & "," & Q & "bad" & Q & ":" & CStr(nBad) & "," & Q & "errors" & Q & ":" & CStr(nErr) & "," & Q & "listened" & Q & ":" & CStr(nListen) & "," & Q & "opened" & Q & ":" & BoolText(opened) & "," & Q & "closed" & Q & ":" & BoolText(closedSeen) & "," & Q & "clean" & Q & ":" & BoolText(closeClean) & "," & Q & "timedOut" & Q & ":" & BoolText(Not finished) & "," & Q & "sendBlocked" & Q & ":" & CStr(WebSocket.SendBlockedCount()) & "," & Q & "callbackError" & Q & ":" & Fmt.JsonQuote(cbErr) & "}}"
+        If Not finished Then Return 3
+        If nErr > 0 Or nBad > 0 Or Len(cbErr) > 0 Then Return 1
+        If listenOnly Then
+            If Not closedSeen Then Return 1
+            Return 0
+        End If
+        If nextRecv <> nPlan Then Return 1
+        If closeMode <> "none" Then
+            If Not closedSeen Or Not closeClean Then Return 1
+        End If
+        Return 0
+    End Function
+
+    Private Sub TOpen(ByVal Id As Long)
+        opened = True
+        Out "{" & Q & "event" & Q & ":" & Q & "open" & Q & "," & Q & "ms" & Q & ":" & Fmt.MsText(Proc.TicksToUs(WebSocket.OpenedAt(Id) - tStart)) & "}"
+        If listenOnly Then Exit Sub
+        If nPlan = 0 Then
+            AllEchoed
+            Exit Sub
+        End If
+        Dim k As Long
+        If burst Then
+            For k = 0 To nPlan - 1
+                If Not SendPlan(k) Then Exit For
+            Next
+        Else
+            SendPlan 0
+        End If
+    End Sub
+
+    ' Makes message K of the plan and sends it. False when it could not be sent.
+    Private Function SendPlan(ByVal K As Long) As Boolean
+        MakeData plan(K).Data, plan(K).Kind, plan(K).Size, K
+        plan(K).SentAt = Proc.NowTicks()
+        Dim ok As Boolean
+        If plan(K).Kind = 1 Then
+            ok = WebSocket.SendText(wsId, WebSocket.Utf8ToString(plan(K).Data, plan(K).Size))
+        Else
+            ok = WebSocket.SendBinary(wsId, plan(K).Data, plan(K).Size)
+        End If
+        If Not ok Then
+            nBad += 1
+            Out "{" & Q & "event" & Q & ":" & Q & "sendfailed" & Q & "," & Q & "i" & Q & ":" & CStr(K) & "}"
+        End If
+        Return ok
+    End Function
+
+    Private Sub TMessage(ByVal Id As Long, ByVal IsText As Boolean, ByRef Data() As Byte, ByVal Length As Long)
+        If listenOnly Then
+            nListen += 1
+            Dim shown As String = ""
+            If IsText And Length <= 200 Then shown = "," & Q & "text" & Q & ":" & Fmt.JsonQuote(WebSocket.Utf8ToString(Data, Length))
+            Out "{" & Q & "event" & Q & ":" & Q & "message" & Q & "," & Q & "kind" & Q & ":" & Q & KindName(IsText) & Q & "," & Q & "bytes" & Q & ":" & CStr(Length) & shown & "}"
+            Exit Sub
+        End If
+        Dim k As Long = nextRecv
+        nextRecv += 1
+        Dim ok As Boolean = False
+        Dim firstDiff As Long = -1
+        If k < nPlan Then
+            If IsText = (plan(k).Kind = 1) And Length = plan(k).Size Then
+                If Length = 0 Then
+                    ok = True
+                Else
+                    Dim same As LongPtr = RtlCompareMemory(VarPtr(Data(0)), VarPtr(plan(k).Data(0)), Length)
+                    ok = (same = Length)
+                    If Not ok Then firstDiff = CLng(same)
+                End If
+            End If
+        End If
+        Dim line As String = "{" & Q & "event" & Q & ":" & Q & "message" & Q & "," & Q & "i" & Q & ":" & CStr(k) & "," & Q & "kind" & Q & ":" & Q & KindName(IsText) & Q & "," & Q & "bytes" & Q & ":" & CStr(Length) & "," & Q & "ok" & Q & ":" & BoolText(ok)
+        If firstDiff >= 0 Then line = line & "," & Q & "firstDiff" & Q & ":" & CStr(firstDiff)
+        If k < nPlan Then
+            line = line & "," & Q & "wantKind" & Q & ":" & Q & KindName(plan(k).Kind = 1) & Q & "," & Q & "wantBytes" & Q & ":" & CStr(plan(k).Size) & "," & Q & "ms" & Q & ":" & Fmt.MsText(Proc.TicksToUs(Proc.NowTicks() - plan(k).SentAt))
+            Erase plan(k).Data
+        End If
+        Out line & "}"
+        If Not ok Then nBad += 1
+        If nextRecv >= nPlan Then
+            AllEchoed
+        ElseIf Not burst Then
+            SendPlan nextRecv
+        End If
+    End Sub
+
+    ' Every echo is in: ends as --close says.
+    Private Sub AllEchoed()
+        Select Case closeMode
+            Case "client"
+                WebSocket.CloseConnection wsId, 1000, "client done"
+            Case "none"
+                WebSocket.StopLoop
+        End Select
+    End Sub
+
+    Private Sub TClose(ByVal Id As Long, ByVal Code As Long, ByVal Reason As String, ByVal Clean As Boolean)
+        closedSeen = True
+        closeCode = Code
+        closeReason = Reason
+        closeClean = Clean
+        Out "{" & Q & "event" & Q & ":" & Q & "close" & Q & "," & Q & "code" & Q & ":" & CStr(Code) & "," & Q & "reason" & Q & ":" & Fmt.JsonQuote(Reason) & "," & Q & "clean" & Q & ":" & BoolText(Clean) & "}"
+        WebSocket.StopLoop
+    End Sub
+
+    Private Sub TError(ByVal Id As Long, ByVal Why As String)
+        nErr += 1
+        Out "{" & Q & "event" & Q & ":" & Q & "error" & Q & "," & Q & "why" & Q & ":" & Fmt.JsonQuote(Why) & "}"
+    End Sub
+
+    Private Function KindName(ByVal IsText As Boolean) As String
+        If IsText Then Return "text"
+        Return "binary"
+    End Function
+
+    Private Function BoolText(ByVal Value As Boolean) As String
+        If Value Then Return "true"
+        Return "false"
+    End Function
+
+    ' Fills B with Size bytes that depend on Kind and Seed and can be made again:
+    ' binary, a pattern with the periods 251, 241 and 65536, so that a chunk that
+    ' came twice or a shift by 256 shows; text, valid UTF-8 that cycles through
+    ' one-, two-, three- and four-byte characters, a quote, a line feed and a NUL,
+    ' filled with x where the next character would not fit.
+    Private Sub MakeData(ByRef B() As Byte, ByVal Kind As Long, ByVal Size As Long, ByVal Seed As Long)
+        If Size <= 0 Then Exit Sub
+        ReDim B(0 To Size - 1)
+        Dim i As Long
+        If Kind = 2 Then
+            For i = 0 To Size - 1
+                B(i) = ((i Mod 251) + ((i \ 251) Mod 241) + (i \ 65536) + Seed) And 255
+            Next
+            Exit Sub
+        End If
+        Dim pos As Long = 0
+        Dim u As Long = 0
+        Dim sz As Long
+        Do While pos < Size
+            Select Case u Mod 8
+                Case 0, 4, 5, 6
+                    sz = 1
+                Case 1, 7
+                    sz = 2
+                Case 2
+                    sz = 3
+                Case Else
+                    sz = 4
+            End Select
+            If pos + sz > Size Then
+                B(pos) = 120
+                pos += 1
+            Else
+                Select Case u Mod 8
+                    Case 0
+                        B(pos) = 97 + (((u \ 8) + Seed) Mod 26)
+                    Case 1
+                        B(pos) = 195
+                        B(pos + 1) = 169
+                    Case 2
+                        B(pos) = 226
+                        B(pos + 1) = 130
+                        B(pos + 2) = 172
+                    Case 3
+                        B(pos) = 240
+                        B(pos + 1) = 159
+                        B(pos + 2) = 152
+                        B(pos + 3) = 128
+                    Case 4
+                        B(pos) = 34
+                    Case 5
+                        B(pos) = 10
+                    Case 6
+                        B(pos) = 0
+                    Case 7
+                        B(pos) = 208
+                        B(pos + 1) = 150
+                End Select
+                pos += sz
+                u += 1
+            End If
+        Loop
+    End Sub
+
+    ' ================================================================================
+    ' wsexit
+    ' ================================================================================
+
+    Public Function CmdWsExit(ByRef args() As String) As Long
+        Dim project As String
+        Dim arch As String = "win32"
+        Dim ideArg As String
+        Dim timeoutText As String
+        Dim timeoutMs As Long = 15000
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        Do While i <= UBound(args)
+            a = args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Launcher.Usage()
+                Return 0
+            End If
+            r = Launcher.TakeOption(args, i, "--arch", arch)
+            If r = 0 Then r = Launcher.TakeOption(args, i, "--ide", ideArg)
+            If r = 0 Then r = Launcher.TakeOption(args, i, "--timeout", timeoutText)
+            If r < 0 Then Return 2
+            If r = 0 Then
+                If Left$(a, 1) = "-" And Len(a) > 1 Then
+                    ErrOut "tblaunch: unknown option " & a
+                    Return 2
+                End If
+                If Len(project) > 0 Then
+                    ErrOut "tblaunch: wsexit takes one project, and got a second: " & a
+                    Return 2
+                End If
+                project = a
+                i += 1
+            End If
+        Loop
+        If Len(project) = 0 Then
+            ErrOut "tblaunch: wsexit needs a project"
+            Return 2
+        End If
+        If arch <> "win32" And arch <> "win64" Then
+            ErrOut "tblaunch: --arch is win32 or win64, not " & arch
+            Return 2
+        End If
+        If Len(timeoutText) > 0 Then
+            If Not Install.AllDigits(timeoutText) Or Len(timeoutText) > 7 Then
+                ErrOut "tblaunch: --timeout is a number of milliseconds, up to 9999999, not " & timeoutText
+                Return 2
+            End If
+            timeoutMs = CLng(timeoutText)
+        End If
+        Dim ide As String = Install.ResolveIde(ideArg)
+        If Len(ide) = 0 Then
+            ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
+            Return 2
+        End If
+        ide = Install.FullPath(ide)
+        If Not Install.FileExists(ide) Then
+            ErrOut "tblaunch: no such file: " & ide
+            Return 2
+        End If
+        Dim json As String
+        Dim why As String
+        If Not Container.ReadSettings(project, json, why) Then
+            ErrOut "tblaunch: " & why
+            Return 2
+        End If
+
+        Dim c As CompilerProcess
+        If Not Proc.StartCompiler(c, ide, Proc.ChooseStub(json, arch), why) Then
+            ErrOut "tblaunch: " & why
+            If Proc.StartRefused Then Return 2
+            Return 1
+        End If
+        exMsgs = 0
+        exConnAt = 0
+        exOpenAt = 0
+        exClosedAt = 0
+        exCloseCode = 0
+        exWhy = ""
+        tStart = Proc.NowTicks()
+        Dim url As String = "ws://127.0.0.1:" & CStr(c.Port) & "/" & c.Key & "/root"
+        wsId = WebSocket.Connect(url, AddressOf XOpen, AddressOf XMessage, AddressOf XClose, AddressOf XError, why)
+        If wsId = 0 Then
+            Dim ignored As String
+            Proc.EndCompiler c, ignored
+            ErrOut "tblaunch: " & why
+            Return 1
+        End If
+        Dim finished As Boolean = WebSocket.Run(timeoutMs)
+        Dim exited As Boolean = Proc.WaitCompilerExit(c, 5000)
+        Dim tExit As LongLong = Proc.NowTicks()
+        Dim code As Long = -1
+        If exited Then GetExitCodeProcess c.hProcess, code
+        Dim cbErr As String = WebSocket.CallbackError()
+
+        Dim line As String = "{" & Q & "stub" & Q & ":" & Fmt.JsonQuote(c.Stub) & "," & Q & "pid" & Q & ":" & CStr(c.Pid) & "," & Q & "port" & Q & ":" & CStr(c.Port)
+        line = line & "," & Q & "handshakeMs" & Q & ":" & Fmt.MsText(c.HandshakeUs)
+        line = line & "," & Q & "connectMs" & Q & ":" & SinceStart(exConnAt)
+        line = line & "," & Q & "openMs" & Q & ":" & SinceStart(exOpenAt)
+        line = line & "," & Q & "closeMs" & Q & ":" & SinceStart(exClosedAt)
+        line = line & "," & Q & "exitMs" & Q & ":" & SinceStart(tExit)
+        line = line & "," & Q & "exitCode" & Q & ":" & CStr(code)
+        line = line & "," & Q & "closeCode" & Q & ":" & CStr(exCloseCode)
+        line = line & "," & Q & "messages" & Q & ":" & CStr(exMsgs)
+        line = line & "," & Q & "timedOut" & Q & ":" & BoolText(Not finished)
+        line = line & "," & Q & "why" & Q & ":" & Fmt.JsonQuote(exWhy)
+        line = line & "," & Q & "callbackError" & Q & ":" & Fmt.JsonQuote(cbErr) & "}"
+        Out line
+
+        If Not Proc.EndCompiler(c, why) Then
+            ErrOut "tblaunch: " & why
+            Return 1
+        End If
+        If exited And code = 0 And exOpenAt <> 0 Then Return 0
+        Return 1
+    End Function
+
+    ' Milliseconds from the 42 handshake bytes to a Proc.NowTicks value, "" as a
+    ' JSON null when it never happened.
+    Private Function SinceStart(ByVal Ticks As LongLong) As String
+        If Ticks = 0 Then Return "null"
+        Return Fmt.MsText(Proc.TicksToUs(Ticks - tStart))
+    End Function
+
+    Private Sub XOpen(ByVal Id As Long)
+        exConnAt = WebSocket.ConnectedAt(Id)
+        exOpenAt = WebSocket.OpenedAt(Id)
+        ' Root request 9, Shutdown: opcode 9, request id 0 (little-endian Long), no body.
+        Dim req(0 To 4) As Byte
+        req(0) = 9
+        If Not WebSocket.SendBinary(Id, req, 5) Then exWhy = "the Shutdown request could not be sent"
+    End Sub
+
+    Private Sub XMessage(ByVal Id As Long, ByVal IsText As Boolean, ByRef Data() As Byte, ByVal Length As Long)
+        exMsgs += 1
+    End Sub
+
+    Private Sub XClose(ByVal Id As Long, ByVal Code As Long, ByVal Reason As String, ByVal Clean As Boolean)
+        exClosedAt = Proc.NowTicks()
+        exCloseCode = Code
+        WebSocket.StopLoop
+    End Sub
+
+    Private Sub XError(ByVal Id As Long, ByVal Why As String)
+        If Len(exWhy) = 0 Then exWhy = Why
+    End Sub
+
+    ' ================================================================================
+    ' errtest: an error that nothing handles ends the run (Guard.twin)
+    ' ================================================================================
+
+    ' errtest <kind> [<project>] [--ide <twinBASIC.exe>] [--trace <file>]
+    '
+    '   main        a run-time error three procedures below Main: the first element of an empty array,
+    '               the error that Trace.Flush once raised
+    '   raise       Err.Raise three procedures below Main
+    '   wndproc     an error raised inside WebSocket's window procedure, dispatched by its message loop
+    '   timer       an error raised inside a timer procedure that has the guard of Session's
+    '   timer-bare  the same with no guard: the control, which shows the runtime's own box
+    '   compile     wndproc's error while a real compile runs (needs a project): the compiler and the
+    '               work folder must be gone afterwards
+    '
+    ' Each kind except timer-bare must end the run in Guard.Die: exit 2, the message on standard error,
+    ' no box. A run that goes on says so and exits 1 (the loops of wndproc and timer give up after 5 s).
+    ' With --trace the file is written by Die as well, and holds the line this verb logged first.
+    Public Function CmdErrTest(ByRef args() As String) As Long
+        Dim what As String
+        Dim project As String
+        Dim ideArg As String
+        Dim traceArg As String
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        Do While i <= UBound(args)
+            a = args(i)
+            r = Launcher.TakeOption(args, i, "--ide", ideArg)
+            If r = 0 Then r = Launcher.TakeOption(args, i, "--trace", traceArg)
+            If r < 0 Then Return 2
+            If r = 0 Then
+                If Left$(a, 1) = "-" And Len(a) > 1 Then
+                    ErrOut "tblaunch: unknown option " & a
+                    Return 2
+                End If
+                If Len(what) = 0 Then
+                    what = a
+                ElseIf Len(project) = 0 Then
+                    project = a
+                Else
+                    ErrOut "tblaunch: errtest takes a kind and a project, and got a third argument: " & a
+                    Return 2
+                End If
+                i += 1
+            End If
+        Loop
+        Select Case what
+            Case "main", "raise", "wndproc", "timer", "timer-bare", "compile"
+            Case Else
+                ErrOut "tblaunch: errtest needs main, raise, wndproc, timer, timer-bare or compile"
+                Return 2
+        End Select
+        Dim ide As String
+        If what = "compile" Then
+            If Len(project) = 0 Then
+                ErrOut "tblaunch: errtest compile needs a project"
+                Return 2
+            End If
+            ide = Install.ResolveIde(ideArg)
+            If Len(ide) = 0 Then
+                ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
+                Return 2
+            End If
+            ide = Install.FullPath(ide)
+            If Not Install.FileExists(ide) Then
+                ErrOut "tblaunch: no such file: " & ide
+                Return 2
+            End If
+        End If
+        If Len(traceArg) > 0 Then
+            Trace.Enable Install.FullPath(traceArg)
+            Trace.Log "errtest " & what & " begins"
+        End If
+
+        Dim finished As Boolean
+        Dim t As LongPtr
+        Select Case what
+            Case "main"
+                ErrDeep 3, False
+            Case "raise"
+                ErrDeep 3, True
+            Case "wndproc"
+                WebSocket.RaiseInWindowProc
+                finished = WebSocket.Run(5000)
+            Case "timer"
+                t = ErSetTimer(0, 0, 100, AddressOf ErrTimerProc)
+                finished = WebSocket.Run(5000)
+            Case "timer-bare"
+                t = ErSetTimer(0, 0, 100, AddressOf ErrTimerBare)
+                finished = WebSocket.Run(5000)
+            Case "compile"
+                WebSocket.RaiseInWindowProc
+                Dim code As Long = Session.Compile(project, "win32", ide, 30)
+                If code = 2 Then
+                    ErrOut "tblaunch: " & Session.FailureMessage()
+                    Return 2
+                End If
+                ErrOut "tblaunch: errtest compile: the compile went on, to exit " & CStr(code)
+                Return 1
+        End Select
+        ErrOut "tblaunch: errtest " & what & ": the run went on, and nothing ended it"
+        Return 1
+    End Function
+
+    ' Recurses to Depth procedures below the caller, then fails.
+    Private Sub ErrDeep(ByVal Depth As Long, ByVal UseRaise As Boolean)
+        If Depth > 0 Then
+            ErrDeep Depth - 1, UseRaise
+            Exit Sub
+        End If
+        If UseRaise Then Err.Raise vbObjectError + 4000, "WsCheck", "test: an error raised below Main"
+        Dim b() As Byte = StrConv("", vbFromUnicode)
+        Dim p As LongPtr = VarPtr(b(0))
+    End Sub
+
+    ' A timer procedure with the guard Session.CrashTimerProc has.
+    Private Sub ErrTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        On Error GoTo Oops
+        Err.Raise vbObjectError + 4002, "WsCheck", "test: an error raised inside a timer procedure"
+        Exit Sub
+Oops:
+        Guard.Die "the test timer procedure (WsCheck.twin)"
+    End Sub
+
+    ' The control: a timer procedure with no handler, what Windows calls with nothing above it.
+    Private Sub ErrTimerBare(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        Err.Raise vbObjectError + 4003, "WsCheck", "test: an error raised in a timer procedure with no handler"
+    End Sub
+
+    ' ================================================================================
+    ' versiontest: what CompilerVersion makes of the name of the compiler's thread
+    ' ================================================================================
+
+    ' versiontest <thread name>...: one JSON line per argument, {text, version, beta, checked, note}.
+    Public Function CmdVersionTest(ByRef args() As String) As Long
+        Dim i As Long
+        Dim ver As String
+        Dim beta As String
+        Dim note As String
+        Dim line As String
+        If UBound(args) < 2 Then
+            ErrOut "tblaunch: versiontest needs at least one thread name"
+            Return 2
+        End If
+        For i = 2 To UBound(args)
+            ver = CompilerVersion.FromThreadName(args(i))
+            beta = CompilerVersion.BetaOf(ver)
+            note = CompilerVersion.NoteFor(ver)
+            line = "{" & Q & "text" & Q & ":" & Fmt.JsonQuote(args(i))
+            If Len(ver) = 0 Then
+                line = line & "," & Q & "version" & Q & ":null," & Q & "beta" & Q & ":null"
+            Else
+                line = line & "," & Q & "version" & Q & ":" & Fmt.JsonQuote(ver) & "," & Q & "beta" & Q & ":" & Fmt.JsonQuote(beta)
+            End If
+            line = line & "," & Q & "checked" & Q & ":" & BoolText(CompilerVersion.IsChecked(beta))
+            If Len(note) = 0 Then
+                line = line & "," & Q & "note" & Q & ":null}"
+            Else
+                line = line & "," & Q & "note" & Q & ":" & Fmt.JsonQuote(note) & "}"
+            End If
+            Out line
+        Next
+        Return 0
+    End Function
+
+End Module

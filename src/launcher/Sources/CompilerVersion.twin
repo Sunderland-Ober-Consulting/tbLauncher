@@ -1,0 +1,94 @@
+' CompilerVersion.twin: which compiler is on the other end of the sockets.
+'
+' The IDE page learns the compiler's version where this program does: it sends the debugger
+' channel's `threads` request right after StartCompiler, and the compiler's reply names its own
+' thread with the version, {"id":0,"name":"COMPILER [Win32] v0.15.997"}. Session sends the same
+' request at the same point and hands the thread names to FromThreadName. The reply comes about
+' 0.1 ms after the request, so it is always there before the diagnostics that end a compile. The
+' banner the stub writes to its stdout names the version too, but it is written about 170 ms after
+' the handshake (up to 875 ms), and a compile of Sample 6 ends sooner than that.
+'
+' What a client says to the compiler can change from one beta to the next: BETA 997 changed the
+' protocol's content (two packages, the page's script) and left its shape alone, and a later beta
+' may change the shape. A headless client has no page, shipped with the compiler, to follow it. So a
+' compile says, in a note, when the compiler is a beta that this program was not checked against,
+' and when it could not read the version at all. A note, never a failure: the exit code is the
+' compile's own.
+Module CompilerVersion
+
+    ' The betas whose protocol this program was checked against: 995 (Phase 2, the spike's
+    ' transcripts and the corpus), 997 (Phase 3 step 0: part A's capture, part B's corpus and this
+    ' program's own rebuild), 1005 (the 997 build against 1005's compiler, then this program's own
+    ' rebuild), 1007 (the 1005 build against 1007's compiler, then this program's own rebuild), 1010 (the 1007
+    ' build against 1010's compiler, then this program's own rebuild). A
+    ' beta is added after its re-check and not before; phase2/lib.mjs has the same list for the
+    ' checks.
+    Private Const CHECKED_BETAS As String = "995,997,1005,1007,1010"
+    Private Const THREAD_PREFIX As String = "COMPILER "
+
+    ' Why this compiler may not be used, or "" when it may. Ver is what FromThreadName gave ("" when nothing was read).
+    ' The rule is DllVersion.Refusal (shared with tbprobe), which Proc.StartCompiler applies to the version read from
+    ' the compiler DLL before the stub starts; this is the same rule for the version the compiler names itself.
+    Public Function Refusal(ByVal Ver As String) As String
+        Return DllVersion.Refusal(Ver)
+    End Function
+
+    ' The checked betas as text for a message: "995, 997".
+    Public Function CheckedList() As String
+        Return Replace(CHECKED_BETAS, ",", ", ")
+    End Function
+
+    ' The version in the name of the compiler's thread, "0.15.997" of "COMPILER [Win32] v0.15.997";
+    ' "" when the name is not of that form. The name starts with "COMPILER " (any case). The version
+    ' is the run of letters, digits and dots after the last " v", and has at least two dots and a
+    ' digit after the last, so a name that merely has a "v" in it gives "".
+    Public Function FromThreadName(ByVal Name As String) As String
+        If StrComp(Left$(Name, Len(THREAD_PREFIX)), THREAD_PREFIX, vbTextCompare) <> 0 Then Return ""
+        Dim at As Long = InStrRev(Name, " v")
+        If at = 0 Then Return ""
+        Dim first As Long = at + 2
+        Dim i As Long = first
+        Dim dots As Long = 0
+        Dim c As Long
+        Do While i <= Len(Name)
+            c = AscW(Mid$(Name, i, 1))
+            If c = 46 Then
+                dots += 1
+            ElseIf Not ((c >= 48 And c <= 57) Or (c >= 65 And c <= 90) Or (c >= 97 And c <= 122)) Then
+                Exit Do
+            End If
+            i += 1
+        Loop
+        If i = first Or dots < 2 Then Return ""
+        Dim ver As String = Mid$(Name, first, i - first)
+        Dim beta As String = BetaOf(ver)
+        If Len(beta) = 0 Then Return ""
+        c = AscW(Left$(beta, 1))
+        If c < 48 Or c > 57 Then Return ""
+        Return ver
+    End Function
+
+    ' The beta of a version: the part after its last dot ("997" of "0.15.997", "996a" of "0.15.996a").
+    Public Function BetaOf(ByVal Ver As String) As String
+        Return DllVersion.BetaOf(Ver)
+    End Function
+
+    Public Function IsChecked(ByVal Beta As String) As Boolean
+        If Len(Beta) = 0 Then Return False
+        Return InStr("," & CHECKED_BETAS & ",", "," & Beta & ",") > 0
+    End Function
+
+    ' The note a compile makes about the compiler it ran against: "" for a checked beta, else why the
+    ' result needs more care. Ver is what FromThreadName gave ("" when nothing was read).
+    Public Function NoteFor(ByVal Ver As String) As String
+        If Len(Ver) = 0 Then
+            Return "the compiler's version was not read, so it is not known whether it is a build this tblaunch was checked against (BETA " & CheckedList() & ")"
+        End If
+        Dim beta As String = BetaOf(Ver)
+        If Not IsChecked(beta) Then
+            Return "the compiler is twinBASIC v" & Ver & ", BETA " & beta & ", which this tblaunch was not checked against (BETA " & CheckedList() & "): its protocol may differ, and the result needs checking"
+        End If
+        Return ""
+    End Function
+
+End Module

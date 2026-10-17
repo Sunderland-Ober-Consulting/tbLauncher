@@ -1,0 +1,11 @@
+' Probe capture: one error and one warning (TB0001 DefType) in a second file.
+Module Other
+
+    DefInt A-Z
+
+    Public Sub Work()
+        Dim s As String
+        Set s = New Collection
+    End Sub
+
+End Module

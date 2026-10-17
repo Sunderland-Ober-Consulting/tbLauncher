@@ -1,0 +1,903 @@
+' Json.twin: a minimal JSON parser and serialiser for tblaunch.
+'
+'   Parse / TryParse   text -> JsonValue (objects keep their members in source order)
+'   Serialize          JsonValue -> text, as JavaScript's JSON.stringify writes it (no spaces,
+'                      strings escaped as it escapes them, a lone surrogate as \udXXX); with
+'                      sortKeys the members of every object come in UTF-16 code unit order
+'   SerializeIndented  JsonValue -> text, as JSON.stringify(v, null, "\t") writes the value Parse
+'                      gives JavaScript: the layout of the page's answers (a tab per level, ": " after
+'                      a key, {} and [] when empty), array-index keys first, a number as JavaScript
+'                      writes it (see JsNumberText for the limit)
+'   Quote              one String as a JSON string literal
+'
+' Numbers are read and written without the locale: a number keeps the text it was parsed from
+' (so a parsed document serialises to the same digits), an integer that fits 18 digits is also
+' held exactly in IntValue (IsInteger), and a number built from a Long, LongLong or Double is
+' written with digits only (a Double with up to 15 significant digits, which is what Str$ gives).
+'
+' This file holds no Declare, and the parser keeps no module-level state, so it can be called
+' from any thread.
+
+Class JsonValue
+    Public Kind As Long            ' jkNull .. jkObject, see Module Json
+    Public StrValue As String      ' a string's content, or a number's text
+    Public BoolValue As Boolean
+    Public IsInteger As Boolean    ' a number written with no fraction and no exponent
+    Public IntValue As LongLong    ' that number's value, when IsInteger
+    Public DblValue As Double      ' every number's value as a Double
+    Private mKeys() As String
+    Private mItems() As JsonValue
+    Private mCount As Long
+
+    ' The number of array elements or object members.
+    Public Property Get Count() As Long
+        Return mCount
+    End Property
+
+    ' The element of an array, or the value of an object member; index is zero-based.
+    Public Function ItemAt(ByVal index As Long) As JsonValue
+        Return mItems(index)
+    End Function
+
+    ' The name of an object member; index is zero-based.
+    Public Function KeyAt(ByVal index As Long) As String
+        Return mKeys(index)
+    End Function
+
+    ' The index of the object member with this name, or -1.
+    Public Function IndexOfKey(ByVal key As String) As Long
+        Dim i As Long
+        For i = 0 To mCount - 1
+            If mKeys(i) = key Then Return i
+        Next
+        Return -1
+    End Function
+
+    ' The value of the object member with this name, or Nothing.
+    Public Function Find(ByVal key As String) As JsonValue
+        Dim i As Long = IndexOfKey(key)
+        If i < 0 Then Return Nothing
+        Return mItems(i)
+    End Function
+
+    ' Appends an element to an array.
+    Public Sub AddItem(ByVal v As JsonValue)
+        Grow
+        Set mItems(mCount) = v
+        mKeys(mCount) = ""
+        mCount = mCount + 1
+    End Sub
+
+    ' Sets an object member: replaces the value of an existing name, else appends the member.
+    Public Sub SetMember(ByVal key As String, ByVal v As JsonValue)
+        Dim i As Long = IndexOfKey(key)
+        If i >= 0 Then
+            Set mItems(i) = v
+            Exit Sub
+        End If
+        Grow
+        Set mItems(mCount) = v
+        mKeys(mCount) = key
+        mCount = mCount + 1
+    End Sub
+
+    Private Sub Grow()
+        If Not IsArrayInitialized(mItems) Then
+            ReDim mItems(3)
+            ReDim mKeys(3)
+        ElseIf mCount > UBound(mItems) Then
+            ReDim Preserve mItems(mCount * 2 - 1)
+            ReDim Preserve mKeys(mCount * 2 - 1)
+        End If
+    End Sub
+End Class
+
+' A growable String, so that building a long text costs one copy per doubling.
+Class JsonBuf
+    Private b As String
+    Private n As Long
+
+    Public Sub Append(ByVal s As String)
+        Dim l As Long = Len(s)
+        If l = 0 Then Exit Sub
+        If n + l > Len(b) Then Grow n + l
+        Mid$(b, n + 1, l) = s
+        n = n + l
+    End Sub
+
+    ' Appends one UTF-16 code unit, 0 to 65535.
+    Public Sub AppendUnit(ByVal code As Long)
+        If n + 1 > Len(b) Then Grow n + 1
+        Mid$(b, n + 1, 1) = ChrW$(code)
+        n = n + 1
+    End Sub
+
+    Public Property Get Length() As Long
+        Return n
+    End Property
+
+    Public Function Value() As String
+        Return Left$(b, n)
+    End Function
+
+    Private Sub Grow(ByVal need As Long)
+        Dim cap As Long = Len(b)
+        If cap < 64 Then cap = 64
+        Do While cap < need
+            cap = cap * 2
+        Loop
+        Dim nb As String = Space$(cap)
+        If n > 0 Then Mid$(nb, 1, n) = Left$(b, n)
+        b = nb
+    End Sub
+End Class
+
+' One parse. Strict RFC 8259 grammar: the escapes \" \\ \/ \b \f \n \r \t \uXXXX, no control
+' character in a string, a number as -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?, nothing but
+' white space after the value. A \u escape is one UTF-16 code unit, so a surrogate pair written
+' as two escapes becomes the pair; a lone surrogate is kept as it is.
+Class JsonParser
+    Private s As String
+    Private p As Long
+    Private n As Long
+
+    ' Raises error vbObjectError + 3000 with the position (1-based, in UTF-16 units) on bad input.
+    Public Function ParseDocument(ByVal text As String) As JsonValue
+        s = text
+        n = Len(text)
+        p = 1
+        SkipWs
+        Dim v As JsonValue = ParseValue(0)
+        SkipWs
+        If p <= n Then Fail "unexpected text after the value"
+        Return v
+    End Function
+
+    Private Sub Fail(ByVal msg As String)
+        Err.Raise vbObjectError + 3000, "Json", msg & " (at position " & p & ")"
+    End Sub
+
+    Private Function CharAt(ByVal i As Long) As Long
+        Return AscW(Mid$(s, i, 1)) And &HFFFF&
+    End Function
+
+    Private Sub SkipWs()
+        Dim c As Long
+        Do While p <= n
+            c = CharAt(p)
+            If c = 32 Or c = 9 Or c = 10 Or c = 13 Then
+                p = p + 1
+            Else
+                Exit Do
+            End If
+        Loop
+    End Sub
+
+    Private Function ParseValue(ByVal depth As Long) As JsonValue
+        If depth > 512 Then Fail "nesting too deep"
+        If p > n Then Fail "unexpected end of text"
+        Dim c As Long = CharAt(p)
+        Select Case c
+            Case 123
+                Return ParseObject(depth)
+            Case 91
+                Return ParseArray(depth)
+            Case 34
+                Return Json.NewString(ParseString())
+            Case 116
+                Expect "true"
+                Return Json.NewBool(True)
+            Case 102
+                Expect "false"
+                Return Json.NewBool(False)
+            Case 110
+                Expect "null"
+                Return Json.NewNull()
+            Case Else
+                If c = 45 Or (c >= 48 And c <= 57) Then Return ParseNumber()
+                Fail "unexpected character"
+        End Select
+        Return Nothing
+    End Function
+
+    Private Sub Expect(ByVal word As String)
+        If Mid$(s, p, Len(word)) <> word Then Fail "bad literal"
+        p = p + Len(word)
+    End Sub
+
+    Private Function ParseObject(ByVal depth As Long) As JsonValue
+        Dim v As JsonValue = Json.NewObject()
+        p = p + 1
+        SkipWs
+        If p <= n Then
+            If CharAt(p) = 125 Then
+                p = p + 1
+                Return v
+            End If
+        End If
+        Do
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            If CharAt(p) <> 34 Then Fail "object member name expected"
+            Dim key As String = ParseString()
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            If CharAt(p) <> 58 Then Fail "':' expected"
+            p = p + 1
+            SkipWs
+            v.SetMember key, ParseValue(depth + 1)
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            Dim c As Long = CharAt(p)
+            p = p + 1
+            If c = 125 Then Exit Do
+            If c <> 44 Then
+                p = p - 1
+                Fail "',' or '}' expected"
+            End If
+        Loop
+        Return v
+    End Function
+
+    Private Function ParseArray(ByVal depth As Long) As JsonValue
+        Dim v As JsonValue = Json.NewArray()
+        p = p + 1
+        SkipWs
+        If p <= n Then
+            If CharAt(p) = 93 Then
+                p = p + 1
+                Return v
+            End If
+        End If
+        Do
+            SkipWs
+            v.AddItem ParseValue(depth + 1)
+            SkipWs
+            If p > n Then Fail "unterminated array"
+            Dim c As Long = CharAt(p)
+            p = p + 1
+            If c = 93 Then Exit Do
+            If c <> 44 Then
+                p = p - 1
+                Fail "',' or ']' expected"
+            End If
+        Loop
+        Return v
+    End Function
+
+    Private Function ParseNumber() As JsonValue
+        Dim start As Long = p
+        Dim isInt As Boolean = True
+        Dim c As Long
+        If CharAt(p) = 45 Then p = p + 1
+        If p > n Then Fail "bad number"
+        c = CharAt(p)
+        If c = 48 Then
+            p = p + 1
+        ElseIf c >= 49 And c <= 57 Then
+            SkipDigits
+        Else
+            Fail "bad number"
+        End If
+        If p <= n Then
+            If CharAt(p) = 46 Then
+                isInt = False
+                p = p + 1
+                If Not DigitAt(p) Then Fail "digit expected after '.'"
+                SkipDigits
+            End If
+        End If
+        If p <= n Then
+            c = CharAt(p)
+            If c = 101 Or c = 69 Then
+                isInt = False
+                p = p + 1
+                If p <= n Then
+                    c = CharAt(p)
+                    If c = 43 Or c = 45 Then p = p + 1
+                End If
+                If Not DigitAt(p) Then Fail "digit expected in the exponent"
+                SkipDigits
+            End If
+        End If
+        Return Json.NewNumberFromText(Mid$(s, start, p - start), isInt)
+    End Function
+
+    Private Function DigitAt(ByVal i As Long) As Boolean
+        If i > n Then Return False
+        Dim c As Long = CharAt(i)
+        Return c >= 48 And c <= 57
+    End Function
+
+    Private Sub SkipDigits()
+        Do While p <= n
+            Dim c As Long = CharAt(p)
+            If c < 48 Or c > 57 Then Exit Do
+            p = p + 1
+        Loop
+    End Sub
+
+    ' p is on the opening quote; leaves p after the closing one.
+    Private Function ParseString() As String
+        p = p + 1
+        Dim start As Long = p
+        Dim c As Long
+        Do While p <= n
+            c = CharAt(p)
+            If c = 34 Then
+                Dim plain As String = Mid$(s, start, p - start)
+                p = p + 1
+                Return plain
+            End If
+            If c = 92 Then Exit Do
+            If c < 32 Then Fail "control character in a string"
+            p = p + 1
+        Loop
+        If p > n Then Fail "unterminated string"
+        ' an escape: continue into a buffer that starts with what was read so far
+        Dim b As New JsonBuf
+        b.Append Mid$(s, start, p - start)
+        Do While p <= n
+            c = CharAt(p)
+            If c = 34 Then
+                p = p + 1
+                Return b.Value()
+            End If
+            If c < 32 Then Fail "control character in a string"
+            If c <> 92 Then
+                b.AppendUnit c
+                p = p + 1
+            Else
+                p = p + 1
+                If p > n Then Fail "unterminated string"
+                c = CharAt(p)
+                p = p + 1
+                Select Case c
+                    Case 34, 92, 47
+                        b.AppendUnit c
+                    Case 98
+                        b.AppendUnit 8
+                    Case 102
+                        b.AppendUnit 12
+                    Case 110
+                        b.AppendUnit 10
+                    Case 114
+                        b.AppendUnit 13
+                    Case 116
+                        b.AppendUnit 9
+                    Case 117
+                        b.AppendUnit ParseHex4()
+                    Case Else
+                        p = p - 1
+                        Fail "bad escape"
+                End Select
+            End If
+        Loop
+        Fail "unterminated string"
+        Return ""
+    End Function
+
+    Private Function ParseHex4() As Long
+        If p + 3 > n Then Fail "bad \u escape"
+        Dim v As Long = 0
+        Dim i As Long
+        Dim c As Long
+        For i = 0 To 3
+            c = CharAt(p + i)
+            Dim d As Long
+            If c >= 48 And c <= 57 Then
+                d = c - 48
+            ElseIf c >= 97 And c <= 102 Then
+                d = c - 87
+            ElseIf c >= 65 And c <= 70 Then
+                d = c - 55
+            Else
+                Fail "bad \u escape"
+            End If
+            v = v * 16 + d
+        Next
+        p = p + 4
+        Return v
+    End Function
+End Class
+
+Module Json
+
+    Public Enum JsonKind
+        jkNull = 0
+        jkBool = 1
+        jkNumber = 2
+        jkString = 3
+        jkArray = 4
+        jkObject = 5
+    End Enum
+
+    ' --- parsing ------------------------------------------------------------------------
+
+    ' Raises error vbObjectError + 3000 when the text is not one JSON value.
+    Public Function Parse(ByVal text As String) As JsonValue
+        Dim parser As New JsonParser
+        Return parser.ParseDocument(text)
+    End Function
+
+    ' True and the value, or False and the reason, with no error raised.
+    Public Function TryParse(ByVal text As String, ByRef result As JsonValue, ByRef message As String) As Boolean
+        On Error GoTo Failed
+        Dim parser As New JsonParser
+        Set result = parser.ParseDocument(text)
+        message = ""
+        Return True
+Failed:
+        message = Err.Description
+        Set result = Nothing
+        Return False
+    End Function
+
+    ' --- values -------------------------------------------------------------------------
+
+    Public Function NewNull() As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkNull
+        Return v
+    End Function
+
+    Public Function NewBool(ByVal b As Boolean) As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkBool
+        v.BoolValue = b
+        Return v
+    End Function
+
+    Public Function NewString(ByVal s As String) As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkString
+        v.StrValue = s
+        Return v
+    End Function
+
+    Public Function NewInt(ByVal n As LongLong) As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkNumber
+        v.IsInteger = True
+        v.IntValue = n
+        v.DblValue = CDbl(n)
+        v.StrValue = CStr(n)
+        Return v
+    End Function
+
+    Public Function NewDouble(ByVal d As Double) As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkNumber
+        v.DblValue = d
+        v.StrValue = DoubleText(d)
+        Return v
+    End Function
+
+    ' A number from its source text (already checked against the grammar).
+    Public Function NewNumberFromText(ByVal text As String, ByVal isInt As Boolean) As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkNumber
+        v.StrValue = text
+        If isInt And Len(text) <= 18 Then
+            v.IsInteger = True
+            v.IntValue = CLngLng(text)
+            v.DblValue = CDbl(v.IntValue)
+        Else
+            v.DblValue = Val(text)
+        End If
+        Return v
+    End Function
+
+    Public Function NewObject() As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkObject
+        Return v
+    End Function
+
+    Public Function NewArray() As JsonValue
+        Dim v As New JsonValue
+        v.Kind = jkArray
+        Return v
+    End Function
+
+    ' --- serialising ---------------------------------------------------------------------
+
+    ' The text of a value as JSON.stringify writes it. sortKeys orders the members of every
+    ' object by UTF-16 code unit; otherwise they keep the order they have.
+    Public Function Serialize(ByVal v As JsonValue, Optional ByVal sortKeys As Boolean = False) As String
+        Dim b As New JsonBuf
+        WriteValue b, v, sortKeys
+        Return b.Value()
+    End Function
+
+    ' One String as a JSON string literal, quotes included.
+    Public Function Quote(ByVal s As String) As String
+        Dim b As New JsonBuf
+        WriteQuoted b, s
+        Return b.Value()
+    End Function
+
+    ' The text of a value as JSON.stringify(v, null, indent) writes the value JSON.parse makes of the
+    ' same text: each member and element on a line of its own, one more copy of indent for each level
+    ' of nesting, ": " after a key, and {} and [] for an object and an array with nothing in them. The
+    ' page answers push 243 in this layout with a tab for indent. Unlike Serialize this is the text of
+    ' the PARSED value, so two things follow JavaScript rather than the source: an object's keys that
+    ' are array indexes ("0", "17") come first, in ascending order, then the others in the order they
+    ' have; and a number is written as JavaScript writes its value (JsNumberText).
+    Public Function SerializeIndented(ByVal v As JsonValue, Optional ByVal indent As String = vbTab) As String
+        Dim b As New JsonBuf
+        WriteIndentedValue b, v, indent, 0
+        Return b.Value()
+    End Function
+
+    Private Sub WriteIndentedValue(ByVal b As JsonBuf, ByVal v As JsonValue, ByVal indent As String, ByVal depth As Long)
+        Dim i As Long
+        Dim cnt As Long
+        Dim order() As Long
+        Select Case v.Kind
+            Case jkNull
+                b.Append "null"
+            Case jkBool
+                If v.BoolValue Then b.Append "true" Else b.Append "false"
+            Case jkNumber
+                b.Append JsNumberText(NumberText(v))
+            Case jkString
+                WriteQuoted b, v.StrValue
+            Case jkArray
+                cnt = v.Count
+                If cnt = 0 Then
+                    b.Append "[]"
+                Else
+                    b.AppendUnit 91
+                    For i = 0 To cnt - 1
+                        If i > 0 Then b.AppendUnit 44
+                        b.AppendUnit 10
+                        WriteIndent b, indent, depth + 1
+                        WriteIndentedValue b, v.ItemAt(i), indent, depth + 1
+                    Next
+                    b.AppendUnit 10
+                    WriteIndent b, indent, depth
+                    b.AppendUnit 93
+                End If
+            Case jkObject
+                cnt = v.Count
+                If cnt = 0 Then
+                    b.Append "{}"
+                Else
+                    ReDim order(cnt - 1)
+                    JsKeyOrder v, order, cnt
+                    b.AppendUnit 123
+                    For i = 0 To cnt - 1
+                        If i > 0 Then b.AppendUnit 44
+                        b.AppendUnit 10
+                        WriteIndent b, indent, depth + 1
+                        WriteQuoted b, v.KeyAt(order(i))
+                        b.Append ": "
+                        WriteIndentedValue b, v.ItemAt(order(i)), indent, depth + 1
+                    Next
+                    b.AppendUnit 10
+                    WriteIndent b, indent, depth
+                    b.AppendUnit 125
+                End If
+        End Select
+    End Sub
+
+    Private Sub WriteIndent(ByVal b As JsonBuf, ByVal indent As String, ByVal depth As Long)
+        Dim i As Long
+        For i = 1 To depth
+            b.Append indent
+        Next
+    End Sub
+
+    ' The order JavaScript lists an object's own keys in: the keys that are array indexes (the canonical
+    ' text of 0 .. 4294967294) by value, then every other key in the order the object has it. An insertion
+    ' sort: objects here have a few hundred members at most.
+    Private Sub JsKeyOrder(ByVal v As JsonValue, ByRef order() As Long, ByVal cnt As Long)
+        Dim i As Long
+        Dim j As Long
+        Dim k As Long = 0
+        Dim nIdx As Long = 0
+        Dim idx() As LongLong
+        Dim isIdx() As Boolean
+        ReDim idx(cnt - 1)
+        ReDim isIdx(cnt - 1)
+        For i = 0 To cnt - 1
+            If ArrayIndexOf(v.KeyAt(i), idx(i)) Then
+                isIdx(i) = True
+                nIdx = nIdx + 1
+            End If
+        Next
+        If nIdx > 0 Then
+            For i = 0 To cnt - 1
+                If isIdx(i) Then
+                    j = k - 1
+                    Do While j >= 0
+                        If idx(order(j)) <= idx(i) Then Exit Do
+                        order(j + 1) = order(j)
+                        j = j - 1
+                    Loop
+                    order(j + 1) = i
+                    k = k + 1
+                End If
+            Next
+        End If
+        For i = 0 To cnt - 1
+            If Not isIdx(i) Then
+                order(k) = i
+                k = k + 1
+            End If
+        Next
+    End Sub
+
+    ' True, and the value, when s is the canonical text of an array index: 0, or digits that do not start
+    ' with 0, up to 4294967294.
+    Private Function ArrayIndexOf(ByVal s As String, ByRef value As LongLong) As Boolean
+        Dim n As Long = Len(s)
+        Dim i As Long
+        Dim c As Long
+        If n = 0 Or n > 10 Then Return False
+        For i = 1 To n
+            c = AscW(Mid$(s, i, 1))
+            If c < 48 Or c > 57 Then Return False
+        Next
+        If n > 1 And AscW(Left$(s, 1)) = 48 Then Return False
+        value = CLngLng(s)
+        If value > 4294967294# Then Return False
+        Return True
+    End Function
+
+    ' A number's text as JavaScript writes its value (Number.prototype.toString), worked out from the digits of
+    ' the source text: 1.0 as 1, 1e3 as 1000, 0.50 as 0.5, 1E-7 as 1e-7, 1e21 as 1e+21, -0 as 0. This is exact
+    ' when the number has at most 15 significant digits, because two different decimals of that length are never
+    ' the same double, so the shortest text of the double is the digits given. With more digits, or an exponent
+    ' outside -300 .. 308 (denormals and overflow), the source text is returned as it is: the shortest digits
+    ' of a 17-digit double cannot be found from the text alone.
+    Private Function JsNumberText(ByVal src As String) As String
+        Dim n As Long = Len(src)
+        Dim p As Long = 1
+        Dim q As Long
+        Dim c As Long
+        Dim neg As Boolean = False
+        Dim intPart As String
+        Dim fracPart As String = ""
+        Dim expValue As Long = 0
+        Dim esign As Long = 1
+        Dim es As Long
+        Dim allDigits As String
+        Dim lead As Long = 0
+        Dim s As String
+        Dim e10 As Long
+        Dim k As Long
+        Dim t As String
+        Dim ee As Long
+        Dim esText As String
+        If n = 0 Then Return src
+        If Mid$(src, 1, 1) = "-" Then
+            neg = True
+            p = 2
+        End If
+        q = p
+        Do While q <= n
+            c = AscW(Mid$(src, q, 1))
+            If c < 48 Or c > 57 Then Exit Do
+            q = q + 1
+        Loop
+        intPart = Mid$(src, p, q - p)
+        p = q
+        If p <= n Then
+            If Mid$(src, p, 1) = "." Then
+                q = p + 1
+                Do While q <= n
+                    c = AscW(Mid$(src, q, 1))
+                    If c < 48 Or c > 57 Then Exit Do
+                    q = q + 1
+                Loop
+                fracPart = Mid$(src, p + 1, q - p - 1)
+                p = q
+            End If
+        End If
+        If p <= n Then
+            c = AscW(Mid$(src, p, 1))
+            If c = 69 Or c = 101 Then
+                p = p + 1
+                If p <= n Then
+                    If Mid$(src, p, 1) = "+" Then
+                        p = p + 1
+                    ElseIf Mid$(src, p, 1) = "-" Then
+                        esign = -1
+                        p = p + 1
+                    End If
+                End If
+                es = p
+                Do While p <= n
+                    c = AscW(Mid$(src, p, 1))
+                    If c < 48 Or c > 57 Then Exit Do
+                    p = p + 1
+                Loop
+                If p = es Or p - es > 6 Then Return src
+                expValue = esign * CLng(Mid$(src, es, p - es))
+            End If
+        End If
+        If p <= n Or Len(intPart) = 0 Then Return src
+        allDigits = intPart & fracPart
+        Do While lead < Len(allDigits)
+            If Mid$(allDigits, lead + 1, 1) <> "0" Then Exit Do
+            lead = lead + 1
+        Loop
+        If lead = Len(allDigits) Then Return "0"
+        s = Mid$(allDigits, lead + 1)
+        e10 = Len(intPart) + expValue - lead
+        k = Len(s)
+        Do While Mid$(s, k, 1) = "0"
+            k = k - 1
+        Loop
+        s = Left$(s, k)
+        If k > 15 Then Return src
+        If e10 > 308 Or e10 < -300 Then Return src
+        If k <= e10 And e10 <= 21 Then
+            t = s & String$(e10 - k, "0")
+        ElseIf e10 > 0 And e10 <= 21 Then
+            t = Left$(s, e10) & "." & Mid$(s, e10 + 1)
+        ElseIf e10 > -6 And e10 <= 0 Then
+            t = "0." & String$(-e10, "0") & s
+        Else
+            ee = e10 - 1
+            If ee < 0 Then esText = "-" & CStr(-ee) Else esText = "+" & CStr(ee)
+            If k = 1 Then
+                t = s & "e" & esText
+            Else
+                t = Left$(s, 1) & "." & Mid$(s, 2) & "e" & esText
+            End If
+        End If
+        If neg Then t = "-" & t
+        Return t
+    End Function
+
+    Private Sub WriteValue(ByVal b As JsonBuf, ByVal v As JsonValue, ByVal sortKeys As Boolean)
+        Dim i As Long
+        Select Case v.Kind
+            Case jkNull
+                b.Append "null"
+            Case jkBool
+                If v.BoolValue Then b.Append "true" Else b.Append "false"
+            Case jkNumber
+                b.Append NumberText(v)
+            Case jkString
+                WriteQuoted b, v.StrValue
+            Case jkArray
+                b.AppendUnit 91
+                For i = 0 To v.Count - 1
+                    If i > 0 Then b.AppendUnit 44
+                    WriteValue b, v.ItemAt(i), sortKeys
+                Next
+                b.AppendUnit 93
+            Case jkObject
+                Dim order() As Long
+                Dim cnt As Long = v.Count
+                If cnt > 0 Then
+                    ReDim order(cnt - 1)
+                    For i = 0 To cnt - 1
+                        order(i) = i
+                    Next
+                    If sortKeys Then SortOrder v, order, cnt
+                End If
+                b.AppendUnit 123
+                For i = 0 To cnt - 1
+                    If i > 0 Then b.AppendUnit 44
+                    WriteQuoted b, v.KeyAt(order(i))
+                    b.AppendUnit 58
+                    WriteValue b, v.ItemAt(order(i)), sortKeys
+                Next
+                b.AppendUnit 125
+        End Select
+    End Sub
+
+    ' An insertion sort of the member indexes by key: objects here have a few hundred members at most.
+    Private Sub SortOrder(ByVal v As JsonValue, ByRef order() As Long, ByVal cnt As Long)
+        Dim i As Long
+        Dim j As Long
+        Dim cur As Long
+        For i = 1 To cnt - 1
+            cur = order(i)
+            j = i - 1
+            Do While j >= 0
+                If CompareUnits(v.KeyAt(order(j)), v.KeyAt(cur)) <= 0 Then Exit Do
+                order(j + 1) = order(j)
+                j = j - 1
+            Loop
+            order(j + 1) = cur
+        Next
+    End Sub
+
+    ' Orders two strings by UTF-16 code unit, as JavaScript's default sort does.
+    Public Function CompareUnits(ByVal a As String, ByVal b As String) As Long
+        Dim la As Long = Len(a)
+        Dim lb As Long = Len(b)
+        Dim m As Long = la
+        If lb < m Then m = lb
+        Dim i As Long
+        Dim ca As Long
+        Dim cb As Long
+        For i = 1 To m
+            ca = AscW(Mid$(a, i, 1)) And &HFFFF&
+            cb = AscW(Mid$(b, i, 1)) And &HFFFF&
+            If ca <> cb Then
+                If ca < cb Then Return -1
+                Return 1
+            End If
+        Next
+        If la < lb Then Return -1
+        If la > lb Then Return 1
+        Return 0
+    End Function
+
+    Private Function NumberText(ByVal v As JsonValue) As String
+        If Len(v.StrValue) > 0 Then Return v.StrValue
+        If v.IsInteger Then Return CStr(v.IntValue)
+        Return DoubleText(v.DblValue)
+    End Function
+
+    ' A Double as JSON digits, never through the locale: a whole value below 1E15 as an integer,
+    ' anything else from Str$ (15 significant digits, with E notation for large values). A value
+    ' JSON cannot hold (NaN, infinity) is written as null, as JavaScript does.
+    Public Function DoubleText(ByVal d As Double) As String
+        If d <> d Then Return "null"
+        If d > 1.7976931348623157E+308 Or d < -1.7976931348623157E+308 Then Return "null"
+        If d = Int(d) And Abs(d) < 1000000000000000# Then Return CStr(CLngLng(d))
+        Dim t As String = LTrim$(Str$(d))
+        If Left$(t, 1) = "." Then t = "0" & t
+        If Left$(t, 2) = "-." Then t = "-0" & Mid$(t, 2)
+        Return t
+    End Function
+
+    ' The string literal JSON.stringify writes: " \ and the control characters escaped (\b \f \n \r
+    ' \t, else \u00xx), a lone surrogate as \udxxx, everything else as it is.
+    Private Sub WriteQuoted(ByVal b As JsonBuf, ByVal s As String)
+        Dim n As Long = Len(s)
+        Dim i As Long
+        Dim c As Long
+        Dim c2 As Long
+        Dim runStart As Long = 1
+        b.AppendUnit 34
+        i = 1
+        Do While i <= n
+            c = AscW(Mid$(s, i, 1)) And &HFFFF&
+            If c < 32 Or c = 34 Or c = 92 Then
+                If i > runStart Then b.Append Mid$(s, runStart, i - runStart)
+                runStart = i + 1
+                Select Case c
+                    Case 34
+                        b.Append "\"""
+                    Case 92
+                        b.Append "\\"
+                    Case 8
+                        b.Append "\b"
+                    Case 12
+                        b.Append "\f"
+                    Case 10
+                        b.Append "\n"
+                    Case 13
+                        b.Append "\r"
+                    Case 9
+                        b.Append "\t"
+                    Case Else
+                        b.Append "\u00" & LCase$(Right$("0" & Hex$(c), 2))
+                End Select
+            ElseIf c >= &HD800& And c <= &HDFFF& Then
+                c2 = 0
+                If c <= &HDBFF& And i < n Then c2 = AscW(Mid$(s, i + 1, 1)) And &HFFFF&
+                If c2 >= &HDC00& And c2 <= &HDFFF& Then
+                    i = i + 1
+                Else
+                    If i > runStart Then b.Append Mid$(s, runStart, i - runStart)
+                    runStart = i + 1
+                    b.Append "\u" & LCase$(Hex$(c))
+                End If
+            End If
+            i = i + 1
+        Loop
+        If n >= runStart Then b.Append Mid$(s, runStart, n - runStart + 1)
+        b.AppendUnit 34
+    End Sub
+
+End Module
