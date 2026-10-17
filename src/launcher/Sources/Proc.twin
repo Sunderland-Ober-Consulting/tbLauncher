@@ -29,7 +29,6 @@
 ' handle and nothing else.
 Module Proc
 
-    Public Const HANDSHAKE_TIMEOUT_MS As Long = 10000
     Private Const HANDSHAKE_BYTES As Long = 42
     Private Const JOB_EMPTY_TIMEOUT_MS As Long = 5000
     Private Const PIPE_REJECT_REMOTE_CLIENTS As Long = 8
@@ -226,7 +225,7 @@ Module Proc
     ' --compiler=0, in a job of its own, and reads its handshake. True with C filled
     ' in (Stub, Pid, Port, Key, HandshakeUs, the handles); False with Why, and
     ' nothing left running, when the stub is missing, cannot be started, ends before
-    ' its handshake, or gives none within HANDSHAKE_TIMEOUT_MS.
+    ' its handshake, or gives none within the handshake limit (Harness.HandshakeMs).
     '
     ' HandshakeUs runs from just before CreateProcessW to the last of the 42 bytes.
     Public Function StartCompiler(ByRef C As CompilerProcess, ByVal IdeExe As String, ByVal Stub As String, ByRef Why As String) As Boolean
@@ -372,7 +371,7 @@ Module Proc
     End Function
 
     ' Reads exactly 42 bytes of the compiler's stdout into Buf, with no more than
-    ' HANDSHAKE_TIMEOUT_MS since T0 (a NowTicks value). The read is overlapped and
+    ' the handshake limit (Harness.HandshakeMs) since T0 (a NowTicks value). The read is overlapped and
     ' the wait is on its event and the process handle: no polling, and no byte read
     ' past the 42.
     Private Function ReadHandshake(ByVal hPipe As LongPtr, ByVal hProcess As LongPtr, ByVal T0 As LongLong, ByVal Buf As LongPtr, ByRef Why As String) As Boolean
@@ -409,7 +408,7 @@ Module Proc
                 End If
                 waits(0) = hEvent
                 waits(1) = hProcess
-                remain = HANDSHAKE_TIMEOUT_MS - ElapsedMs(T0)
+                remain = Harness.HandshakeMs() - ElapsedMs(T0)
                 If remain < 0 Then remain = 0
                 w = WaitForMultipleObjects(2, VarPtr(waits(0)), 0, remain)
                 If w <> WAIT_OBJECT_0 Then
@@ -424,7 +423,7 @@ Module Proc
                         If got >= HANDSHAKE_BYTES Then Exit Do
                     End If
                     If w = WAIT_TIMEOUT Then
-                        Why = "no handshake from the compiler within " & CStr(HANDSHAKE_TIMEOUT_MS \ 1000) & " s"
+                        Why = "no handshake from the compiler within " & Harness.SecText(Harness.HandshakeMs()) & " s"
                     ElseIf w = WAIT_OBJECT_0 + 1 Then
                         code = 0
                         GetExitCodeProcess hProcess, code

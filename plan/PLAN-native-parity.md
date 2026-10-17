@@ -25,9 +25,9 @@ These override the sections below where they disagree.
    (e.g. `crashFiles`, a `built` path, the run's `timedOut`), named as tbbuild/tbrun name them where they mean the
    same; no byte-for-byte text of the docs tools.
 
-3. **Timeouts stay as they are**: tblaunch's `--timeout` default stays 60 s; longer timeouts make little sense, and
-   the docs tools are the ones to lower theirs to 60 s (the user's view, passed to the docs session). `--run-timeout`
-   keeps its name; `--build-timeout` is still added.
+3. **Timeouts: never longer**; the values and overrides are now the shared ones in the docs repo's
+   `test/harness.md` (compile 30 s, build 15 s, ...), which tblaunch's built-in defaults equal (the user,
+   2026-10-17), and the options are as in `src/launcher/CONTRACT.md` section 7.2.
 7. **`--project-id`: go ahead, opt-in.**
 
 Questions 4, 5, 6 and 8 below are not decided; the main session's recommendations: 4 restart-and-replay only on a

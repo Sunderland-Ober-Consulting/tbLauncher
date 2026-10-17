@@ -50,7 +50,16 @@ install path is written down in the program.
 ```
 tblaunch <verb> [arguments] [options]
 tblaunch --help | -h | help
+tblaunch --version [--json] [--harness <file>] [per-phase timeout options]
 ```
+
+`tblaunch --version` prints the contract version (section 2.6, the integer in the Versions section's
+newest entry) alone on one line of standard output, exit 0. With `--json` it prints
+`{"contractVersion":N,"timeouts":{...}}` instead, `timeouts` being the effective timeouts of section 5 in
+seconds (the built-in defaults when no `--harness`, variable or option is given). The same two fields are at
+the top level of every `--json` object (section 3.1), so a caller written against one version can tell
+which it is talking to and refuse, or take the older behaviour, when it differs. A version 1 build
+prints no version (`--version` is an unknown verb there: exit 2). Source: `Harness.twin`.
 
 Rules for every verb:
 
@@ -79,7 +88,8 @@ Compiles with no IDE. Source: `CompileCmd.twin`, `Session.twin`.
 | `--ide` | path | see 1 | the install's `twinBASIC.exe` |
 | `--json` | none | off | one line of JSON in place of the text (section 3) |
 | `--community` | none | off | PreInitialize is sent an empty licence key (section 6.2) |
-| `--timeout` | whole seconds, 1 to 999999 | 60 | the compile wait (section 5, stage `compile`) |
+| `--compile-timeout` | seconds, decimals allowed | 30 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
+| `--harness` | file | none | reads the shared harness file (section 2.6) |
 | `--trace` | file | none | writes every socket event with its time; a test aid; neither key is in it |
 | `--import` | none | off | with a folder: writes the packed project to `<parent>\<folder name>.twinproj` before any compiler starts. An identical file there is left; a different one is exit 2 unless `--overwrite` |
 | `--overwrite` | none | off | needs `--import`, else exit 2. With a `.twinproj`, `--import` and `--overwrite` write nothing |
@@ -96,7 +106,7 @@ Exit codes (tbbuild's):
 | 0 | compiled, no errors (warnings allowed) |
 | 1 | the project has errors |
 | 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 120 s, setup stage 30 s), a connection failed |
-| 3 | the compile never settled within `--timeout` |
+| 3 | the compile never settled within `--compile-timeout` |
 | 4 | the compiler crashed (a `NATIVE EXCEPTION` line on the debugger channel, or its connections closed) |
 
 ### 2.2 `build <project>`
@@ -112,6 +122,7 @@ It takes every `compile` option, and:
 | `--llvm` | none | off | sets `compiler.buildOptions` and `compiler.debugOptions` to `+llvm` in the same answer (replacing the project's values). Refused with exit 2 before `doBuild` unless the licence is Professional or Ultimate; the licence is never changed |
 | `--no-cache-server` | none | off | leave the LLVM cache server to the compiler (section 6.4) |
 | `--cache-threads` | number | 1 | the cache server's `--threads` |
+| `--build-timeout` | seconds, decimals allowed | 15 | the whole build, from `doBuild` sent (section 5, stage `build`; section 2.6) |
 
 The build is asked for only after the licence result is known (section 5, stage `licence`).
 A `[RunAfterBuild]` procedure is not waited for by `build`.
@@ -124,12 +135,20 @@ Exit codes: `compile`'s, and:
 
 | Code | Meaning |
 |---|---|
-| 5 | the build failed after a clean compile, or never started. `message` is: the non-empty log lines between the last `[BUILD] Starting...` and the `[BUILD] failed` line, joined with ` \| `, or the first failure line when there are none; or "the compiler had not answered the licence key's validation after 60 s, so no build was asked for"; or "the build started and reported nothing for 120 s" / "the build did not start in 120 s" |
+| 5 | the build failed after a clean compile, or never started. `message` is: **every LLVM refusal line of the console, joined with ` \| `** (below; this wins over the rest, and a build that wrote its exe is exit 5 all the same); else the non-empty log lines between the last `[BUILD] Starting...` and the `[BUILD] failed` line, joined with ` \| `, or the first failure line when there are none; or "the compiler had not answered the licence key's validation after 60 s, so no build was asked for"; or "the build started and reported nothing for 15 s" / "the build did not start in 15 s" (the limits in their seconds, section 5) |
 
-A failure line is one that starts `[LINKER] ` or `[BUILD] ` and then a word `FAILED`, `ERROR` or
-`failed`; or `[LINKER] compilation (codegen) error`; or `LLVM compilation error in `; or contains
-`NATIVE EXCEPTION:` (`Session.IsFailureLine`). A build that has written its file is exit 0 even
-when such a line is in its log (see 7.1).
+**An LLVM refusal anywhere fails the build** (the owner and the docs session, 2026-10-17; the docs repo's
+`test/harness.md` makes it the `build` stage). A console line of the form
+`LLVM compilation error in '<Proc>': ...` or `codegen error occurred when compiling '<Proc>': ...`, with or
+without a `[LLVM] ` prefix, is a refusal wherever it is printed: before or after `[BUILD] Executing`, with a
+linked exe or not. `build` and `run` (with or without `--exe`) then give exit 5 and `failed` true, with the
+lines in `message`; `run --exe` does not run the exe after it ("that exe is presumed to be useless"; a note
+says so). The one exception to exit 5 is a compiler crash (exit 4).
+
+Any other failure line is one that starts `[LINKER] ` or `[BUILD] ` and then a word `FAILED`, `ERROR` or
+`failed`; or `[LINKER] compilation (codegen) error`; or contains `NATIVE EXCEPTION:`
+(`Session.IsFailureLine`). A build that has written its file is exit 0 even when such a line is in its log
+(for `run`, `run.buildLogFailure` and `run.compilerRun`, section 3.4).
 
 ### 2.3 `run <tree|project>`
 
@@ -139,8 +158,10 @@ it wrote to the DEBUG CONSOLE (`Debug.Cls` empties the capture). Source: `RunCmd
 
 | Option | Value | Default | Meaning |
 |---|---|---|---|
-| `--run-timeout` | whole seconds, 1 to 999999 | 120 | the longest wait for the procedure, counted from its `[BUILD] Executing '...'` line; with `--exe` also the longest life of the exe |
-| `--quiet` | milliseconds, 0 to 3600000 | 2500 | the capture is complete after this long with no output |
+| `--compiler-run-timeout` | seconds, decimals allowed | 60 | the longest wait for the procedure, counted from its `[BUILD] Executing '...'` line (stage `compilerRun`) |
+| `--compiler-run-quiet` | seconds, decimals allowed (0 allowed) | 8 | the capture is complete after this long with no output (stage `compilerRunQuiet`) |
+| `--exe-run-timeout` | seconds, decimals allowed | 60 | with `--exe`, the longest life of the exe (stage `exeRun`) |
+| `--run-timeout` | seconds | | an alias of `--compiler-run-timeout` and `--exe-run-timeout` both. `--quiet <ms>` of version 1 is gone: it is an unknown option (exit 2) |
 | `--max-output` | lines, 1 to 2000000 | 200000 | the most lines kept (and 16 million characters); past it the run ends as a timeout does, `truncated` and `droppedLines` say so, exit 5 |
 | `--sentinel` | line | `[tbrun] the probe returned` | the line the project prints when its procedure returns |
 | `--no-wrap` | none | off | do not add tbrun's wrapper to the packed copy of a folder |
@@ -153,10 +174,11 @@ the sentinel when the probe's Sub returns, and a missing sentinel is then exit 5
 file is not rewritten; with `--no-wrap`, a `--sentinel`, or a file, the sentinel is expected only
 with `--expect-sentinel`.
 
-The wait ends at the first of: the sentinel line, `--quiet` ms with no output (counted from the
-Executing line or the last output), `--run-timeout` seconds after the Executing line, the
-`--max-output` cap, a crash. The Executing line is waited for up to 5 s after the build; without
-one the result is exit 3.
+The wait ends at the first of: the sentinel line, `--compiler-run-quiet` seconds with no output
+(counted from the Executing line or the last output), `--compiler-run-timeout` seconds after the
+Executing line, the `--max-output` cap, a crash. The Executing line is waited for up to 5 s after
+the build, and that wait counts against the build limit (section 5); without one the result is
+exit 3.
 
 **`--exe`** runs the exe the build wrote, after the compiler's own run. The exe is started
 suspended on a private desktop (leased from the broker, section 6.3), in a job that kills it with
@@ -167,14 +189,15 @@ fault. The process is waited for in 150 ms steps; between steps each visible dia
 the desktop is read (title, text of its static children) and closed (`BM_CLICK` on OK, else the
 first button, else `WM_CLOSE`). When the exe has ended, the Application log is asked for the
 `Application Error` record (event 1000) for it; an NTSTATUS exit code with no record yet is asked
-again up to six times at 250 ms. At `--run-timeout` the job is terminated (no exit code, no
+again up to six times at 250 ms. At `--exe-run-timeout` the job is terminated (no exit code, no
 fault). The exe runs after a build that compiled with exit 0, 3 or 5, and after exit 2 when the
-build wrote its exe and the failure is the compiler's own run's (`run.compilerRun`) or a line in
-the build log before the Executing line (`run.buildLogFailure`). Exit 3 becomes 0 once the exe
+build wrote its exe and the failure is the compiler's own run's (`run.compilerRun`) or a non-LLVM
+failure line in the build log before the Executing line (`run.buildLogFailure`). **It does not run
+after an LLVM refusal** (section 2.2: exit 5, `exe` null, a note). Exit 3 becomes 0 once the exe
 has run. A build that wrote no `.exe` is exit 2.
 
 Text output on standard output: the capture, one line each (nothing for exit 1, whose output is
-`compile`'s); with `--exe` then `--- exe: exit N` (or `still running after --run-timeout, ended`),
+`compile`'s); with `--exe` then `--- exe: exit N` (or `still running after --exe-run-timeout, ended`),
 `--- exe: exception 0x... in <module> at offset 0x...` for a fault, one `--- exe: a box, closed:
 <title>: <text>` for each box, then the lines the exe wrote. On standard error: the exe note, the
 failure message, the notes, as for `compile`.
@@ -185,11 +208,11 @@ Exit codes (tbrun's where they apply):
 |---|---|
 | 0 | the output was captured |
 | 1 | the project has compile errors |
-| 2 | refused or failed: a failed build, a failed code generation of the procedure, `--exe` with no exe; the version gate |
+| 2 | refused or failed: a failed build (an LLVM refusal is 5), a failure line of the compiler's own run other than an LLVM refusal, `--exe` with no exe; the version gate |
 | 3 | no output: the procedure did not start, or printed nothing after its last `Debug.Cls` (becomes 0 with `--exe` once the exe has run) |
 | 4 | the compiler crashed |
-| 5 | the procedure ended before it returned (a missing expected sentinel), the capture was truncated, or the build failed (as `build`) |
-| 6 | `--exe` only: the exe exited with a code other than 0, faulted, opened a box, or was still running at `--run-timeout`. Given only when the run itself gave 0 |
+| 5 | the procedure ended before it returned (a missing expected sentinel), the capture was truncated, or the build failed with an LLVM refusal anywhere in the console (section 2.2; any other failed build is 2) |
+| 6 | `--exe` only: the exe exited with a code other than 0, faulted, opened a box, or was still running at `--exe-run-timeout`. Given only when the run itself gave 0 |
 | 7 | not used (reserved for `--tests`, section 7.5) |
 
 ### 2.4 `broker`
@@ -226,6 +249,37 @@ Named only; their output is not a contract.
 | `errtest <main\|raise\|wndproc\|timer\|timer-bare\|compile>` | exercises the handling of an unhandled error in the named place |
 | `versiontest <thread name>...` | exercises the reading of a version from a compiler thread name |
 
+### 2.6 Shared harness settings and per-phase options
+
+Applies to `compile`, `build`, `run` and `--version` through one option table, `Harness.TakeOption`. The settings are those of the docs repo's
+`test/harness.json`, whose format, stages and values are `test/harness.md`; tblaunch reads the timeouts.
+
+- **`--harness <file>`** reads the file. tblaunch refuses it (exit 2, before a compiler starts) when
+  it has no `version`, a `version` greater than 1 (the version this tblaunch reads) or that is not a
+  whole number from 1, a top-level key other than `version`, `exclusions` and `timeouts`, a key of
+  `timeouts` other than the nine below and `projectOpen`, or a timeout that is not a number in range.
+  `exclusions` (its inside is not read) and `projectOpen` are known and ignored: they are the
+  documentation tools'. Without `--harness` the built-in defaults apply; they are kept equal to the
+  file's (`phase2/harness-defaults-check.mjs` compares them with the file on the docs repo's
+  `staging` and exits 1 on a difference).
+- **Per-phase options and variables**, in seconds, decimals allowed (`0.25`; at least 0.001, at most
+  999999; `compilerRunQuiet` may be 0). The value of a phase is, in this order of precedence: its
+  option, its variable, the file's `timeouts` entry, the built-in default. An empty variable is unset.
+
+  | Phase | Option | Variable | Default |
+  |---|---|---|---|
+  | `handshake`, `load`, `setup`, `licence` | none | none | 10, 120, 30, 60 |
+  | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` | 30 |
+  | `build` | `--build-timeout` | `TB_BUILD_TIMEOUT` | 15 |
+  | `compilerRun` | `--compiler-run-timeout` | `TB_COMPILER_RUN_TIMEOUT` | 60 |
+  | `compilerRunQuiet` | `--compiler-run-quiet` | `TB_COMPILER_RUN_QUIET` | 8 |
+  | `exeRun` | `--exe-run-timeout` | `TB_EXE_RUN_TIMEOUT` | 60 |
+
+  `--timeout` is an alias of `--compile-timeout`; `--run-timeout` is an alias of `--compiler-run-timeout`
+  and `--exe-run-timeout` both. A repeated option, or an alias and its option: the last one is used.
+  An option or variable that is not a number in range is exit 2.
+- The effective values are in `--version --json` and in every `--json` object's `timeouts` (3.1).
+
 ## 3. The `--json` object
 
 One line on standard output, for `compile`, `build` and `run`. It has the shape of
@@ -239,6 +293,8 @@ prints the `--exe` note there.
 
 | Field | Type | Meaning |
 |---|---|---|
+| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 2. A version 1 build has no such field |
+| `timeouts` | object | the effective timeouts of section 2.6, in seconds, keyed by the phase names: `{handshake, load, setup, compile, licence, build, compilerRun, compilerRunQuiet, exeRun}` |
 | `project` | string | the project argument as a full path |
 | `runs` | array | one object (3.2) |
 
@@ -297,13 +353,13 @@ prints the `--exe` note there.
 | `erased` | string[] | every line a `Debug.Cls` removed, oldest first |
 | `executing` | string \| null | the last `[BUILD] Executing '...'` line |
 | `returned` | boolean \| null | true: the sentinel came and only the compiler's "Waiting for remaining forms to close..." follows it. false: a sentinel was expected and is missing. null: none expected |
-| `timedOut` | boolean | `--run-timeout` ended the wait |
+| `timedOut` | boolean | `--compiler-run-timeout` ended the wait |
 | `truncated`, `droppedLines`, `maxOutputLines` | boolean, number, number | the `--max-output` cap |
 | `clears` | number | `Debug.Cls` events seen |
-| `compilerRun` | object | `{failed, message}`: the build wrote its exe and a failure line sits after the Executing line (or is the compiler's code generation line); the compiler's own run failed, not the build |
-| `buildLogFailure` | string \| null | the build wrote its exe and a failure line sits in the log before the Executing line |
+| `compilerRun` | object | `{failed, message}`: the build wrote its exe and a failure line sits after the Executing line (or is `[LINKER] compilation (codegen) error`); the compiler's own run failed, not the build. **Runtime failures only**: an LLVM refusal is never here, it fails the build (exit 5, section 2.2) |
+| `buildLogFailure` | string \| null | the build wrote its exe and a non-LLVM failure line sits in the log before the Executing line |
 | `stoppedExecution` | number | `stopped_execution` events seen |
-| `quietMs`, `runTimeoutMs` | number | the values used |
+| `quietMs`, `runTimeoutMs` | number | the values used (`compilerRunQuiet` and `compilerRun`, in milliseconds) |
 
 `exe` (object or null; present with `--exe`, null if the exe did not run):
 `{file, started, exitCode, timedOut, dialogs: [{title, text}], fault: {code, module, offset} | null, lines}`.
@@ -327,25 +383,25 @@ prints the `--exe` note there.
 
 Each stage runs between two events. The stage names are those of the docs repo's `test/harness.md`
 (`handshake`, `load`, `setup`, `compile`, `licence`, `build`, `compilerRun`, `compilerRunQuiet`,
-`exeRun`), which also holds the agreed values and overrides. The values below are those of
-today's code; where they or the events differ from that page, section 8 lists it. The part not yet
-built is section 7.2.
+`exeRun`), which also holds the agreed values. The limits are those of section 2.6: the default
+below, replaced by the `--harness` file, then a variable, then an option. Where the events differ
+from that page, section 8 lists it.
 
-| Stage | From | To | Limit today | Set by | On expiry |
+| Stage | From | To | Default | Set by | On expiry |
 |---|---|---|---|---|---|
-| handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s (`Proc.HANDSHAKE_TIMEOUT_MS`) | fixed | exit 2 |
-| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 120 s (`LOAD_STAGE_MS`) | fixed | exit 2, "no answer from the compiler within 120 s" |
-| setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 30 s (`SETUP_STAGE_MS`) | fixed | exit 2 |
-| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 60 s | `--timeout` | exit 3, or 4 if a crash line was seen |
+| handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 |
+| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 120 s | file | exit 2, "no answer from the compiler within 120 s" |
+| setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 30 s | file | exit 2 |
+| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 30 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen |
 | settle | the compile's end, or the latest late publish | 150 ms with no further publish (`SETTLE_MS`), at most 20 rounds | 150 ms | fixed | none: the rows are the latest of each file |
-| licence | the compile ended with no errors and a build is asked for | root push 250 | 60 s (`LICENCE_WAIT_MS`) | fixed | exit 5, no build asked for |
-| build | `doBuild` sent | the doBuild reply or push 236 or, for a run, the Executing line | 120 s (`BUILD_WAIT_MS`) | fixed | exit 5 |
-| (after build's wait) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`) | fixed | the build ends; the log decides |
-| (after build's wait) | push 236 with no reply, for `build` | more console lines | 250 ms (`PUSH_SETTLE_MS`) | fixed | the build ends |
-| (after build's wait) | the build's success line, for `run` | the Executing line | up to 5 s (`EXEC_START_MS`) | fixed | exit 3 |
-| compilerRun | the Executing line | the sentinel, or the quiet period, or the cap | 120 s | `--run-timeout` | `timedOut`, the capture is kept |
-| compilerRunQuiet | the Executing line or the last output | no further output | 2500 ms | `--quiet` | the capture is taken as ended |
-| exeRun | the exe starts | it exits | 120 s | `--run-timeout` | the job is terminated, exit 6 |
+| licence | the compile ended with no errors and a build is asked for | root push 250 | 60 s | file | exit 5, no build asked for |
+| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 15 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 |
+| (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides |
+| (inside build's limit) | push 236 with no reply, for `build` | more console lines | 250 ms (`PUSH_SETTLE_MS`), less what the limit has left | fixed | the build ends |
+| (inside build's limit) | the build's success line, for `run` | the Executing line | up to 5 s (`EXEC_START_MS`), less what the limit has left | fixed | exit 3 |
+| compilerRun | the Executing line | the sentinel, or the quiet period, or the cap | 60 s | `--compiler-run-timeout` (`--run-timeout`), `TB_COMPILER_RUN_TIMEOUT`, file | `timedOut`, the capture is kept |
+| compilerRunQuiet | the Executing line or the last output | no further output | 8 s | `--compiler-run-quiet`, `TB_COMPILER_RUN_QUIET`, file | the capture is taken as ended |
+| exeRun | the exe starts | it exits | 60 s | `--exe-run-timeout` (`--run-timeout`), `TB_EXE_RUN_TIMEOUT`, file | the job is terminated, exit 6 |
 
 Fixed internal waits, not options: the crash grace after a `NATIVE EXCEPTION` line (2 s,
 `CRASH_GRACE_MS`), the wait for the compiler to exit after Shutdown (5 s, `EXIT_WAIT_MS`), the
@@ -411,56 +467,9 @@ a server inside its job); `--cache-threads` is the server's `--threads`. The JSO
 ## 7. Agreed, not yet implemented
 
 Nothing in this section is in `out/launcher/tblaunch.exe`. Each item is marked **not built**.
-**Each item raises the contract version when it is built** and gets an entry under Versions
-(7.0 first); the item then moves into sections 1 to 6.
-
-### 7.0 Reporting the contract version (not built)
-
-tblaunch prints no version today. It will report the contract version as an integer, in
-`tblaunch --version` (standard output, one line, exit 0) and as `contractVersion` (number) in
-every `--json` object, at the top level beside `project`. A caller written against an older version
-reads the number it was written for and refuses, or takes the older behaviour, when it differs.
-Version 1 builds report nothing.
-
-### 7.1 An LLVM refusal anywhere fails the build (not built)
-
-Agreed with the owner and the docs session, 2026-10-17. A console line of the form
-`LLVM compilation error in '<Proc>': ...` or `codegen error occurred when compiling '<Proc>': ...`
-(with or without a `[LLVM]` prefix) fails `build` wherever it is printed: before or after
-`[BUILD] Executing`, with a linked exe or not. The result is exit 5 with the lines in `message`;
-also in `run` without `--exe`. Today `build --llvm` exits 0 when the exe is written, and
-`run` classes such a line as `compilerRun` or `buildLogFailure` (exit 2). The docs
-exclusion stage `build` follows this rule (`test/harness.md`).
-
-### 7.2 Shared harness settings and per-phase options (not built)
-
-- `--harness <file>`: reads `test/harness.json` (format in the docs repo's `test/harness.md`).
-  A reader refuses (exit 2) a `version` greater than it knows, a file with no `version`, and an
-  unknown key at any level. A key tblaunch has no use for (`exclusions`, `projectOpen`) is known
-  and ignored. Without `--harness` the built-in defaults apply, kept equal to the file's.
-- Per-phase options, in seconds, decimals allowed, and variables:
-
-  | Phase | Option | Variable |
-  |---|---|---|
-  | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` |
-  | `build` | `--build-timeout` | `TB_BUILD_TIMEOUT` |
-  | `compilerRun` | `--compiler-run-timeout` | `TB_COMPILER_RUN_TIMEOUT` |
-  | `compilerRunQuiet` | `--compiler-run-quiet` | `TB_COMPILER_RUN_QUIET` |
-  | `exeRun` | `--exe-run-timeout` | `TB_EXE_RUN_TIMEOUT` |
-
-  Precedence: the option, over the variable, over the file, over the built-in default.
-  `--timeout` stays as an alias of `--compile-timeout`, `--run-timeout` as an alias of both
-  `--compiler-run-timeout` and `--exe-run-timeout`; `--quiet <ms>` is dropped (the new
-  option is in seconds). `handshake`, `load`, `setup` and `licence` have no override.
-- The draft values (docs repo's `BRIEF-harness-json.md`; `test/harness.md` settles them): handshake 10,
-  load 120, setup 30, compile 30, licence 60, build 15, compilerRun 60, compilerRunQuiet 8,
-  exeRun 60 seconds. They differ from section 5 for `compile`, `build`, `compilerRun`,
-  `compilerRunQuiet` and `exeRun`, and become the built-in defaults when this is built.
-- The `build` limit then covers the whole build: today the wait for push 236 after the doBuild
-  reply (up to 3 s) and for the Executing line (up to 5 s) come after the build wait and add to
-  it; built, they count against `build`, one clock from `doBuild` sent.
-- `load` starts at the handshake: today its clock starts when the root socket connects, which
-  follows the handshake at once; the two are the same event for a caller.
+**Each item raises the contract version when it is built** and gets an entry under Versions;
+the item then moves into sections 1 to 6. (7.0 to 7.2 were built as version 2 and moved; the
+numbers 7.3 to 7.5 are kept, since other notes refer to them.)
 
 ### 7.3 For `launcher-re 20` (the `linux/` sub-project) (not built)
 
@@ -474,7 +483,7 @@ Agreed 2026-10-17 so that `linux/client/tbclient.py` can retire for tblaunch. Th
   `--child-stderr <file>` writes all of its standard error; the "root connection closed" message
   names the exit code and the tail's last line. Standard error is drained concurrently with the
   handshake and the run, so a full pipe never stalls the child.
-- **C. Phase marks.** The pid (with B) and `--json` marks named by the phases of section 7.2 (the
+- **C. Phase marks.** The pid (with B) and `--json` marks named by the phases of section 2.6 (the
   names `handshake`, `load`, `setup`, `compile`, `licence`, `build`, `compilerRun`, `compilerRunQuiet`,
   `exeRun`). The `linux/` session is told when the timeouts are final.
 
@@ -512,17 +521,8 @@ Each is to be settled by reading or by the owner; none is chosen here.
   as received).
 - `--cache-threads`: its lower bound (`CacheServer.ParseThreads` was not read; `MAX_THREADS` is 64).
 - `errtest` and `versiontest`: described only from their usage lines.
-- `test/harness.md`'s `compile` is 30 s and `build` 15 s; `plan/PLAN-native-parity.md` (item 3 of
-  the owner's decisions) keeps tblaunch's `--timeout` default at 60 s. Section 5 gives today's
-  values (60 s and 120 s); the owner settles which stands.
-- `test/harness.md` ends `compilerRun` at "its sentinel, or the quiet period". The code also ends
-  it at the `--max-output` cap and at a crash. (Proposed to the docs session for the page.)
-- `test/harness.md` starts `licence` at "the compile's end, the build starting". The code starts
-  waiting for push 250 only when a build is asked for, which a project with errors never is, and
-  not at all when the key is empty or short. (Proposed to the docs session for the page.)
-- Whether `run --exe` runs the exe after an exit 5 for an LLVM refusal (7.1). Today it runs
-  after exit 5 for any build failure that wrote an exe; the agreed rule does not say.
-- tblaunch prints no version today (7.0); `--version` is an unknown verb and exits 2.
+- The `load` clock starts when the root socket connects, which follows the handshake at once; the
+  docs repo's page says "the handshake". The two are the same event for a caller.
 
 ## 9. Editing rule
 
@@ -540,15 +540,43 @@ written against it, beside the newest. So this file documents every version stil
   that a caller written against an older tblaunch can tell what that version lacks;
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
-The version is a contract version that tblaunch will report (7.0). A build that reports none is
-version 1.
+The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
+A build that reports none is version 1. The newest is 2.
+
+### Version 2 (2026-10-17)
+
+Built from the former items 7.0, 7.1 and 7.2; asked for by the owner and the docs session so that the
+docs repo's tools and tblaunch share one rule for a build and one set of timeouts (the docs repo's
+`test/harness.md` and `test/harness.json`). Changes from version 1:
+
+- **The version is reported**: `tblaunch --version` (one line, or with `--json` the version and the
+  effective timeouts), and `contractVersion` and `timeouts` at the top of every `--json` object. A
+  caller that reads no `contractVersion` is talking to a version 1 build.
+- **An LLVM refusal anywhere fails the build** (section 2.2). Version 1 exits 0 from `build --llvm`
+  when the exe was written, and `run` classes such a line as `run.compilerRun` / `run.buildLogFailure`
+  (exit 2). Version 2: exit 5, the lines in `message`, also for `run` without `--exe`; `run --exe`
+  runs no exe after it. `run.compilerRun` keeps the runtime failures (a failure line after Executing
+  that is not an LLVM refusal).
+- **`--harness <file>`, per-phase options and variables** (section 2.6): `--compile-timeout`,
+  `--build-timeout`, `--compiler-run-timeout`, `--compiler-run-quiet`, `--exe-run-timeout`,
+  `TB_COMPILE_TIMEOUT` and the other four; seconds, decimals allowed. `--timeout` stays (alias of
+  `--compile-timeout`) and `--run-timeout` stays (alias of both run timeouts); **`--quiet <ms>` is
+  removed** (unknown option, exit 2).
+- **The defaults changed** to the file's: compile 60 s to 30 s, build 120 s to 15 s, compilerRun 120 s to
+  60 s, compilerRunQuiet 2500 ms to 8 s, exeRun 120 s to 60 s. A caller that relied on a longer wait
+  passes the option. The `build` limit now covers the whole build from `doBuild` sent: version 1's extra
+  waits for push 236 (3 s) and for the Executing line (5 s) came after its 120 s and added to it, now
+  they count against it.
+- Unchanged: `handshake` 10 s, `load` 120 s, `setup` 30 s, `licence` 60 s (now settable only in the file).
 
 ### Version 1 (2026-10-17)
 
-The contract as the installed build (`out/launcher/tblaunch.exe`, BETA 1010 floor) implements it:
-everything in sections 1 to 6. It is the first entry, so it changes nothing from an earlier one.
+The contract as the installed build (`out/launcher/tblaunch.exe`, BETA 1010 floor) implemented it
+before version 2: sections 1 to 6 as they then stood. It is the first entry, so it changes nothing from an earlier one.
 Asked for by the owner, so that the docs repo's tools and the `linux/` sub-project have one
 committed statement to rely on in place of scattered notes. It has no `--version`, no
 `contractVersion`, no `--harness`, no `--stub`, no per-phase timeout options, no `compiler` object
 in the JSON, no `--compiler-options`, `--tests`, `--project-id` or `--raw`, and an LLVM refusal
-line does not fail a build that wrote its file (section 7).
+line does not fail a build that wrote its file. Sections 1 to 6 describe version 2; Version 2's list above
+says what differs for a version 1 build (its timeouts were compile 60 s, build 120 s, compilerRun 120 s,
+compilerRunQuiet 2500 ms, exeRun 120 s, set by `--timeout`, `--run-timeout` and `--quiet <ms>`).

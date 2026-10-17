@@ -1,0 +1,423 @@
+' Harness.twin: the contract version, the per-phase timeouts and the shared harness file (contract 2.6).
+'
+' One option table for compile, build and run (Launcher.TakeOption for each name): --harness <file>,
+' --compile-timeout, --build-timeout, --compiler-run-timeout, --compiler-run-quiet, --exe-run-timeout, and
+' the aliases --timeout (= --compile-timeout) and --run-timeout (= --compiler-run-timeout and --exe-run-timeout).
+' Each is in seconds, decimals allowed. The value of a phase is, in this order of precedence: its option, its
+' variable (TB_COMPILE_TIMEOUT, TB_BUILD_TIMEOUT, TB_COMPILER_RUN_TIMEOUT, TB_COMPILER_RUN_QUIET,
+' TB_EXE_RUN_TIMEOUT), the "timeouts" of the --harness file, the built-in default. The built-in defaults are
+' those of the docs repo's test/harness.json (phase2/harness-defaults-check.mjs compares them).
+' handshake, load, setup and licence have no option and no variable, only the file and the default.
+'
+' The file (version 1): {"version":1,"exclusions":{...},"timeouts":{...}}. A reader refuses (exit 2) a file with
+' no version or a newer one, and a key it does not know at the top and in "timeouts". "exclusions" and
+' "timeouts"."projectOpen" are known and ignored (they are the documentation tools'); the inside of
+' "exclusions" is not read.
+Module Harness
+
+    Public Const CONTRACT_VERSION As Long = 2
+    Public Const FILE_VERSION As Long = 1
+
+    Public Const HP_HANDSHAKE As Long = 0
+    Public Const HP_LOAD As Long = 1
+    Public Const HP_SETUP As Long = 2
+    Public Const HP_COMPILE As Long = 3
+    Public Const HP_LICENCE As Long = 4
+    Public Const HP_BUILD As Long = 5
+    Public Const HP_COMPILERRUN As Long = 6
+    Public Const HP_QUIET As Long = 7
+    Public Const HP_EXERUN As Long = 8
+    Private Const HP_LAST As Long = 8
+    Private Const MAX_SECONDS As Double = 999999
+
+    Private mMs(0 To 8) As Long
+    Private mInit As Boolean
+    Private oOpt(0 To 8) As String
+    Private oFile As String
+
+    Private Sub Init()
+        Dim k As Long
+        For k = 0 To HP_LAST
+            mMs(k) = DefaultMs(k)
+        Next
+        mInit = True
+    End Sub
+
+    Private Function DefaultMs(ByVal K As Long) As Long
+        Select Case K
+            Case HP_HANDSHAKE
+                Return 10000
+            Case HP_LOAD
+                Return 120000
+            Case HP_SETUP
+                Return 30000
+            Case HP_COMPILE
+                Return 30000
+            Case HP_LICENCE
+                Return 60000
+            Case HP_BUILD
+                Return 15000
+            Case HP_COMPILERRUN
+                Return 60000
+            Case HP_QUIET
+                Return 8000
+            Case HP_EXERUN
+                Return 60000
+        End Select
+        Return 0
+    End Function
+
+    ' The key of the harness file, and of --json's "timeouts".
+    Private Function KeyOf(ByVal K As Long) As String
+        Select Case K
+            Case HP_HANDSHAKE
+                Return "handshake"
+            Case HP_LOAD
+                Return "load"
+            Case HP_SETUP
+                Return "setup"
+            Case HP_COMPILE
+                Return "compile"
+            Case HP_LICENCE
+                Return "licence"
+            Case HP_BUILD
+                Return "build"
+            Case HP_COMPILERRUN
+                Return "compilerRun"
+            Case HP_QUIET
+                Return "compilerRunQuiet"
+            Case HP_EXERUN
+                Return "exeRun"
+        End Select
+        Return ""
+    End Function
+
+    Private Function OptionOf(ByVal K As Long) As String
+        Select Case K
+            Case HP_COMPILE
+                Return "--compile-timeout"
+            Case HP_BUILD
+                Return "--build-timeout"
+            Case HP_COMPILERRUN
+                Return "--compiler-run-timeout"
+            Case HP_QUIET
+                Return "--compiler-run-quiet"
+            Case HP_EXERUN
+                Return "--exe-run-timeout"
+        End Select
+        Return ""
+    End Function
+
+    Private Function VarOf(ByVal K As Long) As String
+        Select Case K
+            Case HP_COMPILE
+                Return "TB_COMPILE_TIMEOUT"
+            Case HP_BUILD
+                Return "TB_BUILD_TIMEOUT"
+            Case HP_COMPILERRUN
+                Return "TB_COMPILER_RUN_TIMEOUT"
+            Case HP_QUIET
+                Return "TB_COMPILER_RUN_QUIET"
+            Case HP_EXERUN
+                Return "TB_EXE_RUN_TIMEOUT"
+        End Select
+        Return ""
+    End Function
+
+    ' ---- the effective values (milliseconds) ----------------------------------------------
+
+    Private Function Ms(ByVal K As Long) As Long
+        If Not mInit Then Init
+        Return mMs(K)
+    End Function
+
+    Public Function HandshakeMs() As Long
+        Return Ms(HP_HANDSHAKE)
+    End Function
+
+    Public Function LoadMs() As Long
+        Return Ms(HP_LOAD)
+    End Function
+
+    Public Function SetupMs() As Long
+        Return Ms(HP_SETUP)
+    End Function
+
+    Public Function CompileMs() As Long
+        Return Ms(HP_COMPILE)
+    End Function
+
+    Public Function LicenceMs() As Long
+        Return Ms(HP_LICENCE)
+    End Function
+
+    Public Function BuildMs() As Long
+        Return Ms(HP_BUILD)
+    End Function
+
+    Public Function CompilerRunMs() As Long
+        Return Ms(HP_COMPILERRUN)
+    End Function
+
+    Public Function CompilerRunQuietMs() As Long
+        Return Ms(HP_QUIET)
+    End Function
+
+    Public Function ExeRunMs() As Long
+        Return Ms(HP_EXERUN)
+    End Function
+
+    ' Milliseconds as seconds: "10", "0.5", "1.25" (no locale, no trailing zeros).
+    Public Function SecText(ByVal Milliseconds As Long) As String
+        Dim whole As Long = Milliseconds \ 1000
+        Dim frac As Long = Milliseconds Mod 1000
+        If frac = 0 Then Return CStr(whole)
+        Dim f As String = Right$("00" & CStr(frac), 3)
+        Do While Right$(f, 1) = "0"
+            f = Left$(f, Len(f) - 1)
+        Loop
+        Return CStr(whole) & "." & f
+    End Function
+
+    ' {"handshake":10,...}: every phase, in seconds.
+    Public Function TimeoutsJson() As String
+        Dim b As New JsonBuf
+        Dim k As Long
+        b.Append "{"
+        For k = 0 To HP_LAST
+            If k > 0 Then b.Append ","
+            b.Append """" & KeyOf(k) & """:" & SecText(Ms(k))
+        Next
+        b.Append "}"
+        Return b.Value()
+    End Function
+
+    ' ---- the options ---------------------------------------------------------------------
+
+    ' The shared option table: 0 when args(i) is not one of these options, 1 when it was taken (i has moved
+    ' past it), -1 when it has no usable value (the message is printed).
+    Public Function TakeOption(ByRef args() As String, ByRef i As Long) As Long
+        Dim r As Long
+        Dim v As String
+        Dim k As Long
+        r = Launcher.TakeOption(args, i, "--harness", oFile)
+        If r <> 0 Then Return r
+        For k = 0 To HP_LAST
+            If Len(OptionOf(k)) > 0 Then
+                r = Launcher.TakeOption(args, i, OptionOf(k), oOpt(k))
+                If r <> 0 Then Return r
+            End If
+        Next
+        r = Launcher.TakeOption(args, i, "--timeout", v)
+        If r > 0 Then oOpt(HP_COMPILE) = v
+        If r <> 0 Then Return r
+        r = Launcher.TakeOption(args, i, "--run-timeout", v)
+        If r > 0 Then
+            oOpt(HP_COMPILERRUN) = v
+            oOpt(HP_EXERUN) = v
+        End If
+        Return r
+    End Function
+
+    ' Works out every phase's value from the file, the variables and the options. False (exit 2) with the message
+    ' printed when any of them is refused.
+    Public Function Resolve() As Boolean
+        Dim k As Long
+        Dim have(0 To 8) As Boolean
+        Dim fileMs(0 To 8) As Long
+        Dim ev As String
+        Init
+        If Len(oFile) > 0 Then
+            If Not LoadFile(Install.FullPath(oFile), have, fileMs) Then Return False
+        End If
+        For k = 0 To HP_LAST
+            mMs(k) = DefaultMs(k)
+            If have(k) Then mMs(k) = fileMs(k)
+            If Len(VarOf(k)) > 0 Then
+                ev = Environ$(VarOf(k))
+                If Len(ev) > 0 Then
+                    If Not SecondsOption(ev, VarOf(k), k, mMs(k)) Then Return False
+                End If
+            End If
+            If Len(oOpt(k)) > 0 Then
+                If Not SecondsOption(oOpt(k), OptionOf(k), k, mMs(k)) Then Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' Text (seconds, decimals allowed) for phase K; Name is the option or variable it came from.
+    Private Function SecondsOption(ByVal Text As String, ByVal Name As String, ByVal K As Long, ByRef Value As Long) As Boolean
+        Dim i As Long
+        Dim c As Long
+        Dim dots As Long
+        Dim digits As Long
+        Dim ok As Boolean = Len(Text) <= 14
+        If ok Then
+            For i = 1 To Len(Text)
+                c = AscW(Mid$(Text, i, 1))
+                If c = 46 Then
+                    dots += 1
+                ElseIf c >= 48 And c <= 57 Then
+                    digits += 1
+                Else
+                    ok = False
+                End If
+            Next
+        End If
+        If dots > 1 Or digits = 0 Then ok = False
+        If Not ok Then
+            ErrOut "tblaunch: " & Name & " is a number of seconds (decimals allowed), not " & Text
+            Return False
+        End If
+        Return CheckSeconds(Val(Text), Name, K, Value)
+    End Function
+
+    Private Function CheckSeconds(ByVal Seconds As Double, ByVal Name As String, ByVal K As Long, ByRef Value As Long) As Boolean
+        Dim v As Long
+        If Seconds < 0 Or Seconds > MAX_SECONDS Then
+            ErrOut "tblaunch: " & Name & " is from 0.001 to 999999 seconds, not " & Json.DoubleText(Seconds)
+            Return False
+        End If
+        v = CLng(Int(Seconds * 1000 + 0.5))
+        If v < 1 And K <> HP_QUIET Then
+            ErrOut "tblaunch: " & Name & " is at least 0.001 seconds, not " & Json.DoubleText(Seconds)
+            Return False
+        End If
+        Value = v
+        Return True
+    End Function
+
+    ' ---- the file --------------------------------------------------------------------------
+
+    Private Function LoadFile(ByVal Path As String, ByRef Have() As Boolean, ByRef FileMs() As Long) As Boolean
+        Dim data() As Byte
+        Dim size As Long
+        Dim why As String
+        If Not Container.ReadAll(Path, data, size, why) Then
+            ErrOut "tblaunch: --harness: " & why
+            Return False
+        End If
+        Dim text As String = Codec.Utf8ToString(data)
+        If Len(text) > 0 Then
+            If AscW(Left$(text, 1)) = -257 Then text = Mid$(text, 2)
+        End If
+        Dim doc As JsonValue
+        If Not Json.TryParse(text, doc, why) Then
+            ErrOut "tblaunch: --harness: " & Path & " is not JSON: " & why
+            Return False
+        End If
+        If doc.Kind <> jkObject Then
+            ErrOut "tblaunch: --harness: " & Path & " is not a JSON object"
+            Return False
+        End If
+        Dim ver As JsonValue = doc.Find("version")
+        If ver Is Nothing Then
+            ErrOut "tblaunch: --harness: " & Path & " has no version"
+            Return False
+        End If
+        If ver.Kind <> jkNumber Or Not ver.IsInteger Then
+            ErrOut "tblaunch: --harness: the version of " & Path & " is not a whole number"
+            Return False
+        End If
+        If ver.IntValue < 1 Then
+            ErrOut "tblaunch: --harness: the version of " & Path & " is " & CStr(ver.IntValue) & ", and versions start at 1"
+            Return False
+        End If
+        If ver.IntValue > FILE_VERSION Then
+            ErrOut "tblaunch: --harness: " & Path & " is version " & CStr(ver.IntValue) & ", and this tblaunch reads up to version " & CStr(FILE_VERSION)
+            Return False
+        End If
+        Dim i As Long
+        Dim j As Long
+        Dim k As Long
+        Dim key As String
+        Dim tm As JsonValue
+        Dim item As JsonValue
+        Dim known As Boolean
+        For i = 0 To doc.Count - 1
+            key = doc.KeyAt(i)
+            Select Case key
+                Case "version"
+                Case "exclusions"
+                    If doc.ItemAt(i).Kind <> jkObject Then
+                        ErrOut "tblaunch: --harness: ""exclusions"" in " & Path & " is not an object"
+                        Return False
+                    End If
+                Case "timeouts"
+                    Set tm = doc.ItemAt(i)
+                    If tm.Kind <> jkObject Then
+                        ErrOut "tblaunch: --harness: ""timeouts"" in " & Path & " is not an object"
+                        Return False
+                    End If
+                    For j = 0 To tm.Count - 1
+                        key = tm.KeyAt(j)
+                        Set item = tm.ItemAt(j)
+                        known = False
+                        If key = "projectOpen" Then known = True
+                        For k = 0 To HP_LAST
+                            If key = KeyOf(k) Then
+                                known = True
+                                Exit For
+                            End If
+                        Next
+                        If Not known Then
+                            ErrOut "tblaunch: --harness: unknown key ""timeouts." & key & """ in " & Path
+                            Return False
+                        End If
+                        If item.Kind <> jkNumber Then
+                            ErrOut "tblaunch: --harness: ""timeouts." & key & """ in " & Path & " is not a number"
+                            Return False
+                        End If
+                        If key = "projectOpen" Then
+                            ' the documentation tools' key: known, read by tblaunch for nothing
+                        Else
+                            If Not CheckSeconds(item.DblValue, "timeouts." & key & " of " & Path, k, FileMs(k)) Then Return False
+                            Have(k) = True
+                        End If
+                    Next
+                Case Else
+                    ErrOut "tblaunch: --harness: unknown key """ & key & """ in " & Path
+                    Return False
+            End Select
+        Next
+        Return True
+    End Function
+
+    ' ---- tblaunch --version ------------------------------------------------------------------
+
+    ' tblaunch --version [--json] [--harness <file>] [per-phase options]: the contract version, alone on a line
+    ' (text), or {"contractVersion":N,"timeouts":{...}} with the effective timeouts, in seconds.
+    Public Function CmdVersion(ByRef args() As String) As Long
+        Dim asJson As Boolean = False
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        Do While i <= UBound(args)
+            a = args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Launcher.Usage()
+                Return 0
+            End If
+            If a = "--json" Then
+                asJson = True
+                i += 1
+            Else
+                r = TakeOption(args, i)
+                If r < 0 Then Return 2
+                If r = 0 Then
+                    ErrOut "tblaunch: --version takes no argument " & a
+                    Return 2
+                End If
+            End If
+        Loop
+        If Not Resolve() Then Return 2
+        If asJson Then
+            Out "{""contractVersion"":" & CStr(CONTRACT_VERSION) & ",""timeouts"":" & TimeoutsJson() & "}"
+        Else
+            Out CStr(CONTRACT_VERSION)
+        End If
+        Return 0
+    End Function
+
+End Module

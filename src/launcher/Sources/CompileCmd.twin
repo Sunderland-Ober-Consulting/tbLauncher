@@ -1,4 +1,4 @@
-' tblaunch compile <project> [--arch win32|win64] [--json] [--timeout <s>] [--ide <twinBASIC.exe>] [--import [--overwrite]]
+' tblaunch compile <project> [--arch win32|win64] [--json] [--compile-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--import [--overwrite]]
 '
 ' Compiles a project with no IDE: Session starts the compiler stub the project's settings call
 ' for and plays the IDE page's part over its WebSockets. Prints what tbbuild prints (the rows, then
@@ -18,9 +18,7 @@ Module CompileCmd
         Dim project As String
         Dim arch As String = "win32"
         Dim ideArg As String
-        Dim timeoutText As String
         Dim traceArg As String
-        Dim timeoutS As Long = 60
         Dim asJson As Boolean = False
         Dim doImport As Boolean = False
         Dim community As Boolean = False
@@ -49,7 +47,7 @@ Module CompileCmd
             Else
                 r = Launcher.TakeOption(args, i, "--arch", arch)
                 If r = 0 Then r = Launcher.TakeOption(args, i, "--ide", ideArg)
-                If r = 0 Then r = Launcher.TakeOption(args, i, "--timeout", timeoutText)
+                If r = 0 Then r = Harness.TakeOption(args, i)
                 If r = 0 Then r = Launcher.TakeOption(args, i, "--trace", traceArg)
                 If r < 0 Then Return 2
                 If r = 0 Then
@@ -78,17 +76,7 @@ Module CompileCmd
             ErrOut "tblaunch: --overwrite needs --import"
             Return 2
         End If
-        If Len(timeoutText) > 0 Then
-            If Not Install.AllDigits(timeoutText) Or Len(timeoutText) > 6 Then
-                ErrOut "tblaunch: --timeout is a number of seconds, up to 999999, not " & timeoutText
-                Return 2
-            End If
-            timeoutS = CLng(timeoutText)
-            If timeoutS < 1 Then
-                ErrOut "tblaunch: --timeout is at least 1 second"
-                Return 2
-            End If
-        End If
+        If Not Harness.Resolve() Then Return 2
         Dim ide As String = Install.ResolveIde(ideArg)
         If Len(ide) = 0 Then
             ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
@@ -103,7 +91,7 @@ Module CompileCmd
         If Len(traceArg) > 0 Then Trace.Enable Install.FullPath(traceArg)
         Container.SetImport doImport, doOverwrite
         Session.SetCommunity community
-        Dim code As Long = Session.Compile(project, arch, ide, timeoutS)
+        Dim code As Long = Session.Compile(project, arch, ide, Harness.CompileMs())
         If Len(traceArg) > 0 Then
             If Not Trace.Flush() Then ErrOut "tblaunch: the trace file could not be written: " & traceArg
         End If

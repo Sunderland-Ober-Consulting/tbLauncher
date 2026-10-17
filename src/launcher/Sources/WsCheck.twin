@@ -607,7 +607,7 @@ Module WsCheck
                 finished = WebSocket.Run(5000)
             Case "compile"
                 WebSocket.RaiseInWindowProc
-                Dim code As Long = Session.Compile(project, "win32", ide, 30)
+                Dim code As Long = Session.Compile(project, "win32", ide, 30000)
                 If code = 2 Then
                     ErrOut "tblaunch: " & Session.FailureMessage()
                     Return 2

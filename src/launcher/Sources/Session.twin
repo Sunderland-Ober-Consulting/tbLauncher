@@ -29,8 +29,8 @@
 ' 4 the compiler crashed (a NATIVE EXCEPTION on the debugger channel, or its connections closing).
 Module Session
 
-    Private Const LOAD_STAGE_MS As Long = 120000
-    Private Const SETUP_STAGE_MS As Long = 30000
+    ' The limits of the load, setup, compile, licence, build, compilerRun, compilerRunQuiet and exeRun phases are
+    ' Harness.twin's (contract 5): the built-in defaults, the --harness file, TB_*_TIMEOUT and the options.
     ' After every source has published, the compile gets this long with no further publish before it counts as done:
     ' the compiler publishes a file again when it instantiates a generic (NOTES.md, "generic-body-error false clean").
     ' The late publish comes 0.07 to 1.5 ms after the others (r13a); the window only has to outlast the compiler being
@@ -51,9 +51,8 @@ Module Session
 
     ' tblaunch build: how long to wait for the licence result (root push 250), for the doBuild reply and
     ' for push 236 after it. The page waits 5 s for the licence; tbbuild's Build press waits 60 s, as this does.
-    Private Const LICENCE_WAIT_MS As Long = 60000
     Private Const LICENCE_MIN_LEN As Long = 84     ' a shorter key is Community without asking the compiler, as on the page
-    Private Const BUILD_WAIT_MS As Long = 120000
+    ' push 236's wait after a successful doBuild reply, at most this long and inside the build limit (Harness.BuildMs)
     Private Const PUSH_WAIT_MS As Long = 3000
     Private Const OK_PREFIX As String = "[LINKER] SUCCESS created output file '"
     Private Const PKG_PREFIX As String = "[BUILD] Creating TWINPACK file '"
@@ -81,6 +80,9 @@ Module Session
     Private bCrashTimer As LongPtr       ' running while a NATIVE EXCEPTION line has been in the build's console (CRASH_GRACE_MS)
     Private bCrashed As Boolean          ' that timer ended the build's wait: FinishBuild reports the line
     Private bCloseText As String         ' a connection closed during the build: the message FinishBuild gives when the log has no failure line
+    Private bT0 As LongLong              ' Proc.NowTicks when doBuild was sent: the one clock of the build limit (Harness.BuildMs)
+    Private bExecWaitMs As Long          ' how long RunWait waited for the Executing line (EXEC_START_MS, less what the build limit left)
+    Private rLlvmRefused As Boolean      ' the console holds an LLVM refusal line (RefusalLines): exit 5, whatever else the build wrote
 
     ' tblaunch run (Step 3, NOTES.md): the console of a [RunAfterBuild] procedure, as tbrun captures it.
     ' bRaw() is bLines() untrimmed (a printed line keeps its leading and trailing blanks, as tbrun's capture does).
@@ -261,9 +263,9 @@ Module Session
     ' ================================================================================
 
     ' Compiles the project and keeps the result for ResultJson and ResultText. Returns the exit code.
-    Public Function Compile(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutS As Long) As Long
+    Public Function Compile(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutMs As Long) As Long
         ResetState
-        oTimeoutMs = TimeoutS * 1000
+        oTimeoutMs = TimeoutMs
         tStart = Proc.NowTicks()
         rExit = 2
         Dim why As String
@@ -430,12 +432,12 @@ Module Session
         End If
         inRun = True
         If Trace.IsOn() Then Trace.Log "run load begin"
-        ok = WebSocket.Run(LOAD_STAGE_MS)
+        ok = WebSocket.Run(Harness.LoadMs())
         If Trace.IsOn() Then Trace.Log "run load end ok=" & CStr(ok) & " allLoaded=" & CStr(allLoaded)
         inRun = False
         If rFailed Then Exit Sub
         If Not ok Then
-            sFail 2, "no answer from the compiler within " & CStr(LOAD_STAGE_MS \ 1000) & " s (waiting for " & waitingFor & ")"
+            sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.LoadMs()) & " s (waiting for " & waitingFor & ")"
             Exit Sub
         End If
         If Not allLoaded Then
@@ -460,12 +462,12 @@ Module Session
         Next
         inRun = True
         If Trace.IsOn() Then Trace.Log "run setup begin (fs, language, debugger connecting)"
-        ok = WebSocket.Run(SETUP_STAGE_MS)
+        ok = WebSocket.Run(Harness.SetupMs())
         If Trace.IsOn() Then Trace.Log "run setup end ok=" & CStr(ok) & " startReplied=" & CStr(startReplied) & " isDone=" & CStr(isDone)
         inRun = False
         If rFailed Then Exit Sub
         If Not ok Then
-            sFail 2, "no answer from the compiler within " & CStr(SETUP_STAGE_MS \ 1000) & " s (waiting for " & waitingFor & ")"
+            sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.SetupMs()) & " s (waiting for " & waitingFor & ")"
             Exit Sub
         End If
         If Not startReplied Then
@@ -1819,7 +1821,8 @@ Oops:
     Public Function ResultJson(ByVal Project As String) As String
         Dim b As New JsonBuf
         Dim i As Long
-        b.Append "{""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(rExit)
+        b.Append "{""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""timeouts"":" & Harness.TimeoutsJson()
+        b.Append ",""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(rExit)
         b.Append ",""message"":" & JsonOrNull(rMessage)
         b.Append ",""stub"":" & JsonOrNull(rStub)
         b.Append ",""settings"":{""depAware"":" & BoolJson(rDep) & ",""largeAddressAware"":" & BoolJson(rLaa) & "}"
@@ -2034,7 +2037,7 @@ Oops:
             waitingFor = "the licence result (root push 250)"
             inRun = True
             If Trace.IsOn() Then Trace.Log "run build: waiting for the licence result"
-            ok = WebSocket.Run(LICENCE_WAIT_MS)
+            ok = WebSocket.Run(Harness.LicenceMs())
             inRun = False
             If rFailed Then Exit Sub
             If bCrashed Then
@@ -2045,7 +2048,7 @@ Oops:
             If Not rHaveLicenceResult Then
                 phase = PH_END
                 rExit = 5
-                rMessage = "cannot build: the compiler had not answered the licence key's validation after " & CStr(LICENCE_WAIT_MS \ 1000) & " s, so no build was asked for"
+                rMessage = "cannot build: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s, so no build was asked for"
                 Exit Sub
             End If
         End If
@@ -2075,6 +2078,7 @@ Oops:
             Exit Sub
         End If
         rBuildSeen = True
+        bT0 = Proc.NowTicks()
         Mark "doBuild sent"
         If Trace.IsOn() Then Trace.Log "tx debugger doBuild"
         If hook = "build" Then
@@ -2083,7 +2087,7 @@ Oops:
             Proc.TestTerminate cp
         End If
         inRun = True
-        ok = WebSocket.Run(BUILD_WAIT_MS)
+        ok = WebSocket.Run(BuildLeftMs(Harness.BuildMs()))
         inRun = False
         If rFailed Then Exit Sub
         If oRun And bExecSeen Then
@@ -2093,14 +2097,14 @@ Oops:
             bStage = 2
             ' push 236 follows a reply that says success; after a failed build it does not come (checked on
             ' Sample 23), so that wait is skipped. The reply only shortens the wait: the log decides the result.
-            If Not bPushed And InStr(bReply, """success"":true") > 0 Then
+            If Not bPushed And InStr(bReply, """success"":true") > 0 And BuildLeftMs(0) > 0 Then
                 waitingFor = "the build's completion push (236)"
                 inRun = True
-                ok = WebSocket.Run(PUSH_WAIT_MS)
+                ok = WebSocket.Run(BuildLeftMs(PUSH_WAIT_MS))
                 inRun = False
                 If rFailed Then Exit Sub
             End If
-        ElseIf bPushed And Not oRun Then
+        ElseIf bPushed And Not oRun And BuildLeftMs(0) > 0 Then
             ' Push 236 without a reply: the project has a [RunAfterBuild] procedure (Step 3). The linker's lines
             ' are in, and the "[BUILD] Executing" line and the procedure's first output follow within
             ' milliseconds (tbbuild's log has them); read for a moment longer, so that the log is not cut short,
@@ -2108,7 +2112,7 @@ Oops:
             bStage = 4
             waitingFor = "the first output of a [RunAfterBuild] procedure"
             inRun = True
-            ok = WebSocket.Run(PUSH_SETTLE_MS)
+            ok = WebSocket.Run(BuildLeftMs(PUSH_SETTLE_MS))
             inRun = False
             If rFailed Then Exit Sub
         End If
@@ -2153,6 +2157,19 @@ Oops:
         Return CLng(us \ 1000)
     End Function
 
+    ' What is left of the build limit (Harness.BuildMs), counted from doBuild sent: one clock for the build's waits
+    ' (the doBuild reply or push 236, the push after a reply, the lines after a push without a reply, and a run's
+    ' wait for the Executing line). CapMs 0: the time left, 0 when it is used up. Else the lesser of CapMs and the
+    ' time left, never less than 1 (WebSocket.Run takes 0 for no limit).
+    Private Function BuildLeftMs(ByVal CapMs As Long) As Long
+        Dim remain As Long = Harness.BuildMs() - ElapsedMs(bT0)
+        If remain < 0 Then remain = 0
+        If CapMs = 0 Then Return remain
+        If CapMs < remain Then remain = CapMs
+        If remain < 1 Then remain = 1
+        Return remain
+    End Function
+
     ' A binary's linker success line is in the console: the procedure can run. (A package does not run one.)
     Private Function HasSuccessLine() As Boolean
         Dim i As Long
@@ -2174,8 +2191,10 @@ Oops:
         waitingFor = "the [RunAfterBuild] procedure's Executing line"
         If bLastOut = 0 Then bLastOut = t0
         bWaitT0 = t0
+        bExecWaitMs = EXEC_START_MS
+        If BuildLeftMs(0) < bExecWaitMs Then bExecWaitMs = BuildLeftMs(0)
         Do While Not bExecSeen
-            If ElapsedMs(t0) >= EXEC_START_MS Then Exit Do
+            If ElapsedMs(t0) >= bExecWaitMs Then Exit Do
             If bCrashed Then Exit Do
             inRun = True
             ok = WebSocket.Run(100)
@@ -2208,7 +2227,7 @@ Oops:
         If Not inRun Then Exit Sub
         If bStage <> 3 Then Exit Sub
         If Not bExecSeen Then
-            If ElapsedMs(bWaitT0) >= EXEC_START_MS Then WebSocket.StopLoop
+            If ElapsedMs(bWaitT0) >= bExecWaitMs Then WebSocket.StopLoop
         ElseIf ElapsedMs(bExecTicks) >= oRunTimeoutMs Then
             WebSocket.StopLoop
         ElseIf ElapsedMs(bLastOut) >= oQuietMs Then
@@ -2328,7 +2347,8 @@ Oops:
             End If
             Exit Sub
         End If
-        If rExit = 5 Then rExit = 2
+        ' a failed build is exit 2 for tbrun; an LLVM refusal stays 5 (FinishBuild, contract 2.2)
+        If rExit = 5 And Not rLlvmRefused Then rExit = 2
         If rExit <> 0 Then Exit Sub
         ' the build or the procedure's code generation failed: the failure line is still in the console, because
         ' the procedure's Debug.Cls never ran (tbrun: buildFailed), or a clear erased it after the run started (lost)
@@ -2373,7 +2393,7 @@ Oops:
         End If
         If Not bExecSeen Then
             rExit = 3
-            rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & CStr(EXEC_START_MS \ 1000) & " s after the build"
+            rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build"
             Exit Sub
         End If
         If bTruncated Then
@@ -2599,6 +2619,15 @@ Oops:
         End If
         ' a crash line before "[BUILD] Starting..." (tbbuild would wait for the start): reported all the same
         If start < 0 And Len(failing) = 0 Then failing = CrashLineInBuild()
+        ' An LLVM refusal anywhere in the console fails the build (contract 2.2), whether the exe was linked or not,
+        ' and before or after the Executing line: the message is its lines (a crash keeps its own code in RunFinish).
+        Dim refused As String = RefusalLines()
+        If Len(refused) > 0 Then
+            rLlvmRefused = True
+            rExit = 5
+            rMessage = refused
+            Exit Sub
+        End If
         If Len(rBuilt) > 0 Then Exit Sub
         rExit = 5
         If Len(failing) > 0 Then
@@ -2611,9 +2640,9 @@ Oops:
             rMessage = bCloseText
         ElseIf Not bReplied Then
             If start >= 0 Then
-                rMessage = "the build started and reported nothing for " & CStr(BUILD_WAIT_MS \ 1000) & " s"
+                rMessage = "the build started and reported nothing for " & Harness.SecText(Harness.BuildMs()) & " s"
             Else
-                rMessage = "the build did not start in " & CStr(BUILD_WAIT_MS \ 1000) & " s"
+                rMessage = "the build did not start in " & Harness.SecText(Harness.BuildMs()) & " s"
             End If
         ElseIf start < 0 Then
             rMessage = "the compiler answered doBuild but wrote no build log (no [BUILD] Starting... line)"
@@ -2639,6 +2668,37 @@ Oops:
             End If
         Next
         Return text
+    End Function
+
+    ' A line of the form "LLVM compilation error in '<Proc>': ..." or "codegen error occurred when compiling '<Proc>':
+    ' ...", with or without a "[LLVM] " prefix.
+    Private Function IsLlvmRefusalLine(ByVal L As String) As Boolean
+        Dim s As String = L
+        If sStarts(s, "[LLVM] ") Then s = Mid$(s, Len("[LLVM] ") + 1)
+        If sStarts(s, "LLVM compilation error in ") Then Return True
+        If sStarts(s, "codegen error occurred when compiling ") Then Return True
+        Return False
+    End Function
+
+    ' Every LLVM refusal line of the console (the build's and, for a run, the procedure's, erased ones included),
+    ' joined with " | "; "" when there is none.
+    Private Function RefusalLines() As String
+        Dim i As Long
+        Dim ln As String
+        Dim text As String
+        For i = 0 To bLineCount - 1
+            ln = LineAt(i)
+            If IsLlvmRefusalLine(ln) Then
+                If Len(text) > 0 Then text = text & " | "
+                text = text & ln
+            End If
+        Next
+        Return text
+    End Function
+
+    ' True when the console held an LLVM refusal line: the build failed (exit 5) although it may have written its exe.
+    Public Function LlvmRefused() As Boolean
+        Return rLlvmRefused
     End Function
 
     ' tbbuild's BUILD_FAILED and BUILD_CRASHED.

@@ -1,4 +1,4 @@
-' tblaunch build <project> [--arch win32|win64] [--out <dir>] [--no-register] [--llvm] [--json] [--timeout <s>]
+' tblaunch build <project> [--arch win32|win64] [--out <dir>] [--no-register] [--llvm] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>]
 '                          [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]
 '
 ' Compiles the project as `compile` does and, when the compile has no errors (a warning does not stop a
@@ -28,10 +28,8 @@ Module BuildCmd
         Dim project As String
         Dim arch As String = "win32"
         Dim ideArg As String
-        Dim timeoutText As String
         Dim traceArg As String
         Dim outArg As String
-        Dim timeoutS As Long = 60
         Dim asJson As Boolean = False
         Dim doImport As Boolean = False
         Dim community As Boolean = False
@@ -75,7 +73,7 @@ Module BuildCmd
                 r = Launcher.TakeOption(args, i, "--cache-threads", cacheThreadsText)
                 If r = 0 Then r = Launcher.TakeOption(args, i, "--arch", arch)
                 If r = 0 Then r = Launcher.TakeOption(args, i, "--ide", ideArg)
-                If r = 0 Then r = Launcher.TakeOption(args, i, "--timeout", timeoutText)
+                If r = 0 Then r = Harness.TakeOption(args, i)
                 If r = 0 Then r = Launcher.TakeOption(args, i, "--trace", traceArg)
                 If r = 0 Then r = Launcher.TakeOption(args, i, "--out", outArg)
                 If r < 0 Then Return 2
@@ -105,17 +103,7 @@ Module BuildCmd
             ErrOut "tblaunch: --overwrite needs --import"
             Return 2
         End If
-        If Len(timeoutText) > 0 Then
-            If Not Install.AllDigits(timeoutText) Or Len(timeoutText) > 6 Then
-                ErrOut "tblaunch: --timeout is a number of seconds, up to 999999, not " & timeoutText
-                Return 2
-            End If
-            timeoutS = CLng(timeoutText)
-            If timeoutS < 1 Then
-                ErrOut "tblaunch: --timeout is at least 1 second"
-                Return 2
-            End If
-        End If
+        If Not Harness.Resolve() Then Return 2
         If Not CacheServer.ParseThreads(cacheThreadsText, cacheThreads) Then Return 2
         CacheServer.SetOptions Not noCacheServer, cacheThreads
         Dim ide As String = Install.ResolveIde(ideArg)
@@ -145,7 +133,7 @@ Module BuildCmd
             ErrOut "tblaunch: " & why
             Return 2
         End If
-        Dim code As Long = Session.Compile(project, arch, ide, timeoutS)
+        Dim code As Long = Session.Compile(project, arch, ide, Harness.CompileMs())
         If Len(traceArg) > 0 Then
             If Not Trace.Flush() Then ErrOut "tblaunch: the trace file could not be written: " & traceArg
         End If
