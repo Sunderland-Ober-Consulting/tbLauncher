@@ -171,6 +171,41 @@ test("CLI: a .twinproj input gives the same project as its tree, and leaves no t
   }
 });
 
+test("CLI: --drop-md leaves every .md file out, from a tree and from a .twinproj, and nothing else", () => {
+  const { dir, tree } = makeTree();
+  try {
+    writeFileSync(path.join(tree, "NOTES.md"), "# notes\n");
+    writeFileSync(path.join(tree, "Sources", "Readme.MD"), "# readme\n");
+    const proj = path.join(dir, "in.twinproj");
+    packTree(proj, tree);
+    const inputBefore = snapshot(tree);
+    const plain = path.join(dir, "plain.twinproj");
+    assert.equal(run(tree, plain).status, 0);
+    const p = path.join(dir, "p");
+    unpackProject(plain, p);
+    const sp = snapshot(p);
+    assert.ok(sp.has("NOTES.md") && sp.has(path.join("Sources", "Readme.MD")), "without the option the .md files are packed");
+    for (const input of [tree, proj]) {
+      const out = path.join(dir, "dropped.twinproj");
+      const r = run(input, out, "--drop-md");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /; 2 \.md file\(s\) left out \(/);
+      const d = path.join(dir, "d");
+      rmSync(d, { recursive: true, force: true });
+      unpackProject(out, d);
+      const sd = snapshot(d);
+      assert.deepEqual([...sd.keys()].sort(), [...sp.keys()].filter((k) => !/\.md$/i.test(k)).sort());
+      for (const [rel, buf] of sd) assert.ok(buf.equals(sp.get(rel)), rel);
+    }
+    // The input tree is as it was.
+    const inputAfter = snapshot(tree);
+    assert.deepEqual([...inputAfter.keys()].sort(), [...inputBefore.keys()].sort());
+    for (const [rel, buf] of inputBefore) assert.ok(buf.equals(inputAfter.get(rel)), rel);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI: a .twinproj input with --dry-run writes nothing", () => {
   const { dir, tree } = makeTree();
   try {

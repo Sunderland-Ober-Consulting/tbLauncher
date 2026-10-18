@@ -1,4 +1,4 @@
-' tblaunch compile <project> [--arch win32|win64] [--json] [--compile-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--import [--overwrite]]
+' tblaunch compile <project> [--arch win32|win64] [--json] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--import [--overwrite]]
 '
 ' Compiles a project with no IDE: Session starts the compiler stub the project's settings call
 ' for and plays the IDE page's part over its WebSockets. Prints what tbbuild prints (the rows, then
@@ -15,69 +15,19 @@
 Module CompileCmd
 
     Public Function CmdCompile(ByRef args() As String) As Long
-        Dim project As String
-        Dim arch As String = "win32"
-        Dim ideArg As String
-        Dim traceArg As String
-        Dim asJson As Boolean = False
-        Dim doImport As Boolean = False
-        Dim community As Boolean = False
-        Dim doOverwrite As Boolean = False
-        Dim i As Long = 2
-        Dim r As Long
-        Dim a As String
-        Do While i <= UBound(args)
-            a = args(i)
-            If a = "--help" Or a = "-h" Then
-                Out Launcher.Usage()
-                Return 0
-            End If
-            If a = "--json" Then
-                asJson = True
-                i += 1
-            ElseIf a = "--community" Then
-                community = True
-                i += 1
-            ElseIf a = "--import" Then
-                doImport = True
-                i += 1
-            ElseIf a = "--overwrite" Then
-                doOverwrite = True
-                i += 1
-            Else
-                r = Launcher.TakeOption(args, i, "--arch", arch)
-                If r = 0 Then r = Launcher.TakeOption(args, i, "--ide", ideArg)
-                If r = 0 Then r = Harness.TakeOption(args, i)
-                If r = 0 Then r = Launcher.TakeOption(args, i, "--trace", traceArg)
-                If r < 0 Then Return 2
-                If r = 0 Then
-                    If Left$(a, 1) = "-" And Len(a) > 1 Then
-                        ErrOut "tblaunch: unknown option " & a
-                        Return 2
-                    End If
-                    If Len(project) > 0 Then
-                        ErrOut "tblaunch: compile takes one project, and got a second: " & a
-                        Return 2
-                    End If
-                    project = a
-                    i += 1
-                End If
-            End If
-        Loop
-        If Len(project) = 0 Then
-            ErrOut "tblaunch: compile needs a project"
-            Return 2
-        End If
-        If arch <> "win32" And arch <> "win64" Then
-            ErrOut "tblaunch: --arch is win32 or win64, not " & arch
-            Return 2
-        End If
-        If doOverwrite And Not doImport Then
-            ErrOut "tblaunch: --overwrite needs --import"
-            Return 2
-        End If
+        Dim o As LaunchOptions
+        Dim pr As Long = Opts.Parse(args, VERB_COMPILE, o)
+        If pr = PARSE_HELP Then Return 0
+        If pr <> PARSE_OK Then Return 2
+        Dim project As String = o.Project
+        Dim arch As String = o.Arch
+        Dim traceArg As String = o.TraceArg
+        Dim asJson As Boolean = o.AsJson
+        Dim doImport As Boolean = o.DoImport
+        Dim community As Boolean = o.Community
+        Dim doOverwrite As Boolean = o.DoOverwrite
         If Not Harness.Resolve() Then Return 2
-        Dim ide As String = Install.ResolveIde(ideArg)
+        Dim ide As String = Install.ResolveIde(o.IdeArg)
         If Len(ide) = 0 Then
             ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
             Return 2
@@ -91,6 +41,7 @@ Module CompileCmd
         If Len(traceArg) > 0 Then Trace.Enable Install.FullPath(traceArg)
         Container.SetImport doImport, doOverwrite
         Session.SetCommunity community
+        Session.SetCompilerOptions Opts.EffectiveOptions(o), Opts.OptionName(o)
         Dim code As Long = Session.Compile(project, arch, ide, Harness.CompileMs())
         If Len(traceArg) > 0 Then
             If Not Trace.Flush() Then ErrOut "tblaunch: the trace file could not be written: " & traceArg

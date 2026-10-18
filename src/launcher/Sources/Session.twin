@@ -61,7 +61,10 @@ Module Session
     Private oBuild As Boolean            ' set by SetBuild: build after a clean compile
     Private oOutDir As String            ' --out: a full path, or ""
     Private oNoRegister As Boolean       ' --no-register
-    Private oLlvm As Boolean             ' --llvm: compiler.buildOptions and compiler.debugOptions are set to +llvm in request 24's answer
+    Private oOptions As String           ' --compiler-options (or +llvm for --llvm): compiler.buildOptions and compiler.debugOptions are set to it in request 24's answer; "" leaves the project's
+    Private oOptionName As String        ' the option that gave oOptions, for a message: --llvm or --compiler-options
+    Private oLlvm As Boolean             ' oOptions has +llvm as a word (Opts.HasLlvmWord)
+    Private oProjectId As String         ' --project-id: project.id is set to it in request 24's answer; "" leaves the project's
     Private oCommunity As Boolean        ' --community: PreInitialize is sent an empty licence key, whatever IDESettings holds
     Private bStage As Long               ' what the build waits for: 0 the licence result, 1 the doBuild reply, 2 push 236
     Private bReplied As Boolean
@@ -285,7 +288,7 @@ Module Session
         End If
         ' the LLVM cache server (CacheServer.twin): whether the project may use LLVM is read now, before a folder's
         ' packed bytes are sent and erased
-        If oBuild And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked
+        If oBuild And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked, oRun
         rStub = Proc.ChooseStub(settings, Arch)
         rDep = Proc.SettingsFlag(settings, "project.depAware")
         rLaa = Proc.SettingsFlag(settings, "project.largeAddressAware")
@@ -1919,22 +1922,39 @@ Oops:
         oCommunity = Community
     End Sub
 
-    Public Sub SetBuild(ByVal DoBuild As Boolean,ByVal OutDir As String, ByVal NoRegister As Boolean, ByVal Llvm As Boolean)
+    Public Sub SetBuild(ByVal DoBuild As Boolean, ByVal OutDir As String, ByVal NoRegister As Boolean)
         oBuild = DoBuild
         oOutDir = OutDir
         oNoRegister = NoRegister
-        oLlvm = Llvm
+    End Sub
+
+    ' --compiler-options (compile, build, run; --llvm is +llvm): Options is set as compiler.debugOptions (what the
+    ' [RunAfterBuild] run is compiled with) and compiler.buildOptions (the exe) in the answer to push 243, the value
+    ' replacing the project's. OptionName is the option the user gave, for a message. Set before Compile.
+    Public Sub SetCompilerOptions(ByVal Options As String, ByVal OptionName As String)
+        oOptions = Options
+        oOptionName = OptionName
+        oLlvm = Opts.HasLlvmWord(Options)
+    End Sub
+
+    ' --project-id (build, run): project.id is set to Id (a braced GUID) in the same answer. Set before Compile.
+    Public Sub SetProjectId(ByVal Id As String)
+        oProjectId = Id
     End Sub
 
     ' tbbuild's llvmLicence (scripts/lib/tb-ide.mjs): a Community licence ignores the LLVM options and a Personal one
     ' applies them only to the built-in packages, so on either the build would be a default-compiler build and --llvm
     ' says nothing. The tier is root push 250's result as the page reads it: 4 Professional, 2 Ultimate, 1 Personal, any
     ' other value (-1 expired or revoked included) Community. Returns "" when LLVM may be used, else the sentence why not.
-    Private Function LlvmRefusal() As String
+    Private Function LlvmRefusal(ByVal Asked As String) As String
         Dim tier As String
         If rLicenceResult = 4 Or rLicenceResult = 2 Then Return ""
         If rLicenceResult = 1 Then tier = "personal edition" Else tier = "community edition"
-        Return "this IDE has a " & tier & " licence, which does not compile user code with LLVM, so --llvm would build with the default compiler. --llvm needs a Professional or Ultimate licence."
+        If Len(Asked) = 0 Then
+            ' a run whose project asks for LLVM itself (tbrun refuses it too)
+            Return "this IDE has a " & tier & " licence, which does not compile user code with LLVM, so a run of a project that asks for LLVM would run with the default compiler. A run that asks for LLVM needs a Professional or Ultimate licence."
+        End If
+        Return "this IDE has a " & tier & " licence, which does not compile user code with LLVM, so " & Asked & " would build with the default compiler. " & Asked & " needs a Professional or Ultimate licence."
     End Function
 
     ' Makes the --out folder when it is missing (its parent must exist): the compiler is not asked to.
@@ -1952,8 +1972,8 @@ Oops:
     ' handed over come back with project.buildPath and/or project.dllRegisterAfterBuild changed. The project
     ' file is never written.
     Private Sub SendMassage(ByRef Payload() As Byte)
-        If Len(oOutDir) = 0 And Not oNoRegister And Not oLlvm Then
-            If Trace.IsOn() Then Trace.Log "massage out: empty (no --out, no --no-register, no --llvm)"
+        If Len(oOutDir) = 0 And Not oNoRegister And Len(oOptions) = 0 And Len(oProjectId) = 0 Then
+            If Trace.IsOn() Then Trace.Log "massage out: empty (no --out, no --no-register, no --llvm, no --compiler-options, no --project-id)"
             SendRoot 24, shI32Raw, 0, 0, noBytes, noBytes, RK_MASSAGE
             Exit Sub
         End If
@@ -1990,12 +2010,15 @@ Oops:
         End If
         If Len(oOutDir) > 0 Then doc.SetMember "project.buildPath", Json.NewString(oOutDir & "\${ProjectName}_${Architecture}.${FileExtension}")
         If oNoRegister Then doc.SetMember "project.dllRegisterAfterBuild", Json.NewBool(False)
-        ' --llvm: tbbuild stages "compiler.debugOptions" and "compiler.buildOptions" as "+llvm", the value replacing any
-        ' the project has (a run and the exe alike)
-        If oLlvm Then
-            doc.SetMember "compiler.debugOptions", Json.NewString("+llvm")
-            doc.SetMember "compiler.buildOptions", Json.NewString("+llvm")
+        ' --compiler-options (--llvm is "+llvm"): tbrun and tbbuild stage "compiler.debugOptions" and "compiler.buildOptions"
+        ' as the string, the value replacing any the project has (a run and the exe alike)
+        If Len(oOptions) > 0 Then
+            doc.SetMember "compiler.debugOptions", Json.NewString(oOptions)
+            doc.SetMember "compiler.buildOptions", Json.NewString(oOptions)
         End If
+        ' --project-id: two builds of copies of one project would share the compiler's temp folder (the filed
+        ' concurrent-builds-shared-temp), so the caller gives each its own id
+        If Len(oProjectId) > 0 Then doc.SetMember "project.id", Json.NewString(oProjectId)
         ' the page answers with JSON.stringify(settings, null, "\t"): a key that is set keeps its place when the
         ' settings have it and goes at the end when they do not (SetMember), as an assignment in JavaScript does
         Dim body() As Byte = Codec.StringToUtf8(Json.SerializeIndented(doc))
@@ -2053,10 +2076,19 @@ Oops:
             End If
         End If
         Mark "licence result"
+        ' build and compile refuse only when the options given name LLVM (tbbuild); run also when the project's own
+        ' settings or a procedure's attribute do (tbrun's usesLlvm)
+        Dim asked As String
+        Dim askedLlvm As Boolean = oLlvm
         If oLlvm Then
+            asked = oOptionName
+        ElseIf oRun Then
+            askedLlvm = CacheServer.ProjectAsksLlvm()
+        End If
+        If askedLlvm Then
             ' a licence that does not allow LLVM is refused before doBuild: the compiler would ignore the options
             ' and build with the default compiler without a word (never edited, never worked around)
-            Dim refusal As String = LlvmRefusal()
+            Dim refusal As String = LlvmRefusal(asked)
             If Len(refusal) > 0 Then
                 phase = PH_END
                 sFail 2, refusal

@@ -59,6 +59,7 @@ Module CacheServer
     Private cEnabled As Boolean = True
     Private cThreads As Long = 1
     Private cMayLlvm As Boolean
+    Private cAsksLlvm As Boolean
     Private cState As String = "not-needed"
     Private cPipe As String
     Private cPid As Long
@@ -101,24 +102,42 @@ Module CacheServer
     ' (file or folder) has an attribute line (its first non-blank character is `[`) holding CompilerOptions and then
     ' llvm, in either case ignoring case. A comment or a string literal does not count. A false positive (such as a
     ' string literal on an attribute line) only starts a server that nobody uses.
-    Public Sub ScanProject(ByVal Settings As String, ByVal Path As String, ByVal IsFolder As Boolean, ByRef Packed() As Byte)
+    '
+    ' ForRefusal (a run, which is refused on a licence that does not compile with LLVM when the project asks for it)
+    ' also works out ProjectAsksLlvm, tbrun's usesLlvm: `+llvm` as a word in the settings text, or in a procedure's
+    ' [CompilerOptions("...")] attribute line. That is narrower than "may use LLVM" (a server nobody uses costs nothing; a
+    ' wrong refusal costs a run), and is read even with --no-cache-server.
+    Public Sub ScanProject(ByVal Settings As String, ByVal Path As String, ByVal IsFolder As Boolean, ByRef Packed() As Byte, ByVal ForRefusal As Boolean)
         cMayLlvm = False
-        If Not cEnabled Then Exit Sub
+        cAsksLlvm = False
+        If Not cEnabled And Not ForRefusal Then Exit Sub
+        Dim hit As Long = 0
         If InStr(LCase$(Settings), "llvm") > 0 Then
-            cMayLlvm = True
-            Exit Sub
+            hit = 1
+            If Opts.HasLlvmWord(Settings) Then hit = 3
         End If
-        If IsFolder Then
-            cMayLlvm = ScanBytes(Packed, UBound(Packed) + 1)
-        Else
-            Dim data() As Byte
-            Dim size As Long
-            Dim why As String
-            If Container.ReadAll(Path, data, size, why) Then cMayLlvm = ScanBytes(data, size)
+        If hit < 3 Then
+            If IsFolder Then
+                hit = hit Or ScanBytes(Packed, UBound(Packed) + 1)
+            Else
+                Dim data() As Byte
+                Dim size As Long
+                Dim why As String
+                If Container.ReadAll(Path, data, size, why) Then hit = hit Or ScanBytes(data, size)
+            End If
         End If
+        cMayLlvm = cEnabled And (hit And 1) <> 0
+        cAsksLlvm = (hit And 2) <> 0
     End Sub
 
-    Private Function ScanBytes(ByRef D() As Byte, ByVal Size As Long) As Boolean
+    ' True when the project's settings or a procedure's CompilerOptions attribute name +llvm (ScanProject, ForRefusal).
+    Public Function ProjectAsksLlvm() As Boolean
+        Return cAsksLlvm
+    End Function
+
+    ' Bit 1: an attribute line holds CompilerOptions and then llvm. Bit 2: it holds +llvm. 0: neither.
+    Private Function ScanBytes(ByRef D() As Byte, ByVal Size As Long) As Long
+        Dim found As Long = 0
         Dim pat(0 To 14) As Byte
         Dim word As String = "compileroptions"
         Dim i As Long
@@ -142,7 +161,16 @@ Module CacheServer
                             c = D(k)
                             If c = 10 Or c = 13 Then Exit Do
                             If (c Or &H20) = 108 Then
-                                If (D(k + 1) Or &H20) = 108 And (D(k + 2) Or &H20) = 118 And (D(k + 3) Or &H20) = 109 Then Return True
+                                If (D(k + 1) Or &H20) = 108 And (D(k + 2) Or &H20) = 118 And (D(k + 3) Or &H20) = 109 Then
+                                    found = found Or 1
+                                    If D(k - 1) = 43 Then
+                                        If k + 4 >= Size Then
+                                            Return 3
+                                        ElseIf Not IsWordByte(D(k + 4)) Then
+                                            Return 3
+                                        End If
+                                    End If
+                                End If
                             End If
                             k += 1
                         Loop
@@ -150,7 +178,14 @@ Module CacheServer
                 End If
             End If
         Next
-        Return False
+        Return found
+    End Function
+
+    Private Function IsWordByte(ByVal B As Long) As Boolean
+        If B >= 48 And B <= 57 Then Return True
+        If B >= 65 And B <= 90 Then Return True
+        If B >= 97 And B <= 122 Then Return True
+        Return B = 95
     End Function
 
     ' True when the line holding the byte at At (looked for back to the line's start, at most 400 bytes) has a
@@ -345,14 +380,20 @@ Module CacheServer
     ' ---- starting the server ------------------------------------------------------------------------
 
     ' Win32_Process.Create: the WMI service makes the process, so it is in none of this process's jobs. Pid is the
-    ' server's. Why says what failed.
+    ' server's. Why says what failed. The process is made on the interactive desktop, not this process's, so its
+    ' console window is shown there: SW_SHOWMINNOACTIVE (the user, 2026-10-18: it took the focus) starts it
+    ' minimized and not activated.
     Private Function StartViaWmi(ByVal Cmd As String, ByRef Pid As Long, ByRef Why As String) As Boolean
+        Const SW_SHOWMINNOACTIVE As Long = 7
         Dim svc As Object
+        Dim startup As Object
         Dim newPid As Variant
         Dim rc As Variant
         On Error GoTo Failed
         Set svc = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2:Win32_Process")
-        rc = svc.Create(Cmd, Null, Null, newPid)
+        Set startup = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2:Win32_ProcessStartup").SpawnInstance_()
+        startup.ShowWindow = SW_SHOWMINNOACTIVE
+        rc = svc.Create(Cmd, Null, startup, newPid)
         If CLng(rc) <> 0 Then
             Why = "Win32_Process.Create returned " & CStr(CLng(rc))
             Return False

@@ -67,9 +67,9 @@ Oops:
 
     Public Function Usage() As String
         Dim t As String
-        t = "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compile-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
         t = t & "       tblaunch settings <project, package or project folder>..." & vbCrLf
         t = t & "       tblaunch pack <project folder> <file>" & vbCrLf
@@ -110,7 +110,7 @@ Oops:
         t = t & "           --compile-timeout, --build-timeout, --compiler-run-timeout, --compiler-run-quiet and --exe-run-timeout, or the" & vbCrLf
         t = t & "           variables TB_COMPILE_TIMEOUT, TB_BUILD_TIMEOUT, TB_COMPILER_RUN_TIMEOUT, TB_COMPILER_RUN_QUIET and" & vbCrLf
         t = t & "           TB_EXE_RUN_TIMEOUT, override a phase: the option wins over the variable, the variable over the file, the file over" & vbCrLf
-        t = t & "           the default. --run-timeout is both run timeouts. tblaunch --version prints the contract version (2); with --json also the" & vbCrLf
+        t = t & "           the default. --run-timeout is both run timeouts. tblaunch --version prints the contract version (4); with --json also the" & vbCrLf
         t = t & "           effective timeouts. Exit 0 clean, 1 errors, 2 the harness failed, 3 the compile" & vbCrLf
         t = t & "           never settled, 4 the compiler crashed. --trace writes every socket event, with" & vbCrLf
         t = t & "           its time, to a file (a test aid: neither key is in it). The compiler's" & vbCrLf
@@ -143,10 +143,15 @@ Oops:
         t = t & "           in the settings the compiler hands over, and the project file is not written. --no-register" & vbCrLf
         t = t & "           turns project.dllRegisterAfterBuild off the same way, so that an ActiveX project is not" & vbCrLf
         t = t & "           registered by its build; without it the build registers as the IDE's does. --arch, --json," & vbCrLf
-        t = t & "           --llvm builds with LLVM, as tbbuild --llvm does: it sets compiler.buildOptions and" & vbCrLf
-        t = t & "           compiler.debugOptions to +llvm in the same answer. The compiler applies them only on a" & vbCrLf
-        t = t & "           Professional or Ultimate licence, so on any other the command is refused (exit 2) before the" & vbCrLf
-        t = t & "           build is asked for; the licence is never changed." & vbCrLf
+        t = t & "           --compiler-options <s> (compile, build, run; tbrun's option) sets compiler.debugOptions (what a [RunAfterBuild]" & vbCrLf
+        t = t & "           run is compiled with) and compiler.buildOptions (the exe) to the string in the same answer, replacing the" & vbCrLf
+        t = t & "           project's values. --llvm (build, run) is --compiler-options +llvm, as tbbuild --llvm does; the two together" & vbCrLf
+        t = t & "           are refused. LLVM is on when the string has +llvm as a word, in any case. The compiler applies LLVM only on a" & vbCrLf
+        t = t & "           Professional or Ultimate licence, so on any other build and run are refused (exit 2) before the build is" & vbCrLf
+        t = t & "           asked for when the string names LLVM, and run also when the project's settings or a [CompilerOptions(...)]" & vbCrLf
+        t = t & "           attribute of its sources do (tbrun's rule); compile checks no licence. The licence is never changed." & vbCrLf
+        t = t & "           --project-id <guid|auto> (build, run) sets project.id the same way (auto: a new GUID), so that builds of copies" & vbCrLf
+        t = t & "           of one project at the same time each have an id of their own; without it the project keeps its id." & vbCrLf
         t = t & "           When LLVM may be used (--llvm, or a source of the project has an attribute line (it starts with [)" & vbCrLf
         t = t & "           with CompilerOptions and then llvm in it, or its settings name llvm) a build and a run make sure the machine's LLVM cache server is" & vbCrLf
         t = t & "           registered before the build is asked for: the pipe's name is read from the install, a server" & vbCrLf

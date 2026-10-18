@@ -1,0 +1,249 @@
+' Opts.twin: the one option parser of compile, build and run (contract section 2).
+'
+' Each of the three verbs used to carry its own Do While loop over the same options. Opts.Parse is that loop once,
+' with a table of which verb accepts which option: an option a verb does not accept is "unknown option" there,
+' exactly as before. The refusal texts are verbatim those of the three loops, because callers match them
+' (phase2/np0-cli-table.mjs records every one against the build before this module).
+'
+' Opts.Parse(args, Verb, O) reads args(2) and on, fills O and runs the checks that need no install and no compiler
+' (a project is given, --arch, --print-sink needs --exe, --overwrite needs --import). It returns PARSE_OK, PARSE_HELP
+' (the usage was printed: the verb exits 0) or PARSE_REFUSED (the message was printed: the verb exits 2). What
+' follows in a verb (the harness file and timeouts, --max-output, --cache-threads, the install) stays in the verb.
+Module Opts
+
+    Public Const VERB_COMPILE As Long = 1
+    Public Const VERB_BUILD As Long = 2
+    Public Const VERB_RUN As Long = 3
+
+    Public Const PARSE_OK As Long = 0
+    Public Const PARSE_HELP As Long = 1
+    Public Const PARSE_REFUSED As Long = 2
+
+    ' Everything the command line of compile, build and run can set, outside Harness's own options.
+    Public Type LaunchOptions
+        Project As String
+        Arch As String
+        IdeArg As String
+        TraceArg As String
+        OutArg As String
+        AsJson As Boolean
+        DoImport As Boolean
+        DoOverwrite As Boolean
+        Community As Boolean
+        NoRegister As Boolean
+        Llvm As Boolean
+        NoCacheServer As Boolean
+        CacheThreadsText As String
+        DoExe As Boolean
+        PrintSink As Boolean
+        ExpectSentinel As Boolean
+        NoWrap As Boolean
+        MaxOutText As String
+        SentinelArg As String
+        CompilerOptions As String   ' --compiler-options, or "+llvm" for --llvm; "" when neither was given
+        ProjectId As String         ' --project-id as a braced GUID in capitals (auto: a new one); "" when not given
+    End Type
+
+    Private Declare PtrSafe Function OptCoCreateGuid Lib "ole32" Alias "CoCreateGuid" (ByVal pguid As LongPtr) As Long
+
+    Private Function VerbName(ByVal Verb As Long) As String
+        Select Case Verb
+            Case VERB_COMPILE
+                Return "compile"
+            Case VERB_BUILD
+                Return "build"
+        End Select
+        Return "run"
+    End Function
+
+    ' A flag (an option with no value) that Verb accepts: True when args(i) was one and it is set in O.
+    Private Function TakeFlag(ByVal A As String, ByVal Verb As Long, ByRef O As LaunchOptions) As Boolean
+        Select Case A
+            Case "--json"
+                O.AsJson = True
+            Case "--community"
+                O.Community = True
+            Case "--import"
+                O.DoImport = True
+            Case "--overwrite"
+                O.DoOverwrite = True
+            Case "--no-register"
+                If Verb < VERB_BUILD Then Return False
+                O.NoRegister = True
+            Case "--llvm"
+                If Verb < VERB_BUILD Then Return False
+                O.Llvm = True
+            Case "--no-cache-server"
+                If Verb < VERB_BUILD Then Return False
+                O.NoCacheServer = True
+            Case "--exe"
+                If Verb < VERB_RUN Then Return False
+                O.DoExe = True
+            Case "--print-sink"
+                If Verb < VERB_RUN Then Return False
+                O.PrintSink = True
+            Case "--expect-sentinel"
+                If Verb < VERB_RUN Then Return False
+                O.ExpectSentinel = True
+            Case "--no-wrap"
+                If Verb < VERB_RUN Then Return False
+                O.NoWrap = True
+            Case Else
+                Return False
+        End Select
+        Return True
+    End Function
+
+    ' An option with a value that Verb accepts: 0 when args(i) is not one, 1 when it was taken (i has moved past it),
+    ' -1 when it has no usable value (the message is printed).
+    Private Function TakeValued(ByRef Args() As String, ByRef I As Long, ByVal Verb As Long, ByRef O As LaunchOptions) As Long
+        Dim r As Long
+        If Verb >= VERB_BUILD Then
+            r = Launcher.TakeOption(Args, I, "--cache-threads", O.CacheThreadsText)
+            If r <> 0 Then Return r
+            r = Launcher.TakeOption(Args, I, "--out", O.OutArg)
+            If r <> 0 Then Return r
+            r = Launcher.TakeOption(Args, I, "--project-id", O.ProjectId)
+            If r <> 0 Then Return r
+        End If
+        If Verb >= VERB_RUN Then
+            r = Launcher.TakeOption(Args, I, "--max-output", O.MaxOutText)
+            If r <> 0 Then Return r
+            r = Launcher.TakeOption(Args, I, "--sentinel", O.SentinelArg)
+            If r <> 0 Then Return r
+        End If
+        r = Launcher.TakeOption(Args, I, "--compiler-options", O.CompilerOptions)
+        If r <> 0 Then Return r
+        r = Launcher.TakeOption(Args, I, "--arch", O.Arch)
+        If r <> 0 Then Return r
+        r = Launcher.TakeOption(Args, I, "--ide", O.IdeArg)
+        If r <> 0 Then Return r
+        r = Harness.TakeOption(Args, I)
+        If r <> 0 Then Return r
+        Return Launcher.TakeOption(Args, I, "--trace", O.TraceArg)
+    End Function
+
+    Public Function Parse(ByRef Args() As String, ByVal Verb As Long, ByRef O As LaunchOptions) As Long
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        O.Arch = "win32"
+        Do While i <= UBound(Args)
+            a = Args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Launcher.Usage()
+                Return PARSE_HELP
+            End If
+            If TakeFlag(a, Verb, O) Then
+                i += 1
+            Else
+                r = TakeValued(Args, i, Verb, O)
+                If r < 0 Then Return PARSE_REFUSED
+                If r = 0 Then
+                    If Left$(a, 1) = "-" And Len(a) > 1 Then
+                        ErrOut "tblaunch: unknown option " & a
+                        Return PARSE_REFUSED
+                    End If
+                    If Len(O.Project) > 0 Then
+                        ErrOut "tblaunch: " & VerbName(Verb) & " takes one project, and got a second: " & a
+                        Return PARSE_REFUSED
+                    End If
+                    O.Project = a
+                    i += 1
+                End If
+            End If
+        Loop
+        If Len(O.Project) = 0 Then
+            ErrOut "tblaunch: " & VerbName(Verb) & " needs a project"
+            Return PARSE_REFUSED
+        End If
+        If O.Llvm And Len(O.CompilerOptions) > 0 Then
+            ErrOut "tblaunch: --llvm and --compiler-options cannot be given together"
+            Return PARSE_REFUSED
+        End If
+        If O.Arch <> "win32" And O.Arch <> "win64" Then
+            ErrOut "tblaunch: --arch is win32 or win64, not " & O.Arch
+            Return PARSE_REFUSED
+        End If
+        If O.PrintSink And Not O.DoExe Then
+            ErrOut "tblaunch: --print-sink needs --exe"
+            Return PARSE_REFUSED
+        End If
+        If O.DoOverwrite And Not O.DoImport Then
+            ErrOut "tblaunch: --overwrite needs --import"
+            Return PARSE_REFUSED
+        End If
+        If Len(O.ProjectId) > 0 Then
+            If Not NormalizeGuid(O.ProjectId) Then
+                ErrOut "tblaunch: --project-id is a GUID such as {7B247000-0000-4000-9000-7B2470000001}, or auto, not " & O.ProjectId
+                Return PARSE_REFUSED
+            End If
+        End If
+        Return PARSE_OK
+    End Function
+
+    ' The options string a run is compiled with: --compiler-options, or +llvm for --llvm. "" when neither was given.
+    Public Function EffectiveOptions(ByRef O As LaunchOptions) As String
+        If Len(O.CompilerOptions) > 0 Then Return O.CompilerOptions
+        If O.Llvm Then Return "+llvm"
+        Return ""
+    End Function
+
+    ' The name of the option that asked for LLVM, for a message: "--llvm" or "--compiler-options".
+    Public Function OptionName(ByRef O As LaunchOptions) As String
+        If Len(O.CompilerOptions) > 0 Then Return "--compiler-options"
+        Return "--llvm"
+    End Function
+
+    ' True when Text has +llvm as a word, in any case, as tbrun's test for it does (the character after it is not a letter, a
+    ' digit or an underscore).
+    Public Function HasLlvmWord(ByVal Text As String) As Boolean
+        Dim t As String = LCase$(Text)
+        Dim p As Long = InStr(1, t, "+llvm")
+        Dim c As Long
+        Do While p > 0
+            If p + 5 > Len(t) Then Return True
+            c = AscW(Mid$(t, p + 5, 1))
+            If Not ((c >= 48 And c <= 57) Or (c >= 97 And c <= 122) Or c = 95) Then Return True
+            p = InStr(p + 1, t, "+llvm")
+        Loop
+        Return False
+    End Function
+
+    ' --project-id's value, as a braced GUID in capitals: "auto" becomes a new one, a GUID with or without its braces is
+    ' put in capitals and braced. False when it is neither.
+    Private Function NormalizeGuid(ByRef Text As String) As Boolean
+        If LCase$(Text) = "auto" Then
+            Text = NewGuid()
+            Return True
+        End If
+        Dim t As String = Text
+        If Left$(t, 1) = "{" And Right$(t, 1) = "}" Then t = Mid$(t, 2, Len(t) - 2)
+        If Len(t) <> 36 Then Return False
+        t = UCase$(t)
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To 36
+            c = AscW(Mid$(t, i, 1))
+            If i = 9 Or i = 14 Or i = 19 Or i = 24 Then
+                If c <> 45 Then Return False
+            ElseIf Not ((c >= 48 And c <= 57) Or (c >= 65 And c <= 70)) Then
+                Return False
+            End If
+        Next
+        Text = "{" & t & "}"
+        Return True
+    End Function
+
+    Private Function Hex2(ByVal B As Byte) As String
+        Return Right$("0" & Hex$(B), 2)
+    End Function
+
+    ' A new GUID as the compiler writes project.id: {8-4-4-4-12} in capitals.
+    Private Function NewGuid() As String
+        Dim b(0 To 15) As Byte
+        OptCoCreateGuid VarPtr(b(0))
+        Return "{" & Hex2(b(3)) & Hex2(b(2)) & Hex2(b(1)) & Hex2(b(0)) & "-" & Hex2(b(5)) & Hex2(b(4)) & "-" & Hex2(b(7)) & Hex2(b(6)) & "-" & Hex2(b(8)) & Hex2(b(9)) & "-" & Hex2(b(10)) & Hex2(b(11)) & Hex2(b(12)) & Hex2(b(13)) & Hex2(b(14)) & Hex2(b(15)) & "}"
+    End Function
+
+End Module

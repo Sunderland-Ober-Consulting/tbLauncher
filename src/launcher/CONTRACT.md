@@ -89,6 +89,7 @@ Compiles with no IDE. Source: `CompileCmd.twin`, `Session.twin`.
 | `--json` | none | off | one line of JSON in place of the text (section 3) |
 | `--community` | none | off | PreInitialize is sent an empty licence key (section 6.2) |
 | `--compile-timeout` | seconds, decimals allowed | 30 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
+| `--compiler-options` | string | none | sets `compiler.debugOptions` and `compiler.buildOptions` to the string, replacing the project's values (section 6.5). tbrun's option and spelling. `compile` takes it though it builds nothing, and checks no licence |
 | `--harness` | file | none | reads the shared harness file (section 2.6) |
 | `--trace` | file | none | writes every socket event with its time; a test aid; neither key is in it |
 | `--import` | none | off | with a folder: writes the packed project to `<parent>\<folder name>.twinproj` before any compiler starts. An identical file there is left; a different one is exit 2 unless `--overwrite` |
@@ -119,13 +120,15 @@ It takes every `compile` option, and:
 |---|---|---|---|
 | `--out` | folder | the project's settings | sets `project.buildPath` to `<folder>\${ProjectName}_${Architecture}.${FileExtension}` in the settings the compiler hands over (root push 243, answered with request 24). The folder is created when missing (its parent must exist). The project file is never written |
 | `--no-register` | none | off | sets `project.dllRegisterAfterBuild` false the same way, so an ActiveX project is not registered by its build |
-| `--llvm` | none | off | sets `compiler.buildOptions` and `compiler.debugOptions` to `+llvm` in the same answer (replacing the project's values). Refused with exit 2 before `doBuild` unless the licence is Professional or Ultimate; the licence is never changed |
+| `--llvm` | none | off | shorthand for `--compiler-options +llvm`. Given together with `--compiler-options`: exit 2, `--llvm and --compiler-options cannot be given together` (tbrun's wording), before anything starts |
+| `--compiler-options` | string | none | as for `compile` (above), and the options decide LLVM: **LLVM is on when the string has `+llvm` as a word, in any case** (the character after it is not a letter, a digit or `_`; tbrun's `/\+llvm\b/i`). Then the build is refused with exit 2 before `doBuild` unless the licence is Professional or Ultimate (`licenceResult` 4 or 2); the licence is never changed. The message names the option given, `--llvm` or `--compiler-options`. `build` refuses only for the option string; `run` also for the project (section 2.3) |
+| `--project-id` | `<guid>` \| `auto` | none | sets `project.id` to a GUID in the same answer (section 6.5), so that builds of copies of one project made at the same time each have an id of their own (the filed defect `concurrent-builds-shared-temp`). A GUID is taken with or without braces, in any case, and sent braced in capitals; `auto` is a new random one (`CoCreateGuid`) for each process. Anything else: exit 2, `--project-id is a GUID such as {...}, or auto, not <value>`. Without it the project keeps its own id. Not on `compile` (an unknown option there) |
 | `--no-cache-server` | none | off | leave the LLVM cache server to the compiler (section 6.4) |
 | `--cache-threads` | number | 1 | the cache server's `--threads` |
 | `--build-timeout` | seconds, decimals allowed | 15 | the whole build, from `doBuild` sent (section 5, stage `build`; section 2.6) |
 
 The build is asked for only after the licence result is known (section 5, stage `licence`).
-A `[RunAfterBuild]` procedure is not waited for by `build`.
+A `[RunAfterBuild]` procedure is not waited for by `build`. (`compile` has no `--llvm`: it is an unknown option there.)
 
 Text output: `compile`'s, then `built: <file>`; for exit 5 also the build log, one line each.
 `built` is the path of the `[LINKER] SUCCESS created output file '<path>'` line, or for a package
@@ -154,7 +157,14 @@ Any other failure line is one that starts `[LINKER] ` or `[BUILD] ` and then a w
 
 Builds as `build` does, then waits for the project's `[RunAfterBuild]` procedure and reports what
 it wrote to the DEBUG CONSOLE (`Debug.Cls` empties the capture). Source: `RunCmd.twin`,
-`Session.RunWait`, `Session.RunFinish`, `ExeRun.twin`. It takes every `build` option, and:
+`Session.RunWait`, `Session.RunFinish`, `ExeRun.twin`. It takes every `build` option, and the
+**LLVM licence refusal is wider than `build`'s, as tbrun's `usesLlvm` is wider than tbbuild's**: besides the
+option string, `run` is refused (exit 2, before `doBuild`, on a licence that is not Professional or Ultimate,
+the message `... so a run of a project that asks for LLVM would run with the default compiler ...`) when the
+project asks for LLVM itself: `+llvm` as a word in its settings text, or in the argument of a
+`[CompilerOptions("...")]` attribute line of its sources (`CacheServer.ScanProject`, `ProjectAsksLlvm`; read
+even with `--no-cache-server`). A settings text or an attribute that holds `llvm` without `+llvm` does not count.
+`build` and `compile` do not refuse for the project. It also takes:
 
 | Option | Value | Default | Meaning |
 |---|---|---|---|
@@ -293,7 +303,7 @@ prints the `--exe` note there.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 2. A version 1 build has no such field |
+| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 4. A version 1 build has no such field |
 | `timeouts` | object | the effective timeouts of section 2.6, in seconds, keyed by the phase names: `{handshake, load, setup, compile, licence, build, compilerRun, compilerRunQuiet, exeRun}` |
 | `project` | string | the project argument as a full path |
 | `runs` | array | one object (3.2) |
@@ -442,7 +452,7 @@ fault-record retries (6 times 250 ms).
 - `--community`: the compiler is sent an empty key, whatever the registry holds. The registry is not changed.
 - A key shorter than 84 characters (or none) is Community without asking the compiler, as the IDE page decides: no push 250 comes, `licenceResult` is 0, `licenceLocal` is true, and a note says so.
 - The compiler decides the edition from 1010. A key that does not validate gives `licenceResult` 0, and a build then fails with the log line `[BUILD] licence restriction - unable to compile autonomously with this licence.` (exit 5).
-- `--llvm` needs Professional or Ultimate (section 2.2).
+- LLVM (`--llvm`, or `--compiler-options` with `+llvm` as a word) needs Professional or Ultimate (section 2.2); `run` applies the same rule to a project that asks for LLVM itself (section 2.3).
 
 ### 6.3 The broker (desktops for `--exe`)
 
@@ -456,13 +466,29 @@ No other verb needs a desktop.
 
 ### 6.4 The LLVM cache lease
 
-When LLVM may be used (`--llvm`, or a source has an attribute line with `CompilerOptions` and
+When LLVM may be used (`--llvm`, a `--compiler-options` string that has `+llvm` as a word, or a source has an attribute line with `CompilerOptions` and
 `llvm`, or the project's settings name `llvm`), `build` and `run` make sure the machine's cache
 server is registered before `doBuild` (`CacheServer.Ensure`): a registered server is used; else
 one is started outside this process's job with `--keepalive=0` so that another tblaunch's build
-does not lose it when this process ends. The contract is `tools/llvm-cache/README.md`; this
+does not lose it when this process ends. Through `CreateProcessW` it has no console window; through
+WMI (the route from inside a job that allows no breakaway, as under the test tools) it is made on
+the interactive desktop, minimized and not activated (`SW_SHOWMINNOACTIVE`). The contract is `tools/llvm-cache/README.md`; this
 program follows it and changes with it. `--no-cache-server` turns it off (the compiler then starts
 a server inside its job); `--cache-threads` is the server's `--threads`. The JSON field is 3.5.
+
+### 6.5 The compiler's settings (root push 243)
+
+The compiler asks for the project's settings once, as the IDE page's "massage settings" hook (root push 243:
+`[i32 flags][settings JSON]`), and uses what it is answered (request 24). Without `--out`, `--no-register`,
+`--compiler-options`, `--llvm` and `--project-id` the answer is empty and the project keeps its own. With any of
+them the settings come back with: `project.buildPath` (`--out`), `project.dllRegisterAfterBuild` false
+(`--no-register`), `compiler.debugOptions` and `compiler.buildOptions` both set to the options string
+(`--compiler-options`, or `+llvm` for `--llvm`) and `project.id` (`--project-id`); a key the settings lack goes
+at the end. The project file is never written. **The options reach the compile of a `[RunAfterBuild]` run**, not
+only the build: checked on BETA 1010 with `phase3/np1-probe`, whose procedure prints how many times
+`Debug.Assert`'s condition was evaluated, 1 with the default compiler and 0 with LLVM (`+llvm` in
+`debugOptions`), through this answer alone, with no override passed to `loadProjectFromMemory` (request 2);
+tbrun gives the same counts on the same tree.
 
 ## 7. Agreed, not yet implemented
 
@@ -501,13 +527,10 @@ it). Still planned there, under the names tbbuild and tbrun use:
 
 | Item | Meaning |
 |---|---|
-| `--compiler-options <s>` | arbitrary options string into `compiler.debugOptions` and `compiler.buildOptions`; `--llvm` becomes `--compiler-options +llvm`, and the two together are exit 2 |
-| `--project-id <guid\|auto>` | opt-in: sets `project.id` where the options are set; `auto` is a fresh GUID (the filed defect `concurrent-builds-shared-temp`) |
 | `--tests`, `--only <names>`, exit 7 | run each `[TestCase]` as tbrun `--tests` does; exit 7 when a case failed |
 | `crashFiles` | the files the compiler was parsing when it crashed, in the JSON, named as tbbuild names them |
 | `--raw` | keep the console's timestamp column (the debugger channel does carry `time`) |
 | the exit of an unsettled `run` | aligned with tbrun's |
-| a shared option table | internal: one parser for the three verbs, no behaviour change |
 
 Not planned, structurally IDE-only: `--keep`, `--show`, `--hide`, `--port`, `dialogs` from a page.
 
@@ -541,7 +564,26 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 3.
+A build that reports none is version 1. The newest is 4.
+
+### Version 4 (2026-10-18)
+
+Steps 0 and 1 of `plan/PLAN-native-parity.md`; asked for by the owner so that the docs tools can use tblaunch as an
+engine under the names tbbuild and tbrun already use. Changes from version 3:
+
+- **`--compiler-options <s>`** on `compile`, `build` and `run` (sections 2.1, 2.2, 6.5): any options string into
+  `compiler.debugOptions` and `compiler.buildOptions`. **`--llvm` is `--compiler-options +llvm`**; both together are
+  exit 2 (`--llvm and --compiler-options cannot be given together`). LLVM counts as on when the string has `+llvm` as a
+  word, in any case. Version 3 has no such option (an unknown option, exit 2).
+- **`--project-id <guid|auto>`** on `build` and `run`, opt-in (sections 2.2 and 6.5). Version 3 has none.
+- **`run` refuses wider** (section 2.3): on a licence that is not Professional or Ultimate a `run` is refused (exit 2,
+  before `doBuild`) when the project's own settings or a `[CompilerOptions(...)]` attribute name `+llvm`, as tbrun
+  refuses; version 3 refused only `--llvm`. `build` is unchanged (tbbuild's rule: the option string only). The message
+  of a refusal by `--llvm` is version 3's text; one by `--compiler-options` says `--compiler-options` in its place.
+- **Internal, no behaviour change:** one option parser (`Opts.twin`) for the three verbs in place of one loop each.
+  Every refusal text of the command line is version 3's verbatim (`phase2/np0-cli-table.mjs` runs 836 cases of
+  verb x option x spelling against a version 3 build; the 66 that name a new option are the only ones not compared).
+- `contractVersion` is 4. `--help` documents the two options.
 
 ### Version 3 (2026-10-18)
 
@@ -585,6 +627,6 @@ Asked for by the owner, so that the docs repo's tools and the `linux/` sub-proje
 committed statement to rely on in place of scattered notes. It has no `--version`, no
 `contractVersion`, no `--harness`, no `--stub`, no per-phase timeout options, no `compiler` object
 in the JSON, no `--compiler-options`, `--tests`, `--project-id` or `--raw`, and an LLVM refusal
-line does not fail a build that wrote its file. Sections 1 to 6 describe version 3; the Version 3 and Version 2 lists above
+line does not fail a build that wrote its file. Sections 1 to 6 describe version 4; the Version 4, 3 and 2 lists above
 say what differs for a version 1 build (its timeouts were compile 60 s, build 120 s, compilerRun 120 s,
 compilerRunQuiet 2500 ms, exeRun 120 s, set by `--timeout`, `--run-timeout` and `--quiet <ms>`).

@@ -1,6 +1,6 @@
 // Strips every comment from the source files of a twinBASIC project and packs the result into a .twinproj.
 //
-//   node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--dry-run]
+//   node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md] [--dry-run]
 //
 // The input is either an exported tree (the folder holding Settings and Sources, what impexp exports) or a
 // .twinproj file; the output is always a .twinproj. Nothing in the input is changed. A tree is copied, and a
@@ -20,7 +20,9 @@
 // Begin header) is stripped only after its first `Attribute VB_` line: the designer block before it is never
 // touched, and a designer file without such a line is not stripped at all. A file that is not valid UTF-8 is read
 // and written as Latin-1, byte for byte. --keep-lines leaves each removed line as an empty one, so that every line
-// number is unchanged. --dry-run strips and checks and writes nothing.
+// number is unchanged. --drop-md leaves every .md file (any folder, any case of the extension) out of the packed
+// project: the notes beside a project's sources (src/launcher's CONTRACT.md and NOTES.md) are for this repository,
+// not for whoever gets the stripped project (the user, 2026-10-18). --dry-run strips and checks and writes nothing.
 //
 // What a comment is, and how it is removed, is stripComments in the docs repo's scripts/lib/twin-api.mjs (the
 // one twinBASIC scanner): `'`, `Rem` as a statement (after a `:` too), `/* ... */` across lines, and a `'` or
@@ -196,14 +198,19 @@ export function stripTree(tree, { keepLines = false, strip = stripComments } = {
   return r;
 }
 
-const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--dry-run]";
+const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md] [--dry-run]";
+
+/** The .md files of a tree, as paths relative to it (any folder, any case of the extension). */
+export function markdownFiles(tree) {
+  return walk(tree, tree, []).filter((f) => path.extname(f.rel).toLowerCase() === ".md").map((f) => f.rel);
+}
 
 async function main() {
   let opts;
   try {
     opts = parseArgs({
       allowPositionals: true,
-      options: { "keep-lines": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
+      options: { "keep-lines": { type: "boolean", default: false }, "drop-md": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
     });
   } catch (e) {
     console.error(`${e.message}\n${USAGE}`);
@@ -277,7 +284,8 @@ async function main() {
       console.error(`pack-stripped: ${r.failures.length} file(s) failed the check; nothing written`);
       return 1;
     }
-    const summary = `pack-stripped: ${r.files} of ${r.sources} source files stripped, ${r.comments} comments, ${r.linesRemoved} lines removed, ${r.before} -> ${r.after} bytes`;
+    const dropped = opts.values["drop-md"] ? markdownFiles(tree) : [];
+    const summary = `pack-stripped: ${r.files} of ${r.sources} source files stripped, ${r.comments} comments, ${r.linesRemoved} lines removed, ${r.before} -> ${r.after} bytes${opts.values["drop-md"] ? `; ${dropped.length} .md file(s) left out${dropped.length ? ` (${dropped.join(", ")})` : ""}` : ""}`;
     if (opts.values["dry-run"]) {
       console.log(`${summary}; dry run, nothing written`);
       return 0;
@@ -285,6 +293,7 @@ async function main() {
     try {
       // `tree` is a folder of this run's own, an unpacked project or the copy of the input: ours to change.
       for (const [rel, buf] of r.changed) writeFileSync(path.join(tree, rel), buf);
+      for (const rel of dropped) rmSync(path.join(tree, rel));
       packTree(out, tree);
     } catch (e) {
       console.error(`pack-stripped: ${e.message}`);
