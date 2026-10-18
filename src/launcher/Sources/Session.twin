@@ -184,6 +184,7 @@ Module Session
     Private rMessage As String
     Private rFailed As Boolean
     Private rStub As String
+    Private rStubCmd As String           ' --stub: the command line started, "{stub}" expanded; "" without --stub or before a start
     Private rDep As Boolean
     Private rLaa As Boolean
     Private rPid As Long
@@ -214,6 +215,10 @@ Module Session
     Private mkNames(0 To 31) As String
     Private mkTicks(0 To 31) As LongLong
     Private mkCount As Long
+    Private phNames(0 To 8) As String
+    Private phFrom(0 To 8) As LongLong
+    Private phTo(0 To 8) As LongLong
+    Private phCount As Long
     Private tStart As LongLong
     Private tLaunch As LongLong
     Private tPkgFirst As LongLong
@@ -329,7 +334,12 @@ Module Session
         End If
         tLaunch = Proc.NowTicks()
         Mark "launch"
-        If Not Proc.StartCompiler(cp, IdeExe, rStub, why) Then
+        Dim started As Boolean = Proc.StartCompiler(cp, IdeExe, rStub, why)
+        rStubCmd = Proc.StubCommandLine()
+        ' the handshake phase: from the launch mark (just before CreateProcessW), when a process was made
+        If cp.Pid <> 0 Then PhaseBegin "handshake", tLaunch
+        If Not started Then
+            PhaseEnd "handshake"
             sFail 2, why
             RemoveTree workDir, 0
             Return rExit
@@ -338,6 +348,7 @@ Module Session
         compilerPid = cp.Pid
         rRootPort = cp.Port
         Mark "handshake"
+        PhaseEnd "handshake", MarkTicks("handshake")
 
         RunStages cp
         ' The version gate (CompilerVersion.Refusal), before anything is built or run: a clean compile or one with
@@ -386,6 +397,7 @@ Module Session
         Dim blank As CompilerProcess
         cp = blank
         rVersion = ""
+        rStubCmd = ""
         threadsSent = False
         rExit = 2
         rMessage = ""
@@ -400,6 +412,7 @@ Module Session
         rHaveLicenceResult = False
         rLicenceLocal = False
         mkCount = 0
+        phCount = 0
         noteCount = 0
         pkgCount = 0
         pkgBytes = 0
@@ -464,6 +477,7 @@ Module Session
 
         ' -- load: the root channel, to AllProjectsLoaded's reply
         phase = PH_LOAD
+        PhaseBegin "load", MarkTicks("handshake")
         waitingFor = "the root connection"
         Dim url As String = "ws://127.0.0.1:" & CStr(C.Port) & "/" & C.Key & "/root"
         chId(ccRoot) = WebSocket.Connect(url, AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
@@ -487,6 +501,8 @@ Module Session
         End If
 
         ' -- setup: the other three channels, the file tree, StartCompiler's reply
+        PhaseEnd "load", MarkTicks("AllProjectsLoaded reply")
+        PhaseBegin "setup", MarkTicks("AllProjectsLoaded reply")
         phase = PH_SETUP
         waitingFor = "the fs, language and debugger connections"
         Dim names(1 To 3) As String
@@ -517,6 +533,8 @@ Module Session
         End If
 
         ' -- compile: until every source file has published since the latest compilationStarted
+        PhaseEnd "setup", MarkTicks("StartCompiler reply")
+        PhaseBegin "compile", MarkTicks("StartCompiler reply")
         phase = PH_COMPILE
         waitingFor = "the compile"
         If Not isDone Then
@@ -565,6 +583,7 @@ Module Session
         End If
         settling = False
         phase = PH_END
+        PhaseEnd "compile"
         If crashTimer <> 0 Then
             SsKillTimer 0, crashTimer
             crashTimer = 0
@@ -618,6 +637,8 @@ Module Session
     Private Sub EndSession(ByRef C As CompilerProcess)
         Dim why As String
         Dim ok As Boolean
+        ' a phase the run stopped in (a failure, a limit) ends here, where the waiting ends
+        PhaseCloseAll
         If Not rFailed And phase = PH_END And chOpen(ccRoot) Then
             Dim frame() As Byte = Codec.BuildRequest(9, NextId(ccRoot), shNone, 0, 0, noBytes, noBytes)
             ok = WebSocket.SendBinary(chId(ccRoot), frame, Codec.ByteCount(frame))
@@ -1012,6 +1033,64 @@ Module Session
         mkCount += 1
     End Sub
 
+    ' ---- the phases of contract section 2.6 (contract 7): when each began and ended, in the order they began ----
+
+    ' Begins the phase Name at T (a Proc.NowTicks value; 0 for now), unless it has begun already.
+    Private Sub PhaseBegin(ByVal Name As String, Optional ByVal T As LongLong = 0)
+        If PhaseIndex(Name) >= 0 Or phCount > UBound(phNames) Then Exit Sub
+        If T = 0 Then T = Proc.NowTicks()
+        phNames(phCount) = Name
+        phFrom(phCount) = T
+        phTo(phCount) = 0
+        phCount += 1
+    End Sub
+
+    ' Ends the phase Name at T (0 for now), when it has begun and not ended.
+    Private Sub PhaseEnd(ByVal Name As String, Optional ByVal T As LongLong = 0)
+        Dim i As Long = PhaseIndex(Name)
+        If i < 0 Then Exit Sub
+        If phTo(i) <> 0 Then Exit Sub
+        If T = 0 Then T = Proc.NowTicks()
+        phTo(i) = T
+    End Sub
+
+    ' A phase whose two ends are known together (compilerRunQuiet; exeRun, from RunCmd after ExeRun.Run). TTo 0: now.
+    Public Sub PhaseMark(ByVal Name As String, ByVal TFrom As LongLong, ByVal TTo As LongLong)
+        If TFrom = 0 Then Exit Sub
+        If TTo = 0 Then TTo = Proc.NowTicks()
+        PhaseBegin Name, TFrom
+        PhaseEnd Name, TTo
+    End Sub
+
+    Private Sub PhaseCloseAll()
+        Dim i As Long
+        Dim t As LongLong = Proc.NowTicks()
+        For i = 0 To phCount - 1
+            If phTo(i) = 0 Then phTo(i) = t
+        Next
+    End Sub
+
+    Private Function PhaseIndex(ByVal Name As String) As Long
+        Dim i As Long
+        For i = 0 To phCount - 1
+            If phNames(i) = Name Then Return i
+        Next
+        Return -1
+    End Function
+
+    ' "phases":{"<name>":{"from":ms,"to":ms},...}, ms from the start of the command as in marks
+    Private Function PhasesJson() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append ",""phases"":{"
+        For i = 0 To phCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(phNames(i)) & ":{""from"":" & MsBetween(tStart, phFrom(i)) & ",""to"":" & MsBetween(tStart, phTo(i)) & "}"
+        Next
+        b.Append "}"
+        Return b.Value()
+    End Function
+
     ' The Proc.NowTicks of the first mark with this label, 0 when there is none.
     Private Function MarkTicks(ByVal Label As String) As LongLong
         Dim i As Long
@@ -1177,7 +1256,7 @@ Oops:
             ' the crash's: an LLVM build that cannot compile a procedure writes "LLVM compilation error in '<proc>'"
             ' first, then crashes the compiler (BETA 997, three projects of the docs repo's bugs/), and tbbuild reports
             ' the LLVM line. The connection text is the message only when the log holds no failure line.
-            If Len(bCloseText) = 0 Then bCloseText = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & ") during the build: the compiler went away"
+            If Len(bCloseText) = 0 Then bCloseText = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & "; " & CompilerEnding() & ") during the build: the compiler went away"
             phase = PH_END
             FinishBuild
             rFailed = True
@@ -1185,7 +1264,8 @@ Oops:
             Exit Sub
         End If
         If Trace.IsOn() Then Trace.Log "close " & Codec.ChannelName(ch) & " code=" & CStr(Code) & " clean=" & CStr(Clean) & " reason=" & Reason
-        Dim msg As String = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & ")"
+        If rFailed Then Exit Sub   ' the first failure is the message (sFail); a later close adds nothing
+        Dim msg As String = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & "; " & CompilerEnding() & ")"
         If Len(crashText) > 0 Then
             sFail 4, "the compiler crashed: " & crashText & " (" & msg & ")"
         Else
@@ -1195,6 +1275,28 @@ Oops:
 Oops:
         sFail 2, "internal error in the close handler: " & Err.Description
     End Sub
+
+    ' What a closed connection's message says of the compiler's ending (contract 7): its exit code, waited for up to
+    ' 1 s (a connection closes as its process ends), and the last line of its standard error, read to the end of what
+    ' it wrote (ChildErr.Settle, at most 200 ms).
+    Private Function CompilerEnding() As String
+        Dim t As String
+        If Proc.NoteExit(cp, 1000) Then
+            t = "the compiler exited with code " & Proc.ExitCodeText(cp.ExitCode)
+        Else
+            t = "the compiler had not exited 1 s later"
+        End If
+        ChildErr.Settle 200
+        Dim ln As String = ChildErr.LastLine()
+        If Len(ln) > 0 Then
+            t = t & "; the last line of its standard error: " & ln
+        ElseIf ChildErr.TotalBytes() = 0 Then
+            t = t & "; nothing on its standard error"
+        Else
+            t = t & "; no line that is not blank on its standard error"
+        End If
+        Return t
+    End Function
 
     Private Sub SMessage(ByVal Id As Long, ByVal IsText As Boolean, ByRef Data() As Byte, ByVal Length As Long)
         On Error GoTo Oops
@@ -1987,6 +2089,7 @@ Oops:
         b.Append ",""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(rExit)
         b.Append ",""message"":" & JsonOrNull(rMessage)
         b.Append ",""stub"":" & JsonOrNull(rStub)
+        If Len(rStubCmd) > 0 Then b.Append ",""stubCommand"":" & Json.Quote(rStubCmd)
         b.Append ",""settings"":{""depAware"":" & BoolJson(rDep) & ",""largeAddressAware"":" & BoolJson(rLaa) & "}"
         If rPid <> 0 Then b.Append ",""compilerPid"":" & CStr(rPid) & ",""rootPort"":" & CStr(rRootPort)
         b.Append ",""compilerVersion"":" & JsonOrNull(rVersion)
@@ -2034,6 +2137,15 @@ Oops:
         b.Append "],""dialogs"":[],""leftover"":[" & IIf(Len(rLeftover) > 0, Json.Quote(rLeftover), "") & "]"
         If rFailed And rExit >= 2 Then b.Append ",""failed"":true"
         If rExited Then b.Append ",""exited"":{""code"":" & CStr(rExitCode) & "}"
+        If cp.Pid <> 0 Then
+            ' contract 7: the process started (the stub, or --stub's program), its own exit code (null when this program
+            ' ended it), and its standard error
+            b.Append ",""compiler"":{""pid"":" & CStr(cp.Pid) & ",""exitCode"":" & IIf(cp.Exited, Proc.UnsignedText(cp.ExitCode), "null")
+            b.Append ",""stderrBytes"":" & CStr(ChildErr.TotalBytes()) & ",""stderrTail"":" & Json.Quote(ChildErr.Tail())
+            If Len(ChildErr.FileName()) > 0 Then b.Append ",""stderrFile"":" & Json.Quote(ChildErr.FileName())
+            b.Append "}"
+        End If
+        b.Append PhasesJson()
         b.Append LivenessJson()
         b.Append "}]}"
         Return b.Value()
@@ -2218,6 +2330,7 @@ Oops:
         End If
         If Not rHaveLicenceResult Then
             waitingFor = "the licence result (root push 250)"
+            PhaseBegin "licence"
             inRun = True
             If Trace.IsOn() Then Trace.Log "run build: waiting for the licence result"
             ok = WebSocket.Run(Harness.LicenceMs())
@@ -2236,6 +2349,7 @@ Oops:
             End If
         End If
         Mark "licence result"
+        PhaseEnd "licence"
         ' build and compile refuse only when the options given name LLVM (tbbuild); run also when the project's own
         ' settings or a procedure's attribute do (tbrun's usesLlvm)
         Dim asked As String
@@ -2272,6 +2386,7 @@ Oops:
         rBuildSeen = True
         bT0 = Proc.NowTicks()
         Mark "doBuild sent"
+        PhaseBegin "build", bT0
         If Trace.IsOn() Then Trace.Log "tx debugger doBuild"
         If hook = "build" Then
             ' test aid (NOTES.md): the compiler is ended as a crash would end it, right after doBuild went out
@@ -2315,6 +2430,7 @@ Oops:
             End If
         End If
         Mark "build done"
+        PhaseEnd "build"
         phase = PH_END
         FinishBuild
     End Sub
@@ -2412,6 +2528,9 @@ Oops:
             Exit Sub
         End If
         tExec = bExecTicks
+        ' for a run, the build ends at the Executing line, and the procedure's run starts there
+        PhaseEnd "build", bExecTicks
+        PhaseBegin "compilerRun", bExecTicks
         waitingFor = "the [RunAfterBuild] procedure's output"
         Do
             If bSentinel Or bCrashed Or bTruncated Then Exit Do
@@ -2431,6 +2550,11 @@ Oops:
             If rFailed Then Exit Sub
         Loop
         Mark "run done"
+        ' the quiet stretch the wait ended in: from the later of the Executing line and the last output
+        Dim tQuiet As LongLong = bExecTicks
+        If bLastOut > tQuiet Then tQuiet = bLastOut
+        PhaseEnd "compilerRun", MarkTicks("run done")
+        PhaseMark "compilerRunQuiet", tQuiet, MarkTicks("run done")
     End Sub
 
     ' Called for every frame received while RunWait waits: ends the loop when the wait's own limits have passed.

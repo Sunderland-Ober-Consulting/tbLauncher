@@ -42,6 +42,8 @@ Module CompileCmd
         Container.SetImport doImport, doOverwrite
         Session.SetCommunity community
         Session.SetCompilerOptions Opts.EffectiveOptions(o), Opts.OptionName(o)
+        Proc.SetStub o.StubCmd
+        If Len(o.ChildStderr) > 0 Then ChildErr.SetFile Install.FullPath(o.ChildStderr) Else ChildErr.SetFile ""
         Dim code As Long = Session.Compile(project, arch, ide, Harness.CompileMs())
         If Len(traceArg) > 0 Then
             If Not Trace.Flush() Then ErrOut "tblaunch: the trace file could not be written: " & traceArg

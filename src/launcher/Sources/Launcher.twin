@@ -67,9 +67,9 @@ Oops:
 
     Public Function Usage() As String
         Dim t As String
-        t = "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--liveness on|off] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
         t = t & "       tblaunch settings <project, package or project folder>..." & vbCrLf
         t = t & "       tblaunch pack <project folder> <file>" & vbCrLf
@@ -139,6 +139,15 @@ Oops:
         t = t & "                      the command (exit 2) unless --overwrite replaces it. With a" & vbCrLf
         t = t & "                      .twinproj, --import and --overwrite write nothing; --overwrite" & vbCrLf
         t = t & "                      without --import is refused" & vbCrLf
+        t = t & "           --stub <command line> (compile, build, run) starts the command line in place of the stub and" & vbCrLf
+        t = t & "                      --compiler=0, as CreateProcessW starts a command line with no application name, in" & vbCrLf
+        t = t & "                      <install>\bin, with nothing appended; {stub} in it is the full path of the stub" & vbCrLf
+        t = t & "                      that would have been started (in double quotes when it holds a space), so" & vbCrLf
+        t = t & "                      --stub ""{stub} --compiler=0"" is the default. Its standard output must begin with" & vbCrLf
+        t = t & "                      the 42 handshake bytes; the job, the pipe and the version gate are as without it" & vbCrLf
+        t = t & "           --child-stderr <file> (compile, build, run) writes all of the started process's standard" & vbCrLf
+        t = t & "                      error to the file (made anew). Without it standard error is read all the same, and" & vbCrLf
+        t = t & "                      its last 4 KB are compiler.stderrTail in --json" & vbCrLf
         t = t & vbCrLf
         t = t & "build      Compiles the project as compile does and, when the compile has no errors, builds it as" & vbCrLf
         t = t & "           the IDE's Build button does (a warning does not stop the build): waits for the compiler's" & vbCrLf

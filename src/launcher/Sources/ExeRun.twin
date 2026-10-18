@@ -107,6 +107,8 @@ Module ExeRun
     ' The result of the last Run.
     Private rFile As String
     Private rStarted As Boolean
+    Private rT0 As LongLong              ' Proc.NowTicks at the resume and when the wait ended: the exeRun phase (contract 7)
+    Private rT1 As LongLong
     Private rExit As Long
     Private rTimedOut As Boolean
     Private rBoxTitle() As String
@@ -131,6 +133,8 @@ Module ExeRun
     Public Function Run(ByVal Exe As String, ByVal TimeoutMs As Long, ByRef Why As String) As Boolean
         rFile = Exe
         rStarted = False
+        rT0 = 0
+        rT1 = 0
         rExit = 0
         rTimedOut = False
         rBoxCount = 0
@@ -245,6 +249,7 @@ Module ExeRun
         End If
         rStarted = True
         Dim t0 As LongLong = ExTick()
+        rT0 = Proc.NowTicks()
         ExResumeThread pi.hThread
         ExCloseHandle pi.hThread
 
@@ -262,6 +267,7 @@ Module ExeRun
                 Exit Do
             End If
         Loop
+        rT1 = Proc.NowTicks()
         Dim created As LongLong
         Dim ex As LongLong
         Dim kt As LongLong
@@ -603,6 +609,15 @@ Module ExeRun
 
     ' tbrun's 6: the exe exited with a code other than 0, the event log records that it faulted, it opened a
     ' box, or it was still running at --run-timeout. Else 0.
+    ' The exeRun phase: Proc.NowTicks when the exe was resumed and when its wait ended (0 when it did not start).
+    Public Function StartTicks() As LongLong
+        Return rT0
+    End Function
+
+    Public Function EndTicks() As LongLong
+        Return rT1
+    End Function
+
     Public Function Verdict() As Long
         If Not rStarted Then Return 0
         If rTimedOut Or rExit <> 0 Or rHaveFault Or rBoxCount > 0 Then Return 6

@@ -42,6 +42,8 @@ Module Opts
         SentinelArg As String
         CompilerOptions As String   ' --compiler-options, or "+llvm" for --llvm; "" when neither was given
         ProjectId As String         ' --project-id as a braced GUID in capitals (auto: a new one); "" when not given
+        StubCmd As String           ' --stub: the command line started in place of the stub (Proc.SetStub); "" when not given
+        ChildStderr As String       ' --child-stderr: the file the started process's standard error is written to (ChildErr); "" when not given
     End Type
 
     Private Declare PtrSafe Function OptCoCreateGuid Lib "ole32" Alias "CoCreateGuid" (ByVal pguid As LongPtr) As Long
@@ -114,6 +116,10 @@ Module Opts
         End If
         r = Launcher.TakeOption(Args, I, "--compiler-options", O.CompilerOptions)
         If r <> 0 Then Return r
+        r = Launcher.TakeOption(Args, I, "--stub", O.StubCmd)
+        If r <> 0 Then Return r
+        r = Launcher.TakeOption(Args, I, "--child-stderr", O.ChildStderr)
+        If r <> 0 Then Return r
         r = Launcher.TakeOption(Args, I, "--arch", O.Arch)
         If r <> 0 Then Return r
         r = Launcher.TakeOption(Args, I, "--ide", O.IdeArg)
@@ -159,6 +165,10 @@ Module Opts
         End If
         If O.Llvm And Len(O.CompilerOptions) > 0 Then
             ErrOut "tblaunch: --llvm and --compiler-options cannot be given together"
+            Return PARSE_REFUSED
+        End If
+        If Len(O.StubCmd) > 0 And Len(Trim$(Replace$(O.StubCmd, vbTab, " "))) = 0 Then
+            ErrOut "tblaunch: --stub needs a command line, not only spaces"
             Return PARSE_REFUSED
         End If
         If O.Arch <> "win32" And O.Arch <> "win64" Then

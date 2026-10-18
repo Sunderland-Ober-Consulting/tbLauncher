@@ -65,6 +65,8 @@ Module BuildCmd
         Session.SetCommunity community
         Session.SetBuild True, outDir, noRegister
         Session.SetCompilerOptions Opts.EffectiveOptions(o), Opts.OptionName(o)
+        Proc.SetStub o.StubCmd
+        If Len(o.ChildStderr) > 0 Then ChildErr.SetFile Install.FullPath(o.ChildStderr) Else ChildErr.SetFile ""
         Session.SetProjectId o.ProjectId
         Dim why As String
         If Not Session.PrepareOut(why) Then

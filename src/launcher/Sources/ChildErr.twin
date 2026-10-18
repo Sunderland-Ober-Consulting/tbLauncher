@@ -1,0 +1,311 @@
+' The compiler's standard error (contract 7, section 6.1): a pipe whose write end is the started process's
+' standard error, read to its end by a thread of its own from before the process runs its first instruction, so
+' that a full pipe never stalls the child, whatever the main thread is waiting for (the handshake, a socket, a
+' build). The thread keeps the last TAIL_BYTES bytes in a ring and, with --child-stderr <file>, writes every byte
+' to the file as it comes. Memory is bounded: one read buffer of READ_BYTES and the ring, whatever the volume.
+'
+' The thread runs no twinBASIC runtime code: every API it calls is a Delegate that Begin resolved on the main
+' thread, its buffers are process-heap memory, and the state it shares with the main thread is read and written
+' under a critical section. The module's checks are off, so nothing on it can raise (as tbprobe's Records.twin).
+[IntegerOverflowChecks(False)]
+[ArrayBoundsChecks(False)]
+Module ChildErr
+
+    Private Const TAIL_BYTES As Long = 4096
+    Private Const READ_BYTES As Long = 65536
+    Private Const CREATE_ALWAYS As Long = 2
+    Private Const HEAP_ZERO_MEMORY As Long = 8
+    Private Const CP_UTF8 As Long = 65001
+
+    Private Type CeSa
+        nLength As Long
+        lpSecurityDescriptor As LongPtr
+        bInheritHandle As Long
+    End Type
+
+    Private Declare PtrSafe Function CeCreatePipe Lib "kernel32" Alias "CreatePipe" (ByRef hReadPipe As LongPtr, ByRef hWritePipe As LongPtr, ByVal lpPipeAttributes As LongPtr, ByVal nSize As Long) As Long
+    Private Declare PtrSafe Function CeSetHandleInformation Lib "kernel32" Alias "SetHandleInformation" (ByVal hObject As LongPtr, ByVal dwMask As Long, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function CeCreateThread Lib "kernel32" Alias "CreateThread" (ByVal lpThreadAttributes As LongPtr, ByVal dwStackSize As LongPtr, ByVal lpStartAddress As LongPtr, ByVal lpParameter As LongPtr, ByVal dwCreationFlags As Long, ByRef lpThreadId As Long) As LongPtr
+    Private Declare PtrSafe Function CeCloseHandle Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function CeWait Lib "kernel32" Alias "WaitForSingleObject" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function CeCancelSynchronousIo Lib "kernel32" Alias "CancelSynchronousIo" (ByVal hThread As LongPtr) As Long
+    Private Declare PtrSafe Function CePeekNamedPipe Lib "kernel32" Alias "PeekNamedPipe" (ByVal hNamedPipe As LongPtr, ByVal lpBuffer As LongPtr, ByVal nBufferSize As Long, ByVal lpBytesRead As LongPtr, ByRef lpTotalBytesAvail As Long, ByVal lpBytesLeftThisMessage As LongPtr) As Long
+    Private Declare PtrSafe Function CeGetModuleHandle Lib "kernel32" Alias "GetModuleHandleW" (ByVal lpModuleName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function CeGetProcessHeap Lib "kernel32" Alias "GetProcessHeap" () As LongPtr
+    Private Declare PtrSafe Function CeHeapAlloc Lib "kernel32" Alias "HeapAlloc" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
+    Private Declare PtrSafe Sub CeInitCs Lib "kernel32" Alias "InitializeCriticalSection" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub CeEnterCs Lib "kernel32" Alias "EnterCriticalSection" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub CeLeaveCs Lib "kernel32" Alias "LeaveCriticalSection" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub CeSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
+    Private Declare PtrSafe Function CeMultiByteToWideChar Lib "kernel32" Alias "MultiByteToWideChar" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
+
+    Private Delegate Function CeFileProc (ByVal h As LongPtr, ByVal buf As LongPtr, ByVal n As Long, ByVal done As LongPtr, ByVal ov As LongPtr) As Long
+    Private Delegate Sub CePtrSub (ByVal p As LongPtr)
+    Private Delegate Sub CeMoveProc (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+
+    Private R_ReadFile As CeFileProc
+    Private R_WriteFile As CeFileProc
+    Private R_Enter As CePtrSub
+    Private R_Leave As CePtrSub
+    Private R_Move As CeMoveProc
+    Private resolved As Boolean
+
+    ' process-heap blocks, made once and kept for the life of the process
+    Private csBlock As LongPtr          ' the CRITICAL_SECTION (40 bytes on win64, 24 on win32; 64 are taken)
+    Private ring As LongPtr             ' TAIL_BYTES
+    Private readBuf As LongPtr          ' READ_BYTES
+
+    ' shared with the thread, under the critical section
+    Private ringPos As Long             ' where the next byte goes
+    Private ringFill As Long            ' bytes held, at most TAIL_BYTES
+    Private totalLo As Long             ' every byte read, as two unsigned halves (the thread adds without LongLong)
+    Private totalHi As Long
+    Private busy As Long                ' 1 from a read's return to its bytes being in the ring
+    Private fileFailed As Long          ' a write to the file failed: the rest of the stream is not in it
+
+    ' the main thread's
+    Private hRead As LongPtr
+    Private hFile As LongPtr
+    Private hThread As LongPtr
+    Private filePath As String
+    Private ended As Boolean
+
+    ' --child-stderr <file>: the file every byte of the started process's standard error is written to; "" for none.
+    Public Sub SetFile(ByVal Path As String)
+        filePath = Path
+    End Sub
+
+    Public Function FileName() As String
+        Return filePath
+    End Function
+
+    ' Makes the pipe and, with --child-stderr, the file. hWrite is the inheritable write end, the child's standard
+    ' error; the caller closes it once the child is created. False with Why, nothing left open, when either fails.
+    Public Function Begin(ByRef hWrite As LongPtr, ByRef Why As String) As Boolean
+        Finish 0
+        hWrite = 0
+        If Not resolved Then
+            Dim k32 As LongPtr = CeGetModuleHandle(StrPtr("kernel32.dll"))
+            R_ReadFile = GetProcAddress(k32, "ReadFile")
+            R_WriteFile = GetProcAddress(k32, "WriteFile")
+            R_Enter = GetProcAddress(k32, "EnterCriticalSection")
+            R_Leave = GetProcAddress(k32, "LeaveCriticalSection")
+            R_Move = GetProcAddress(k32, "RtlMoveMemory")
+            Dim heap As LongPtr = CeGetProcessHeap()
+            csBlock = CeHeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+            ring = CeHeapAlloc(heap, HEAP_ZERO_MEMORY, TAIL_BYTES)
+            readBuf = CeHeapAlloc(heap, HEAP_ZERO_MEMORY, READ_BYTES)
+            If csBlock = 0 Or ring = 0 Or readBuf = 0 Then
+                Why = "the standard error buffers could not be allocated"
+                Return False
+            End If
+            CeInitCs csBlock
+            resolved = True
+        End If
+        ringPos = 0
+        ringFill = 0
+        totalLo = 0
+        totalHi = 0
+        busy = 0
+        fileFailed = 0
+        ended = False
+        If Len(filePath) > 0 Then
+            hFile = CreateFileW(StrPtr(filePath), GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+            If hFile = INVALID_HANDLE_VALUE Then
+                Dim e As Long = Err.LastDllError
+                hFile = 0
+                Why = "--child-stderr: " & filePath & " could not be created (error " & CStr(e) & ")"
+                Return False
+            End If
+        End If
+        Dim sa As CeSa
+        sa.nLength = LenB(sa)
+        sa.bInheritHandle = 1
+        Dim w As LongPtr
+        If CeCreatePipe(hRead, w, VarPtr(sa), READ_BYTES) = 0 Then
+            Why = "CreatePipe for the compiler's standard error failed (error " & CStr(Err.LastDllError) & ")"
+            hRead = 0
+            CloseFile
+            Return False
+        End If
+        ' only the write end goes to the child (HANDLE_FLAG_INHERIT is 1)
+        CeSetHandleInformation hRead, 1, 0
+        hWrite = w
+        Return True
+    End Function
+
+    ' Starts the thread; called after the child is created (suspended) and before it is resumed. False with Why when
+    ' the thread could not be made: the caller ends the child then.
+    Public Function StartDrain(ByRef Why As String) As Boolean
+        Dim tid As Long
+        hThread = CeCreateThread(0, 0, AddressOf Drain, 0, 0, tid)
+        If hThread = 0 Then
+            Why = "CreateThread for the compiler's standard error failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' The thread: reads to the end of the pipe (every write end closed: the child and whatever inherited it ended),
+    ' or to a failed read.
+    Private Function Drain(ByVal unused As LongPtr) As Long
+        Dim n As Long
+        Dim w As Long
+        Dim ok As Long
+        Dim take As Long
+        Dim src As LongPtr
+        Dim first As Long
+        Dim lo As Long
+        Do
+            n = 0
+            ok = R_ReadFile(hRead, readBuf, READ_BYTES, VarPtr(n), 0)
+            If ok = 0 Or n <= 0 Then Exit Do
+            R_Enter csBlock
+            busy = 1
+            R_Leave csBlock
+            If hFile <> 0 And fileFailed = 0 Then
+                w = 0
+                If R_WriteFile(hFile, readBuf, n, VarPtr(w), 0) = 0 Then fileFailed = 1
+            End If
+            R_Enter csBlock
+            ' the last TAIL_BYTES bytes of this read go into the ring, in at most two pieces
+            take = n
+            src = readBuf
+            If take > TAIL_BYTES Then
+                src = readBuf + (take - TAIL_BYTES)
+                take = TAIL_BYTES
+            End If
+            first = TAIL_BYTES - ringPos
+            If first > take Then first = take
+            R_Move ring + ringPos, src, first
+            If take > first Then R_Move ring, src + first, take - first
+            ringPos = (ringPos + take) Mod TAIL_BYTES
+            ringFill = ringFill + take
+            If ringFill > TAIL_BYTES Then ringFill = TAIL_BYTES
+            ' the total, unsigned, in two halves: a carry when the low half wraps
+            lo = totalLo
+            totalLo = totalLo + n
+            If (lo < 0 And totalLo >= 0) Then totalHi = totalHi + 1
+            busy = 0
+            R_Leave csBlock
+        Loop
+        Return 0
+    End Function
+
+    ' Waits, up to MaxMs, until what the child has written is read: the thread has ended, or the pipe holds nothing
+    ' and no read is being put in the ring. For a message written when the child has just ended.
+    Public Sub Settle(ByVal MaxMs As Long)
+        If hThread = 0 Then Exit Sub
+        Dim waited As Long = 0
+        Dim avail As Long
+        Dim b As Long
+        Dim quiet As Long = 0
+        Do
+            If CeWait(hThread, 0) = 0 Then Exit Sub
+            avail = 0
+            If CePeekNamedPipe(hRead, 0, 0, 0, avail, 0) = 0 Then Exit Sub
+            CeEnterCs csBlock
+            b = busy
+            CeLeaveCs csBlock
+            ' twice in a row, 10 ms apart, so that a read that has just returned is not missed
+            If avail = 0 And b = 0 Then quiet += 1 Else quiet = 0
+            If quiet >= 2 Then Exit Sub
+            If waited >= MaxMs Then Exit Sub
+            CeSleep 10
+            waited += 10
+        Loop
+    End Sub
+
+    ' The bytes the thread has read, in all.
+    Public Function TotalBytes() As LongLong
+        If Not resolved Then Return 0
+        Dim lo As Long
+        Dim hi As Long
+        CeEnterCs csBlock
+        lo = totalLo
+        hi = totalHi
+        CeLeaveCs csBlock
+        Dim t As LongLong = CLngLng(hi) * (CLngLng(&H7FFFFFFF) * 2 + 2)
+        If lo < 0 Then t = t + CLngLng(lo) + (CLngLng(&H7FFFFFFF) * 2 + 2) Else t = t + lo
+        Return t
+    End Function
+
+    ' The last TAIL_BYTES bytes read, as UTF-8 (a character cut by the ring's start is dropped; a byte that is not
+    ' UTF-8 becomes U+FFFD).
+    Public Function Tail() As String
+        If Not resolved Then Return ""
+        Dim bytes() As Byte
+        Dim n As Long
+        CeEnterCs csBlock
+        n = ringFill
+        If n > 0 Then
+            ReDim bytes(0 To n - 1)
+            Dim start As Long = (ringPos - n + TAIL_BYTES) Mod TAIL_BYTES
+            Dim first As Long = TAIL_BYTES - start
+            If first > n Then first = n
+            RtlMoveMemory VarPtr(bytes(0)), ring + start, first
+            If n > first Then RtlMoveMemory VarPtr(bytes(first)), ring, n - first
+        End If
+        CeLeaveCs csBlock
+        If n = 0 Then Return ""
+        Dim i As Long = 0
+        If n = TAIL_BYTES Then
+            ' continuation bytes at the cut belong to a character whose first byte was dropped
+            Do While i < n And i < 3 And (bytes(i) And &HC0) = &H80
+                i += 1
+            Loop
+        End If
+        If i >= n Then Return ""
+        Dim chars As Long = CeMultiByteToWideChar(CP_UTF8, 0, VarPtr(bytes(i)), n - i, 0, 0)
+        If chars <= 0 Then Return ""
+        Dim s As String = String$(chars, vbNullChar)
+        CeMultiByteToWideChar CP_UTF8, 0, VarPtr(bytes(i)), n - i, StrPtr(s), chars
+        Return s
+    End Function
+
+    ' The last line of the tail that is not blank, its CR and spaces trimmed; "" when there is none.
+    Public Function LastLine() As String
+        Dim lines() As String = Split(Replace$(Tail(), vbCr, ""), vbLf)
+        Dim i As Long
+        For i = UBound(lines) To 0 Step -1
+            If Len(Trim$(lines(i))) > 0 Then Return Trim$(lines(i))
+        Next
+        Return ""
+    End Function
+
+    ' True when a write to the --child-stderr file failed, so that it does not hold the whole stream.
+    Public Function FileIncomplete() As Boolean
+        Return fileFailed <> 0
+    End Function
+
+    ' Waits up to WaitMs for the thread to read to the end of the pipe (called when the child's job is empty, so
+    ' that every write end is closed); then cancels its read, and closes what is left. Safe to call twice.
+    Public Sub Finish(ByVal WaitMs As Long)
+        If hThread <> 0 Then
+            If CeWait(hThread, WaitMs) <> 0 Then
+                CeCancelSynchronousIo hThread
+                If CeWait(hThread, 1000) <> 0 Then
+                    ' still in a read nothing ends: the handles it uses are left open, and it ends with the process
+                    CeCloseHandle hThread
+                    hThread = 0
+                    hRead = 0
+                    hFile = 0
+                    ended = True
+                    Exit Sub
+                End If
+            End If
+            CeCloseHandle hThread
+            hThread = 0
+            ended = True
+        End If
+        If hRead <> 0 Then CeCloseHandle hRead
+        hRead = 0
+        CloseFile
+    End Sub
+
+    Private Sub CloseFile()
+        If hFile <> 0 Then CeCloseHandle hFile
+        hFile = 0
+    End Sub
+
+End Module

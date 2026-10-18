@@ -50,13 +50,14 @@ install path is written down in the program.
 ```
 tblaunch <verb> [arguments] [options]
 tblaunch --help | -h | help
-tblaunch --version [--json] [--harness <file>] [per-phase timeout options]
+tblaunch --version [--json] [--harness <file>] [--liveness on|off] [per-phase timeout options]
 ```
 
 `tblaunch --version` prints the contract version (section 2.6, the integer in the Versions section's
 newest entry) alone on one line of standard output, exit 0. With `--json` it prints
-`{"contractVersion":N,"timeouts":{...}}` instead, `timeouts` being the effective timeouts of section 5 in
-seconds (the built-in defaults when no `--harness`, variable or option is given). The same two fields are at
+`{"contractVersion":N,"timeouts":{...},"liveness":true}` instead, `timeouts` being the effective timeouts of section 5 in
+seconds (the built-in defaults when no `--harness`, variable or option is given) and `liveness` whether the liveness
+rules of section 5.1 are on (`--liveness`, `TB_LIVENESS`; from version 6). `contractVersion` and `timeouts` are at
 the top level of every `--json` object (section 3.1), so a caller written against one version can tell
 which it is talking to and refuse, or take the older behaviour, when it differs. A version 1 build
 prints no version (`--version` is an unknown verb there: exit 2). Source: `Harness.twin`.
@@ -91,6 +92,9 @@ Compiles with no IDE. Source: `CompileCmd.twin`, `Session.twin`.
 | `--compile-timeout` | seconds, decimals allowed | 30 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
 | `--compiler-options` | string | none | sets `compiler.debugOptions` and `compiler.buildOptions` to the string, replacing the project's values (section 6.5). tbrun's option and spelling. `compile` takes it though it builds nothing, and checks no licence |
 | `--harness` | file | none | reads the shared harness file (section 2.6) |
+| `--liveness` | `on` \| `off` | `on` | the liveness rules of section 5.1 (`TB_LIVENESS`; section 2.6). `off`: every phase waits as in version 5. `build` and `run` take it too |
+| `--stub` | command line | none | starts this command line in place of `"<stub>" --compiler=0` (section 6.6), e.g. a debugger or a host around the stub. Version 7 |
+| `--child-stderr` | file | none | writes all of the started process's standard error to the file (section 6.1, step 4). Version 7 |
 | `--trace` | file | none | writes every socket event with its time; a test aid; neither key is in it |
 | `--import` | none | off | with a folder: writes the packed project to `<parent>\<folder name>.twinproj` before any compiler starts. An identical file there is left; a different one is exit 2 unless `--overwrite` |
 | `--overwrite` | none | off | needs `--import`, else exit 2. With a `.twinproj`, `--import` and `--overwrite` write nothing |
@@ -108,7 +112,17 @@ Exit codes (tbbuild's):
 | 1 | the project has errors |
 | 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 10 s, setup stage 10 s), a connection failed |
 | 3 | the compile never settled within `--compile-timeout` |
-| 4 | the compiler crashed (a `NATIVE EXCEPTION` line on the debugger channel, or its connections closed) |
+| 4 | the compiler crashed (a `NATIVE EXCEPTION` line on the debugger channel, or its connections closed; with liveness on, 250 ms after the crash line and its output, rule R1 of section 5.1) |
+
+**A connection that closes** during the load, the setup or the compile (exit 4), or during a build (the build's message
+when its log holds no failure line), is named with the compiler's ending (version 7): `the <channel> connection closed
+(code <close code>; <ending>)`, `<ending>` being `the compiler exited with code <C>` (the exit code as an unsigned
+number, and `(0x<hex>)` after it when its top bit is set, as for an NTSTATUS), or `the compiler had not exited 1 s later`,
+then `; the last line of its standard error: <line>` (the tail's last line that is not blank, trimmed), `; nothing on its
+standard error` or `; no line that is not blank on its standard error`. tblaunch waits up to 1 s for the process to end
+and up to 200 ms for its standard error to be read. E.g. `the compiler crashed: 0001 19:26:14.857 NATIVE EXCEPTION:
+ACCESS_VIOLATION ... (the root connection closed (code 1006; the compiler exited with code 999; nothing on its standard
+error))`. The compiler of BETA 1010 writes nothing on standard error, crashing or not (it exits with 999 after a crash).
 
 ### 2.2 `build <project>`
 
@@ -184,11 +198,14 @@ the sentinel when the probe's Sub returns, and a missing sentinel is then exit 5
 file is not rewritten; with `--no-wrap`, a `--sentinel`, or a file, the sentinel is expected only
 with `--expect-sentinel`.
 
-The wait ends at the first of: the sentinel line, `--compiler-run-quiet` seconds with no output
+The wait ends at the first of: the sentinel line, the procedure's stop event (`stopped_execution`,
+`stopped_at_error`, `stopped_at_breakpoint` after the Executing line; rule R2 of section 5.1, liveness on only),
+`--compiler-run-quiet` seconds with no output
 (counted from the Executing line or the last output), `--compiler-run-timeout` seconds after the
-Executing line, the `--max-output` cap, a crash. The Executing line is waited for up to 5 s after
-the build, and that wait counts against the build limit (section 5); without one the result is
-exit 3.
+Executing line, the `--max-output` cap, a crash. A stop event changes no exit code: a wrapped run with no sentinel is
+exit 5 as before, an unwrapped one exit 0. The Executing line is waited for up to 2 s after the build's
+`[LINKER] SUCCESS` line (rule R6; with `--liveness off`, 5 s after the build's own waits), and that wait counts against
+the build limit (section 5); without one the result is exit 3.
 
 **`--exe`** runs the exe the build wrote, after the compiler's own run. The exe is started
 suspended on a private desktop (leased from the broker, section 6.3), in a job that kills it with
@@ -295,6 +312,10 @@ Applies to `compile`, `build`, `run` and `--version` through one option table, `
   and `--exe-run-timeout` both. A repeated option, or an alias and its option: the last one is used.
   An option or variable that is not a number in range is exit 2.
 - The effective values are in `--version --json` and in every `--json` object's `timeouts` (3.1).
+- **`--liveness on|off`** (version 6), variable `TB_LIVENESS`: the option wins over the variable, the default is `on`,
+  an empty variable is unset. Exactly `on` or `off`, in lower case; anything else is exit 2 (`tblaunch: --liveness is
+  on or off, not <value>`, or `TB_LIVENESS is ...`). The harness file has no key for it. The effective value is
+  `liveness` in `--version --json`.
 
 ## 3. The `--json` object
 
@@ -309,7 +330,7 @@ prints the `--exe` note there.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 4. A version 1 build has no such field |
+| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 7. A version 1 build has no such field |
 | `timeouts` | object | the effective timeouts of section 2.6, in seconds, keyed by the phase names: `{handshake, load, setup, compile, licence, build, compilerRun, compilerRunQuiet, exeRun}` |
 | `project` | string | the project argument as a full path |
 | `runs` | array | one object (3.2) |
@@ -321,9 +342,12 @@ prints the `--exe` note there.
 | `run` | number | always 1 |
 | `exit` | number | the exit code |
 | `message` | string \| null | the failure message; null when none |
-| `stub` | string \| null | the stub chosen, e.g. `twinBASIC_win32_noDEP` |
+| `stub` | string \| null | the stub chosen, e.g. `twinBASIC_win32_noDEP` (with `--stub` too: `{stub}` and the version gate use it) |
+| `stubCommand` | string | with `--stub`, when a start was tried: the command line started, `{stub}` expanded (section 6.6). From version 7 |
 | `settings` | object | `{depAware, largeAddressAware}` booleans read from the project's settings |
-| `compilerPid`, `rootPort` | number | when a compiler was started |
+| `compilerPid`, `rootPort` | number | when a compiler was started and gave its handshake. The pid is the process tblaunch started: with `--stub`, that program's, which need not be the compiler's (a note then says what PreInitialize returned) |
+| `compiler` | object | when a process was started, its handshake given or not (version 7): `{pid, exitCode, stderrBytes, stderrTail}` and, with `--child-stderr`, `stderrFile`. `pid`: the process started (as `compilerPid`). `exitCode`: its exit code, the raw DWORD as an unsigned number (`3221225477` for 0xC0000005), when it ended before tblaunch ended it (after Shutdown, or on its own, as after a crash); `null` when tblaunch ended it through its job (a liveness verdict, a limit, a failure). `stderrBytes`: every byte read from its standard error. `stderrTail`: the last 4096 bytes of it as UTF-8 text (a character cut at the start is dropped, a byte that is not UTF-8 is U+FFFD), `""` for none. `stderrFile`: the `--child-stderr` file, as a full path. E.g. `{"pid":7532,"exitCode":999,"stderrBytes":0,"stderrTail":""}` |
+| `phases` | object | from version 7: for each phase of section 2.6 that was reached, `{from, to}`: milliseconds (decimals, as `marks`) from the start of the command, when it began and when it ended. Keys in the order the phases began; a phase not reached is absent. Section 5.2 gives the events. E.g. `{"handshake":{"from":5.9,"to":195.6},"load":{"from":195.6,"to":634.8},"setup":{"from":634.8,"to":654.7},"compile":{"from":654.7,"to":813.5}}` |
 | `compilerVersion` | string \| null | `0.15.1010`; null if not read |
 | `ports` | object | when Initialize was answered: `{fs, debugger, language, formImage, liveBackup}` |
 | `projectInfo` | object | when the project loaded: `{name, version, visibility}` |
@@ -344,7 +368,8 @@ prints the `--exe` note there.
 | `dialogs` | array | always `[]` (there is no IDE page to open a box) |
 | `leftover` | string[] | text received after the last expected message: zero or one string |
 | `failed` | true | when the run failed with exit 2 or more |
-| `exited` | object | when the compiler exited: `{code}`, the raw exit code |
+| `exited` | object | when the compiler exited after Shutdown: `{code}`, the raw exit code as a signed number (as in version 6; `compiler.exitCode` is the unsigned one, and also for an exit without Shutdown) |
+| `liveness` | object | when a liveness rule ended a stage (section 5.1; never with `--liveness off`): `{rule, ms, baseline}` and, for R2, `event` and, when the event has one, `text`. `rule` is `"R1"`, `"R2"` or `"R6"`; `ms` is whole milliseconds from `baseline` (`"crash line"`, `"Executing line"`, `"success line"`) to the verdict (R1, R6) or to the event (R2); e.g. `{"rule":"R2","ms":2,"baseline":"Executing line","event":"stopped_at_error","text":"Invalid procedure call or argument"}`. From version 6 |
 
 ### 3.3 Added by `build` and `run`
 
@@ -393,7 +418,7 @@ prints the `--exe` note there.
 |---|---|
 | standard output | the result: text (2.1 to 2.3) or the one JSON line |
 | standard error | `tblaunch: <message>` for a refusal or a failure; `tblaunch: note: <note>` for notes (text mode); the `--exe` note; a truncation notice; no-broker notice |
-| the compiler's own standard error | not read: it is the NUL device (section 6.1). See 7.3 |
+| the compiler's own standard error | read to its end by a thread of tblaunch's (section 6.1, step 4): its last 4 KB in `compiler.stderrTail` (3.2), all of it in the `--child-stderr` file. Never copied to tblaunch's own streams. Version 6 made it the NUL device |
 
 ## 5. Phases and timeouts
 
@@ -403,27 +428,69 @@ Each stage runs between two events. The stage names are those of the docs repo's
 below, replaced by the `--harness` file, then a variable, then an option. Where the events differ
 from that page, section 8 lists it.
 
-| Stage | From | To | Default | Set by | On expiry |
-|---|---|---|---|---|---|
-| handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 |
-| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 10 s | file | exit 2, "no answer from the compiler within 10 s" |
-| setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 |
-| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen |
-| settle | the compile's end, or the latest late publish | 150 ms with no further publish (`SETTLE_MS`), at most 20 rounds | 150 ms | fixed | none: the rows are the latest of each file |
-| licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for |
-| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 |
-| (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides |
-| (inside build's limit) | push 236 with no reply, for `build` | more console lines | 250 ms (`PUSH_SETTLE_MS`), less what the limit has left | fixed | the build ends |
-| (inside build's limit) | the build's success line, for `run` | the Executing line | up to 5 s (`EXEC_START_MS`), less what the limit has left | fixed | exit 3 |
-| compilerRun | the Executing line | the sentinel, or the quiet period, or the cap | 10 s | `--compiler-run-timeout` (`--run-timeout`), `TB_COMPILER_RUN_TIMEOUT`, file | `timedOut`, the capture is kept |
-| compilerRunQuiet | the Executing line or the last output | no further output | 8 s | `--compiler-run-quiet`, `TB_COMPILER_RUN_QUIET`, file | the capture is taken as ended |
-| exeRun | the exe starts | it exits | 10 s | `--exe-run-timeout` (`--run-timeout`), `TB_EXE_RUN_TIMEOUT`, file | the job is terminated, exit 6 |
+| Stage | From | To | Default | Set by | On expiry | Liveness rule (5.1) |
+|---|---|---|---|---|---|---|
+| handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 | none |
+| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 10 s | file | exit 2, "no answer from the compiler within 10 s" | none (R1 is never armed before this reply) |
+| setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
+| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
+| settle | the compile's end, or the latest late publish | 150 ms with no further publish (`SETTLE_MS`), at most 20 rounds | 150 ms | fixed | none: the rows are the latest of each file | R1, as compile |
+| licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
+| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
+| (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides | none |
+| (inside build's limit) | push 236 with no reply, for `build` | more console lines | 250 ms (`PUSH_SETTLE_MS`), less what the limit has left | fixed | the build ends | none |
+| (inside build's limit) | the build's success line, for `run` | the Executing line | up to 5 s after the build's own waits (`EXEC_START_MS`), less what the limit has left | fixed | exit 3 | R6: 2 s from the success line (`LV_EXEC_START_MS`), less what the limit has left, exit 3 |
+| compilerRun | the Executing line | the sentinel, or the quiet period, or the cap | 10 s | `--compiler-run-timeout` (`--run-timeout`), `TB_COMPILER_RUN_TIMEOUT`, file | `timedOut`, the capture is kept | R2: a stop event ends it; R1: a crash line ends it, exit 4 |
+| compilerRunQuiet | the Executing line or the last output | no further output | 8 s | `--compiler-run-quiet`, `TB_COMPILER_RUN_QUIET`, file | the capture is taken as ended | R2: reached only by a procedure that neither returns nor stops |
+| exeRun | the exe starts | it exits | 10 s | `--exe-run-timeout` (`--run-timeout`), `TB_EXE_RUN_TIMEOUT`, file | the job is terminated, exit 6 | none |
+
+The limits stay as they are with the rules on: a rule only ends a stage sooner.
+
+### 5.1 Liveness rules (version 6)
+
+`--liveness on` (the default; section 2.6) turns on three rules that end a stage on an event instead of waiting for its
+limit (`plan/PLAN-liveness.md`, increment 1). `--liveness off` turns all three off, and every wait is version 5's. A rule
+that ends a stage sets the run's `liveness` field (3.2) and adds `(liveness rule Rn)` to the message; no rule has an
+exit code of its own: each gives the code the stage gives (the prefixes of the messages are unchanged).
+Source: `Session.twin`, `LvOutput`, `LvTimerProc`, `DebuggerItem`, `RunWait`.
+
+| Rule | Signal | Then | Message |
+|---|---|---|---|
+| R1 | an `output` event on the debugger channel with `"color":16580608` whose text starts `<digits> <hh:mm:ss.mmm> NATIVE EXCEPTION:` (the compiler's crash line; a program printing the words has the default colour), read **after the reply to AllProjectsLoaded**: every load prints a harmless `ACCESS_VIOLATION` line in that colour, which the debugger channel, connected after the load, does not see, and the gate keeps it so | the stage ends when 250 ms (`LV_DRAIN_MS`, checked every 50 ms) pass with no further `output` event. Setup or compile: exit 4. Build: the build's wait ends as the 2 s crash grace ends it, and the log decides (exit 5, the crash line the message); `run`: exit 4 | compile: `the compiler crashed: <line> (liveness rule R1)`, in place of version 5's ` (the root connection closed (code 1006))` suffix; build: `<the crash line> (liveness rule R1)` |
+| R2 | after the Executing line of a `run`, a `stopped_execution` (the procedure returned or ran `End`), `stopped_at_error` (an unhandled error or a failed `Debug.Assert`; its `text`, e.g. "Invalid procedure call or argument") or `stopped_at_breakpoint` (`Stop`) event. Before the Executing line these events say nothing (the debugger's attach sends a pair) | the wait ends at once (the event follows the procedure's last output on the same socket, so every line is read). A sentinel seen first wins, and no rule is recorded | exit 5 (a wrapped run with no sentinel): `the procedure ended before it returned (<event>[: <text>]; liveness rule R2); what it printed is printed all the same`. Unwrapped: exit 0 or 3 as before, no message |
+| R6 | the build's `[LINKER] SUCCESS created output file` line in a `run` | the Executing line must follow within 2 s of that line (healthy: at most 4 ms), else the run ends | exit 3: `no [RunAfterBuild] procedure ran: the console has no "[BUILD] Executing" line 2 s after the build's success line (liveness rule R6)` |
+
+The fixed crash grace (2 s) stays as a backstop beside R1. A `NATIVE EXCEPTION` line that the test hook
+`TBLAUNCH_TEST_END_COMPILER=native-exception` writes has no colour and is version 5's case.
 
 Fixed internal waits, not options: the crash grace after a `NATIVE EXCEPTION` line (2 s,
-`CRASH_GRACE_MS`), the wait for the compiler to exit after Shutdown (5 s, `EXIT_WAIT_MS`), the
+`CRASH_GRACE_MS`; R1's drain of 250 ms ends a coloured crash line's stage first), the wait for the compiler to exit after Shutdown (5 s, `EXIT_WAIT_MS`), the
 wait for the job to be empty (5 s, `Proc.JOB_EMPTY_TIMEOUT_MS`), the cache server's appearance
 (3 s) and its start lock (60 s), the run's poll slice (100 ms), the exe's wait step (150 ms) and
-fault-record retries (6 times 250 ms).
+fault-record retries (6 times 250 ms); from version 7, after a connection closes, the wait for the compiler's exit (1 s)
+and for its standard error to be read (200 ms), and at the end the wait for the standard error thread to read to the end
+of its pipe once the job is empty (1 s, then its read is cancelled).
+
+### 5.2 The phases in `--json` (version 7)
+
+`phases` (3.2) gives, for each phase reached, when it began and when it ended, in milliseconds from the start of the
+command (the base of `marks`). Source: `Session.twin`, `PhaseBegin`, `PhaseEnd`, `PhaseMark`; `ExeRun.StartTicks`.
+
+| Phase | `from` | `to` | Reached |
+|---|---|---|---|
+| `handshake` | the `launch` mark (just before the version gate and `CreateProcessW`) | the `handshake` mark (the 42 bytes), or the failed start | when a process was created |
+| `load` | the `handshake` mark | the `AllProjectsLoaded reply` mark | after a handshake |
+| `setup` | the `AllProjectsLoaded reply` mark | the `StartCompiler reply` mark | after the load |
+| `compile` | the `StartCompiler reply` mark | the end of the settle: the rows are final | after the setup |
+| `licence` | the start of the wait for root push 250 | the `licence result` mark | only when tblaunch waited for it (not with a short key, `--community`, or a result already in) |
+| `build` | `doBuild sent` | `build done`; for `run`, the Executing line when it came | when `doBuild` was sent |
+| `compilerRun` | the Executing line | the `run done` mark: the end of the run's wait (the sentinel, a stop event, the quiet period, the limit, the cap) | `run`, when the Executing line came |
+| `compilerRunQuiet` | the later of the Executing line and the last output | `run done` (equal to `compilerRun.to`): the quiet stretch the wait ended in | as `compilerRun`, when its wait reached `run done` (not when a failure, such as a crash, ended it) |
+| `exeRun` | the exe resumed | its wait ended (its exit, or the job ended at the limit) | `run --exe`, when the exe ran |
+
+A phase the command stopped in (a failure, a limit, a crash) ends where tblaunch stopped waiting, so `to` is never
+null; the exit code and `message` say why it ended. `handshake.to` equals `load.from`, `load.to` equals `setup.from`,
+`setup.to` equals `compile.from`, and for a run `build.to` equals `compilerRun.from`.
 
 ## 6. How things are done
 
@@ -438,10 +505,17 @@ fault-record retries (6 times 250 ms).
 3. A job object with `KILL_ON_JOB_CLOSE` and a completion port is created. The compiler, its
    native debugger and anything it starts end when this process ends, however it ends.
 4. A named pipe (unique name, first instance, no remote clients) is made. Its write end is the
-   stub's standard output; the NUL device is its standard input and standard error.
-5. `"<install>\bin\<stub>.exe" --compiler=0` is started with `<install>\bin` as its current
-   folder and the flags `CREATE_SUSPENDED`, `NORMAL_PRIORITY_CLASS`, `CREATE_NO_WINDOW`, assigned
-   to the job, then resumed.
+   stub's standard output; the NUL device is its standard input. **Its standard error** (version 7; NUL before) is an
+   anonymous pipe of 64 KB (`ChildErr.twin`), read by a thread of tblaunch's own from before the process runs its
+   first instruction until the pipe's end (every process that holds its write end has ended), whatever the main
+   thread waits for, so a full pipe never stalls the child (checked: 5.9 MB written by a wrapper before the stub
+   starts, against the 64 KB pipe, and the compile is exit 0 in 1.2 s). The thread keeps a ring of the last 4096 bytes
+   and, with `--child-stderr <file>`, writes every byte to the file as it reads it: one 64 KB buffer and the ring,
+   whatever the volume. The file (relative to tblaunch's current folder) is created anew before the process starts;
+   one that cannot be: exit 2, no process started, `--child-stderr: <full path> could not be created (error N)`.
+5. `"<install>\bin\<stub>.exe" --compiler=0` (or the `--stub` command line, 6.6) is started with `<install>\bin` as
+   its current folder and the flags `CREATE_SUSPENDED`, `NORMAL_PRIORITY_CLASS`, `CREATE_NO_WINDOW`, assigned
+   to the job, then (after the standard error thread is started) resumed.
 6. The handshake: the first 42 bytes of the pipe (read overlapped, waiting on the read and the
    stub's process handle together): a little-endian DWORD, the root channel's port, then a
    38-character braced GUID, the key every channel's URL carries. The key lets whoever holds it
@@ -496,28 +570,50 @@ only the build: checked on BETA 1010 with `phase3/np1-probe`, whose procedure pr
 `debugOptions`), through this answer alone, with no override passed to `loadProjectFromMemory` (request 2);
 tbrun gives the same counts on the same tree.
 
+### 6.6 `--stub <command line>` (version 7)
+
+Starts the caller's command line in place of `"<install>\bin\<stub>.exe" --compiler=0` (`Proc.Launch`), so that a
+debugger, a DLL host of the caller's own, or `wsl.exe ... lhost.py` (a compiler hosted under peload in WSL 2, which
+forwards 127.0.0.1) can run the compiler. Taken by `compile`, `build` and `run`. Nothing else changes: the stub is
+still chosen (6.1, step 1) and the version gate still reads the DLL of `--ide`'s install for it (section 1); the job,
+the suspended start, the current folder `<install>\bin`, the handshake pipe as standard output, NUL as standard
+input, the standard error pipe (6.1, step 4) and the 42-byte handshake read are as without it.
+
+- **The value is one argument** to tblaunch (quoted for whatever shell starts tblaunch), and it is the whole command
+  line. tblaunch replaces every `{stub}` in it with the full path of the stub it would have started, in double
+  quotes when the path holds a space or a tab, and **appends nothing**: `--compiler=0` is the caller's to write, so
+  `--stub "{stub} --compiler=0"` starts what tblaunch starts without `--stub` (checked: the same exit, text and
+  `--json` apart from times, pids, ports and `stubCommand`, for `compile`, `build` and `run`).
+- **The line is not parsed by tblaunch.** It goes to `CreateProcessW` as `lpCommandLine` with no application name:
+  Windows takes the program from the first token (in double quotes, or up to the first space or tab), adds `.exe`
+  when it has no extension, and looks for it in tblaunch's own folder, tblaunch's current folder, the system folders,
+  then `PATH`. The program splits the rest itself (a C program by the Microsoft C rules, `cmd.exe` by its own).
+- **The program's standard output must begin with the 42 handshake bytes**, written by the stub it starts or by
+  itself. A wrapper must keep its own output off standard output (or write after the handshake: what follows the 42
+  bytes is left in the pipe); its standard error is free (read as the compiler's, 6.1 step 4). The stub it starts
+  inherits the three handles when it is started with inheritance, as `cmd /c` does.
+- **Everything it starts is in tblaunch's job**, and ends when tblaunch ends, however it ends (checked: `cmd /c {stub}
+  --compiler=0` with a run whose procedure never returns; tblaunch killed by its pid; `cmd.exe`, the stub and its
+  native debugger ended).
+- `compilerPid` and `compiler.pid` are the pid of the program started; when it is a wrapper, PreInitialize returns the
+  compiler's own and a note says so (`PreInitialize returned pid <n>, not the <m> that was started`).
+  `compiler.exitCode` is the wrapper's (for `cmd /c`, the stub's).
+- `stubCommand` in `--json` (3.2) is the line started, `{stub}` expanded.
+- Errors, each exit 2 before anything is loaded: a value of only spaces or tabs, `tblaunch: --stub needs a command line,
+  not only spaces` (nothing started; an empty value is refused as every empty value is); `CreateProcessW` fails,
+  `--stub: CreateProcessW for the command line <line> failed (error <n>)` (2 for a program not found); the program
+  ends before 42 bytes, `the compiler ended with exit code <n> before its handshake`; none within the handshake limit,
+  `no handshake from the compiler within 10 s`.
+
+Examples: `--stub "cmd /c {stub} --compiler=0"`;
+`--stub "wsl.exe -d Ubuntu-24.04 -u root -e python3 /path/accept/lhost.py ..."` (no `{stub}`: the host has its own).
+
 ## 7. Agreed, not yet implemented
 
 Nothing in this section is in `out/launcher/tblaunch.exe`. Each item is marked **not built**.
 **Each item raises the contract version when it is built** and gets an entry under Versions;
-the item then moves into sections 1 to 6. (7.0 to 7.2 were built as version 2 and moved; the
-numbers 7.3 to 7.5 are kept, since other notes refer to them.)
-
-### 7.3 For `launcher-re 20` (the `linux/` sub-project) (not built)
-
-Agreed 2026-10-17 so that `linux/client/tbclient.py` can retire for tblaunch. The order is the owner's.
-
-- **A. `--stub "<command line>"`.** Replaces only the stub exe and `--compiler=0`. The stdout pipe,
-  the suspended start, the job (a debugger ends with tblaunch), the 42-byte handshake read and the
-  version gate on `--ide`'s DLL stay. Uses: their own DLL hosts, a debugger (cdb/gdb), and
-  `wsl.exe ... lhost.py` driving a compiler hosted under peload in WSL 2 (127.0.0.1 forwarded).
-- **B. The compiler's ending.** `--json` gains `compiler: {pid, exitCode (the raw DWORD), stderrTail (last 4 KB)}`;
-  `--child-stderr <file>` writes all of its standard error; the "root connection closed" message
-  names the exit code and the tail's last line. Standard error is drained concurrently with the
-  handshake and the run, so a full pipe never stalls the child.
-- **C. Phase marks.** The pid (with B) and `--json` marks named by the phases of section 2.6 (the
-  names `handshake`, `load`, `setup`, `compile`, `licence`, `build`, `compilerRun`, `compilerRunQuiet`,
-  `exeRun`). The `linux/` session is told when the timeouts are final.
+the item then moves into sections 1 to 6. (7.0 to 7.2 were built as version 2 and moved, 7.3 as
+version 7; the numbers 7.4 and 7.5 are kept, since other notes refer to them.)
 
 ### 7.4 Rule for notes
 
@@ -570,7 +666,44 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 5.
+A build that reports none is version 1. The newest is 7.
+
+### Version 7 (2026-10-18)
+
+The former item 7.3, agreed 2026-10-17 with `launcher-re 20` so that the `linux/` sub-project's
+`linux/client/tbclient.py` can retire for tblaunch; ordered by the owner before native parity. Changes from version 6:
+
+- **`--stub <command line>`** on `compile`, `build` and `run` (sections 2.1, 6.6): the command line is started in place
+  of `"<stub>" --compiler=0`, `{stub}` expanded to the stub's path, nothing appended. `stubCommand` in `--json` (3.2).
+  Version 6 has no such option (an unknown option, exit 2).
+- **The compiler's standard error is read** (section 6.1, step 4; version 6 gave it NUL), by a thread of its own, so it
+  never stalls the child; **`--child-stderr <file>`** writes all of it to a file (version 6: an unknown option).
+- **`compiler`** in the run object (3.2): `{pid, exitCode, stderrBytes, stderrTail}`, and `stderrFile`.
+- **A closed connection's message names the compiler's ending** (section 2.1): `(code 1006; the compiler exited with
+  code 999; nothing on its standard error)` where version 6 had `(code 1006)`. The prefixes of the messages are
+  unchanged, and so is every exit code. After a close tblaunch waits up to 1 s for the compiler to exit (it closes its
+  connections as it ends, so the wait is short) and 200 ms for its standard error.
+- **`phases`** in the run object (3.2, 5.2): `{from, to}` for each phase of section 2.6 reached.
+- **No new exit code**, and nothing else changes without the new options. `contractVersion` is 7. The limits and their
+  defaults are unchanged.
+
+### Version 6 (2026-10-18)
+
+Liveness increment 1 of `plan/PLAN-liveness.md` (R2, R6, R1), chosen by the owner: a compiler that has said it is done,
+or crashed, is not waited for until a limit. Every rule is an event the compiler sends, not a heuristic. Changes from
+version 5:
+
+- **`--liveness on|off`** on `compile`, `build`, `run` and `--version` (default `on`; variable `TB_LIVENESS`; section
+  2.6). With `off` every phase behaves as in version 5. Version 5 has no such option (an unknown option, exit 2).
+- **R2**: in a `run`, the procedure's stop event after the Executing line ends the wait (version 5: the 8 s quiet
+  period). **R6**: the Executing line must follow the build's success line within 2 s (version 5: 5 s after the build's
+  own waits). **R1**: a crash line in the compiler's colour, read after the load, ends the stage 250 ms after the last
+  output (version 5: the 2 s crash grace, or the socket drop about 0.85 s after the line). Section 5.1.
+- **No new exit code.** The messages of a stage a rule ended keep their prefixes and add `(liveness rule Rn)`; R2's
+  exit-5 message names the event in place of the quiet period, R6's says `2 s after the build's success line`, R1's
+  compile message drops the `(the root connection closed ...)` suffix.
+- **`liveness`** in the run object (3.2) when a rule ended a stage; **`"liveness":true|false`** in `--version --json`.
+- `contractVersion` is 6. The limits and their defaults are unchanged.
 
 ### Version 5 (2026-10-18)
 
@@ -648,6 +781,6 @@ Asked for by the owner, so that the docs repo's tools and the `linux/` sub-proje
 committed statement to rely on in place of scattered notes. It has no `--version`, no
 `contractVersion`, no `--harness`, no `--stub`, no per-phase timeout options, no `compiler` object
 in the JSON, no `--compiler-options`, `--tests`, `--project-id` or `--raw`, and an LLVM refusal
-line does not fail a build that wrote its file. Sections 1 to 6 describe version 4; the Version 4, 3 and 2 lists above
+line does not fail a build that wrote its file. Sections 1 to 6 describe version 7; the Version 7, 6, 5, 4, 3 and 2 lists above
 say what differs for a version 1 build (its timeouts were compile 60 s, build 120 s, compilerRun 120 s,
 compilerRunQuiet 2500 ms, exeRun 120 s, set by `--timeout`, `--run-timeout` and `--quiet <ms>`).

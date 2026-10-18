@@ -47,12 +47,35 @@ Module Proc
         hPort As LongPtr
         hPipe As LongPtr
         Assigned As Boolean
+        Exited As Boolean           ' the process ended before this program ended it (NoteExit); ExitCode is its code
+        ExitCode As Long            ' the raw DWORD GetExitCodeProcess gave, as a Long (UnsignedText prints it)
     End Type
 
     Private freq As LongLong
     Private pipeSeq As Long
     ' True when the last StartCompiler failed at the version gate (the caller's exit code is 2 then, not its own).
     Public StartRefused As Boolean
+    ' --stub (contract 7, section 6.1): the command line started in place of "<stub>" --compiler=0; "" for the stub.
+    Private stubCmd As String
+    ' The command line the last Launch started (StubCommandLine), "{stub}" expanded.
+    Private lastCmd As String
+
+    ' --stub <command line>: what is started in place of the stub and --compiler=0. "{stub}" in it stands for the full path
+    ' of the stub this program would have started, in double quotes when it holds a space or a tab. Nothing is appended.
+    Public Sub SetStub(ByVal CommandLine As String)
+        stubCmd = CommandLine
+    End Sub
+
+    ' The command line the last start used, when --stub was given; "" otherwise.
+    Public Function StubCommandLine() As String
+        If Len(stubCmd) = 0 Then Return ""
+        Return lastCmd
+    End Function
+
+    Private Function QuoteIfSpaced(ByVal Path As String) As String
+        If InStr(Path, " ") > 0 Or InStr(Path, vbTab) > 0 Then Return """" & Path & """"
+        Return Path
+    End Function
 
     ' ---- the clock ----------------------------------------------------------------
 
@@ -287,8 +310,8 @@ Module Proc
         End If
 
         ' The pipe: the read end is ours, overlapped and not inheritable; the write
-        ' end is inheritable, and is the stub's stdout. The NUL device is its stdin
-        ' and stderr.
+        ' end is inheritable, and is the stub's stdout. The NUL device is its stdin.
+        ' Its stderr is a pipe of ChildErr's, read by a thread of its own (contract 7).
         pipeSeq += 1
         Dim pipeName As String = "\\.\pipe\tblaunch-" & CStr(GetCurrentProcessId()) & "-" & CStr(pipeSeq) & "-" & CStr(NowTicks() And &HFFFFFF)
         C.hPipe = CreateNamedPipeW(StrPtr(pipeName), PIPE_ACCESS_INBOUND Or FILE_FLAG_OVERLAPPED Or FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS, 1, 1048576, 1048576, 0, 0)
@@ -314,6 +337,12 @@ Module Proc
             Why = Failed("opening NUL", e)
             Return False
         End If
+        Dim hErr As LongPtr
+        If Not ChildErr.Begin(hErr, Why) Then
+            CloseHandle hWrite
+            CloseHandle hNul
+            Return False
+        End If
 
         ' The process, suspended. The command line goes in a buffer of its own,
         ' because CreateProcessW may write to it.
@@ -322,20 +351,36 @@ Module Proc
         si.dwFlags = STARTF_USESTDHANDLES
         si.hStdInput = hNul
         si.hStdOutput = hWrite
-        si.hStdError = hNul
+        si.hStdError = hErr
         Dim pi As PROCESS_INFORMATION
-        Dim cmd As String = """" & exe & """ --compiler=0"
+        ' --stub: the caller's command line, "{stub}" expanded, with no application name, so that CreateProcessW finds
+        ' its program as it does for a command line (this exe's folder, the current folder, the system folders, PATH).
+        Dim cmd As String
+        Dim appName As LongPtr
+        If Len(stubCmd) > 0 Then
+            cmd = Replace$(stubCmd, "{stub}", QuoteIfSpaced(exe))
+            appName = 0
+        Else
+            cmd = """" & exe & """ --compiler=0"
+            appName = StrPtr(exe)
+        End If
+        lastCmd = cmd
         Dim cmdBytes() As Byte
         ReDim cmdBytes(Len(cmd) * 2 + 1)
         RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
         Dim t0 As LongLong = NowTicks()
-        Dim made As Long = CreateProcessW(StrPtr(exe), VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, StrPtr(binDir), VarPtr(si), VarPtr(pi))
+        Dim made As Long = CreateProcessW(appName, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, StrPtr(binDir), VarPtr(si), VarPtr(pi))
         e = Err.LastDllError
-        ' The stub has its own copies of both handles now.
+        ' The stub has its own copies of the three handles now.
         CloseHandle hWrite
         CloseHandle hNul
+        CloseHandle hErr
         If made = 0 Then
-            Why = Failed("CreateProcessW for " & exe, e)
+            If Len(stubCmd) > 0 Then
+                Why = Failed("--stub: CreateProcessW for the command line " & cmd, e)
+            Else
+                Why = Failed("CreateProcessW for " & exe, e)
+            End If
             Return False
         End If
         C.hProcess = pi.hProcess
@@ -348,6 +393,11 @@ Module Proc
             Return False
         End If
         C.Assigned = True
+        ' standard error is read from before the first instruction runs
+        If Not ChildErr.StartDrain(Why) Then
+            CloseHandle pi.hThread
+            Return False
+        End If
         ResumeThread pi.hThread
         CloseHandle pi.hThread
 
@@ -505,6 +555,8 @@ Module Proc
     ' failed) is ended by its own handle instead.
     Public Function EndCompiler(ByRef C As CompilerProcess, ByRef Why As String) As Boolean
         Dim emptied As Boolean = True
+        ' its own exit code, when it has ended before this program ends it
+        NoteExit C, 0
         If C.Assigned Then
             TerminateJobObject C.hJob, 1
             emptied = WaitJobEmpty(C.hPort, JOB_EMPTY_TIMEOUT_MS)
@@ -514,7 +566,36 @@ Module Proc
         End If
         If Not emptied Then Why = "the compiler's processes did not end within " & CStr(JOB_EMPTY_TIMEOUT_MS \ 1000) & " s"
         CloseHandles C
+        ' every process of the job has ended, so every write end of its standard error is closed: the thread reads
+        ' to the end of the pipe
+        ChildErr.Finish 1000
         Return emptied
+    End Function
+
+    ' True when the process has ended, after waiting up to WaitMs for it; then C.Exited and C.ExitCode say so and
+    ' with what code (the first time only). False when it is still running, or was never started.
+    Public Function NoteExit(ByRef C As CompilerProcess, ByVal WaitMs As Long) As Boolean
+        If C.Exited Then Return True
+        If C.hProcess = 0 Then Return False
+        If WaitForSingleObject(C.hProcess, WaitMs) <> WAIT_OBJECT_0 Then Return False
+        Dim code As Long
+        If GetExitCodeProcess(C.hProcess, code) = 0 Then Return False
+        C.Exited = True
+        C.ExitCode = code
+        Return True
+    End Function
+
+    ' An exit code, the raw DWORD, as an unsigned decimal number (3221225477, not -1073741819).
+    Public Function UnsignedText(ByVal Code As Long) As String
+        If Code >= 0 Then Return CStr(Code)
+        Return CStr(CLngLng(Code) + CLngLng(&H7FFFFFFF) * 2 + 2)
+    End Function
+
+    ' An exit code for a message: the decimal number, and the hexadecimal one when its top bit is set (an NTSTATUS,
+    ' such as 0xC0000005).
+    Public Function ExitCodeText(ByVal Code As Long) As String
+        If Code >= 0 Then Return CStr(Code)
+        Return UnsignedText(Code) & " (0x" & Hex$(Code) & ")"
     End Function
 
     ' Test aid (TBLAUNCH_TEST_END_COMPILER=build, see NOTES.md): the compiler's process ended at once with

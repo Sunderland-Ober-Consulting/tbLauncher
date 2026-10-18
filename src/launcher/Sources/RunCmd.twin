@@ -79,6 +79,8 @@ Module RunCmd
         Session.SetCommunity community
         Session.SetBuild True, outDir, noRegister
         Session.SetCompilerOptions Opts.EffectiveOptions(o), Opts.OptionName(o)
+        Proc.SetStub o.StubCmd
+        If Len(o.ChildStderr) > 0 Then ChildErr.SetFile Install.FullPath(o.ChildStderr) Else ChildErr.SetFile ""
         Session.SetProjectId o.ProjectId
         Pack.SetExe doExe
         Pack.SetSink printSink
@@ -113,6 +115,7 @@ Module RunCmd
             Else
                 If ExeRun.Run(built, Harness.ExeRunMs(), exeNote) Then
                     exeRan = True
+                    Session.PhaseMark "exeRun", ExeRun.StartTicks(), ExeRun.EndTicks()
                     exeNote = ExeRun.Message()
                     If code = 3 Then code = 0
                     If code = 0 And ExeRun.Verdict() <> 0 Then code = ExeRun.Verdict()
