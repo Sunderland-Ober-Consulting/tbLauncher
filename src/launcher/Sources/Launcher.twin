@@ -76,7 +76,7 @@ Oops:
         t = "tblaunch " & Harness.TBLAUNCH_VERSION & " (contract " & CStr(Harness.CONTRACT_VERSION) & "): compiles, builds and runs twinBASIC projects without the IDE" & vbCrLf
         t = t & "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--raw] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
         t = t & "       tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--buildAndExit32 | --buildAndExit64]" & vbCrLf
         t = t & "       tblaunch export <project> <folder> [--overwrite]" & vbCrLf
@@ -204,9 +204,11 @@ Oops:
         t = t & "           --compiler-run-timeout s (default 10) after the procedure started. A project folder is wrapped as" & vbCrLf
         t = t & "           tbrun wraps a probe (in its packed copy only; a missing sentinel is then exit 5); --no-wrap," & vbCrLf
         t = t & "           --sentinel <line> (the project prints its own) and a packed file leave it as it is, and" & vbCrLf
-        t = t & "           --expect-sentinel makes a missing sentinel exit 5 then. the timeout options, --llvm, --out, --no-register, --json are build's; --json adds a" & vbCrLf
+        t = t & "           --expect-sentinel makes a missing sentinel exit 5 then. --raw prints the console's timestamp column as tbrun --raw does: HH:MM:SS.mmm" & vbCrLf
+        t = t & "           and a space before the first line of each console entry (--json: run.raw, the same lines; run.output is never stamped)." & vbCrLf
+        t = t & "           the timeout options, --llvm, --out, --no-register, --json are build's; --json adds a" & vbCrLf
         t = t & "           run object. Exit codes are tbrun's: 0 captured, 1 compile errors, 2 refused or failed (a" & vbCrLf
-        t = t & "           failed build included), 3 no output, 4 the compiler crashed, 5 the procedure ended before it" & vbCrLf
+        t = t & "           failed build and a compile that never settled included), 3 no output, 4 the compiler crashed, 5 the procedure ended before it" & vbCrLf
         t = t & "           returned. Exit 2 after a build that wrote its exe, when the failure is the compiler's own run's, says so in" & vbCrLf
         t = t & "           run.compilerRun {failed, message} (after the Executing line) or run.buildLogFailure (before it), and --exe still runs the exe." & vbCrLf
         t = t & "           --exe also runs the exe the build wrote (give --out) on a private desktop, in a kill-on-close job, with" & vbCrLf

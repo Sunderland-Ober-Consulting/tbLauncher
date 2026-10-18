@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 10.0 (contract 10), 2026-10-18
+
+### Added
+
+- `tblaunch run --raw` prints the console's timestamp column, as `tbrun --raw` does. The first line of each console
+  entry starts with its time, `HH:MM:SS.mmm`, and a space; the other lines of an entry have no time. The time is the
+  one the compiler sent with the output, or else the local time when the output arrived. With `--json`, `run.raw`
+  holds these lines; `run.output` is never stamped, and the checks on the capture read it. `compile` and `build`
+  refuse `--raw` (exit 2).
+
+### Changed
+
+- `tblaunch run` exits 2, not 3, when the compile never settles within `--compile-timeout`, as `tbrun` does (3 is
+  its "no output"). `compile` and `build` still exit 3.
+
 ## 9.1 (contract 9), 2026-10-18
 
 ### Fixed

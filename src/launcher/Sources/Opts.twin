@@ -41,6 +41,7 @@ Module Opts
         PrintSink As Boolean
         ExpectSentinel As Boolean
         NoWrap As Boolean
+        Raw As Boolean
         MaxOutText As String
         SentinelArg As String
         CompilerOptions As String   ' --compiler-options, or "+llvm" for --llvm; "" when neither was given
@@ -93,6 +94,9 @@ Module Opts
             Case "--no-wrap"
                 If Verb < VERB_RUN Then Return False
                 O.NoWrap = True
+            Case "--raw"
+                If Verb < VERB_RUN Then Return False
+                O.Raw = True
             Case Else
                 Return False
         End Select

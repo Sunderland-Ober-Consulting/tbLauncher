@@ -197,9 +197,25 @@ even with `--no-cache-server`). A settings text or an attribute that holds `llvm
 | `--max-output` | lines, 1 to 2000000 | 200000 | the most lines kept (and 16 million characters); past it the run ends as a timeout does, `truncated` and `droppedLines` say so, exit 5 |
 | `--sentinel` | line | `[tbrun] the probe returned` | the line the project prints when its procedure returns |
 | `--no-wrap` | none | off | do not add tbrun's wrapper to the packed copy of a folder |
+| `--raw` | none | off | (version 10) keep the console's timestamp column, as `tbrun --raw` does; `compile` and `build` refuse it (unknown option, exit 2). See below |
 | `--expect-sentinel` | none | off | a missing sentinel is exit 5 |
 | `--exe` | none | off | also run the exe the build wrote (below) |
 | `--print-sink` | none | off | needs `--exe`, else exit 2. Adds a predeclared class `TbRun` that implements `VB.IVBPrint` (so `TbRun.Print` does the statements layout; `Out`, `Cls` and `tbrun_InIDE` as well) and sets `overrideSymbol *VB` on the VB reference in the packed copy of `Settings` |
+
+**`--raw`** changes what is printed and never what is checked, as tbrun's. The page's console is a list of
+entries, each a stamp and a text. tblaunch models the page's rules: an entry stays open until a text that ends with
+CR LF; the text that arrives while an entry is open is appended to it and gets no stamp. The page tells its open
+entry by the entry's index, so the console's first entry (index 0) is never open: the empty entry that `Debug.Cls`
+adds is that entry and takes no text, and the first line printed after a `Debug.Cls` has a stamp of its own. (If a
+line is left open by `Debug.Print x;` when `Debug.Cls` runs, the page keeps appending to that entry, which the clear
+removed: the text up to the next CR LF is lost in the page, and so in tbrun, with or without `--raw`. tblaunch keeps
+the line; that is a difference in the capture itself, not in `--raw`.) The stamp is the `time` of the output event
+when it has one, else the local time at arrival, `HH:MM:SS.mmm` with zero padding. In text mode the first line of an entry is `STAMP`, a space and the line
+(`STAMP ` alone for an empty line), and the other lines of the entry (a `vbCrLf` inside the text) are bare. The lines
+of the capture, `run.output` and every check on them (the sentinel, the failure lines) are the same with and without
+`--raw`; with `--json`, `run.raw` (section 3.4) holds the printed lines. A line of the build log that is in the
+capture (a project that does not start with `Debug.Cls`) is stamped from its event's `time` or its arrival; the
+`--exe` lines are never stamped.
 
 A project folder is wrapped as tbrun wraps a probe, in the packed copy only; the wrapper prints
 the sentinel when the probe's Sub returns, and a missing sentinel is then exit 5. A packed
@@ -250,7 +266,7 @@ Exit codes (tbrun's where they apply):
 |---|---|
 | 0 | the output was captured |
 | 1 | the project has compile errors |
-| 2 | refused or failed: a failed build (an LLVM refusal is 5), a failure line of the compiler's own run other than an LLVM refusal, `--exe` with no exe; the version gate |
+| 2 | refused or failed: a compile that never settled (version 10; tbrun's code, where `compile` and `build` give 3), a failed build (an LLVM refusal is 5), a failure line of the compiler's own run other than an LLVM refusal, `--exe` with no exe; the version gate |
 | 3 | no output: the procedure did not start, or printed nothing after its last `Debug.Cls` (becomes 0 with `--exe` once the exe has run) |
 | 4 | the compiler crashed |
 | 5 | the procedure ended before it returned (a missing expected sentinel), the capture was truncated, or the build failed with an LLVM refusal anywhere in the console (section 2.2; any other failed build is 2) |
@@ -500,6 +516,7 @@ prints the `--exe` note there.
 | Field | Type | Meaning |
 |---|---|---|
 | `output` | string[] | the capture: the console after the last `Debug.Cls`, blank ends trimmed, the sentinel line removed |
+| `raw` | string[] | only with `--raw` (version 10): the lines of `output` as `tbrun --raw` prints them, the first line of each console entry with its `HH:MM:SS.mmm` stamp and a space before it (section 2.3) |
 | `erased` | string[] | every line a `Debug.Cls` removed, oldest first |
 | `executing` | string \| null | the last `[BUILD] Executing '...'` line |
 | `returned` | boolean \| null | true: the sentinel came and only the compiler's "Waiting for remaining forms to close..." follows it. false: a sentinel was expected and is missing. null: none expected |
@@ -740,8 +757,6 @@ it). Still planned there, under the names tbbuild and tbrun use:
 |---|---|
 | `--tests`, `--only <names>`, exit 7 | run each `[TestCase]` as tbrun `--tests` does; exit 7 when a case failed |
 | `crashFiles` | the files the compiler was parsing when it crashed, in the JSON, named as tbbuild names them |
-| `--raw` | keep the console's timestamp column (the debugger channel does carry `time`) |
-| the exit of an unsettled `run` | aligned with tbrun's |
 
 Not planned, structurally IDE-only: `--keep`, `--show`, `--hide`, `--port`, `dialogs` from a page.
 
@@ -786,7 +801,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 9.
+A build that reports none is version 1. The newest is 10.
+
+### Version 10 (2026-10-18)
+
+Native parity steps 2 and 3 (`plan/PLAN-native-parity.md`): the docs tools can use tblaunch under the names and codes
+tbrun uses. Changes from version 9:
+
+- **`run --raw`** (section 2.3, 3.4). In version 9, `--raw` is an unknown option (exit 2) on `run` as on the other
+  verbs; `compile` and `build` still refuse it. Without `--raw` nothing changes: `run.output` and the text output are
+  version 9's byte for byte. With it, text mode stamps the first line of each console entry and `--json` adds `run.raw`.
+- **`run` exits 2, not 3, when the compile never settles** (section 2.3, tbrun's code: its exit 3 is "no output"). The
+  message is the same. `compile` and `build` still exit 3.
+- **tblaunch is 10.0** (`--version --json` has `"version":"10.0"`, the exe's file version is 10.0.0.0), and
+  `contractVersion` is 10. Nothing else changes.
 
 ### Version 9 (2026-10-18)
 

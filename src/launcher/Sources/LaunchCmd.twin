@@ -102,6 +102,7 @@ Module LaunchCmd
             Pack.SetExe O.DoExe
             Pack.SetSink O.PrintSink
             Session.SetRun Harness.CompilerRunQuietMs(), Harness.CompilerRunMs(), O.ExpectSentinel, O.SentinelArg, (Not O.NoWrap) And Len(O.SentinelArg) = 0, MaxOutLines
+            Session.SetRaw O.Raw
         End If
     End Sub
 

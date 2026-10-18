@@ -25,7 +25,7 @@
 ' The licence key is read from the registry (never written), goes into PreInitialize's body, and
 ' is never put in any text this module returns. Nor is the compiler's own key.
 '
-' Exit codes, as tbbuild's: 0 clean, 1 errors, 2 the harness failed, 3 the compile never settled,
+' Exit codes, as tbbuild's: 0 clean, 1 errors, 2 the harness failed, 3 the compile never settled (2 for run, as tbrun's),
 ' 4 the compiler crashed (a NATIVE EXCEPTION on the debugger channel, or its connections closing).
 Module Session
 
@@ -109,6 +109,22 @@ Module Session
     Private oSentinel As String          ' --sentinel: the line that says the procedure returned (TBRUN_SENTINEL; check_examples' dispatcher prints "[tbx-run] done")
     Private bRaw() As String
     Private bRawCount As Long
+    ' run --raw (contract 10): the console's timestamp column, kept beside the lines and never in them, so that the capture and
+    ' every check on it are the same with and without --raw. The page's console is a list of entries, each a stamp and a text
+    ' (debugOutputPartial): an entry stays open until a text ends with CR LF, and text that arrives while one is open is appended
+    ' to it and gets no stamp. The page tells its open entry by the entry's index, so the console's first entry (index 0) is never
+    ' open: Debug.Cls (clearDebugConsole) adds an empty stamped entry, which is that first one and takes no text (r45a, read from
+    ' the page), so the first line after a Debug.Cls has a stamp of its own. A stamp is the output event's `time`, else the local
+    ' time at arrival. bStamp(i) belongs to bRaw(i): the stamp of the entry that line starts, "" for a line inside an entry (a line
+    ' after a line feed in its text, or text appended to it).
+    Private oRaw As Boolean              ' set by SetRaw
+    Private bStamp() As String
+    Private bStampCount As Long
+    Private bItemCount As Long           ' the entries the page's console holds (counted from the last Debug.Cls; it starts with one: the IDE's own lines)
+    Private bItemOpen As Boolean         ' the page's partial entry is open
+    Private bPendStamp As String         ' the stamp of the entry whose first line has not begun, "" when none waits
+    Private bLineStamp As String         ' the stamp of the line being built in bPartial
+    Private rRunStamp() As String        ' bStamp, for the lines of rRunOut
     Private cStart As Long               ' index in bLines of the first line since the last clear
     Private rErased() As String          ' every line a clearDebugConsole event removed, oldest first
     Private rErasedCount As Long
@@ -178,6 +194,18 @@ Module Session
     Private Declare PtrSafe Function SsDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
     Private Declare PtrSafe Function SsSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
     Private Declare PtrSafe Function SsKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
+    Private Declare PtrSafe Sub SsGetLocalTime Lib "kernel32" Alias "GetLocalTime" (ByRef lpSystemTime As SsSystemTime)
+
+    Private Type SsSystemTime
+        wYear As Integer
+        wMonth As Integer
+        wDayOfWeek As Integer
+        wDay As Integer
+        wHour As Integer
+        wMinute As Integer
+        wSecond As Integer
+        wMilliseconds As Integer
+    End Type
 
     ' ---- the options and the result ---------------------------------------------------
 
@@ -493,6 +521,11 @@ Module Session
         bExecWaitMs = 0
         rLlvmRefused = False
         bRawCount = 0
+        bStampCount = 0
+        bItemCount = 1
+        bItemOpen = False
+        bPendStamp = ""
+        bLineStamp = ""
         cStart = 0
         rErasedCount = 0
         eExecIdx = -1
@@ -594,6 +627,9 @@ Module Session
             If Not ok And Not isDone Then
                 If Len(crashText) > 0 Then
                     sFail 4, "the compiler crashed: " & crashText
+                ElseIf oRun Then
+                    ' tbrun's exit: 3 is its "no output", so an unsettled compile is 2 (contract 2.3)
+                    sFail 2, NeverSettledMessage()
                 Else
                     sFail 3, NeverSettledMessage()
                 End If
@@ -1443,7 +1479,16 @@ Oops:
             If o.Kind <> jkString Then Exit Sub
             If lvOn Then LvOutput body, o.StrValue
             If phase = PH_BUILD Then
-                BuildOutput o.StrValue
+                Dim evTime As String
+                If oRaw Then
+                    ' the page stamps an entry with the event's time when it has one (debugOutputPartial)
+                    Dim tv As JsonValue = body.Find("time")
+                    If Not tv Is Nothing Then
+                        If tv.Kind = jkString Then evTime = tv.StrValue
+                    End If
+                    If Trace.IsOn() Then Trace.Log "output event time: " & IIf(Len(evTime) > 0, evTime, "(none)")
+                End If
+                BuildOutput o.StrValue, evTime
                 Exit Sub
             End If
             If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 And Len(crashText) = 0 Then
@@ -2322,12 +2367,25 @@ Oops:
         bLastOut = Proc.NowTicks()
         If Len(ConsoleText.JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
         bPartial = ""
+        ' the page clears, then adds an empty entry (event_clearDebugConsole): the first of the cleared console, so it takes no
+        ' text. An entry left open by the text before the clear stays "open" in the page, which then appends to nothing: the
+        ' text up to its CR LF is lost there (a page defect, not modelled: the lines are kept), and the console holds no entry.
+        bLineStamp = ""
+        bPendStamp = ""
+        If bItemOpen Then bItemCount = 0 Else bItemCount = 1
         For i = cStart To bLineCount - 1
             If ConsoleText.StartsWith(LineAt(i), EXECUTING_PREFIX) Then eExecIdx = rErasedCount
             AddTo rErased, rErasedCount, bRaw(i)
         Next
         cStart = bLineCount
     End Sub
+
+    ' The page's own stamp for an entry that has no `time`: the local time at arrival, HH:MM:SS.mmm (GetJsTimeStamp).
+    Private Function LocalStamp() As String
+        Dim st As SsSystemTime
+        SsGetLocalTime st
+        Return Right$("0" & CStr(st.wHour), 2) & ":" & Right$("0" & CStr(st.wMinute), 2) & ":" & Right$("0" & CStr(st.wSecond), 2) & "." & Right$("00" & CStr(st.wMilliseconds), 3)
+    End Function
 
     Private Sub AddBuildLine(ByVal Raw As String)
         Dim s As String = Raw
@@ -2346,6 +2404,10 @@ Oops:
             bStoredChars += Len(s)
         End If
         AddTo bRaw, bRawCount, s
+        If oRaw Then
+            AddTo bStamp, bStampCount, bLineStamp
+            bLineStamp = ""
+        End If
         If bDebFrom >= 0 Then AddTo bLines, bLineCount, vbNullString Else AddTo bLines, bLineCount, ConsoleText.JsTrim(Raw)
     End Sub
 
@@ -2398,8 +2460,12 @@ Oops:
             rReturned = -1
         End If
         rRunOutCount = 0
+        Dim stampCount As Long = 0
         For i = lo To hi
-            If Not (i = sentAt And rReturned = 1) Then AddTo rRunOut, rRunOutCount, bRaw(i)
+            If Not (i = sentAt And rReturned = 1) Then
+                AddTo rRunOut, rRunOutCount, bRaw(i)
+                If oRaw Then AddTo rRunStamp, stampCount, bStamp(i)
+            End If
         Next
         If rReturned = 1 Then printed = sentAt - lo Else printed = rRunOutCount
         ' a crash: the compiler is the process the procedure runs in
@@ -2528,10 +2594,24 @@ Oops:
         Dim i As Long
         For i = 0 To rRunOutCount - 1
             If i > 0 Then b.Append vbCrLf
-            b.Append rRunOut(i)
+            b.Append RawLine(i)
         Next
         Return b.Value()
     End Function
+
+    ' --raw: the capture's line I as tbrun --raw prints it: the entry's stamp, one space and the line, for the first line of an
+    ' entry; the bare line for one inside an entry. Without --raw the line itself.
+    Private Function RawLine(ByVal I As Long) As String
+        If oRaw Then
+            If Len(rRunStamp(I)) > 0 Then Return rRunStamp(I) & " " & rRunOut(I)
+        End If
+        Return rRunOut(I)
+    End Function
+
+    ' Set before Compile, after SetRun: `run --raw` (contract 10).
+    Public Sub SetRaw(ByVal Raw As Boolean)
+        oRaw = Raw
+    End Sub
 
     ' The fields `run --json` adds after build's: the capture and what judged it.
     Public Function RunJsonFields() As String
@@ -2542,7 +2622,16 @@ Oops:
             If i > 0 Then b.Append ","
             b.Append Json.Quote(rRunOut(i))
         Next
-        b.Append "],""erased"":["
+        b.Append "]"
+        If oRaw Then
+            b.Append ",""raw"":["
+            For i = 0 To rRunOutCount - 1
+                If i > 0 Then b.Append ","
+                b.Append Json.Quote(RawLine(i))
+            Next
+            b.Append "]"
+        End If
+        b.Append ",""erased"":["
         For i = 0 To rErasedCount - 1
             If i > 0 Then b.Append ","
             b.Append Json.Quote(rErased(i))
@@ -2563,7 +2652,7 @@ Oops:
     ' (tags dropped, character references decoded); the debuggee's lines after it are taken raw, because the
     ' debugger channel carries a Debug.Print as written (the pages state "<r/>", not "" or "&lt;r/&gt;"). Split
     ' into lines at the line feeds, each trimmed as tbbuild's console reader trims.
-    Private Sub BuildOutput(ByVal Html As String)
+    Private Sub BuildOutput(ByVal Html As String, Optional ByVal EvTime As String = "")
         Dim text As String = Html
         If Not bExecSeen Then text = ConsoleText.PlainText(Html)
         Dim p As Long
@@ -2575,6 +2664,21 @@ Oops:
             bDropped += ConsoleText.CountLf(text, 1)
             If oRun And inRun Then WebSocket.StopLoop
             Exit Sub
+        End If
+        If oRaw Then
+            ' debugOutputPartial: an entry is new, with a stamp, only when none is open; it stays open unless the text ends with CR LF
+            If bItemOpen Then
+                bItemOpen = Right$(Html, 2) <> vbCrLf
+            Else
+                If Len(EvTime) > 0 Then bPendStamp = EvTime Else bPendStamp = LocalStamp()
+                ' the page tests the open entry's index for truth, so an entry at index 0 is never open
+                bItemOpen = (Right$(Html, 2) <> vbCrLf) And bItemCount > 0
+                bItemCount += 1
+            End If
+            If Len(bPartial) = 0 And Len(text) > 0 Then
+                bLineStamp = bPendStamp
+                bPendStamp = ""
+            End If
         End If
         bPartial = bPartial & text
         Dim start As Long = 1

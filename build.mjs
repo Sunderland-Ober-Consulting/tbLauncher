@@ -52,7 +52,8 @@
 // exit 3 before anything starts or is written. An install builds from this checkout's src/ only (--src
 // needs --out), writes out/launcher/ only when both variants built, and only when the sources are still the
 // ones it checked; it packs the stripped projects itself (tools/pack-stripped.mjs --drop-md, the standing
-// rule) and then writes installed.json: the version, the commits, the IDE, the sha1 of each installed file
+// rule), writes tblaunch's stripped project a second time as tblaunch-<version>.twinproj (tblaunch-9.1.twinproj;
+// the owner, 2026-10-18; an older version's file stays), and then writes installed.json: the version, the commits, the IDE, the sha1 of each installed file
 // and of each source. A build with --out is private and is not checked. --check-install runs the check
 // alone, prints what it would decide, and writes nothing (exit 0 would install, 3 refused).
 //
@@ -267,6 +268,8 @@ async function writeInstall(built) {
     }
     console.log(`${name}.stripped.twinproj: ${r.stdout.trim().replace(/^pack-stripped: /, "").replace(/; packed .*$/, "")}`);
     copies.push([project, `${name}.twinproj`], [stripped, `${name}.stripped.twinproj`]);
+    // the stripped project again under its version's name (tblaunch-9.1.twinproj), to hand on as it is
+    if (name === "tblaunch") copies.push([stripped, `tblaunch-${now.version}.twinproj`]);
   }
   for (const r of built) copies.push([r.staged, path.basename(r.dest)]);
   mkdirSync(installDir, { recursive: true });
