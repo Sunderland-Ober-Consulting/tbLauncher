@@ -1,6 +1,16 @@
 {
 	"include": [
 		["../shared/Sources/Win32.twin", "Sources/Win32.twin"],
-		["../shared/Sources/DllVersion.twin", "Sources/DllVersion.twin"]
+		["../shared/Sources/DllVersion.twin", "Sources/DllVersion.twin"],
+		["../../../../scripts/impexp/src/Sources/ByteBuilder.twin", "Sources/Impexp/ByteBuilder.twin"],
+		["../../../../scripts/impexp/src/Sources/Entry.twin", "Sources/Impexp/Entry.twin"],
+		["../../../../scripts/impexp/src/Sources/FileSys.twin", "Sources/Impexp/FileSys.twin"],
+		["../../../../scripts/impexp/src/Sources/Impexp.twin", "Sources/Impexp/Impexp.twin"],
+		["../../../../scripts/impexp/src/Sources/JsonMember.twin", "Sources/Impexp/JsonMember.twin"],
+		["../../../../scripts/impexp/src/Sources/MainModule.twin", "Sources/Impexp/MainModule.twin"],
+		["../../../../scripts/impexp/src/Sources/Outcome.twin", "Sources/Impexp/Outcome.twin"],
+		["../../../../scripts/impexp/src/Sources/ProjectFormat.twin", "Sources/Impexp/ProjectFormat.twin"],
+		["../../../../scripts/impexp/src/Sources/SelfTest.twin", "Sources/Impexp/SelfTest.twin"],
+		["../../../../scripts/impexp/src/Sources/TextKit.twin", "Sources/Impexp/TextKit.twin"]
 	]
 }

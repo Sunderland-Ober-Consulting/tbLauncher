@@ -3,7 +3,8 @@
 ' Phase 2, the first part: how it starts a compiler.
 '
 '     tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]
-'     tblaunch settings <file>...
+'     tblaunch read-settings <file>...
+'     tblaunch export|import|settings|licence|changelog|readme ...   (impexp's commands: IsImpexpCommand)
 '     tblaunch pack <folder> <file>                   (a test aid: the container compile loads)
 '     tblaunch echo [<argument>...] [--exit <n>]      (Phase 0's skeleton)
 '
@@ -19,6 +20,7 @@ Module Launcher
         On Error GoTo Oops
         Dim args() As String = Arguments()
         Dim code As Long
+        If IsImpexpCommand(args) Then ExitProcess RunImpexp(args)
         If UBound(args) < 1 Then
             ErrOut "tblaunch: no command given"
             ErrOut Usage()
@@ -32,7 +34,7 @@ Module Launcher
                 code = Harness.CmdVersion(args)
             Case "spawn"
                 code = CmdSpawn(args)
-            Case "settings"
+            Case "read-settings"
                 code = CmdSettings(args)
             Case "pack"
                 code = CmdPack(args)
@@ -71,7 +73,11 @@ Oops:
         t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
-        t = t & "       tblaunch settings <project, package or project folder>..." & vbCrLf
+        t = t & "       tblaunch export <project> <folder> [--overwrite]" & vbCrLf
+        t = t & "       tblaunch import <project> <folder> [--overwrite]" & vbCrLf
+        t = t & "       tblaunch settings|licence|changelog|readme <project>" & vbCrLf
+        t = t & "       tblaunch --self-test" & vbCrLf
+        t = t & "       tblaunch read-settings <project, package or project folder>..." & vbCrLf
         t = t & "       tblaunch pack <project folder> <file>" & vbCrLf
         t = t & "       tblaunch echo [<argument>...] [--exit <n>]" & vbCrLf
         t = t & "       tblaunch broker [start|status|stop] [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
@@ -229,7 +235,19 @@ Oops:
         t = t & "           --hold    keep the compiler running this many ms (or until it exits)" & vbCrLf
         t = t & "                     before ending it; for tests" & vbCrLf
         t = t & vbCrLf
-        t = t & "settings   Prints, for each file or folder, one line {""file"":...,""dep"":...,""laa"":...," & vbCrLf
+        t = t & "export, import, settings, licence, changelog, readme, --self-test" & vbCrLf
+        t = t & "           impexp's commands: tblaunch <arguments> is impexp <arguments>, with the same output, files" & vbCrLf
+        t = t & "           and exit codes (the docs repo's scripts/impexp/, compiled in). The first argument that is not" & vbCrLf
+        t = t & "           an option decides: one of these verbs, or none and --self-test, and impexp reads the whole" & vbCrLf
+        t = t & "           command line (its --help, -h and --overwrite included). export unpacks a .twinproj or" & vbCrLf
+        t = t & "           .twinpack into a folder, import packs a folder into one, settings, licence, changelog and" & vbCrLf
+        t = t & "           readme print the project's Settings, LICENCE.md, CHANGELOG.md and README.md. Exit 0 done, 1" & vbCrLf
+        t = t & "           failed, 2 a mistake in the command line, 3 refused: a file exists and --overwrite is not set," & vbCrLf
+        t = t & "           4 the project, the folder or the document does not exist, 5 the project is damaged or not one," & vbCrLf
+        t = t & "           or the folder has no Settings, 6 done with a warning (impexp --help says which)" & vbCrLf
+        t = t & vbCrLf
+        t = t & "read-settings" & vbCrLf
+        t = t & "           Prints, for each file or folder, one line {""file"":...,""dep"":...,""laa"":...," & vbCrLf
         t = t & "           ""settings"":...} with the text of its Settings, or {""file"":...,""error"":...};" & vbCrLf
         t = t & "           for tests of the container reader" & vbCrLf
         t = t & vbCrLf
@@ -280,6 +298,44 @@ Oops:
         Next
         LocalFree argv
         Return result
+    End Function
+
+    ' ---- impexp's commands -----------------------------------------------------------------
+
+    ' True when the command line is one of impexp's (contract 2.7): its first word (an argument that is not an option,
+    ' as impexp tells them apart: one character, or not starting with a dash) is an impexp verb, or there is no word
+    ' and --self-test is given. Then tblaunch is impexp: the docs repo's scripts/impexp/ (MainModule.Run and the
+    ' modules it calls, included by tBLaunch.json) reads the whole command line, as `impexp <the same arguments>` would.
+    Private Function IsImpexpCommand(ByRef args() As String) As Boolean
+        Dim i As Long
+        Dim selfTest As Boolean = False
+        For i = 1 To UBound(args)
+            If Len(args(i)) > 1 And Left$(args(i), 1) = "-" Then
+                If args(i) = "--self-test" Then selfTest = True
+            Else
+                Select Case args(i)
+                    Case "export", "import", "settings", "licence", "changelog", "readme"
+                        Return True
+                End Select
+                Return False
+            End If
+        Next
+        Return selfTest
+    End Function
+
+    ' impexp's MainModule.Run over args(1) on, and its exit code. An error Run does not handle ends it as impexp's own
+    ' Main ends it: "  ERROR: <description>" on standard error, exit 1.
+    Private Function RunImpexp(ByRef args() As String) As Long
+        On Error GoTo Crashed
+        Dim words As New Collection
+        Dim i As Long
+        For i = 1 To UBound(args)
+            words.Add args(i)
+        Next
+        Return MainModule.Run(words)
+    Crashed:
+        MainModule.WriteErr "  ERROR: " & Err.Description
+        Return Impexp.EXIT_FAILED
     End Function
 
     ' Whether args(i) is the option Name, as "--name value" or "--name=value".
@@ -398,7 +454,7 @@ Oops:
         Return 0
     End Function
 
-    ' ---- settings ------------------------------------------------------------------------
+    ' ---- read-settings (named settings before contract 8, which gave that name to impexp's command) ----
 
     Private Function CmdSettings(ByRef args() As String) As Long
         Dim i As Long
@@ -406,7 +462,7 @@ Oops:
         Dim why As String
         Dim code As Long = 0
         If UBound(args) < 2 Then
-            ErrOut "tblaunch: settings needs at least one project, package or project folder"
+            ErrOut "tblaunch: read-settings needs at least one project, package or project folder"
             Return 2
         End If
         For i = 2 To UBound(args)

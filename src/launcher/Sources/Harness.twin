@@ -18,7 +18,7 @@
 ' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 7
+    Public Const CONTRACT_VERSION As Long = 8
     Public Const FILE_VERSION As Long = 1
 
     Public Const HP_HANDSHAKE As Long = 0

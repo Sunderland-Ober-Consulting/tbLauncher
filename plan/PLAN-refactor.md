@@ -1,0 +1,181 @@
+# tblaunch: design assessment, factoring plan, and impexp's commands
+
+Branch `refactor`, cut from `main` at `d88ebae` (contract 6 installed). Three goals, from the user: (1) factor
+repeated code without changing behaviour; (2) assess the design and rank recommendations; (3) give tblaunch
+impexp's commands, with the least duplicated code. Contract 7 (`--stub`, the compiler's stderr, phase marks) is
+being built in parallel on `tbLaunch` (r40a, "launcher-re 21"); it edits `BuildCmd`, `CompileCmd`, `Launcher`,
+`Opts`, `Proc`, `RunCmd` and `Session`, so the factoring of those files waits until contract 7 is on `main`.
+
+## 1. Assessment
+
+### What is sound
+
+- **The leaf modules are cohesive and small**: `WebSocket` (the transport and the one `GetMessage` loop), `Codec`
+  (frames), `Proc` (job, pipe, handshake), `Container`/`Pack` (the project format), `Install`, `Harness` (limits
+  and the harness file), `Opts` (one option table), `CompilerVersion`, `CacheServer`, `ExeRun`, `Guard`, `Trace`.
+  Each says in its header what it does and which reference it follows.
+- **One thread, one message loop, one wait per stage.** Every stage is a `WebSocket.Run(limit)` whose handlers stop
+  it when the stage's condition holds. Nothing polls except the run's 100 ms slices, and that is explained
+  (`RunClockCheck`: `WM_TIMER` starves under a flood).
+- **Errors cannot reach a box.** Every handler and timer procedure has its own handler (`sFail` or `Guard.Die`), and
+  `EmergencyCleanup` puts the compiler and the work folder away.
+- **The command line is pinned by a test.** `phase2/np0-cli-table.mjs` runs 836 refusal-path cases of verb x option x
+  spelling against an oracle build, with no compiler started. Any factoring of option handling is checked by it.
+- `Harness` is table-driven and matches the contract's precedence rule exactly.
+
+### What is weak, ranked by what it costs
+
+1. **`Session.twin` is 3,112 lines and about 150 module-level variables** with prefixes standing in for structure
+   (`o*` options, `r*` results, `b*` build, `lv*` liveness, `ch*` channels, `tk`/`pub*` the compile tracker). It holds
+   seven concerns: the page's inputs (licence, package list, language file: lines 648-890), the work folder, the
+   load/setup/compile protocol, the compile-done tracker and the diagnostics rows, the build state machine and its
+   log judgement, the run's capture and its judgement, liveness, and the text and JSON of the result.
+2. **`ResetState` resets only part of that state.** None of the build and run variables (`bReplied`, `bPushed`,
+   `bLineCount`, `bRaw`, `rBuilt`, `bExecSeen`, `bTruncated`, `rLlvmRefused`, `rBuildLog`, ...) is reset, nor the
+   language and package totals. It works because a process does one `Compile`. Anything that
+   compiles twice in one process (a retry, a test runner, contract 7.5's `--tests` if it ever needs a second
+   compile) would read the first run's state.
+3. **Configuration is scattered over module globals set in an order nobody checks.** A verb sets `Trace.Enable`,
+   `Container.SetImport`, `Session.SetCommunity`, `SetBuild`, `SetCompilerOptions`, `SetProjectId`, `Pack.SetExe`,
+   `Pack.SetSink`, `Session.SetRun` (which itself calls `Pack.SetWrap`) and `CacheServer.SetOptions`, "before
+   Compile, after SetBuild". What `Pack` packs depends on globals three modules set.
+4. **The three verbs are mostly one function written three times.** `CmdCompile`, `CmdBuild` and `CmdRun` each copy
+   `LaunchOptions` into a dozen locals, resolve the harness, resolve and check the install (the same two messages
+   appear in five places), normalise `--out` (twice), enable and flush the trace, call the setters and print. The
+   JSON of `build` and `run` is made by **cutting `}]}` off the compile's JSON and appending fields**
+   (`If Right$(j, 3) = "}]}" Then ...`): when `ResultJson`'s tail changes (contract 7 adds a `compiler` object),
+   the build and run fields are dropped without a word.
+5. **The build's sub-stages are magic numbers.** `bStage` is 0 to 4; the comment beside it names 0 to 2. Ten waits
+   are written out as `inRun = True / WebSocket.Run / inRun = False / If rFailed Then Exit Sub` with trace lines
+   around them.
+6. **The exit code is decided in many places**: `sFail` (first failure wins), direct `rExit =` in `RunStages`,
+   `RunBuild`, `FinishBuild`, `RunFinish` (which maps 5 to 2 for `run`, except an LLVM refusal) and the version gate
+   in `Compile`, then `CmdRun` adjusts it again for `--exe`. The precedence (crash, LLVM refusal, version gate, log
+   failure, `--exe`'s 6) is correct and documented in CONTRACT.md, but no one place in the code states it.
+7. **Two crash watchers do the same thing**: `crashTimer`/`CrashTimerProc`/`crashText` for the compile and
+   `bCrashTimer`/`BuildCrashTimerProc`/`CrashLineInBuild` for the build, beside liveness's `lvTimer`.
+8. **Small helpers exist two or three times**: a whole-file reader (`Session.SReadFile`, `Container.ReadAll`,
+   `Pack.ReadFileInto`), JSON quoting (`Fmt.JsonQuote`, `Json.Quote`, `BrokerText.Quote`), `BoolText` (twice) and
+   `BoolJson`, `ElapsedMs` (twice); JSON arrays are written with `If i > 0 Then b.Append ","` eleven times.
+9. **The documentation has drifted from the code.** `--help` and CONTRACT.md sections 2.1-2.3 and 2.6 still give
+   contract 4's defaults (compile 30 s, build 15 s, compilerRun 60 s, exeRun 60 s, load 120, setup 30, licence 60);
+   the code's are 10 s since version 5 (`Harness.DefaultMs`), which section 5 and the Versions list say correctly.
+   `RunCmd.twin`'s header says `--exe` is refused and exit 6 unused; `BuildCmd.twin`'s that the compiler starts the
+   cache server.
+10. **`Broker/*` is a renamed copy of the docs repo's `scripts/broker/` (docs `2c25f3b4`)** with nothing that notices
+    when the two drift.
+
+### Recommendations, by value
+
+| # | Change | Value | Risk | When |
+|---|---|---|---|---|
+| R1 | One driver for `compile`, `build` and `run` (`LaunchCmd`): parse, harness, install, trace, one `Session.Configure(O, Verb)` in place of the ten setters, one result printer; the JSON built whole by Session with the build and run fields per verb, never spliced | high: removes ~150 lines, the splice (4) and the hidden ordering (3) | low: np0-cli-table and the JSON checks cover it | after contract 7 |
+| R2 | Session's state in Types (`CompileState`, `BuildState`, `RunState`, `LvState`, `Totals`), reset by assigning a blank one | high: fixes (2) for good | medium: every reference changes; mechanical | after contract 7 |
+| R3 | Correct the stale defaults in `--help`, CONTRACT.md 2.1-2.3 and 2.6, and the stale module headers | high for readers, no code | none (help text only) | after contract 7 (it edits `Usage`) |
+| R4 | Split Session along its seams, as moves: `PageInputs` (licence, packages, language), `BuildLog` (the log judgement: `FinishBuild`'s rules, `IsFailureLine`, `RefusalLines`, `LinesBeforeFailure`; pure functions of the lines), `Diagnostics` (the tracker and the rows), `Report` (the text and JSON) | medium: Session becomes the protocol and the stages; the judgement can be tested without a compiler | low if done as moves | after R2 |
+| R5 | Named build sub-stages; one `RunStage(limitMs, label)` for the ten waits; one crash watcher | medium | low | with R4 |
+| R6 | Shared helpers: one file reader, one JSON quote, `BoolJson`, `ElapsedMs`, a comma helper on `JsonBuf` | low-medium | low; messages kept verbatim | after contract 7 (every duplicate has one copy in a file it edits) |
+| R7 | A drift check for the broker copy, as for impexp below | low-medium | none | any time |
+| R8 | The test verbs' (`spawn`, `settings`, `pack`) argument loops on the same parser | low | low | last, if at all |
+
+Not recommended: a general JSON writer object (the output is pinned byte for byte by callers that compare text, and
+the gain over R1 and R6 is small); a single "verdict" function for the exit code (6) -- the order is right and
+covered; rewriting it risks the exit codes the docs tools rely on. A comment that states the order in one place is
+enough, and goes in with R4.
+
+## 2. Plan for goal 1 (factoring)
+
+Every step: build into this worktree's own folder (`node build.mjs launcher --out experiments/refactor/out`), never
+`out/launcher/`; then, one run at a time, with `LR_TBLAUNCH` naming the new build:
+
+- `node phase2/np0-cli-table.mjs --oracle <the main build> --tblaunch <new> --strict-help` (every refusal text and
+  the usage, byte for byte; R3 is the one step run without `--strict-help`);
+- `phase2/smoke.mjs`, `phase2/compile-check.mjs`, `phase2/container-check.mjs`, `phase2/harness-defaults-check.mjs`;
+- for a step that touches build or run: `phase3/build-check.mjs` and a run check on a few pages
+  (`3-run-check --only`), and a comparison of `compile`, `build` and `run --json` from the old and the new build on
+  the same projects, equal but for times, pids and ports (a small script, `phase2/json-same.mjs`, if none fits).
+
+Order: goal 3 first (new files, and two lines of `Launcher.Main`); then, once contract 7 is on `main` and this
+branch is rebased on it: R1, R3, R2, R4 with R5, R6. One commit per step.
+
+## 3. Goal 3: impexp's commands in tblaunch
+
+### Decision: share the twinBASIC edition's sources; do not write a fourth edition
+
+impexp is defined by three editions kept in step by hand (`scripts/impexp.mjs`, the reference; `impexp.py`;
+`scripts/impexp/`, a twinBASIC program), and the docs repo's rule is that a change to what impexp does is made in
+all three in one commit. tblaunch's own container code does less than impexp: `Container` only finds Settings, and
+`Pack` only packs (byte for byte as `impexp import` does, which `container-check` shows). Export, the printing
+commands, the refusals and their messages, the stale-file scan, the exit codes and the self-test would all have to
+be written again, and a fourth edition in another repository would drift. The twinBASIC edition is already a
+twinBASIC implementation of exactly that, checked against the reference by `check_impexp_parity.mjs`. So tblaunch
+compiles **those sources**, unchanged.
+
+Two names clash, and nothing else does (checked: tblaunch has no `Entry`, `Outcome`, `ByteBuilder`, `FileSys`,
+`TextKit`, `ProjectFormat`, `Impexp` or `SelfTest`):
+
+- `Module Json`: tblaunch has one (its parser and writer); impexp's holds one function, `TopLevelString`, called
+  once from `Impexp.ProjectNameIn`;
+- `Sub Main`: impexp's `MainModule` holds the program's `Main` beside `Run`, `Usage`, `WriteOut` and `WriteErr`,
+  which `SelfTest` calls; tblaunch's startup is `Launcher.Main`.
+
+How the files reach tblaunch, two ways:
+
+- **A (recommended): include them from the docs repo**, through `src/launcher/tBLaunch.json`, as `Win32.twin` is
+  included from `src/shared` today (`../../../../scripts/impexp/src/Sources/<file>`; this repo sits in the docs
+  repo's `.claude/`, which `build.mjs` already relies on). No copy exists; a change to impexp reaches tblaunch at its
+  next build. It needs two changes inside the docs repo's twinBASIC edition, with no change to what impexp does:
+  `Sub Main` and `Arguments` move from `MainModule.twin` into a file of their own (`Program.twin`), and impexp's
+  `Json` module gets a name of its own (`ImpexpJson`, or `TopLevelString` moves into `TextKit`). That is the docs
+  session's to make (or the user's word to me); `check_impexp_parity` with `IMPEXP_EXE` shows it unchanged.
+- **B: vendor a copy** under `src/launcher/Sources/Impexp/`, with exactly those two edits made in the copy, a
+  `VENDORED.md` naming the docs commit, and `tools/impexp-vendor-check.mjs`, which fails when the copy and the docs
+  repo's files differ in anything but the two edits. No change in the docs repo; one copy to keep in step.
+
+Either way tblaunch's `Pack` stays as it is: it packs a folder for `compile` in one streaming pass with tblaunch's
+own additions (the run wrapper, `TbRun`, `tBLaunch.json`'s includes, `--print-sink`'s Settings), and
+`container-check` keeps it equal to impexp. Rebasing it on impexp's tree code would remove the last duplicate, but
+impexp builds the whole tree in memory and keeps `BuildTree` private; that is a later step, measured first.
+
+### The command line (as proposed; the user chose otherwise, section 4)
+
+- **`tblaunch impexp <impexp's arguments>`** is impexp: `export`, `import`, `settings`, `licence`, `changelog`,
+  `readme`, `--overwrite`, `--self-test`, `--help`; the same output on the same streams, the same files, the same
+  exit codes 0 to 6 (impexp's, not tblaunch's: its 2 is also a command-line mistake). `MainModule.Run` is called with
+  the arguments after `impexp`. It starts no compiler and needs no install.
+- **Run under the name `impexp`** (the exe's file name without its extension, in any case), tblaunch is impexp: a
+  copy of `tblaunch.exe` named `impexp.exe` is a drop-in fourth edition. This is what lets the docs repo's own
+  `check_impexp_parity.mjs` compare it unchanged (`IMPEXP_EXE=<copy>\impexp.exe`), and lets a user who wants only
+  impexp keep one exe.
+- No top-level `export`/`import` verbs: `tblaunch settings` already exists with another meaning, and `compile
+  --import` with a nearby one; one spelling, `tblaunch impexp ...`, avoids both.
+
+### Steps
+
+1. Build tblaunch with the impexp sources (A or B), the `impexp` verb and the name rule in `Launcher.Main`, the usage
+   line; nothing else changes.
+2. Show it: `check_impexp_parity.mjs` with `IMPEXP_EXE` naming a copy `impexp.exe` of the new `tblaunch.exe` (the
+   built-in tests, then every command of its sequence: exit code, output and files equal to `impexp.mjs`'s), for
+   `tblaunch.exe` and `tblaunch64.exe`; `tblaunch impexp --self-test`; and np0-cli-table, smoke and
+   container-check, to show the rest unchanged.
+3. CONTRACT.md: a section 2.7 for the verb and the name rule, and a Versions entry. **The version number**: the next
+   free one when it lands on `main` -- 8 if contract 7 is first, which it is planned to be; I rebase on it and take 8.
+
+## 4. The user's answers (2026-10-18), and what was done
+
+1. **Way A.** The docs session applied the split unchanged as docs `1b7930e3` (`Program.twin` holds `Sub Main` and
+   `Arguments`; `Json` is `JsonMember`), with a WIP.md line that tblaunch compiles those files by name.
+2. **No `impexp` sub-verb and no name rule: `tblaunch foo bar` is `impexp foo bar`.** impexp's verbs are tblaunch's
+   top-level verbs (CONTRACT 2.7, version 8); the first argument that is not an option decides, and the whole command
+   line goes to impexp. tblaunch's test verb `settings` became `read-settings`. The docs repo's
+   `check_impexp_parity.mjs` then takes `tblaunch.exe` itself as `IMPEXP_EXE`; its `--help` and `bogus` commands are
+   the two that stay tblaunch's.
+3. **R3: yes**, a correction (after contract 7, with the rebase).
+
+Shown for version 8 (logs in `experiments/refactor/`): parity of `tblaunch.exe` and `tblaunch64.exe` (20 built-in
+tests and 19 of 21 commands equal to impexp.mjs and impexp.py, the other two tblaunch's own); the split edition on
+its own, parity clean; np0-cli-table against contract 6, 766 equal and the 4 differences `--version`'s number;
+smoke, container-check (50 of 50, 23 of 23), harness-defaults-check, compile-check 10 of 10, handshake-check 55 of
+55; folder-check 627 of 628. The one failure is contract 6's as well (`--only compile`, 144 of 145 on both builds):
+`bugs/generic-array-type-argument-crash` win32 exits 4 from its folder and its file alike, and the two differ only in
+`liveness`. It is not this change's; it belongs to the liveness work (contract 6), and is open.

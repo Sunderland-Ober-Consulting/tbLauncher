@@ -89,7 +89,7 @@ Compiles with no IDE. Source: `CompileCmd.twin`, `Session.twin`.
 | `--ide` | path | see 1 | the install's `twinBASIC.exe` |
 | `--json` | none | off | one line of JSON in place of the text (section 3) |
 | `--community` | none | off | PreInitialize is sent an empty licence key (section 6.2) |
-| `--compile-timeout` | seconds, decimals allowed | 30 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
+| `--compile-timeout` | seconds, decimals allowed | 10 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
 | `--compiler-options` | string | none | sets `compiler.debugOptions` and `compiler.buildOptions` to the string, replacing the project's values (section 6.5). tbrun's option and spelling. `compile` takes it though it builds nothing, and checks no licence |
 | `--harness` | file | none | reads the shared harness file (section 2.6) |
 | `--liveness` | `on` \| `off` | `on` | the liveness rules of section 5.1 (`TB_LIVENESS`; section 2.6). `off`: every phase waits as in version 5. `build` and `run` take it too |
@@ -139,7 +139,7 @@ It takes every `compile` option, and:
 | `--project-id` | `<guid>` \| `auto` | none | sets `project.id` to a GUID in the same answer (section 6.5), so that builds of copies of one project made at the same time each have an id of their own (the filed defect `concurrent-builds-shared-temp`). A GUID is taken with or without braces, in any case, and sent braced in capitals; `auto` is a new random one (`CoCreateGuid`) for each process. Anything else: exit 2, `--project-id is a GUID such as {...}, or auto, not <value>`. Without it the project keeps its own id. Not on `compile` (an unknown option there) |
 | `--no-cache-server` | none | off | leave the LLVM cache server to the compiler (section 6.4) |
 | `--cache-threads` | number | 1 | the cache server's `--threads` |
-| `--build-timeout` | seconds, decimals allowed | 15 | the whole build, from `doBuild` sent (section 5, stage `build`; section 2.6) |
+| `--build-timeout` | seconds, decimals allowed | 10 | the whole build, from `doBuild` sent (section 5, stage `build`; section 2.6) |
 
 The build is asked for only after the licence result is known (section 5, stage `licence`).
 A `[RunAfterBuild]` procedure is not waited for by `build`. (`compile` has no `--llvm`: it is an unknown option there.)
@@ -182,9 +182,9 @@ even with `--no-cache-server`). A settings text or an attribute that holds `llvm
 
 | Option | Value | Default | Meaning |
 |---|---|---|---|
-| `--compiler-run-timeout` | seconds, decimals allowed | 60 | the longest wait for the procedure, counted from its `[BUILD] Executing '...'` line (stage `compilerRun`) |
+| `--compiler-run-timeout` | seconds, decimals allowed | 10 | the longest wait for the procedure, counted from its `[BUILD] Executing '...'` line (stage `compilerRun`) |
 | `--compiler-run-quiet` | seconds, decimals allowed (0 allowed) | 8 | the capture is complete after this long with no output (stage `compilerRunQuiet`) |
-| `--exe-run-timeout` | seconds, decimals allowed | 60 | with `--exe`, the longest life of the exe (stage `exeRun`) |
+| `--exe-run-timeout` | seconds, decimals allowed | 10 | with `--exe`, the longest life of the exe (stage `exeRun`) |
 | `--run-timeout` | seconds | | an alias of `--compiler-run-timeout` and `--exe-run-timeout` both. `--quiet <ms>` of version 1 is gone: it is an unknown option (exit 2) |
 | `--max-output` | lines, 1 to 2000000 | 200000 | the most lines kept (and 16 million characters); past it the run ends as a timeout does, `truncated` and `droppedLines` say so, exit 5 |
 | `--sentinel` | line | `[tbrun] the probe returned` | the line the project prints when its procedure returns |
@@ -199,7 +199,8 @@ file is not rewritten; with `--no-wrap`, a `--sentinel`, or a file, the sentinel
 with `--expect-sentinel`.
 
 The wait ends at the first of: the sentinel line, the procedure's stop event (`stopped_execution`,
-`stopped_at_error`, `stopped_at_breakpoint` after the Executing line; rule R2 of section 5.1, liveness on only),
+`stopped_at_error`, `stopped_at_breakpoint` of the debugger's thread after the Executing line; rule R2 of section 5.1,
+liveness on only),
 `--compiler-run-quiet` seconds with no output
 (counted from the Executing line or the last output), `--compiler-run-timeout` seconds after the
 Executing line, the `--max-output` cap, a crash. A stop event changes no exit code: a wrapped run with no sentinel is
@@ -274,7 +275,7 @@ Named only; their output is not a contract.
 | Verb | One line |
 |---|---|
 | `spawn <project> [--arch] [--ide] [--hold <ms>]` | starts the stub, prints `{"stub","pid","port","ms"}` (CreateProcess to the 42 handshake bytes), ends it. Exit 0, 1 could not start or gave no handshake in 10 s, 2 refused (version gate included) |
-| `settings <file-or-folder>...` | prints each project's `Settings` as JSON lines `{"file","dep","laa","settings"}` or `{"file","error"}`; exit 2 if any failed |
+| `read-settings <file-or-folder>...` | prints each project's `Settings` as JSON lines `{"file","dep","laa","settings"}` or `{"file","error"}`; exit 2 if any failed. Named `settings` before version 8 |
 | `pack <folder> <file>` | writes the container `compile` would load; the file must not exist; prints `{"bytes","ms"}` |
 | `echo [<arg>...] [--exit <n>]` | prints its arguments; exits with `--exit` |
 | `wstest <ws-url> ...` | exercises the WebSocket client against an echo server; exit 0, 1, 2, 3 |
@@ -301,12 +302,12 @@ Applies to `compile`, `build`, `run` and `--version` through one option table, `
 
   | Phase | Option | Variable | Default |
   |---|---|---|---|
-  | `handshake`, `load`, `setup`, `licence` | none | none | 10, 120, 30, 60 |
-  | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` | 30 |
-  | `build` | `--build-timeout` | `TB_BUILD_TIMEOUT` | 15 |
-  | `compilerRun` | `--compiler-run-timeout` | `TB_COMPILER_RUN_TIMEOUT` | 60 |
+  | `handshake`, `load`, `setup`, `licence` | none | none | 10, 10, 10, 10 |
+  | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` | 10 |
+  | `build` | `--build-timeout` | `TB_BUILD_TIMEOUT` | 10 |
+  | `compilerRun` | `--compiler-run-timeout` | `TB_COMPILER_RUN_TIMEOUT` | 10 |
   | `compilerRunQuiet` | `--compiler-run-quiet` | `TB_COMPILER_RUN_QUIET` | 8 |
-  | `exeRun` | `--exe-run-timeout` | `TB_EXE_RUN_TIMEOUT` | 60 |
+  | `exeRun` | `--exe-run-timeout` | `TB_EXE_RUN_TIMEOUT` | 10 |
 
   `--timeout` is an alias of `--compile-timeout`; `--run-timeout` is an alias of `--compiler-run-timeout`
   and `--exe-run-timeout` both. A repeated option, or an alias and its option: the last one is used.
@@ -316,6 +317,36 @@ Applies to `compile`, `build`, `run` and `--version` through one option table, `
   an empty variable is unset. Exactly `on` or `off`, in lower case; anything else is exit 2 (`tblaunch: --liveness is
   on or off, not <value>`, or `TB_LIVENESS is ...`). The harness file has no key for it. The effective value is
   `liveness` in `--version --json`.
+
+### 2.7 impexp's commands (version 8)
+
+`tblaunch export`, `import`, `settings`, `licence`, `changelog`, `readme` and `--self-test` are impexp's: **`tblaunch
+<arguments>` is `impexp <arguments>`**, with the same output on the same streams, the same files and the same exit
+codes as the docs repo's `scripts/impexp.mjs`. The code is the docs repo's twinBASIC edition, `scripts/impexp/src/Sources`,
+compiled into tblaunch from there (`src/launcher/tBLaunch.json` includes every module but `Program`, which holds
+impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaunch at its next build. Source:
+`Launcher.IsImpexpCommand`, `Launcher.RunImpexp`, impexp's `MainModule.Run`.
+
+- **Which command lines are impexp's**: the first argument that is not an option (one that is a single character or
+  does not start with `-`, as impexp tells them apart) is one of the six verbs; or there is no such argument and
+  `--self-test` is given. Then the whole command line goes to impexp, `--help`, `-h`, `--overwrite` and any
+  unknown option included: `tblaunch export p.twinproj f --help` prints impexp's usage, `tblaunch export p f --bogus`
+  is impexp's refusal. Every other command line is tblaunch's own: `tblaunch --help` prints tblaunch's usage, and
+  `tblaunch bogus` is tblaunch's unknown command.
+- **The commands**, as impexp's `--help` gives them: `export <project> <folder> [--overwrite]` unpacks a `.twinproj` or
+  `.twinpack` into a folder; `import <project> <folder> [--overwrite]` packs a folder into one; `settings`, `licence`,
+  `changelog` and `readme <project>` print the project's `Settings`, `LICENCE.md`, `CHANGELOG.md` and `README.md` as
+  stored; `--self-test` runs impexp's built-in tests. They start no compiler and need no install.
+- **Exit codes are impexp's**: 0 done; 1 failed for another reason; 2 a mistake in the command line; 3 refused, a file
+  exists and `--overwrite` is not set; 4 the project, the folder or the document does not exist; 5 the project is
+  damaged or not one, or the folder has no `Settings`; 6 done, with a warning (the folder holds files the project does
+  not, or the project holds a name twice). An error impexp does not handle is `  ERROR: <description>` on standard
+  error and exit 1, as in impexp.
+- **Shown the same** by the docs repo's `scripts/check_impexp_parity.mjs` with `IMPEXP_EXE` naming `tblaunch.exe` or
+  `tblaunch64.exe`: the built-in tests and every command of its sequence give the same exit code, output and files as
+  `impexp.mjs` and `impexp.py`, except its two command lines that are not impexp's in tblaunch, `--help` and `bogus
+  sample.twinpack` (tblaunch's usage and unknown command).
+- `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
 ## 3. The `--json` object
 
@@ -330,7 +361,7 @@ prints the `--exe` note there.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 7. A version 1 build has no such field |
+| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 8. A version 1 build has no such field |
 | `timeouts` | object | the effective timeouts of section 2.6, in seconds, keyed by the phase names: `{handshake, load, setup, compile, licence, build, compilerRun, compilerRunQuiet, exeRun}` |
 | `project` | string | the project argument as a full path |
 | `runs` | array | one object (3.2) |
@@ -457,7 +488,7 @@ Source: `Session.twin`, `LvOutput`, `LvTimerProc`, `DebuggerItem`, `RunWait`.
 | Rule | Signal | Then | Message |
 |---|---|---|---|
 | R1 | an `output` event on the debugger channel with `"color":16580608` whose text starts `<digits> <hh:mm:ss.mmm> NATIVE EXCEPTION:` (the compiler's crash line; a program printing the words has the default colour), read **after the reply to AllProjectsLoaded**: every load prints a harmless `ACCESS_VIOLATION` line in that colour, which the debugger channel, connected after the load, does not see, and the gate keeps it so | the stage ends when 250 ms (`LV_DRAIN_MS`, checked every 50 ms) pass with no further `output` event. Setup or compile: exit 4. Build: the build's wait ends as the 2 s crash grace ends it, and the log decides (exit 5, the crash line the message); `run`: exit 4 | compile: `the compiler crashed: <line> (liveness rule R1)`, in place of version 5's ` (the root connection closed (code 1006))` suffix; build: `<the crash line> (liveness rule R1)` |
-| R2 | after the Executing line of a `run`, a `stopped_execution` (the procedure returned or ran `End`), `stopped_at_error` (an unhandled error or a failed `Debug.Assert`; its `text`, e.g. "Invalid procedure call or argument") or `stopped_at_breakpoint` (`Stop`) event. Before the Executing line these events say nothing (the debugger's attach sends a pair) | the wait ends at once (the event follows the procedure's last output on the same socket, so every line is read). A sentinel seen first wins, and no rule is recorded | exit 5 (a wrapped run with no sentinel): `the procedure ended before it returned (<event>[: <text>]; liveness rule R2); what it printed is printed all the same`. Unwrapped: exit 0 or 3 as before, no message |
+| R2 | after the Executing line of a `run`, a `stopped_execution` (the procedure returned or ran `End`; after the `evaluate` response to the doBuild request), `stopped_at_error` (an unhandled error or a failed `Debug.Assert`; its `text`, e.g. "Invalid procedure call or argument") or `stopped_at_breakpoint` (`Stop`) event **whose body has a `threadId`** (the debugger's thread, `{"reason":"started","threadId":102}` for `stopped_execution`). Before the Executing line these events say nothing (the debugger's attach sends a pair). A project that has a class gets a bodiless `started_execution`/`stopped_execution` pair right after the Executing line, before the procedure runs (BETA 1010, win32 and win64, IDE run and `--exe`'s): it has no body, so it is not the end (from version 7; version 6 ended the wait there) | the wait ends at once (the event follows the procedure's last output on the same socket, so every line is read). A sentinel seen first wins, and no rule is recorded | exit 5 (a wrapped run with no sentinel): `the procedure ended before it returned (<event>[: <text>]; liveness rule R2); what it printed is printed all the same`. Unwrapped: exit 0 or 3 as before, no message |
 | R6 | the build's `[LINKER] SUCCESS created output file` line in a `run` | the Executing line must follow within 2 s of that line (healthy: at most 4 ms), else the run ends | exit 3: `no [RunAfterBuild] procedure ran: the console has no "[BUILD] Executing" line 2 s after the build's success line (liveness rule R6)` |
 
 The fixed crash grace (2 s) stays as a backstop beside R1. A `NATIVE EXCEPTION` line that the test hook
@@ -666,7 +697,18 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 7.
+A build that reports none is version 1. The newest is 8.
+
+### Version 8 (2026-10-18)
+
+impexp in tblaunch, asked for by the owner (users asked for it): `tblaunch <arguments>` is `impexp <arguments>` for impexp's
+commands (section 2.7), compiled from the docs repo's twinBASIC edition of impexp, not a copy. Changes from version 7:
+
+- **`export`, `import`, `settings`, `licence`, `changelog`, `readme` and `--self-test`** are impexp's (section 2.7). In
+  version 7 each is an unknown command (exit 2), except `settings`.
+- **The test verb `settings` is now `read-settings`**, with the same output (section 2.5): `settings` is impexp's, which
+  prints one project's `Settings` as stored. A caller of version 7's `settings` asks for `read-settings`.
+- `contractVersion` is 8. Nothing else changes: `compile`, `build`, `run`, `broker` and their output are version 7's.
 
 ### Version 7 (2026-10-18)
 
@@ -684,6 +726,11 @@ The former item 7.3, agreed 2026-10-17 with `launcher-re 20` so that the `linux/
   unchanged, and so is every exit code. After a close tblaunch waits up to 1 s for the compiler to exit (it closes its
   connections as it ends, so the wait is short) and 200 ms for its standard error.
 - **`phases`** in the run object (3.2, 5.2): `{from, to}` for each phase of section 2.6 reached.
+- **R2 fixed** (section 5.1): only a stop event whose body has a `threadId` ends the wait. Version 6 ended it at the
+  first stop event after the Executing line, which for a project that has a class is the bodiless
+  `started_execution`/`stopped_execution` pair sent before the procedure runs: every such wrapped run (each
+  `3-run-check` batch, `run --exe` of a project with tbrun's wrapper) ended at once with exit 5 and nothing printed.
+  `--liveness off` is unchanged (version 5's waits).
 - **No new exit code**, and nothing else changes without the new options. `contractVersion` is 7. The limits and their
   defaults are unchanged.
 
@@ -781,6 +828,6 @@ Asked for by the owner, so that the docs repo's tools and the `linux/` sub-proje
 committed statement to rely on in place of scattered notes. It has no `--version`, no
 `contractVersion`, no `--harness`, no `--stub`, no per-phase timeout options, no `compiler` object
 in the JSON, no `--compiler-options`, `--tests`, `--project-id` or `--raw`, and an LLVM refusal
-line does not fail a build that wrote its file. Sections 1 to 6 describe version 7; the Version 7, 6, 5, 4, 3 and 2 lists above
+line does not fail a build that wrote its file. Sections 1 to 6 describe version 8; the Version 8, 7, 6, 5, 4, 3 and 2 lists above
 say what differs for a version 1 build (its timeouts were compile 60 s, build 120 s, compilerRun 120 s,
 compilerRunQuiet 2500 ms, exeRun 120 s, set by `--timeout`, `--run-timeout` and `--quiet <ms>`).

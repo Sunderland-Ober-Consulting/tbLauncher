@@ -146,6 +146,22 @@ exit code. Every rule is off with `--liveness off`.
   Nothing else seen: in the probe runs of a normal return the sentinel always came first. The 46 docs batches were
   not traced for this; the first thing to run after the code is written is `3-run-check` with `--liveness on` and `off`
   and a comparison of the two.
+- **The early pair (found after contract 6 was installed; fixed in contract 7, r41a).** That `3-run-check` was skipped,
+  and contract 6 ended every docs batch at once with exit 5 and nothing printed. A project that has a class (every
+  docs batch; any project under `run --exe`, whose packed copy gains the `TbRun` class) gets a **bodiless**
+  `started_execution`/`stopped_execution` pair 0.2-0.7 ms after the Executing line and 0.03-0.2 ms apart (frames of 44
+  and 52 bytes), before the procedure's first output (BETA 1010, win32 and win64; `experiments/r41a/projects/rab-class`
+  has it, `rab-cls` with `Debug.Cls` alone and `rab-nested` with handled errors, `DoEvents` and an `EnumWindows`
+  callback do not). The procedure's own stop event always has a body naming the debugger's thread: `stopped_execution`
+  `{"reason":"started","threadId":102}`, the body of the `started_execution` that doBuild gives, preceded by the
+  `evaluate` response to the doBuild request (`request_seq` 1, `success:false`, `message` `"(time taken: ...)"` for a
+  return, `"aborted"` for `End`); `stopped_at_error` and `stopped_at_breakpoint` carry `threadId` 102 too and come with
+  no `evaluate` response. **The signal used: a stop event whose body has a `threadId`.** Exact for every case traced
+  (return, `End`, unhandled error, failed assertion, `Stop`, unwrapped return, a class, IDE run and `--exe`, win32 and
+  win64; `experiments/r41a/fix-win{32,64}.log`); no fallback to the quiet limit was needed. Traces:
+  `experiments/r41a/trace.mjs` (the trace now logs each debugger event's body). PROTOCOL-verified.md section 11 had
+  the pair for F5 already ("a wait for a run's end must require the body"); R2 was written without it. Not used: the `evaluate` response
+  (an error or `Stop` has none) and the pairing of starts and stops (the same answer, with more state).
 - **Contract:** the run section's "ends at the first of" list gains "a stop event".
 
 ### R3. Compiler CPU with no progress ends a compile

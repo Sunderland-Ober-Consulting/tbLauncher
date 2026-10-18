@@ -1580,7 +1580,11 @@ Oops:
             Set it = chDec(Ch).ItemAt(i)
             If Trace.IsOn() Then
                 If it.Kind = ckJson Then
-                    Trace.Log "  item " & it.JsonKindName & " " & it.Name
+                    If Ch = ccDebugger And it.Name <> "output" Then
+                        Trace.Log "  item " & it.JsonKindName & " " & it.Name & " " & Left$(Json.Serialize(it.JsonDoc), 400)
+                    Else
+                        Trace.Log "  item " & it.JsonKindName & " " & it.Name
+                    End If
                 Else
                     Trace.Log "  item kind " & CStr(it.Kind)
                 End If
@@ -1668,12 +1672,21 @@ Oops:
         ElseIf It.Name = "stopped_execution" Or It.Name = "stopped_at_error" Or It.Name = "stopped_at_breakpoint" Then
             ' F5 sends a bodiless started/stopped pair at the start of a run as well as at its end (PROTOCOL-verified.md
             ' 11): before the Executing line a stop event says nothing, and contract 5 only counts stopped_execution.
-            ' After the Executing line it is the procedure's end (R2): stopped_execution when it returned or ran End,
+            ' After the Executing line the procedure's end (R2) is the stop event of the debugger's thread, whose body
+            ' names it ({"reason":"started","threadId":102}, as the started_execution that doBuild's request gives):
+            ' stopped_execution when it returned or ran End (after the `evaluate` response to the doBuild request),
             ' stopped_at_error for an unhandled error or a failed Debug.Assert, stopped_at_breakpoint for Stop. It
-            ' follows the procedure's last output on this socket, so every line is read by then.
+            ' follows the procedure's last output on this socket, so every line is read by then. A project that has a
+            ' class gets a bodiless started/stopped pair right after the Executing line, before the procedure runs
+            ' (BETA 1010, win32 and win64, r41a): no threadId, so not the end.
             If phase = PH_BUILD Then
                 If It.Name = "stopped_execution" Then bStopped += 1
-                If lvOn And oRun And bExecSeen And Len(lvStopEvent) = 0 Then
+                Dim ownStop As Boolean = False
+                If Not body Is Nothing Then ownStop = Not body.Find("threadId") Is Nothing
+                If lvOn And oRun And bExecSeen And Len(lvStopEvent) = 0 And Not ownStop Then
+                    If Trace.IsOn() Then Trace.Log "liveness R2: " & It.Name & " with no threadId after the Executing line: not the procedure's end"
+                End If
+                If lvOn And oRun And bExecSeen And Len(lvStopEvent) = 0 And ownStop Then
                     lvStopEvent = It.Name
                     lvStopTicks = Proc.NowTicks()
                     If Not body Is Nothing Then
