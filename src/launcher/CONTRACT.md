@@ -106,7 +106,7 @@ Exit codes (tbbuild's):
 |---|---|
 | 0 | compiled, no errors (warnings allowed) |
 | 1 | the project has errors |
-| 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 120 s, setup stage 30 s), a connection failed |
+| 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 10 s, setup stage 10 s), a connection failed |
 | 3 | the compile never settled within `--compile-timeout` |
 | 4 | the compiler crashed (a `NATIVE EXCEPTION` line on the debugger channel, or its connections closed) |
 
@@ -138,7 +138,7 @@ Exit codes: `compile`'s, and:
 
 | Code | Meaning |
 |---|---|
-| 5 | the build failed after a clean compile, or never started. `message` is: **each distinct LLVM refusal line of the console, once, in the order of its first occurrence, joined with ` \| `** (below; this wins over the rest, and a build that wrote its exe is exit 5 all the same); else the non-empty log lines between the last `[BUILD] Starting...` and the `[BUILD] failed` line, joined with ` \| `, or the first failure line when there are none; or "the compiler had not answered the licence key's validation after 60 s, so no build was asked for"; or "the build started and reported nothing for 15 s" / "the build did not start in 15 s" (the limits in their seconds, section 5) |
+| 5 | the build failed after a clean compile, or never started. `message` is: **each distinct LLVM refusal line of the console, once, in the order of its first occurrence, joined with ` \| `** (below; this wins over the rest, and a build that wrote its exe is exit 5 all the same); else the non-empty log lines between the last `[BUILD] Starting...` and the `[BUILD] failed` line, joined with ` \| `, or the first failure line when there are none; or "the compiler had not answered the licence key's validation after 10 s, so no build was asked for"; or "the build started and reported nothing for 10 s" / "the build did not start in 10 s" (the limits in their seconds, section 5) |
 
 **An LLVM refusal anywhere fails the build** (the owner and the docs session, 2026-10-17; the docs repo's
 `test/harness.md` makes it the `build` stage). A console line of the form
@@ -205,6 +205,12 @@ build wrote its exe and the failure is the compiler's own run's (`run.compilerRu
 failure line in the build log before the Executing line (`run.buildLogFailure`). **It does not run
 after an LLVM refusal** (section 2.2: exit 5, `exe` null, a note). Exit 3 becomes 0 once the exe
 has run. A build that wrote no `.exe` is exit 2.
+
+**The exe's output is capped when it is read** (r30a): an output file of more than 16 MB is read as its first 8 MB
+and its last 8 MB, each cut at a line end, and a note says how much of the middle was dropped. An exe that prints
+without end (the `TBMANLIB_Aes` samples under LLVM write about 80 MB in the 180 s they are allowed) otherwise took
+this 32-bit process's address space with the bytes, the text and the split lines, and ended it with `internal error
+in Main`. `exe.lines` holds the kept lines only.
 
 Text output on standard output: the capture, one line each (nothing for exit 1, whose output is
 `compile`'s); with `--exe` then `--- exe: exit N` (or `still running after --exe-run-timeout, ended`),
@@ -400,18 +406,18 @@ from that page, section 8 lists it.
 | Stage | From | To | Default | Set by | On expiry |
 |---|---|---|---|---|---|
 | handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 |
-| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 120 s | file | exit 2, "no answer from the compiler within 120 s" |
-| setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 30 s | file | exit 2 |
-| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 30 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen |
+| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 10 s | file | exit 2, "no answer from the compiler within 10 s" |
+| setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 |
+| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen |
 | settle | the compile's end, or the latest late publish | 150 ms with no further publish (`SETTLE_MS`), at most 20 rounds | 150 ms | fixed | none: the rows are the latest of each file |
-| licence | the compile ended with no errors and a build is asked for | root push 250 | 60 s | file | exit 5, no build asked for |
-| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 15 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 |
+| licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for |
+| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 |
 | (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides |
 | (inside build's limit) | push 236 with no reply, for `build` | more console lines | 250 ms (`PUSH_SETTLE_MS`), less what the limit has left | fixed | the build ends |
 | (inside build's limit) | the build's success line, for `run` | the Executing line | up to 5 s (`EXEC_START_MS`), less what the limit has left | fixed | exit 3 |
-| compilerRun | the Executing line | the sentinel, or the quiet period, or the cap | 60 s | `--compiler-run-timeout` (`--run-timeout`), `TB_COMPILER_RUN_TIMEOUT`, file | `timedOut`, the capture is kept |
+| compilerRun | the Executing line | the sentinel, or the quiet period, or the cap | 10 s | `--compiler-run-timeout` (`--run-timeout`), `TB_COMPILER_RUN_TIMEOUT`, file | `timedOut`, the capture is kept |
 | compilerRunQuiet | the Executing line or the last output | no further output | 8 s | `--compiler-run-quiet`, `TB_COMPILER_RUN_QUIET`, file | the capture is taken as ended |
-| exeRun | the exe starts | it exits | 60 s | `--exe-run-timeout` (`--run-timeout`), `TB_EXE_RUN_TIMEOUT`, file | the job is terminated, exit 6 |
+| exeRun | the exe starts | it exits | 10 s | `--exe-run-timeout` (`--run-timeout`), `TB_EXE_RUN_TIMEOUT`, file | the job is terminated, exit 6 |
 
 Fixed internal waits, not options: the crash grace after a `NATIVE EXCEPTION` line (2 s,
 `CRASH_GRACE_MS`), the wait for the compiler to exit after Shutdown (5 s, `EXIT_WAIT_MS`), the
@@ -564,7 +570,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 4.
+A build that reports none is version 1. The newest is 5.
+
+### Version 5 (2026-10-18)
+
+Asked for by the owner: a compiler that is not done in seconds is wedged and will not recover, and a sample run
+takes seconds. Measured first (this repo's run checks of 2026-10-18, 4 lanes, BETA 1010): every clean batch's whole
+trip through tblaunch, start to exe exit, took at most 6.4 s (median about 2.5 s), and one LLVM win32 run spent 78%
+of its 43 minutes waiting out exe limits. The docs repo's `test/harness.json` takes the same values. Changes from
+version 4:
+
+- **The defaults are 10 s**: `load` 120 s to 10 s, `setup` 30 s to 10 s, `compile` 30 s to 10 s, `licence` 60 s to
+  10 s, `build` 15 s to 10 s, `compilerRun` 60 s to 10 s, `exeRun` 60 s to 10 s. Unchanged: `handshake` 10 s,
+  `compilerRunQuiet` 8 s. A caller that needs longer passes the option (section 2.6).
 
 ### Version 4 (2026-10-18)
 
@@ -583,6 +601,9 @@ engine under the names tbbuild and tbrun already use. Changes from version 3:
 - **Internal, no behaviour change:** one option parser (`Opts.twin`) for the three verbs in place of one loop each.
   Every refusal text of the command line is version 3's verbatim (`phase2/np0-cli-table.mjs` runs 836 cases of
   verb x option x spelling against a version 3 build; the 66 that name a new option are the only ones not compared).
+- **`--exe` reads at most 16 MB of the exe's output** (r30a; section 2.3): the first 8 MB and the last 8 MB, a note for
+  the dropped middle. Before, a larger file ended tblaunch with `internal error in Main`; a normal sample's output is
+  under 1 MB and reads the same.
 - `contractVersion` is 4. `--help` documents the two options.
 
 ### Version 3 (2026-10-18)

@@ -93,6 +93,15 @@ Module ExeRun
     Private Declare PtrSafe Function ExEvtRender Lib "wevtapi" Alias "EvtRender" (ByVal Context As LongPtr, ByVal Fragment As LongPtr, ByVal Flags As Long, ByVal BufferSize As Long, ByVal Buffer As LongPtr, ByRef BufferUsed As Long, ByRef PropertyCount As Long) As Long
     Private Declare PtrSafe Function ExEvtClose Lib "wevtapi" Alias "EvtClose" (ByVal Obj As LongPtr) As Long
 
+    Private Declare PtrSafe Function ExCreateFile Lib "kernel32" Alias "CreateFileW" (ByVal lpFileName As LongPtr, ByVal dwDesiredAccess As Long, ByVal dwShareMode As Long, ByVal lpSecurityAttributes As LongPtr, ByVal dwCreationDisposition As Long, ByVal dwFlagsAndAttributes As Long, ByVal hTemplateFile As LongPtr) As LongPtr
+    Private Declare PtrSafe Function ExReadFile Lib "kernel32" Alias "ReadFile" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByRef lpNumberOfBytesRead As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function ExGetFileSizeEx Lib "kernel32" Alias "GetFileSizeEx" (ByVal hFile As LongPtr, ByRef lpFileSize As LongLong) As Long
+    Private Declare PtrSafe Function ExSetFilePointerEx Lib "kernel32" Alias "SetFilePointerEx" (ByVal hFile As LongPtr, ByVal liDistanceToMove As LongLong, ByVal lpNewFilePointer As LongPtr, ByVal dwMoveMethod As Long) As Long
+
+    ' How much of an exe's output file is read (ReadOutput): the first and the last of it.
+    Private Const OUT_HEAD_BYTES As Long = 8388608
+    Private Const OUT_TAIL_BYTES As Long = 8388608
+
     Private desktopSeq As Long
 
     ' The result of the last Run.
@@ -475,13 +484,23 @@ Module ExeRun
 
     ' ---- what it wrote --------------------------------------------------------------------------
 
+    ' What the exe wrote, as lines. A file of more than OUT_HEAD_BYTES + OUT_TAIL_BYTES is read as its first
+    ' OUT_HEAD_BYTES and its last OUT_TAIL_BYTES, each cut at a line end, and the middle is dropped (a note says
+    ' how much): an exe that prints without end (TBMANLIB_Aes under LLVM) writes hundreds of megabytes in the 180 s
+    ' it is allowed, and reading all of that into the 2 GB of this 32-bit process (the bytes, the UTF-16 text, the
+    ' split) ended tblaunch with `internal error in Main: Unspecified error` (r30a: not a regression of contract
+    ' version 4; the contract-3 exe does the same when the exe writes enough).
     Private Sub ReadOutput(ByVal OutFile As String)
         If Not Install.FileExists(OutFile) Then Exit Sub
         Dim data() As Byte
         Dim size As Long
+        Dim dropped As LongLong
         Dim why As String
-        If Not Container.ReadAll(OutFile, data, size, why) Then Exit Sub
+        If Not ReadEnds(OutFile, OUT_HEAD_BYTES, OUT_TAIL_BYTES, data, size, dropped, why) Then Exit Sub
         If size <= 0 Then Exit Sub
+        If dropped > 0 Then
+            Session.AddNote "the exe wrote " & CStr(CLng((dropped + size) \ 1048576)) & " MB; the middle " & CStr(CLng(dropped \ 1048576)) & " MB of its output was dropped, and the first " & CStr(OUT_HEAD_BYTES \ 1048576) & " MB and the last " & CStr(OUT_TAIL_BYTES \ 1048576) & " MB were kept"
+        End If
         ReDim Preserve data(size - 1)
         Dim text As String = Codec.Utf8ToString(data)
         Dim parts() As String = Split(text, vbLf)
@@ -497,6 +516,88 @@ Module ExeRun
         Next
         rLineCount = n
     End Sub
+
+    ' Reads Count bytes from the file's current position into Buf at Offset. False when the file ends first.
+    Private Function ReadExactly(ByVal H As LongPtr, ByRef Buf() As Byte, ByVal Offset As Long, ByVal Count As Long) As Boolean
+        Dim done As Long = 0
+        Dim got As Long
+        Do While done < Count
+            got = 0
+            If ExReadFile(H, VarPtr(Buf(Offset)) + done, Count - done, got, 0) = 0 Then Return False
+            If got = 0 Then Return False
+            done += got
+        Loop
+        Return True
+    End Function
+
+    ' The file's bytes in Data(0 To Size - 1): all of them when it is no longer than HeadMax + TailMax, else its first
+    ' HeadMax bytes cut after their last line feed and its last TailMax bytes cut after their first one. Dropped is
+    ' the number of bytes of the file that are in neither.
+    Private Function ReadEnds(ByVal Path As String, ByVal HeadMax As Long, ByVal TailMax As Long, ByRef Data() As Byte, ByRef Size As Long, ByRef Dropped As LongLong, ByRef Why As String) As Boolean
+        Dropped = 0
+        Size = 0
+        Dim h As LongPtr = ExCreateFile(StrPtr(Path), &H80000000, 3, 0, 3, &H80, 0)
+        If h = -1 Then
+            Why = "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim total As LongLong
+        If ExGetFileSizeEx(h, total) = 0 Then
+            Why = "cannot read the size of " & Path
+            ExCloseHandle h
+            Return False
+        End If
+        If total <= 0 Then
+            Why = Path & " is empty"
+            ExCloseHandle h
+            Return False
+        End If
+        If total <= CLngLng(HeadMax) + CLngLng(TailMax) Then
+            Size = CLng(total)
+            ReDim Data(Size - 1)
+            If Not ReadExactly(h, Data, 0, Size) Then
+                Why = "cannot read " & Path
+                ExCloseHandle h
+                Size = 0
+                Return False
+            End If
+            ExCloseHandle h
+            Return True
+        End If
+        Dim head() As Byte
+        Dim tail() As Byte
+        ReDim head(HeadMax - 1)
+        ReDim tail(TailMax - 1)
+        Dim ok As Boolean = ReadExactly(h, head, 0, HeadMax)
+        If ok Then ok = (ExSetFilePointerEx(h, total - TailMax, 0, 0) <> 0)
+        If ok Then ok = ReadExactly(h, tail, 0, TailMax)
+        ExCloseHandle h
+        If Not ok Then
+            Why = "cannot read " & Path
+            Return False
+        End If
+        Dim headLen As Long = HeadMax
+        Dim i As Long
+        For i = HeadMax - 1 To 0 Step -1
+            If head(i) = 10 Then
+                headLen = i + 1
+                Exit For
+            End If
+        Next
+        Dim tailFrom As Long = 0
+        For i = 0 To TailMax - 1
+            If tail(i) = 10 Then
+                tailFrom = i + 1
+                Exit For
+            End If
+        Next
+        Size = headLen + (TailMax - tailFrom)
+        ReDim Data(Size - 1)
+        RtlMoveMemory VarPtr(Data(0)), VarPtr(head(0)), headLen
+        If TailMax - tailFrom > 0 Then RtlMoveMemory VarPtr(Data(headLen)), VarPtr(tail(tailFrom)), TailMax - tailFrom
+        Dropped = total - Size
+        Return True
+    End Function
 
     ' ---- the verdict and the reports -----------------------------------------------------------
 

@@ -169,7 +169,7 @@ Oops:
         t = t & "           --json adds built (the file written, or null) and buildLog (the console lines from the" & vbCrLf
         t = t & "           build's first line), and for exit 5 message. Exit codes are compile's, and 5: the build failed" & vbCrLf
         t = t & "           after a clean compile (the message is the lines of the log before its [BUILD] failed line, joined with "" | "", or that line when there are none; or that the licence result" & vbCrLf
-        t = t & "           never came, and then no build was asked for; or that the build reported nothing in 120 s)" & vbCrLf
+        t = t & "           never came, and then no build was asked for; or that the build reported nothing within its limit)" & vbCrLf
         t = t & vbCrLf
         t = t & "run        Builds as build does, then waits for the project's [RunAfterBuild] procedure and prints what" & vbCrLf
         t = t & "           it wrote to the debug console (Debug.Cls empties the capture). The wait ends at the sentinel" & vbCrLf

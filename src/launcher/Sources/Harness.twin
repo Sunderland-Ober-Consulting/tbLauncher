@@ -15,7 +15,7 @@
 ' "exclusions" is not read.
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 4
+    Public Const CONTRACT_VERSION As Long = 5
     Public Const FILE_VERSION As Long = 1
 
     Public Const HP_HANDSHAKE As Long = 0
@@ -48,21 +48,21 @@ Module Harness
             Case HP_HANDSHAKE
                 Return 10000
             Case HP_LOAD
-                Return 120000
+                Return 10000
             Case HP_SETUP
-                Return 30000
+                Return 10000
             Case HP_COMPILE
-                Return 30000
+                Return 10000
             Case HP_LICENCE
-                Return 60000
+                Return 10000
             Case HP_BUILD
-                Return 15000
+                Return 10000
             Case HP_COMPILERRUN
-                Return 60000
+                Return 10000
             Case HP_QUIET
                 Return 8000
             Case HP_EXERUN
-                Return 60000
+                Return 10000
         End Select
         Return 0
     End Function
