@@ -132,6 +132,30 @@ Module Session
     Private rRunOut() As String          ' the capture: the console after the last clear, blank ends trimmed, the sentinel line removed
     Private rRunOutCount As Long
     Private rReturned As Long            ' 1 the procedure returned (the sentinel), 0 it did not, -1 not known (no wrapper)
+    Private bOkTicks As LongLong         ' Proc.NowTicks when the build's [LINKER] SUCCESS line was read (R6)
+
+    ' ---- liveness (contract 6; plan/PLAN-liveness.md R1, R2, R6) ---------------------------
+    ' Events end a stage before its limit: R1 a crash line (its colour and its start) ends the stage once LV_DRAIN_MS
+    ' pass with no further output; R2 the procedure's stop event after the Executing line ends a run's wait; R6 the
+    ' Executing line must follow the success line within LV_EXEC_START_MS. With --liveness off (Harness.LivenessOn)
+    ' none of this runs and every wait is contract 5's. The rule that ended a stage is lvRule, --json's "liveness".
+    Private Const LV_CRASH_COLOR As Long = 16580608     ' the colour of the compiler's NATIVE EXCEPTION line (win32 and win64)
+    Private Const LV_DRAIN_MS As Long = 250             ' R1: the drain after the crash line
+    Private Const LV_TICK_MS As Long = 50               ' R1: the drain timer's period
+    Private Const LV_EXEC_START_MS As Long = 2000       ' R6: the Executing line's wait, from the success line
+    Private lvOn As Boolean
+    Private lvRule As String             ' the rule that ended a stage: "R1", "R2", "R6"; "" when none did
+    Private lvMs As Long                 ' from the rule's baseline to its event or verdict
+    Private lvBaseline As String
+    Private lvEvent As String            ' R2: the stop event
+    Private lvText As String             ' R2: the stop event's text (stopped_at_error)
+    Private lvCrashArmed As Boolean      ' R1: a crash line was read after the load
+    Private lvCrashT0 As LongLong
+    Private lvLastOut As LongLong        ' R1: the last output event
+    Private lvTimer As LongPtr
+    Private lvStopEvent As String        ' R2: a stop event read after the Executing line
+    Private lvStopText As String
+    Private lvStopTicks As LongLong
 
     Private Const RK_NONE As Long = 0
     Private Const RK_PREINIT As Long = 1
@@ -411,6 +435,20 @@ Module Session
         lateCount = 0
         crashText = ""
         crashTimer = 0
+        lvOn = Harness.LivenessOn()
+        lvRule = ""
+        lvMs = 0
+        lvBaseline = ""
+        lvEvent = ""
+        lvText = ""
+        lvCrashArmed = False
+        lvCrashT0 = 0
+        lvLastOut = 0
+        lvTimer = 0
+        lvStopEvent = ""
+        lvStopText = ""
+        lvStopTicks = 0
+        bOkTicks = 0
     End Sub
 
     ' The stages. A stage's Run returns when its handlers stop the loop (StageCheck, or a failure),
@@ -531,6 +569,7 @@ Module Session
             SsKillTimer 0, crashTimer
             crashTimer = 0
         End If
+        LvStopTimer
         BuildRows
         If Len(crashText) > 0 Then
             rExit = 4
@@ -1509,6 +1548,7 @@ Oops:
             Dim o As JsonValue = body.Find("output")
             If o Is Nothing Then Exit Sub
             If o.Kind <> jkString Then Exit Sub
+            If lvOn Then LvOutput body, o.StrValue
             If phase = PH_BUILD Then
                 BuildOutput o.StrValue
                 Exit Sub
@@ -1523,12 +1563,125 @@ Oops:
         ElseIf It.Name = "clearDebugConsole" Then
             ' Debug.Cls (PROTOCOL-verified.md: a bodiless event between the outputs around it)
             If phase = PH_BUILD Then BuildClear
-        ElseIf It.Name = "stopped_execution" Then
-            ' counted only: F5 sends a bodiless started/stopped pair at the start of a run as well as at its end
-            ' (PROTOCOL-verified.md 11), so it cannot say that the procedure has ended
-            If phase = PH_BUILD Then bStopped += 1
+        ElseIf It.Name = "stopped_execution" Or It.Name = "stopped_at_error" Or It.Name = "stopped_at_breakpoint" Then
+            ' F5 sends a bodiless started/stopped pair at the start of a run as well as at its end (PROTOCOL-verified.md
+            ' 11): before the Executing line a stop event says nothing, and contract 5 only counts stopped_execution.
+            ' After the Executing line it is the procedure's end (R2): stopped_execution when it returned or ran End,
+            ' stopped_at_error for an unhandled error or a failed Debug.Assert, stopped_at_breakpoint for Stop. It
+            ' follows the procedure's last output on this socket, so every line is read by then.
+            If phase = PH_BUILD Then
+                If It.Name = "stopped_execution" Then bStopped += 1
+                If lvOn And oRun And bExecSeen And Len(lvStopEvent) = 0 Then
+                    lvStopEvent = It.Name
+                    lvStopTicks = Proc.NowTicks()
+                    If Not body Is Nothing Then
+                        Dim st As JsonValue = body.Find("text")
+                        If Not st Is Nothing Then
+                            If st.Kind = jkString Then lvStopText = Left$(st.StrValue, 300)
+                        End If
+                    End If
+                    If Trace.IsOn() Then Trace.Log "liveness R2: " & It.Name & " after the Executing line" & IIf(Len(lvStopText) > 0, " (" & lvStopText & ")", "")
+                    If inRun And bStage = 3 Then WebSocket.StopLoop
+                End If
+            End If
         End If
     End Sub
+
+    ' ---- liveness ---------------------------------------------------------------------------
+
+    ' Every output event on the debugger channel, before it is handled (lvOn only). R1: a crash line is the compiler's
+    ' NATIVE EXCEPTION line, in its colour and at the start of the line ("<seq> hh:mm:ss.mmm NATIVE EXCEPTION:"); a
+    ' program printing the words has the default colour. Never before the load's reply (allLoaded): every load prints a
+    ' harmless ACCESS_VIOLATION line in that colour (plan F2), which the debugger channel, connected after the load,
+    ' does not see; the gate keeps it so.
+    Private Sub LvOutput(ByVal Body As JsonValue, ByVal Text As String)
+        If Not allLoaded Then Exit Sub
+        lvLastOut = Proc.NowTicks()
+        If lvCrashArmed Then Exit Sub
+        If Not IsCrashEvent(Body, Text) Then Exit Sub
+        lvCrashArmed = True
+        lvCrashT0 = lvLastOut
+        lvTimer = SsSetTimer(0, 0, LV_TICK_MS, AddressOf LvTimerProc)
+        If Trace.IsOn() Then Trace.Log "liveness R1: a crash line; the stage ends after " & CStr(LV_DRAIN_MS) & " ms with no further output"
+    End Sub
+
+    Private Function IsCrashEvent(ByVal Body As JsonValue, ByVal Text As String) As Boolean
+        Dim c As JsonValue = Body.Find("color")
+        If c Is Nothing Then Return False
+        If c.Kind <> jkNumber Then Return False
+        If c.DblValue <> LV_CRASH_COLOR Then Return False
+        ' <digits> <hh:mm:ss.mmm> NATIVE EXCEPTION:
+        Dim i As Long = 1
+        Dim n As Long = Len(Text)
+        Do While i <= n
+            If InStr("0123456789", Mid$(Text, i, 1)) = 0 Then Exit Do
+            i += 1
+        Loop
+        If i = 1 Or i > n Then Return False
+        If Mid$(Text, i, 1) <> " " Then Return False
+        Dim tm As String = Mid$(Text, i + 1, 12)
+        If Not (tm Like "##:##:##.###") Then Return False
+        Return sStarts(Mid$(Text, i + 14), "NATIVE EXCEPTION:") And Mid$(Text, i + 13, 1) = " "
+    End Function
+
+    Private Sub LvStopTimer()
+        If lvTimer <> 0 Then
+            SsKillTimer 0, lvTimer
+            lvTimer = 0
+        End If
+    End Sub
+
+    ' Records the rule that ended a stage (the first one only).
+    Private Sub LvFire(ByVal Rule As String, ByVal Ms As Long, ByVal Baseline As String, ByVal EventName As String, ByVal Text As String)
+        If Len(lvRule) > 0 Then Exit Sub
+        lvRule = Rule
+        lvMs = Ms
+        lvBaseline = Baseline
+        lvEvent = EventName
+        lvText = Text
+        If Trace.IsOn() Then Trace.Log "liveness: rule " & Rule & " ended the stage, " & CStr(Ms) & " ms after the " & Baseline
+    End Sub
+
+    ' " (liveness rule Rn)" after a message, when that rule ended the stage.
+    Private Function LvSuffix(ByVal Rule As String) As String
+        If lvRule = Rule Then Return " (liveness rule " & Rule & ")"
+        Return ""
+    End Function
+
+    ' R1's drain. Windows calls this, so it handles its own errors (Guard.twin). In the compile (or setup) the stage
+    ' ends with exit 4; in the build it only ends the build's wait, as BuildCrashTimerProc does, and the log decides.
+    Private Sub LvTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        On Error GoTo Oops
+        If phase = PH_END Or rFailed Or Not lvCrashArmed Or (phase = PH_BUILD And bCrashed) Then
+            SsKillTimer 0, TimerId
+            If TimerId = lvTimer Then lvTimer = 0
+            Exit Sub
+        End If
+        If ElapsedMs(lvLastOut) < LV_DRAIN_MS Then Exit Sub
+        SsKillTimer 0, TimerId
+        If TimerId = lvTimer Then lvTimer = 0
+        LvFire "R1", ElapsedMs(lvCrashT0), "crash line", "", ""
+        If phase = PH_BUILD Then
+            bCrashed = True
+            If inRun Then WebSocket.StopLoop
+        Else
+            Dim t As String = crashText
+            If Len(t) = 0 Then t = "NATIVE EXCEPTION"
+            sFail 4, "the compiler crashed: " & t & LvSuffix("R1")
+        End If
+        Exit Sub
+Oops:
+        Guard.Die "the liveness timer procedure (Session.twin)"
+    End Sub
+
+    ' The "liveness" member of the run object, when a rule ended a stage: {rule, ms, baseline[, event][, text]}.
+    Private Function LivenessJson() As String
+        If Len(lvRule) = 0 Then Return ""
+        Dim s As String = ",""liveness"":{""rule"":" & Json.Quote(lvRule) & ",""ms"":" & CStr(lvMs) & ",""baseline"":" & Json.Quote(lvBaseline)
+        If Len(lvEvent) > 0 Then s = s & ",""event"":" & Json.Quote(lvEvent)
+        If Len(lvText) > 0 Then s = s & ",""text"":" & Json.Quote(lvText)
+        Return s & "}"
+    End Function
 
     ' Windows calls this, so it handles its own errors (Guard.twin): an error raised here could not
     ' reach a handler above it, only the runtime's box.
@@ -1819,6 +1972,12 @@ Oops:
         Return Fmt.MsText(Proc.TicksToUs(TTo - TFrom))
     End Function
 
+    ' Whole milliseconds from TFrom to TTo (0 when either is unset).
+    Private Function MsLong(ByVal TFrom As LongLong, ByVal TTo As LongLong) As Long
+        If TFrom = 0 Or TTo = 0 Then Return 0
+        Return CLng(Proc.TicksToUs(TTo - TFrom) \ 1000)
+    End Function
+
     ' The object of headless.mjs's --json, one run of it, for tblaunch's own run: the same keys where
     ' there is the same thing to say, on one line.
     Public Function ResultJson(ByVal Project As String) As String
@@ -1875,6 +2034,7 @@ Oops:
         b.Append "],""dialogs"":[],""leftover"":[" & IIf(Len(rLeftover) > 0, Json.Quote(rLeftover), "") & "]"
         If rFailed And rExit >= 2 Then b.Append ",""failed"":true"
         If rExited Then b.Append ",""exited"":{""code"":" & CStr(rExitCode) & "}"
+        b.Append LivenessJson()
         b.Append "}]}"
         Return b.Value()
     End Function
@@ -2222,9 +2382,23 @@ Oops:
         bStage = 3
         waitingFor = "the [RunAfterBuild] procedure's Executing line"
         If bLastOut = 0 Then bLastOut = t0
+        Dim lvR6 As Boolean = False
+        If lvOn And bOkTicks <> 0 Then
+            ' R6: the Executing line within LV_EXEC_START_MS of the success line (healthy: at most 4 ms), the build
+            ' limit still the bound
+            t0 = bOkTicks
+            bExecWaitMs = LV_EXEC_START_MS
+            lvR6 = True
+            Dim leftMs As Long = BuildLeftMs(0) + ElapsedMs(t0)
+            If leftMs < bExecWaitMs Then
+                bExecWaitMs = leftMs
+                lvR6 = False
+            End If
+        Else
+            bExecWaitMs = EXEC_START_MS
+            If BuildLeftMs(0) < bExecWaitMs Then bExecWaitMs = BuildLeftMs(0)
+        End If
         bWaitT0 = t0
-        bExecWaitMs = EXEC_START_MS
-        If BuildLeftMs(0) < bExecWaitMs Then bExecWaitMs = BuildLeftMs(0)
         Do While Not bExecSeen
             If ElapsedMs(t0) >= bExecWaitMs Then Exit Do
             If bCrashed Then Exit Do
@@ -2233,11 +2407,19 @@ Oops:
             inRun = False
             If rFailed Then Exit Sub
         Loop
-        If Not bExecSeen Then Exit Sub
+        If Not bExecSeen Then
+            If lvR6 And Not bCrashed Then LvFire "R6", ElapsedMs(bOkTicks), "success line", "", ""
+            Exit Sub
+        End If
         tExec = bExecTicks
         waitingFor = "the [RunAfterBuild] procedure's output"
         Do
             If bSentinel Or bCrashed Or bTruncated Then Exit Do
+            If Len(lvStopEvent) > 0 Then
+                ' R2: the procedure stopped; its output is all read
+                LvFire "R2", MsLong(bExecTicks, lvStopTicks), "Executing line", lvStopEvent, lvStopText
+                Exit Do
+            End If
             If ElapsedMs(bLastOut) >= oQuietMs Then Exit Do
             If ElapsedMs(tExec) >= oRunTimeoutMs Then
                 bRunTimedOut = True
@@ -2377,6 +2559,7 @@ Oops:
             Else
                 rMessage = "the compiler crashed during the run"
             End If
+            rMessage = rMessage & LvSuffix("R1")
             Exit Sub
         End If
         ' a failed build is exit 2 for tbrun; an LLVM refusal stays 5 (FinishBuild, contract 2.2)
@@ -2425,7 +2608,11 @@ Oops:
         End If
         If Not bExecSeen Then
             rExit = 3
-            rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build"
+            If lvRule = "R6" Then
+                rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build's success line" & LvSuffix("R6")
+            Else
+                rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build"
+            End If
             Exit Sub
         End If
         If bTruncated Then
@@ -2440,7 +2627,13 @@ Oops:
         End If
         If rReturned = 0 Then
             rExit = 5
-            rMessage = "the procedure ended before it returned (End, or an error that ended the run), or it was still running and silent after " & CStr(oQuietMs) & " ms; what it printed is printed all the same"
+            If lvRule = "R2" Then
+                Dim how As String = lvEvent
+                If Len(lvText) > 0 Then how = how & ": " & lvText
+                rMessage = "the procedure ended before it returned (" & how & "; liveness rule R2); what it printed is printed all the same"
+            Else
+                rMessage = "the procedure ended before it returned (End, or an error that ended the run), or it was still running and silent after " & CStr(oQuietMs) & " ms; what it printed is printed all the same"
+            End If
         End If
     End Sub
 
@@ -2544,6 +2737,9 @@ Oops:
             End If
             ln = LineAt(bLineCount - 1)
             If InStr(ln, "NATIVE EXCEPTION:") > 0 Then StartBuildCrashTimer
+            If bOkTicks = 0 And Not bExecSeen Then
+                If sStarts(ln, OK_PREFIX) Then bOkTicks = Proc.NowTicks()
+            End If
             If sStarts(ln, EXECUTING_PREFIX) Then
                 If Not bExecSeen Then
                     bFirstDeb = bLineCount
@@ -2614,6 +2810,7 @@ Oops:
         Dim failAt As Long = -1
         Dim pkgFile As String
         Dim havePkg As Boolean = False
+        LvStopTimer
         If Len(JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
         bPartial = ""
         If bTruncated And Not bTruncNoted Then
@@ -2681,6 +2878,7 @@ Oops:
         Else
             rMessage = "the build ended with neither a success line nor a failure line; its last line was: " & rBuildLog(rBuildLogCount - 1)
         End If
+        rMessage = rMessage & LvSuffix("R1")
     End Sub
 
     ' The non-empty console lines from the last "[BUILD] Starting..." before line FailAt up to it, joined with " | "; "" when none.

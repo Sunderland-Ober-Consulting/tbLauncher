@@ -13,9 +13,12 @@
 ' no version or a newer one, and a key it does not know at the top and in "timeouts". "exclusions" and
 ' "timeouts"."projectOpen" are known and ignored (they are the documentation tools'); the inside of
 ' "exclusions" is not read.
+'
+' --liveness on|off (contract 6; variable TB_LIVENESS, the option winning; default on) is in the same table: with
+' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 5
+    Public Const CONTRACT_VERSION As Long = 6
     Public Const FILE_VERSION As Long = 1
 
     Public Const HP_HANDSHAKE As Long = 0
@@ -34,6 +37,8 @@ Module Harness
     Private mInit As Boolean
     Private oOpt(0 To 8) As String
     Private oFile As String
+    Private oLiveness As String          ' --liveness, "" when not given
+    Private mLiveness As Boolean = True  ' the effective value (Resolve)
 
     Private Sub Init()
         Dim k As Long
@@ -167,6 +172,11 @@ Module Harness
         Return Ms(HP_EXERUN)
     End Function
 
+    ' --liveness (TB_LIVENESS): True unless it is off.
+    Public Function LivenessOn() As Boolean
+        Return mLiveness
+    End Function
+
     ' Milliseconds as seconds: "10", "0.5", "1.25" (no locale, no trailing zeros).
     Public Function SecText(ByVal Milliseconds As Long) As String
         Dim whole As Long = Milliseconds \ 1000
@@ -201,6 +211,8 @@ Module Harness
         Dim v As String
         Dim k As Long
         r = Launcher.TakeOption(args, i, "--harness", oFile)
+        If r <> 0 Then Return r
+        r = Launcher.TakeOption(args, i, "--liveness", oLiveness)
         If r <> 0 Then Return r
         For k = 0 To HP_LAST
             If Len(OptionOf(k)) > 0 Then
@@ -243,6 +255,27 @@ Module Harness
                 If Not SecondsOption(oOpt(k), OptionOf(k), k, mMs(k)) Then Return False
             End If
         Next
+        mLiveness = True
+        ev = Environ$("TB_LIVENESS")
+        If Len(ev) > 0 Then
+            If Not OnOff(ev, "TB_LIVENESS", mLiveness) Then Return False
+        End If
+        If Len(oLiveness) > 0 Then
+            If Not OnOff(oLiveness, "--liveness", mLiveness) Then Return False
+        End If
+        Return True
+    End Function
+
+    ' "on" or "off" (exactly, in lower case) for Name; anything else is refused with the message printed.
+    Private Function OnOff(ByVal Text As String, ByVal Name As String, ByRef Value As Boolean) As Boolean
+        If StrComp(Text, "on", vbBinaryCompare) = 0 Then
+            Value = True
+        ElseIf StrComp(Text, "off", vbBinaryCompare) = 0 Then
+            Value = False
+        Else
+            ErrOut "tblaunch: " & Name & " is on or off, not " & Text
+            Return False
+        End If
         Return True
     End Function
 
@@ -387,7 +420,8 @@ Module Harness
     ' ---- tblaunch --version ------------------------------------------------------------------
 
     ' tblaunch --version [--json] [--harness <file>] [per-phase options]: the contract version, alone on a line
-    ' (text), or {"contractVersion":N,"timeouts":{...}} with the effective timeouts, in seconds.
+    ' (text), or {"contractVersion":N,"timeouts":{...},"liveness":true} with the effective timeouts, in seconds, and
+    ' whether the liveness rules are on (--liveness, TB_LIVENESS).
     Public Function CmdVersion(ByRef args() As String) As Long
         Dim asJson As Boolean = False
         Dim i As Long = 2
@@ -413,7 +447,7 @@ Module Harness
         Loop
         If Not Resolve() Then Return 2
         If asJson Then
-            Out "{""contractVersion"":" & CStr(CONTRACT_VERSION) & ",""timeouts"":" & TimeoutsJson() & "}"
+            Out "{""contractVersion"":" & CStr(CONTRACT_VERSION) & ",""timeouts"":" & TimeoutsJson() & ",""liveness"":" & IIf(mLiveness, "true", "false") & "}"
         Else
             Out CStr(CONTRACT_VERSION)
         End If
