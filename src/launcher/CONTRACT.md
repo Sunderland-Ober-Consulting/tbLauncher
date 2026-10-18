@@ -135,7 +135,7 @@ Exit codes: `compile`'s, and:
 
 | Code | Meaning |
 |---|---|
-| 5 | the build failed after a clean compile, or never started. `message` is: **every LLVM refusal line of the console, joined with ` \| `** (below; this wins over the rest, and a build that wrote its exe is exit 5 all the same); else the non-empty log lines between the last `[BUILD] Starting...` and the `[BUILD] failed` line, joined with ` \| `, or the first failure line when there are none; or "the compiler had not answered the licence key's validation after 60 s, so no build was asked for"; or "the build started and reported nothing for 15 s" / "the build did not start in 15 s" (the limits in their seconds, section 5) |
+| 5 | the build failed after a clean compile, or never started. `message` is: **each distinct LLVM refusal line of the console, once, in the order of its first occurrence, joined with ` \| `** (below; this wins over the rest, and a build that wrote its exe is exit 5 all the same); else the non-empty log lines between the last `[BUILD] Starting...` and the `[BUILD] failed` line, joined with ` \| `, or the first failure line when there are none; or "the compiler had not answered the licence key's validation after 60 s, so no build was asked for"; or "the build started and reported nothing for 15 s" / "the build did not start in 15 s" (the limits in their seconds, section 5) |
 
 **An LLVM refusal anywhere fails the build** (the owner and the docs session, 2026-10-17; the docs repo's
 `test/harness.md` makes it the `build` stage). A console line of the form
@@ -541,7 +541,15 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 2.
+A build that reports none is version 1. The newest is 3.
+
+### Version 3 (2026-10-18)
+
+Asked for in the r27a regression round's notes (tbRegExp's refusal `message` held one line ten times;
+the RESUME queue, item 1). Changes from version 2:
+
+- **A refusal `message` names each line once** (section 2.2): identical LLVM refusal lines are
+  collapsed to their first occurrence, in order. Version 2 repeats a line once per occurrence.
 
 ### Version 2 (2026-10-17)
 
@@ -577,6 +585,6 @@ Asked for by the owner, so that the docs repo's tools and the `linux/` sub-proje
 committed statement to rely on in place of scattered notes. It has no `--version`, no
 `contractVersion`, no `--harness`, no `--stub`, no per-phase timeout options, no `compiler` object
 in the JSON, no `--compiler-options`, `--tests`, `--project-id` or `--raw`, and an LLVM refusal
-line does not fail a build that wrote its file. Sections 1 to 6 describe version 2; Version 2's list above
-says what differs for a version 1 build (its timeouts were compile 60 s, build 120 s, compilerRun 120 s,
+line does not fail a build that wrote its file. Sections 1 to 6 describe version 3; the Version 3 and Version 2 lists above
+say what differs for a version 1 build (its timeouts were compile 60 s, build 120 s, compilerRun 120 s,
 compilerRunQuiet 2500 ms, exeRun 120 s, set by `--timeout`, `--run-timeout` and `--quiet <ms>`).

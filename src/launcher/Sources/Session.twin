@@ -2680,8 +2680,8 @@ Oops:
         Return False
     End Function
 
-    ' Every LLVM refusal line of the console (the build's and, for a run, the procedure's, erased ones included),
-    ' joined with " | "; "" when there is none.
+    ' Each distinct LLVM refusal line of the console (the build's and, for a run, the procedure's, erased ones included),
+    ' once, in the order of its first occurrence, joined with " | "; "" when there is none.
     Private Function RefusalLines() As String
         Dim i As Long
         Dim ln As String
@@ -2689,8 +2689,10 @@ Oops:
         For i = 0 To bLineCount - 1
             ln = LineAt(i)
             If IsLlvmRefusalLine(ln) Then
-                If Len(text) > 0 Then text = text & " | "
-                text = text & ln
+                If InStr(" | " & text & " | ", " | " & ln & " | ") = 0 Then
+                    If Len(text) > 0 Then text = text & " | "
+                    text = text & ln
+                End If
             End If
         Next
         Return text

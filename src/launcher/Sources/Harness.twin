@@ -15,7 +15,7 @@
 ' "exclusions" is not read.
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 2
+    Public Const CONTRACT_VERSION As Long = 3
     Public Const FILE_VERSION As Long = 1
 
     Public Const HP_HANDSHAKE As Long = 0
