@@ -7,7 +7,8 @@
 '
 ' <project> is handed to the page through GetCmdLine, as twinBASIC.exe hands its
 ' argument, and so are --buildAndExit32 and --buildAndExit64, the page's own options.
-' Any other token that starts with - is refused (exit 2), and IdeCmd.Start checks the
+' --help or -h prints tblaunch's usage (exit 0). Any other token that starts with - is refused
+' (exit 2), and IdeCmd.Start checks the
 ' command line before any window, page server or WebView2 exists: a mistyped test
 ' command line shows nothing (2026-10-18: an unknown option handed on once opened the
 ' IDE on the user's desktop). --ide finds the install as tblaunch does (else TB_IDE, else the newest
@@ -38,6 +39,7 @@ Module HostOpts
     Public WinWidth As Long = 1280
     Public WinHeight As Long = 880
     Public SizeGiven As Boolean
+    Public HelpAsked As Boolean
 
     Private parsed As Boolean
     Private parseResult As String
@@ -78,6 +80,12 @@ Module HostOpts
         ' a(0) is the program and a(1) the verb, ide
         i = 2
         Do While i < n
+            ' --help or -h: tblaunch's whole usage, as after every other verb (Opts.Parse: the same test, token by
+            ' token, so a mistake before it is still refused; IdeCmd.Start prints it)
+            If a(i) = "--help" Or a(i) = "-h" Then
+                HelpAsked = True
+                Return ""
+            End If
             Select Case LCase$(a(i))
                 Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size"
                     If i + 1 >= n Then Return a(i) & " needs a value"

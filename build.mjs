@@ -45,11 +45,24 @@
 // its desktop and slot from the broker and its DevTools port from Windows; --port
 // N (N and up, one per lane) only overrides that.
 //
+// An install is a build of the launcher target into out/launcher/, which is what a build with no --out is.
+// It is checked first (tools/install-check.mjs, the owner's rule of 2026-10-18 in src/launcher/CONTRACT.md
+// section 9): src/launcher/ committed, the version bumped when the sources changed since the last install
+// (out/launcher/installed.json), CHANGELOG.md's newest section and Settings' version naming it. A refusal is
+// exit 3 before anything starts or is written. An install builds from this checkout's src/ only (--src
+// needs --out), writes out/launcher/ only when both variants built, and only when the sources are still the
+// ones it checked; it packs the stripped projects itself (tools/pack-stripped.mjs --drop-md, the standing
+// rule) and then writes installed.json: the version, the commits, the IDE, the sha1 of each installed file
+// and of each source. A build with --out is private and is not checked. --check-install runs the check
+// alone, prints what it would decide, and writes nothing (exit 0 would install, 3 refused).
+//
 // Exit codes: 0 every variant built and matched, 1 a build failed or a
-// variant's flags differ from the shipped file's, 2 a refused command line or
-// no install or no tblaunch (--tblaunch, out/launcher/, bootstrap/), or a
-// tBLaunch.json that is refused (an include that is wrong, or whose destination
-// is in the target's tree already), found before any build starts.
+// variant's flags differ from the shipped file's (or, for an install, the
+// stripped packs failed or the sources changed during the build), 2 a refused
+// command line or no install or no tblaunch (--tblaunch, out/launcher/,
+// bootstrap/), or a tBLaunch.json that is refused (an include that is wrong,
+// or whose destination is in the target's tree already), found before any
+// build starts, 3 the install check refused the install.
 
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -57,9 +70,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { findIde } from "../../scripts/lib/tb-install.mjs";
-import { stageProject } from "../../scripts/lib/tb-project.mjs";
 import { peFields, setDllCharacteristics } from "./pe-flags.mjs";
+import { checkInstall, readState, sameSources, writeInstalled } from "./tools/install-check.mjs";
 import { applyIncludes, readIncludes } from "./tools/tblaunch-json.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -128,15 +140,16 @@ function flagsOf(file) {
 }
 
 const USAGE =
-  "usage (building tblaunch: --tblaunch, else out/launcher/tblaunch.exe, else bootstrap/tblaunch.exe): node build.mjs [launcher] [probe] [--tblaunch <exe>] [--jobs N] [--ide <twinBASIC.exe>] [--out <dir>] [--src <dir>] [--tbbuild [--port N]]";
+  "usage (building tblaunch: --tblaunch, else out/launcher/tblaunch.exe, else bootstrap/tblaunch.exe): node build.mjs [launcher] [probe] [--tblaunch <exe>] [--jobs N] [--ide <twinBASIC.exe>] [--out <dir>] [--src <dir>] [--tbbuild [--port N]]\n       node build.mjs --check-install   (what an install, a build of launcher with no --out, would decide; writes nothing)";
 let opts;
 try {
   opts = parseArgs({
     allowPositionals: true,
     options: {
       jobs: { type: "string", default: "4" },
-      out: { type: "string", default: path.join(here, "out") },
-      src: { type: "string", default: path.join(here, "src") },
+      out: { type: "string" },
+      src: { type: "string" },
+      "check-install": { type: "boolean", default: false },
       port: { type: "string" },
       ide: { type: "string" },
       tblaunch: { type: "string" },
@@ -152,7 +165,8 @@ if (opts.values.help) {
   console.log(USAGE);
   process.exit(0);
 }
-const srcRoot = path.resolve(opts.values.src);
+const outRoot = path.resolve(opts.values.out ?? path.join(here, "out"));
+const srcRoot = path.resolve(opts.values.src ?? path.join(here, "src"));
 const names = opts.positionals.length ? opts.positionals : DEFAULT_TARGETS;
 // The files each target includes (its tBLaunch.json), read before anything starts: a bad file is exit 2.
 const includes = {};
@@ -168,6 +182,33 @@ for (const n of names) {
     process.exit(2);
   }
 }
+// The docs repository's modules are loaded only after the install check, which needs none of them.
+const installDir = path.join(here, "out", "launcher");
+// An install: the launcher target into out/launcher/ (no --out). It is checked before anything else is done.
+const isInstall = names.includes("launcher") && opts.values.out === undefined;
+let installState = null;
+if (opts.values["check-install"] || isInstall) {
+  if (isInstall && opts.values.src !== undefined) {
+    console.error("build.mjs: an install builds from this checkout's src/ only: give --out with --src");
+    process.exit(2);
+  }
+  let r;
+  try {
+    r = checkInstall(here, installDir);
+  } catch (e) {
+    console.error(`build.mjs: the install check cannot run: ${e.message}`);
+    process.exit(3);
+  }
+  for (const line of r.lines) console.log(line);
+  if (opts.values["check-install"]) process.exit(r.ok ? 0 : 3);
+  if (!r.ok) {
+    console.error(`build.mjs: install refused: ${r.refusals.join(" ")}`);
+    process.exit(3);
+  }
+  installState = r.state;
+}
+const { findIde } = await import("../../scripts/lib/tb-install.mjs");
+const { stageProject } = await import("../../scripts/lib/tb-project.mjs");
 const ide = findIde(opts.values.ide);
 if (!ide || !existsSync(ide)) {
   console.error("no twinBASIC install: give --ide or set TB_IDE");
@@ -198,6 +239,54 @@ const lanesN = Math.max(1, Math.min(Number(opts.values.jobs), jobs.length));
 // A tbbuild lane is its --port, or null for tbbuild's own lease from the broker (tb-ports.mjs is retired).
 const ports = useTbbuild ? Array.from({ length: lanesN }, (_, i) => (opts.values.port ? Number(opts.values.port) + i : null)) : null;
 const work = mkdtempSync(path.join(tmpdir(), "tblaunch-build-"));
+// An install's packed projects, { name, project }, put into out/launcher/ by writeInstall().
+const installing = [];
+
+// Writes an install into out/launcher/ from the builds of the launcher target: only when every variant built,
+// and only when the sources are still the ones the check read; the stripped projects are packed first (in the
+// work folder), then the exes, the projects and the stripped projects are copied, then installed.json is
+// written. Returns the number of failures to add (0 or 1); a build that failed is counted already.
+async function writeInstall(built) {
+  if (failed || built.length !== TARGETS.launcher.length) {
+    console.log("install: not written, a build failed: out/launcher/ is as it was");
+    return failed ? 0 : 1;
+  }
+  const now = readState(here);
+  if (!sameSources(installState, now)) {
+    console.log("install: not written: the sources or the commit changed during the build (run it again): out/launcher/ is as it was");
+    return 1;
+  }
+  const files = {};
+  const copies = [];
+  for (const { name, project } of installing) {
+    const stripped = path.join(work, `${name}.stripped.twinproj`);
+    const r = await run(process.execPath, [path.join(here, "tools", "pack-stripped.mjs"), project, stripped, "--drop-md"], here);
+    if (r.code !== 0) {
+      console.log(`install: not written: pack-stripped of ${name} exited ${r.code}: ${(r.stderr || r.stdout).trim().slice(0, 1500)}`);
+      return 1;
+    }
+    console.log(`${name}.stripped.twinproj: ${r.stdout.trim().replace(/^pack-stripped: /, "").replace(/; packed .*$/, "")}`);
+    copies.push([project, `${name}.twinproj`], [stripped, `${name}.stripped.twinproj`]);
+  }
+  for (const r of built) copies.push([r.staged, path.basename(r.dest)]);
+  mkdirSync(installDir, { recursive: true });
+  for (const [from, to] of copies) {
+    const dest = path.join(installDir, to);
+    try {
+      copyFileSync(from, dest);
+    } catch (e) {
+      console.log(`install: ${to}: not written (${e.code ?? e.message}); installed.json not written, out/launcher/ is incomplete`);
+      return 1;
+    }
+    files[to] = dest;
+  }
+  const record = writeInstalled(installDir, now, files, path.basename(install));
+  const hashes = Object.entries(record.files)
+    .map(([n, h]) => `${n} ${h.slice(0, 8)}`)
+    .join(", ");
+  console.log(`install: tblaunch ${record.version} (contract ${record.contract}) from launcher-re ${record.commit.slice(0, 8)} in out/launcher/: ${hashes}; installed.json written`);
+  return 0;
+}
 const laneId = process.pid;
 
 // A kept copy that cannot be replaced (the IDE holding it, say) stays as it
@@ -237,9 +326,11 @@ async function build(job, lane) {
     settings: job.settings,
     prepare: (dir) => applyIncludes(dir, includes[job.target]),
   });
-  const dir = path.join(path.resolve(opts.values.out), job.target);
+  const dir = path.join(outRoot, job.target);
   mkdirSync(dir, { recursive: true });
-  keep(project, path.join(dir, `${name}.twinproj`));
+  // An install's projects go into out/launcher/ with its exes, at the end, and only when the install is written.
+  if (isInstall && job.target === "launcher") installing.push({ name, project });
+  else keep(project, path.join(dir, `${name}.twinproj`));
   const outDir = path.join(work, "built", name);
   mkdirSync(outDir, { recursive: true });
   const t0 = Date.now();
@@ -332,13 +423,15 @@ try {
           r = { ok: false, line: `${job.out}: ${msg}` };
         }
         if (!r.ok) failed++;
-        else done.push(r);
+        else done.push({ ...r, target: job.target });
         console.log(r.line);
       }
     }),
   );
   // Only now are the built files put where they go: the tblaunch.exe that did the building may be one of them.
-  for (const r of done) {
+  // An install's are written whole or not at all, by writeInstall().
+  const installed = (r) => isInstall && r.target === "launcher";
+  for (const r of done.filter((x) => !installed(x))) {
     try {
       copyFileSync(r.staged, r.dest);
     } catch (e) {
@@ -346,6 +439,7 @@ try {
       console.log(`${path.basename(r.dest)}: not written (${e.code ?? e.message})`);
     }
   }
+  if (isInstall) failed += await writeInstall(done.filter(installed));
 } catch (e) {
   failed = Math.max(failed, 1);
   console.log(`build.mjs: stopped: ${e.message}`);

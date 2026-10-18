@@ -206,20 +206,47 @@ test("CLI: --drop-md leaves every .md file out, from a tree and from a .twinproj
   }
 });
 
-test("keepsMarkdown: licence files always, --keep-md by name in any folder or by path from the root", () => {
+test("keepsMarkdown: licence files and the root's CHANGELOG.md always, --keep-md by name in any folder or by path from the root", () => {
   const p = (...xs) => path.join(...xs);
   assert.equal(keepsMarkdown(p("LICENCE.md")), true);
+  assert.equal(keepsMarkdown(p("CHANGELOG.md")), true);
+  assert.equal(keepsMarkdown(p("changelog.MD")), true);
+  assert.equal(keepsMarkdown(p("Sources", "CHANGELOG.md")), false, "only the root's");
   assert.equal(keepsMarkdown(p("Packages", "W", "licence.MD")), true);
   assert.equal(keepsMarkdown(p("Packages", "W", "LICENSE.md")), true);
   assert.equal(keepsMarkdown(p("Packages", "W", "CHANGELOG.md")), false);
   assert.equal(keepsMarkdown(p("NOTES.md")), false);
   assert.equal(keepsMarkdown(p("Packages", "W", "README.md"), ["readme.md"]), true);
   assert.equal(keepsMarkdown(p("Packages", "W", "CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), true);
-  assert.equal(keepsMarkdown(p("CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), false);
+  assert.equal(keepsMarkdown(p("Sources", "CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), false);
   assert.equal(keepsMarkdown(p("Packages", "W", "X", "CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), false, "* stays within a name");
   assert.equal(keepsMarkdown(p("CONTRACT.md"), ["C*.md"]), true);
   assert.equal(keepsMarkdown(p("NOTES.md"), ["C*.md", "N.md"]), false);
   assert.equal(keepsMarkdown(p("a+b.md"), ["a+b.md"]), true, "regex characters in a pattern are literal");
+});
+
+test("CLI: --drop-md keeps the root's CHANGELOG.md, from a tree and from a .twinproj, and a package's goes", () => {
+  const { dir, tree } = makeTree();
+  try {
+    writeFileSync(path.join(tree, "CHANGELOG.md"), "# changelog\r\n\r\n## 9.0 (contract 9), 2026-10-18\r\n");
+    writeFileSync(path.join(tree, "NOTES.md"), "# notes\n");
+    writeFileSync(path.join(tree, "Packages", "P", "CHANGELOG.md"), "# the package's\n");
+    const proj = path.join(dir, "in.twinproj");
+    packTree(proj, tree);
+    for (const input of [tree, proj]) {
+      const out = path.join(dir, "out.twinproj");
+      const r = run(input, out, "--drop-md");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /; 2 \.md file\(s\) left out \(.*\); 1 kept \(CHANGELOG\.md\)/);
+      const d = path.join(dir, "d");
+      rmSync(d, { recursive: true, force: true });
+      unpackProject(out, d);
+      assert.equal(readFileSync(path.join(d, "CHANGELOG.md"), "utf8"), "# changelog\r\n\r\n## 9.0 (contract 9), 2026-10-18\r\n", "byte for byte");
+      assert.ok(!existsSync(path.join(d, "NOTES.md")) && !existsSync(path.join(d, "Packages", "P", "CHANGELOG.md")));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI: --drop-md keeps licence files and what --keep-md names; --keep-md alone is refused", () => {

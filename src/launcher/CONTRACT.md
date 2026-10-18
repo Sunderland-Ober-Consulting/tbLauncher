@@ -55,12 +55,20 @@ tblaunch --version [--json] [--harness <file>] [--liveness on|off] [per-phase ti
 
 `tblaunch --version` prints the contract version (section 2.6, the integer in the Versions section's
 newest entry) alone on one line of standard output, exit 0. With `--json` it prints
-`{"contractVersion":N,"timeouts":{...},"liveness":true}` instead, `timeouts` being the effective timeouts of section 5 in
+`{"contractVersion":N,"version":"N.n","timeouts":{...},"liveness":true}` instead, `version` being tblaunch's own
+version (from version 9: below), `timeouts` being the effective timeouts of section 5 in
 seconds (the built-in defaults when no `--harness`, variable or option is given) and `liveness` whether the liveness
 rules of section 5.1 are on (`--liveness`, `TB_LIVENESS`; from version 6). `contractVersion` and `timeouts` are at
 the top level of every `--json` object (section 3.1), so a caller written against one version can tell
 which it is talking to and refuse, or take the older behaviour, when it differs. A version 1 build
 prints no version (`--version` is an unknown verb there: exit 2). Source: `Harness.twin`.
+
+**tblaunch's version** (from version 9) is `<contract>.<n>`, a string: the contract version, a dot, and the number
+of the install within that contract (9.0 the first install of contract 9). It is for people: a caller decides by
+`contractVersion`, never by `version`. It is `TBLAUNCH_VERSION` in `Harness.twin`, the first line of `--help`
+(`tblaunch 9.0 (contract 9): ...`, before the `usage:` line), `version` in `--version --json`, and the exe's file
+version (`<contract>.<n>.0.0`, the project's `versionMajor` and `versionMinor` in `Settings`, no auto-increment).
+`CHANGELOG.md` beside this file says what each version changed for users; `tblaunch changelog <project>` prints it.
 
 Rules for every verb:
 
@@ -756,6 +764,17 @@ This file is edited by the tblaunch session only. Anyone else proposes a change 
 session; the owner settles a disagreement. A change to a verb, an option, an exit code, a JSON field
 or a phase value is made here in the same commit as the code, and gets an entry under Versions.
 
+**Every install bumps tblaunch's version when the sources changed, and adds a section to `CHANGELOG.md`** (the
+owner, 2026-10-18). The version is `<contract>.<n>` (section 2): a new contract version starts at `.0`, another
+install within a contract adds 1 to `n`. Set it by hand in three places in one commit: `TBLAUNCH_VERSION` in
+`Harness.twin`, `versionMajor` and `versionMinor` in `Settings` (`versionBuild` and `versionRevision` 0,
+`versionAutoIncrement` `None`), and a new top section of `CHANGELOG.md`, `## <version> (contract <N>), <date>`, written
+for users (what was added, changed, fixed, or made faster; internal work in one line). `build.mjs` enforces it: an
+install (`node build.mjs launcher` with no `--out`) is refused unless `src/launcher/` has no uncommitted changes, the
+three places agree with each other and with `CONTRACT_VERSION`, and the version differs from the last install's
+(`out/launcher/installed.json`) when the sources differ from that install's. `node build.mjs --check-install` says
+what it would decide and writes nothing.
+
 ## Versions
 
 More than one version of the contract can be in use at once: an older tblaunch build, or a tool
@@ -782,6 +801,12 @@ machine for the IDE), built by the webview-ide session. Changes from version 8:
   `ide` also loads `advapi32.dll` and `comctl32.dll`, and no WebView2 DLL.
 - **Size:** `tblaunch.exe` grows from 1.53 to 2.48 MB, `tblaunch64.exe` from 2.34 to 3.69 MB, and the stripped packs
   from 677 to 945 KB.
+- **tblaunch has a version, 9.0** (section 2), asked for by the owner: `<contract>.<n>`, `n` counting the installs
+  within a contract, so contract 8's two installs are 8.0 and 8.1 in the changelog. `--help` opens with the line
+  `tblaunch 9.0 (contract 9): compiles, builds and runs twinBASIC projects without the IDE`, before its `usage:`
+  line (version 8's first line is `usage: tblaunch compile ...`); `--version --json` has `"version":"9.0"` after
+  `contractVersion`; the exe's file version is 9.0.0.0 (version 8's is 1.0.0.0). `tblaunch --version` still prints the
+  integer alone. `CHANGELOG.md` says what each version changed for users, back to 1.0; the stripped packs keep it.
 - `contractVersion` is 9. Nothing else changes: `compile`, `build`, `run`, `broker`, impexp's commands and their output
   are version 8's.
 

@@ -649,7 +649,7 @@ rewrite.
 2. **The vendored package** (probe proven, section 13): the exported source modified for CDP events and `CapturePreview`. Prove it
    with a probe first.
 3. **The event-driven core** for IDE mode: the socket and timer machinery usable from the form's loop, with
-   no blocking waits.
+   no blocking waits (proposed, section 15: a raw TCP layer of its own, `Sources/Ide/Tcp.twin`).
 4. **The relay and the event model**, with a log in headless mode's record format. Its oracle is tbide on
    the shipped page, so the same scenario gives the same decoded messages as a tbprobe capture.
 5. **The runner and its command set**, with a few docs pictures as the first scripts. Each must be
@@ -805,3 +805,108 @@ rewrite.
   - In the earlier re-run on the rebased tip, `FileSystemTools.md#17` failed once with "Permission denied" under
     %TEMP%, while launcher-re 21's checks ran at the same time. Alone, it was clean in 10 of 10 runs (installed and
     new builds, alternating).
+
+## 15. Stage 3: the event-driven core, a proposal for launcher-re 21 (2026-10-18)
+
+A proposal, not built. Its study: a read of `WebSocket`, `Session`, `Proc` and `Sources/Ide` for every wait and
+every message loop.
+
+**What IDE mode needs from the core, found by the study.**
+- The host never speaks the protocol; the page does, on its own sockets. So IDE mode does not use `Session` or
+  `WebSocket`, and it needs neither to be event-driven.
+- The sockets it does need are the relay's (stage 4): a listener and a pass-through, on the form's loop.
+- Timers already work there. `HostFiles.After` and `Later` use thread timers (`SetTimer(0, ...)`) with
+  callbacks, and the runtime's loop dispatches them.
+- The waits left in IDE mode are bounded child waits, all in webview-ide's files through `Proc`:
+  - the handshake in `CreateCompilerInstance`, up to `Harness.HandshakeMs`;
+  - `RunCapture` in `ReadProjectSettings`, up to 10 s;
+  - `EndChild`, up to 5 s.
+- `WebSocket` is already event-driven under any loop that dispatches the thread's messages. Only `Run` loops.
+  Making `Session` event-driven (`Begin` and `Advance` in place of `Wait`) would be the large edit, and nothing
+  in IDE mode needs it. It stays as it is.
+
+**The proposal: a raw relay, not a WebSocket relay.**
+- It forwards **the bytes** both ways unchanged, the HTTP upgrade included:
+  - the passkey is in the upgrade's path, and the relay hands the page the compiler's own key;
+  - the compilers bind `127.0.0.1` only (facts-protocol), and so does the relay.
+- It changes one thing: the five `i32` ports in the reply to root `RequestInitialize` (PROTOCOL-client 3.1).
+  - The relay finds the reply this way: a client-to-server root frame with opcode 0 gives the request id, and
+    the server-to-client frame that echoes it with code 0 is the reply.
+  - The payload is 66 bytes and its length does not change, so the 20 bytes are patched in place, with no
+    re-framing.
+  - Server frames are not masked, so the patch needs no masking.
+- A frame reader on each direction (it unmasks client frames) hands whole messages to `Codec` in stage 4.
+- Why raw:
+  - every frame of the page's and the compiler's is forwarded with its bytes unchanged;
+  - there is no server-side upgrade, no reversal of the framing roles and no change to masking;
+  - **no edit to `WebSocket.twin`**.
+- The cost is that the socket plumbing is duplicated, about 250 lines: `WSAStartup` (reference-counted), a
+  message-only window, `WSAAsyncSelect`, the send queue and its `WSAEWOULDBLOCK` path.
+
+**Scripts that tell the compiler something (the user, 2026-10-18).** A script may send the compiler a request
+that the page did not make, and the page then *reacts* to what the compiler says. So the relay is not a byte pump
+with one patch. It is a **frame-aware pass-through** that can add and remove whole frames.
+- **Insert, client to server.** An injected request goes into the page's connection at a frame boundary. The
+  relay masks it with a key of its own. If the page is in the middle of a large frame (a package upload), the
+  request waits until that frame ends.
+- **Request ids of their own, so the page's traffic is not renumbered.**
+  - On root and fs the id is a per-socket `i32` counter from 0 (PROTOCOL-client 2.1). Injected requests take ids
+    from a range the page never reaches, for example from `0x7FFF0000`.
+  - On language and debugger the same is done with JSON `id` and DAP `seq`.
+  - To check: that the compiler only echoes the id, and does not need it in order.
+- **Remove, server to client.** The reply to an injected request goes to the script, and the page never sees
+  it. The page has no callback for that id.
+  - A reply in a frame of its own is dropped whole.
+  - A reply inside a JSON batch (`0xFFEAEAEA`) means rebuilding that server frame without it. That is easy,
+    because server frames are not masked.
+  - So server-to-client frames are held until they are whole, and client-to-server bytes stream through with
+    their boundaries tracked.
+- **What the page reacts to is pushes, not replies.** For example: fs pushes after a move, `compilationStarted`
+  and diagnostics after a compile, `stopped` after a `pause`, and output.
+  - A request whose effect the page learns only from its own reply leaves the page out of step. Text sent with
+    `didChangeV2` is one example: Monaco would not hold the compiler's text.
+  - So each injectable request needs an entry in a table: the pushes it causes, and what the page shows
+    afterwards. The table is built from tbprobe captures, one request at a time.
+- **The other route, to measure first:** the relay opens its own extra connection on a channel. That needs no
+  ids and no frame surgery. But whether a compiler takes a second client on a channel, and which connection
+  gets the pushes, is unknown.
+- The same insert and remove serve the stage 7 extras: delaying or dropping a frame, and replaying recorded
+  replies.
+- Stage 3 is not changed by this. `Tcp.twin` carries bytes; the frames are stage 4's relay.
+
+**The split for stage 3.**
+- **New, webview-ide's:** `src/launcher/Sources/Ide/Tcp.twin`.
+  - It provides listen on `127.0.0.1:0`, accept, connect, send and close, with events through delegates.
+  - It has its own message-only window class (`TblaunchIdeTcpWindow`) and its own timer ids, created lazily on
+    the UI thread.
+  - It never loops and never blocks. A handler error goes to a handler the host sets (a log line and the
+    connection closed), not to `Guard.Die`, which would end the IDE.
+  - Only `IdeCmd` reaches it, so the headless verbs are unchanged by construction, and a plain run creates no
+    second window.
+- **launcher-re 21's files:** no edits in stage 3.
+- **CONTRACT:** nothing until the relay is wired in (stage 4). Stage 3 is not merged alone; it lands with stage 4,
+  with a version bump and a changelog line, and with a CONTRACT 2.8 line if the relay adds an option (a relay
+  log).
+
+**Tests for stage 3.**
+- **Probe 4** (`experiments/webview-ide/probe4`): a form with a WebView2 and a copy of `Tcp.twin`, on a tbbroker
+  desktop, all on the form's loop:
+  - an echo server and a pass-through pair on `127.0.0.1`;
+  - 1000 small messages and one 16 MB blob through the pair, compared byte for byte;
+  - a thread timer at 50 ms during the flood, its delays measured (WM_TIMER comes only when the queue is
+    empty);
+  - `ExecuteScript` and CDP events from the WebView2 interleaved with the traffic, with no nested loop.
+- **tblaunch:** the build with `Tcp.twin` (not yet used), and the usual regression set (smoke, compile-check,
+  harness-defaults, `--self-test`, json-same, 3-run-check), to show that the headless path is unchanged.
+
+**For stage 4, to agree now.**
+1. **The compile-done rule.** The event model needs `Session`'s rule (`TrkStarted`, `TrkPublished`, `TrkCheck`,
+   the settle window) and its build-line parsing.
+   - Copying them into `Sources/Ide` would let the two drift apart.
+   - The proposal is to extract them into a shared module that `Session` calls, as a refactor step owned by
+     launcher-re 21 or the refactor session, checked by np0/json-same.
+2. **The handshake wait.** The relay could also remove the one wait in a WebView2 callback.
+   - `CreateCompilerInstance` would return the relay's port and a key of its own at once.
+   - The relay would hold the page's upgrade until the compiler's handshake arrives, then rewrite the
+     upgrade's path to the compiler's key.
+   - This is to be measured before it is built.

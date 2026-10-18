@@ -24,7 +24,9 @@
 // project: the notes beside a project's sources (src/launcher's CONTRACT.md and NOTES.md) are for this repository,
 // not for whoever gets the stripped project (the user, 2026-10-18). A licence file (LICENCE.md or LICENSE.md, any
 // folder, any case) is always kept, so that an embedded package's licence notice (the MIT notice of the vendored
-// WebView2 package) goes with it (the user, 2026-10-18). --keep-md <pattern> keeps other .md files as well; it can be
+// WebView2 package) goes with it (the user, 2026-10-18). So is the project's own CHANGELOG.md (at the root only, any
+// case: the file impexp's and tblaunch's `changelog <project>` print), so that a stripped pack and a release say what
+// each version changed (the user, 2026-10-18); an embedded package's CHANGELOG.md is not. --keep-md <pattern> keeps other .md files as well; it can be
 // given more than once and needs --drop-md. A pattern without a / is matched against the file's name in any folder,
 // one with a / against its path from the root (/ between folders); * is any run of characters within a name, and
 // the match ignores case: --keep-md README.md, --keep-md Packages/*/CHANGELOG.md. --dry-run strips and checks and
@@ -211,12 +213,13 @@ export function markdownFiles(tree) {
   return walk(tree, tree, []).filter((f) => path.extname(f.rel).toLowerCase() === ".md").map((f) => f.rel);
 }
 
-/** Whether --drop-md keeps the .md file at Rel (a path relative to the tree): a licence file always, else one that a
- * --keep-md pattern matches (see the header). */
+/** Whether --drop-md keeps the .md file at Rel (a path relative to the tree): a licence file and the root's
+ * CHANGELOG.md always, else one that a --keep-md pattern matches (see the header). */
 export function keepsMarkdown(rel, patterns = []) {
   const p = rel.split(path.sep).join("/");
   const name = p.slice(p.lastIndexOf("/") + 1);
   if (/^licen[cs]e\.md$/i.test(name)) return true;
+  if (/^changelog\.md$/i.test(p)) return true;
   const escape = (s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
   return patterns.some((pat) => {
     const re = new RegExp("^" + pat.split("*").map(escape).join("[^/]*") + "$", "i");

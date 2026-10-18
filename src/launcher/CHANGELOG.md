@@ -1,0 +1,164 @@
+# tblaunch changelog
+
+What changed for people and tools that use tblaunch, newest first.
+
+A version is `<contract>.<n>`. The first part is the contract version, the number `tblaunch --version` prints
+(`CONTRACT.md` describes each contract for tool authors). The second part counts the installs of tblaunch within
+that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
+the record of each install.
+
+## 9.1 (contract 9), 2026-10-18
+
+### Fixed
+
+- `tblaunch ide --help` and `tblaunch ide -h` print tblaunch's usage to standard output and exit 0, as after every
+  other command (CONTRACT section 2). In 9.0 they were refused as unknown options (exit 2), though the 9.0 entry
+  below points to `tblaunch ide --help`.
+
+## 9.0 (contract 9), 2026-10-18
+
+### Added
+
+- `tblaunch ide [<project>]` opens the install's own IDE page in a window of tblaunch's, as `twinBASIC.exe` does.
+  It opens a window on the desktop it runs on. A tool that starts it must pass `--no-save` or `--settings <app>`, so
+  that the user's IDE options are not written; without either, `ide` is refused when its output is not a console.
+  An unknown option is refused (exit 2) before any window opens. See `tblaunch ide --help`.
+- tblaunch has a version a person can read. `tblaunch --help` opens with the line `tblaunch 9.0 (contract 9): ...`,
+  `tblaunch --version --json` has `"version":"9.0"`, and the exe's file version is 9.0.0.0. `tblaunch --version`
+  alone still prints the contract version only (9).
+- This changelog. `tblaunch changelog <project>` prints it from tblaunch's own project, and the stripped projects
+  carry it.
+
+### Changed
+
+- tblaunch carries two packages: a copy of the install's WebView2 package (MIT licence, its `LICENCE.md` kept in the
+  stripped projects) and the WinNativeForms package.
+
+### Performance
+
+- Start-up is about 6 ms slower (`tblaunch echo`: 29 to 35 ms for the 32-bit exe, 25 to 31 ms for the 64-bit one).
+- `tblaunch.exe` grows from 1.53 to 2.48 MB, `tblaunch64.exe` from 2.34 to 3.69 MB, the stripped projects from 677
+  to 945 KB.
+- Packing a project folder is faster: the VB package (2.8 MB) packs in 44 ms instead of 54 ms (median). Internal:
+  tblaunch packs projects with impexp's own packer, with the same bytes as before.
+
+## 8.1 (contract 8), 2026-10-18
+
+- Internal: tblaunch compiles the docs repository's own tbbroker sources in place of a copy of them, and the
+  command lines of the test commands are read by one routine; no change in behaviour.
+
+## 8.0 (contract 8), 2026-10-18
+
+### Added
+
+- impexp's commands: `tblaunch export`, `import`, `settings`, `licence`, `changelog`, `readme` and `--self-test` do
+  what the same commands of impexp do. They are compiled from the docs repository's twinBASIC edition of impexp.
+
+### Changed
+
+- The test command `settings` is now `read-settings`, with the same output. `settings` is impexp's command, which
+  prints one project's `Settings` as stored.
+- Internal: one routine runs `compile`, `build` and `run`, and the large session module was split; no change in
+  behaviour.
+
+## 7.0 (contract 7), 2026-10-18
+
+### Added
+
+- `--stub "<command line>"` on `compile`, `build` and `run` starts that command line in place of the compiler stub.
+  `{stub}` in it is replaced by the stub's path.
+- `--child-stderr <file>` writes everything the compiler writes on its standard error to a file.
+- `--json` reports the compiler's process (`compiler`: its pid, its exit code and the end of its standard error) and
+  when each phase started and ended (`phases`).
+
+### Changed
+
+- The compiler's standard error is read. Before, it went nowhere.
+- When the compiler's connection closes, the message says how the compiler ended, for example `(code 1006; the
+  compiler exited with code 999; nothing on its standard error)`.
+
+### Fixed
+
+- A `run` of a project that has a class, with the liveness rules on (the default), ended at once with exit 5 and
+  printed nothing. This affected every wrapped sample run and `run --exe`. The cause was in 6.0, which took an early
+  stop event for the end of the procedure.
+
+## 6.0 (contract 6), 2026-10-18
+
+### Added
+
+- The liveness rules, on by default: tblaunch stops waiting as soon as the compiler says it is done or has crashed,
+  instead of waiting until a limit. `--liveness on|off` and the variable `TB_LIVENESS` turn them on or off; `off`
+  waits as 5.0 did. `--version --json` says whether they are on, and `--json` names the rule that ended a stage.
+
+### Performance
+
+- A compiler crash ends a compile in about 1.4 s instead of about 2 s, and a run that has finished is not waited for
+  until the quiet period ends.
+
+## 5.0 (contract 5), 2026-10-18
+
+### Changed
+
+- Every limit is 10 seconds by default, because a compiler that is not done in seconds will not recover: load (was
+  120 s), setup (30 s), compile (30 s), licence (60 s), build (15 s), the compiler's run (60 s) and the exe's run
+  (60 s). The handshake stays 10 s and the run's quiet period 8 s. A caller that needs longer passes the option.
+
+## 4.1 (contract 4), 2026-10-18
+
+Released as v4.
+
+### Fixed
+
+- `run --exe` of a program that prints a very large amount of output (about 76 MB) ended the 32-bit tblaunch with
+  `internal error in Main`. tblaunch now reads at most 16 MB of an exe's output, the first and the last 8 MB, and a
+  note says that the middle was left out.
+
+## 4.0 (contract 4), 2026-10-18
+
+### Added
+
+- `--compiler-options <s>` on `compile`, `build` and `run` passes any options string to the compiler. `--llvm` is the
+  same as `--compiler-options +llvm`; the two cannot be given together.
+- `--project-id <guid|auto>` on `build` and `run`.
+
+### Changed
+
+- On a licence that is not Professional or Ultimate, `run` is refused when the project's own settings or a
+  `[CompilerOptions(...)]` attribute turn LLVM on, as tbrun refuses it. Before, only `--llvm` was refused.
+- A process tblaunch starts through WMI (the LLVM cache server) shows its window minimized and not activated.
+- Internal: one option parser for `compile`, `build` and `run`; every refusal message is unchanged.
+
+## 3.0 (contract 3), 2026-10-18
+
+Released as v3.
+
+### Changed
+
+- A refusal message names each line once. Before, an LLVM refusal line that the compiler printed ten times was in
+  the message ten times.
+
+## 2.0 (contract 2), 2026-10-17
+
+### Added
+
+- `tblaunch --version` prints the contract version, and with `--json` also the limits in effect. Every `--json`
+  object has `contractVersion` and `timeouts`.
+- `--harness <file>` reads the limits from the docs repository's `test/harness.json`. `--compile-timeout`,
+  `--build-timeout`, `--compiler-run-timeout`, `--compiler-run-quiet` and `--exe-run-timeout`, and the variables
+  `TB_COMPILE_TIMEOUT` and the others, set one limit each, in seconds.
+
+### Changed
+
+- An LLVM refusal line anywhere fails the build (exit 5), also when the exe was written, and `run --exe` then runs
+  no exe.
+- The default limits are those of `test/harness.json`: compile 30 s (was 60), build 15 s for the whole build (was
+  120 s plus extra waits), the compiler's run 60 s (was 120), its quiet period 8 s (was 2.5 s), the exe's run 60 s
+  (was 120).
+- `--quiet <ms>` is removed. `--timeout` and `--run-timeout` stay.
+
+## 1.0 (contract 1), 2026-10-17
+
+The first version: `tblaunch compile`, `build` and `run` compile, build and run a twinBASIC project without the IDE,
+and `tblaunch broker` gives out private desktops. It needs twinBASIC BETA 1010 or later. It prints no version. Several
+builds were installed under contract 1; they are not told apart here.
