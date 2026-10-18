@@ -1,0 +1,97 @@
+' The host's state outside the window: the install, the page server and the
+' compilers it started for the page.
+Module HostState
+
+    Public IdePath As String
+    Public IdeInstallDir As String
+    Public IdeBinDir As String
+    Public PageServer As Proc.CompilerProcess
+    Public LatestKey As String
+    Public LatestPid As Long
+    Public Exiting As Boolean
+
+    Private compilers() As Proc.CompilerProcess
+    Private compilerCount As Long
+
+    ' The install, from --ide, TB_IDE or the Desktop. "" when it is good, else why not.
+    Public Function FindInstall() As String
+        IdePath = Install.ResolveIde(HostOpts.IdeArg)
+        If Len(IdePath) = 0 Then Return "no twinBASIC install found (give --ide <twinBASIC.exe>, or set TB_IDE)"
+        IdePath = Install.FullPath(IdePath)
+        If Not Install.FileExists(IdePath) Then Return "no such file: " & IdePath
+        IdeInstallDir = Install.ParentDir(IdePath)
+        IdeBinDir = Install.BinDir(IdePath)
+        Return ""
+    End Function
+
+    ' The page server, bin\twinBASIC_win32.exe --ide=<this pid>. "" when started.
+    Public Function StartPageServer() As String
+        Dim why As String
+        Dim t As Double = HostOpts.NowMs()
+        If Not Proc.StartChild(PageServer, "the page server", IdeBinDir & "\twinBASIC_win32.exe", "--ide=" & CStr(GetCurrentProcessId()), IdeBinDir, True, why) Then Return why
+        HostOpts.LogLine "page server pid " & PageServer.Pid & " port " & PageServer.Port & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
+        Return ""
+    End Function
+
+    Public Function PageUrl() As String
+        Return "http://localhost:" & CStr(PageServer.Port) & "/" & PageServer.Key & "/main.htm"
+    End Function
+
+    ' A compiler for the page: the variant from Arch, Dep and Laa, as the shipped shell
+    ' names them. Its root port, or 0 when it could not start (the page then hides its
+    ' progress box and stops; nothing retries).
+    Public Function StartCompiler(ByVal Arch As String, ByVal NoCompile As Boolean, ByVal Dep As Boolean, ByVal Laa As Boolean, ByVal OwnerHwnd As LongPtr) As Long
+        Dim stub As String
+        If LCase$(Arch) = "win64" Then
+            stub = "twinBASIC_win64"
+            If Not Dep Then stub = stub & "_noDEP"
+        Else
+            stub = "twinBASIC_win32"
+            If Not Dep Then stub = stub & "_noDEP"
+            If Laa Then stub = stub & "_LAA"
+        End If
+        Dim dll As String = "twinBASIC_win32.dll"
+        If Left$(stub, 15) = "twinBASIC_win64" Then dll = "twinBASIC_win64.dll"
+        Dim why As String = DllVersion.Gate(IdeBinDir & "\" & dll)
+        If Len(why) > 0 Then
+            HostOpts.LogLine "  compiler refused: " & why
+            Return 0
+        End If
+        Dim args As String = "--compiler=" & CStr(OwnerHwnd)
+        If NoCompile Then args = "--nocompile " & args
+        Dim c As Proc.CompilerProcess
+        Dim t As Double = HostOpts.NowMs()
+        If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why) Then
+            HostOpts.LogLine "  compiler failed: " & why
+            Return 0
+        End If
+        ReDim Preserve compilers(0 To compilerCount)
+        compilers(compilerCount) = c
+        compilerCount += 1
+        LatestKey = c.Key
+        LatestPid = c.Pid
+        HostOpts.LogLine "  compiler " & stub & " pid " & c.Pid & " port " & c.Port & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
+        Return c.Port
+    End Function
+
+    ' Ends the compiler with that pid, if it is one of ours. True when it was.
+    Public Function EndCompiler(ByVal Pid As Long) As Boolean
+        Dim i As Long
+        For i = 0 To compilerCount - 1
+            If compilers(i).Pid = Pid And compilers(i).hJob <> 0 Then
+                Proc.EndChild compilers(i)
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    Public Sub EndAll()
+        Dim i As Long
+        For i = 0 To compilerCount - 1
+            Proc.EndChild compilers(i)
+        Next
+        Proc.EndChild PageServer
+    End Sub
+
+End Module

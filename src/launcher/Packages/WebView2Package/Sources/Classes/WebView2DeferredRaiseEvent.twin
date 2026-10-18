@@ -1,0 +1,34 @@
+[COMCreatable(False)]
+[ClassId("9B92FD8E-1F85-494F-BA97-02E2DDED0AD2")]
+[InterfaceId("77B47E7D-CBF7-4FC6-B1E3-0729F2093960")]
+Private Class WebView2DeferredRaiseEvent
+	Implements VB.IScheduledCallback
+ 
+    Private Control As WebView2
+    Private EventName As String
+    Private Args As Variant
+
+    Public Sub New(ByVal Control As WebView2, ByVal EventName As String, ParamArray Args() As Variant)
+    	Set Me.Control = Control
+        Me.EventName = EventName
+
+        Dim numArgs As Long = UBound(Args) + 1
+
+        If numArgs > 0 Then
+            ReDim Me.Args(numArgs - 1)
+            Dim Arg As Variant
+            Dim ArgIndex As Long = 0
+            For Each Arg In Args
+                Me.Args(ArgIndex) = Arg
+                ArgIndex += 1
+            Next
+        Else
+            Me.Args = Args      ' copy the Missing value
+        End If
+    End Sub
+
+    Public Sub Execute() Implements VB.IScheduledCallback.Execute
+        RaiseEventByName(Me.Control, Me.EventName, Me.Args)
+    End Sub
+
+End Class

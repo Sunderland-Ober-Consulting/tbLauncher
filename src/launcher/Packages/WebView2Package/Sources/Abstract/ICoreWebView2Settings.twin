@@ -1,0 +1,53 @@
+[InterfaceId("e562e4f0-d7fa-43ac-8d71-c05150499f00")]
+Private Interface ICoreWebView2Settings Extends stdole.IUnknown
+    Property Get IsScriptEnabled() As Long
+    Property Let IsScriptEnabled(ByVal Value As Long)
+    Property Get IsWebMessageEnabled() As Long
+    Property Let IsWebMessageEnabled(ByVal Value As Long)
+    Property Get AreDefaultScriptDialogsEnabled() As Long
+    Property Let AreDefaultScriptDialogsEnabled(ByVal Value As Long)
+    Property Get IsStatusBarEnabled() As Long
+    Property Let IsStatusBarEnabled(ByVal Value As Long)
+    Property Get AreDevToolsEnabled() As Long 
+    Property Let AreDevToolsEnabled(ByVal Value As Long)
+    Property Get AreDefaultContextMenusEnabled() As Long
+    Property Let AreDefaultContextMenusEnabled(ByVal Value As Long)
+    Property Get AreHostObjectsAllowed() As Long
+    Property Let AreHostObjectsAllowed(ByVal Value As Long)
+    Property Get IsZoomControlEnabled() As Long
+    Property Let IsZoomControlEnabled(ByVal Value As Long)
+    Property Get IsBuiltInErrorPageEnabled() As Long
+    Property Let IsBuiltInErrorPageEnabled(ByVal Value As Long)
+End Interface
+
+[InterfaceId("ee9a0f68-f46c-4e32-ac23-ef8cac224d2a")]
+Private Interface ICoreWebView2Settings2 Extends ICoreWebView2Settings
+    Property Get UserAgent() As LongPtr
+    Property Let UserAgent(ByVal Value As LongPtr)
+End Interface
+
+[InterfaceId("fdb5ab74-af33-4854-84f0-0a631deb5eba")]
+Private Interface ICoreWebView2Settings3 Extends ICoreWebView2Settings2
+    Property Get AreBrowserAcceleratorKeysEnabled() As Long
+    Property Let AreBrowserAcceleratorKeysEnabled(ByVal Value As Long)
+End Interface
+    
+[InterfaceId("cb56846c-4168-4d53-b04f-03b6d6796ff2")]
+Private Interface ICoreWebView2Settings4 Extends ICoreWebView2Settings3
+    Property Get IsPasswordAutoSaveEnabled() As Long
+    Property Let IsPasswordAutoSaveEnabled(ByVal Value As Long)
+    Property Get IsGeneralAutoFillEnabled() As Long
+    Property Let IsGeneralAutoFillEnabled(ByVal Value As Long)
+End Interface
+    
+[InterfaceId("183e7052-1d03-43a0-ab99-98e043b66b39")]
+Private Interface ICoreWebView2Settings5 Extends ICoreWebView2Settings4
+    Property Get IsPinchZoomEnabled() As Long
+    Property Let IsPinchZoomEnabled(ByVal Value As Long)
+End Interface
+
+[InterfaceId("11cb3acd-9bc8-43b8-83bf-f40753714f87")]
+Private Interface ICoreWebView2Settings6 Extends ICoreWebView2Settings5
+    Property Get IsSwipeNavigationEnabled() As Long
+    Property Let IsSwipeNavigationEnabled(ByVal Value As Long)
+End Interface

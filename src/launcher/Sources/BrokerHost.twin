@@ -1,0 +1,130 @@
+' What tblaunch says of itself as the broker, for the docs repo's tbbroker modules that tBLaunch.json
+' includes (scripts/broker/src/Sources/Broker*.twin, all but tbbroker's own BrokerHost.twin and
+' Program.twin). tbbroker's BrokerHost has the same members: change a member's name or signature in
+' both programs at once.
+Module BrokerHost
+    Private Declare PtrSafe Function GetModuleFileNameW Lib "kernel32" (ByVal hModule As LongPtr, ByVal lpFilename As LongPtr, ByVal nSize As Long) As Long
+    Private Declare PtrSafe Function CreateFileW Lib "kernel32" (ByVal lpFileName As LongPtr, ByVal dwDesiredAccess As Long, ByVal dwShareMode As Long, ByVal lpSecurityAttributes As LongPtr, ByVal dwCreationDisposition As Long, ByVal dwFlagsAndAttributes As Long, ByVal hTemplateFile As LongPtr) As LongPtr
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function GetFileTime Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpCreationTime As LongPtr, ByVal lpLastAccessTime As LongPtr, ByRef lpLastWriteTime As LongLong) As Long
+    Private Declare PtrSafe Function CopyFileW Lib "kernel32" (ByVal lpExistingFileName As LongPtr, ByVal lpNewFileName As LongPtr, ByVal bFailIfExists As Long) As Long
+    Private Declare PtrSafe Function MoveFileExW Lib "kernel32" (ByVal lpExistingFileName As LongPtr, ByVal lpNewFileName As LongPtr, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function DeleteFileW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
+    Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
+    Private Declare PtrSafe Function GetFileSizeEx Lib "kernel32" (ByVal hFile As LongPtr, ByRef lpFileSize As LongLong) As Long
+    Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
+
+    Private Const GENERIC_READ As Long = &H80000000
+    Private Const OPEN_EXISTING As Long = 3
+    Private Const INVALID_HANDLE_VALUE As LongPtr = -1
+    Private Const EXIT_FAILED As Long = 1
+
+    ' The program's name in messages and in the usage text.
+    Public Const PROGRAM_NAME As String = "tblaunch broker"
+    ' What follows "1.0" in the version the broker reports.
+    Public Const VERSION_SUFFIX As String = " tblaunch"
+    ' What follows the server's exe on the command line `start` runs.
+    Public Const SERVE_ARGS As String = "broker --serve"
+
+    ' The entry the command dispatch calls for `tblaunch broker ...`. args(0) is the program, args(1) is
+    ' "broker"; the broker's own arguments start at args(2).
+    Public Function Dispatch(ByRef args() As String) As Long
+        Dim argv As New Collection, i As Long
+        On Error GoTo Crashed
+        For i = 2 To UBound(args)
+            argv.Add args(i)
+        Next
+        Dispatch = BrokerMain.RunArgs(argv)
+        Exit Function
+    Crashed:
+        BrokerText.Log "crashed: " & Err.Description
+        WriteErr PROGRAM_NAME & ": " & Err.Description
+        Dispatch = EXIT_FAILED
+    End Function
+
+    ' The exe `start` runs as the server: CopyForServing's copy of this exe, after the copies earlier
+    ' builds left are removed. "" when the copy could not be made, the reason written.
+    Public Function ServerExe() As String
+        Dim exe As String, n As Long
+        exe = String$(32768, vbNullChar)
+        n = GetModuleFileNameW(0, StrPtr(exe), 32768)
+        exe = Left$(exe, n)
+        exe = CopyForServing(exe)
+        If Len(exe) = 0 Then Exit Function
+        RemoveOldCopies exe
+        ServerExe = exe
+    End Function
+
+    ' The broker runs from a copy of this exe in the broker's own folder, so that a running broker
+    ' never locks the tblaunch.exe a build replaces. The copy is named by the exe's size and last write time and
+    ' is reused when it is there already. "" when it could not be made.
+    Private Function CopyForServing(ByVal exe As String) As String
+        Dim h As LongPtr, size As LongLong, written As LongLong, dst As String, tmp As String
+        h = CreateFileW(StrPtr(exe), GENERIC_READ, 7, 0, OPEN_EXISTING, 0, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            WriteErr PROGRAM_NAME & ": cannot read " & exe & ": error " & Err.LastDllError
+            Exit Function
+        End If
+        GetFileSizeEx h, size
+        GetFileTime h, 0, 0, written
+        CloseHandle h
+        dst = BrokerText.HomeFolder() & "\tblaunch-broker-" & size & "-" & Hex$(written) & ".exe"
+        If GetFileAttributesW(StrPtr(dst)) <> -1 Then
+            CopyForServing = dst
+            Exit Function
+        End If
+        tmp = dst & "." & GetCurrentProcessId() & ".tmp"
+        If CopyFileW(StrPtr(exe), StrPtr(tmp), 0) = 0 Then
+            WriteErr PROGRAM_NAME & ": cannot copy to " & tmp & ": error " & Err.LastDllError
+            Exit Function
+        End If
+        If MoveFileExW(StrPtr(tmp), StrPtr(dst), 0) = 0 Then
+            ' Another starter put the copy there a moment earlier.
+            DeleteFileW StrPtr(tmp)
+            If GetFileAttributesW(StrPtr(dst)) = -1 Then
+                WriteErr PROGRAM_NAME & ": cannot move the copy to " & dst
+                Exit Function
+            End If
+        End If
+        CopyForServing = dst
+    End Function
+
+    ' Deletes every other tblaunch-broker-*.exe in the broker's folder (the copies earlier builds
+    ' left). A copy that a broker is running cannot be deleted: DeleteFileW fails and it stays, unmentioned.
+    ' Only files of that name pattern are touched (tbbroker.exe and the log are not).
+    Private Sub RemoveOldCopies(ByVal keep As String)
+        Dim folder As String = BrokerText.HomeFolder()
+        Dim keepName As String = LCase$(Mid$(keep, InStrRev(keep, "\") + 1))
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(folder & "\tblaunch-broker-*.exe"), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then Exit Sub
+        Dim names() As String
+        Dim n As Long = 0
+        Dim found As String
+        Do
+            found = WStr(VarPtr(data(44)))
+            If (CLng(data(0)) And FILE_ATTRIBUTE_DIRECTORY) = 0 And LCase$(found) <> keepName Then
+                If LCase$(Left$(found, 16)) = "tblaunch-broker-" And LCase$(Right$(found, 4)) = ".exe" Then
+                    ReDim Preserve names(n)
+                    names(n) = found
+                    n += 1
+                End If
+            End If
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        Dim i As Long
+        For i = 0 To n - 1
+            DeleteFileW StrPtr(folder & "\" & names(i))
+        Next i
+    End Sub
+
+    ' Standard output and error through StdIo (a console, a pipe or a file), in place of tbbroker's
+    ' own handle code.
+    Public Sub WriteOut(ByVal s As String)
+        StdIo.Out s
+    End Sub
+
+    Public Sub WriteErr(ByVal s As String)
+        StdIo.ErrOut s
+    End Sub
+End Module

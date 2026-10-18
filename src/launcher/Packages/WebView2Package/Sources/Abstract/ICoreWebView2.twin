@@ -1,0 +1,133 @@
+[InterfaceId("76eceacb-0462-4d94-ac83-423a6793775e")]
+Private Interface ICoreWebView2 Extends stdole.IUnknown
+    Property Get Settings() As ICoreWebView2Settings
+    Property Get Source() As LongPtr
+    Sub Navigate(ByVal uri As String)
+    Sub NavigateToString(ByVal htmlContent As String)
+    Sub add_NavigationStarting(ByVal eventHandler As ICoreWebView2NavigationStartingEventHandler, ByRef token As LongLong)
+    Sub remove_NavigationStarting(ByVal token As LongLong)
+    Sub add_ContentLoading(ByVal eventHandler As ICoreWebView2ContentLoadingEventHandler, ByRef token As LongLong)
+    Sub remove_ContentLoading(ByVal token As LongLong)
+    Sub add_SourceChanged(ByVal eventHandler As ICoreWebView2SourceChangedEventHandler, ByRef token As LongLong)
+    Sub remove_SourceChanged(ByVal token As LongLong)
+    Sub add_HistoryChanged(ByVal eventHandler As ICoreWebView2HistoryChangedEventHandler, ByRef token As LongLong)
+    Sub remove_HistoryChanged(ByVal token As LongLong)
+    Sub add_NavigationCompleted(ByVal eventHandler As ICoreWebView2NavigationCompletedEventHandler, ByRef token As LongLong)
+    Sub remove_NavigationCompleted(ByVal token As LongLong)
+    Sub add_FrameNavigationStarting(ByVal eventHandler As ICoreWebView2NavigationStartingEventHandler, ByRef token As LongLong)
+    Sub remove_FrameNavigationStarting(ByVal token As LongLong)
+    Sub add_FrameNavigationCompleted(ByVal eventHandler As ICoreWebView2NavigationCompletedEventHandler, ByRef token As LongLong)
+    Sub remove_FrameNavigationCompleted(ByVal token As LongLong)
+    Sub add_ScriptDialogOpening(ByVal eventHandler As ICoreWebView2ScriptDialogOpeningEventHandler, ByRef token As LongLong)
+    Sub remove_ScriptDialogOpening(ByVal token As LongLong)
+    Sub add_PermissionRequested(ByVal eventHandler As ICoreWebView2PermissionRequestedEventHandler, ByRef token As LongLong)
+    Sub remove_PermissionRequested(ByVal token As LongLong)
+    Sub add_ProcessFailed(ByVal eventHandler As ICoreWebView2ProcessFailedEventHandler, ByRef token As LongLong)
+    Sub remove_ProcessFailed(ByVal token As LongLong)
+    Sub AddScriptToExecuteOnDocumentCreated(ByVal javaScript As String, ByVal eventHandler As ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler)
+    Sub RemoveScriptToExecuteOnDocumentCreated(ByVal id As String)
+    Sub ExecuteScript(ByVal javaScript As String, ByVal eventHandler As ICoreWebView2ExecuteScriptCompletedHandler)
+    Sub CapturePreview(ByVal imageFormat As Long, ByVal imageStream As VB.IStream, ByVal handler As ICoreWebView2CapturePreviewCompletedHandler)
+    Sub Reload()
+    Sub PostWebMessageAsJson(ByVal webMessageAsJson As String)
+    Sub PostWebMessageAsString(ByVal webMessageAsString As String)
+    Sub add_WebMessageReceived(ByVal eventhandler As ICoreWebView2WebMessageReceivedEventHandler, ByRef token As LongLong)
+    Sub remove_WebMessageReceived(ByVal token As LongLong)
+    Sub CallDevToolsProtocolMethod(ByVal methodName As String, ByVal parametersAsJson As String, ByVal eventHandler As ICoreWebView2CallDevToolsProtocolMethodCompletedHandler)
+    Property Get BrowserProcessId() As Long
+    Property Get CanGoBack() As Long
+    Property Get CanGoForward() As Long
+    Sub GoBack()
+    Sub GoForward()
+    Function GetDevToolsProtocolEventReceiver(ByVal eventName As String) As ICoreWebView2DevToolsProtocolEventReceiver
+    Sub Stop()
+    Sub add_NewWindowRequested(ByVal eventHandler As ICoreWebView2NewWindowRequestedEventHandler, ByRef token As LongLong)
+    Sub remove_NewWindowRequested(ByVal token As LongLong)
+    Sub add_DocumentTitleChanged(ByVal eventHandler As ICoreWebView2DocumentTitleChangedEventHandler, ByRef token As LongLong)
+    Sub remove_DocumentTitleChanged(ByVal token As LongLong)
+    Property Get DocumentTitle() As LongPtr
+    Sub AddHostObjectToScript(ByVal Name As String, ByRef Object As Variant)
+    Sub RemoveHostObjectFromScript(ByVal Name As String)
+    Sub OpenDevToolsWindow()
+    Sub add_ContainsFullScreenElementChanged(ByVal eventHandler As ICoreWebView2ContainsFullScreenElementChangedEventHandler, ByRef token As LongLong)
+    Sub remove_ContainsFullScreenElementChanged(ByVal token As LongLong)
+    Property Get ContainsFullScreenElement() As Long
+    Sub add_WebResourceRequested(ByVal eventHandler As ICoreWebView2WebResourceRequestedEventHandler, ByRef token As LongLong)
+    Sub remove_WebResourceRequested(ByVal token As LongLong)
+    Sub AddWebResourceRequestedFilter(ByVal uri As String, ByVal resourceContext As wv2WebResourceContext)
+    Sub RemoveWebResourceRequestedFilter(ByVal uri As String, ByVal resourceContext As wv2WebResourceContext)
+    Sub add_WindowCloseRequested(ByVal eventHandler As ICoreWebView2WindowCloseRequestedEventHandler, ByRef token As LongLong)
+    Sub remove_WindowCloseRequested(ByVal token As LongLong)
+End Interface
+
+[InterfaceId("9E8F0CF8-E670-4B5E-B2BC-73E061E3184C")]
+Private Interface ICoreWebView2_2 Extends ICoreWebView2
+    Sub add_WebResourceResponseReceived(ByVal eventHandler As ICoreWebView2WebResourceResponseReceivedEventHandler, ByRef token As LongLong)
+    Sub remove_WebResourceResponseReceived(ByVal token As LongLong)
+    Sub NavigateWithWebResourceRequest(ByVal request As ICoreWebView2WebResourceRequest)
+    Sub add_DOMContentLoaded(ByVal eventHandler As ICoreWebView2DOMContentLoadedEventHandler, ByRef token As LongLong)
+    Sub remove_DOMContentLoaded(ByVal token As LongLong)
+    Function get_CookieManager() As ICoreWebView2CookieManager
+    Function get_Environment() As ICoreWebView2Environment
+End Interface
+
+[InterfaceId("A0D6DF20-3B92-416D-AA0C-437A9C727857")]
+Private Interface ICoreWebView2_3 Extends ICoreWebView2_2
+    Sub TrySuspend(ByVal eventHandler As ICoreWebView2TrySuspendCompletedHandler)
+    Sub Resume()
+    Function get_IsSuspended() As Long
+    Sub SetVirtualHostNameToFolderMapping(ByVal hostName As String, ByVal folderPath As String, ByVal accessKind As wv2HostResourceAccessKind)
+    Sub ClearVirtualHostNameToFolderMapping(ByVal hostName As String)
+End Interface
+    
+[InterfaceId("20d02d59-6df2-42dc-bd06-f98a694b1302")]
+Private Interface ICoreWebView2_4 Extends ICoreWebView2_3
+    Sub add_FrameCreated(ByVal eventHandler As ICoreWebView2FrameCreatedEventHandler, ByRef token As LongLong) '  for iframes
+    Sub remove_FrameCreated(ByVal token As LongLong)
+    Sub add_DownloadStarting(ByVal eventHandler As ICoreWebView2DownloadStartingEventHandler, ByRef token As LongLong)
+    Sub remove_DownloadStarting(ByVal token As LongLong)
+End Interface
+    
+[InterfaceId("bedb11b8-d63c-11eb-b8bc-0242ac130003")]
+Private Interface ICoreWebView2_5 Extends ICoreWebView2_4
+    Sub add_ClientCertificateRequested(ByVal eventHandler As ICoreWebView2ClientCertificateRequestedEventHandler, ByRef token As LongLong)
+    Sub remove_ClientCertificateRequested(ByVal token As LongLong)
+End Interface
+        
+[InterfaceId("499aadac-d92c-4589-8a75-111bfc167795")]
+Private Interface ICoreWebView2_6 Extends ICoreWebView2_5
+    Sub OpenTaskManagerWindow()
+End Interface
+    
+[InterfaceId("79c24d83-09a3-45ae-9418-487f32a58740")]
+Private Interface ICoreWebView2_7 Extends ICoreWebView2_6
+    Sub PrintToPdf(ByVal resultFilePath As String, ByVal printSettings As ICoreWebView2PrintSettings, ByVal eventHandler As ICoreWebView2PrintToPdfCompletedHandler)
+End Interface
+    
+[InterfaceId("E9632730-6E1E-43AB-B7B8-7B2C9E62E094")]
+Private Interface ICoreWebView2_8 Extends ICoreWebView2_7
+    Sub add_IsMutedChanged(ByVal eventHandler As ICoreWebView2IsMutedChangedEventHandler, ByRef token As LongLong)
+    Sub remove_IsMutedChanged(ByVal token As LongLong)
+    Property Get IsMuted() As Long
+    Property Let IsMuted(ByVal Value As Long)
+    Sub add_IsDocumentPlayingAudioChanged(ByVal eventHandler As ICoreWebView2IsDocumentPlayingAudioChangedEventHandler, ByRef token As LongLong)
+    Sub remove_IsDocumentPlayingAudioChanged(ByVal token As LongLong)
+    Property Get IsDocumentPlayingAudio() As Long
+End Interface
+                
+[InterfaceId("4d7b2eab-9fdc-468d-b998-a9260b5ed651")]
+Private Interface ICoreWebView2_9 Extends ICoreWebView2_8
+    Sub add_IsDefaultDownloadDialogOpenChanged(ByVal eventHandler As ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler, ByRef token As LongLong)
+    Sub remove_IsDefaultDownloadDialogOpenChanged(ByVal token As LongLong)
+    Property Get IsDefaultDownloadDialogOpen() As Long
+    Sub OpenDefaultDownloadDialog()
+    Sub CloseDefaultDownloadDialog()
+    Property Get DefaultDownloadDialogCornerAlignment() As wv2DefaultDownloadCornerAlign
+    Property Let DefaultDownloadDialogCornerAlignment(ByVal Value As wv2DefaultDownloadCornerAlign)
+    Property Get DefaultDownloadDialogMargin() As VB.POINT
+#If WIN64 Then      ' Value As POINT is technically BYVAL here, but that is unsupported in VBx
+    Property Let DefaultDownloadDialogMargin(ByRef Value As VB.POINT)  ' Structs always passed BYREF on X64
+#Else
+    Property Let DefaultDownloadDialogMargin(ByVal ValueX As Long, ByVal ValueY As Long)
+#End If
+End Interface

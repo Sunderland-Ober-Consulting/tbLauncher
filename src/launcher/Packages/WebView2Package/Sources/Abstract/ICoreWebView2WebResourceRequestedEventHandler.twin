@@ -1,0 +1,5 @@
+[InterfaceId("ab00b74c-15f1-4646-80e8-e76341d25d71")]
+Private Interface ICoreWebView2WebResourceRequestedEventHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2WebResourceRequestedEventArgs)
+End Interface
+ 

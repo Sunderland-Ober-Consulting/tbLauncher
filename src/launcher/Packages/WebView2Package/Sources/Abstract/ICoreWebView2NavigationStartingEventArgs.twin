@@ -1,0 +1,16 @@
+[InterfaceId("5b495469-e119-438a-9b18-7604f25f2e49")]
+Private Interface ICoreWebView2NavigationStartingEventArgs Extends stdole.IUnknown
+    Property Get Uri() As LongPtr
+    Property Get IsUserInitiated() As Long
+    Property Get IsRedirected() As Long
+    Property Get RequestHeaders() As ICoreWebView2HttpRequestHeaders 
+    Property Get Cancel() As Long
+    Property Let Cancel(ByVal Value As Long)
+    Property Get NavigationId() As LongLong
+End Interface
+
+[InterfaceId("9086BE93-91AA-472D-A7E0-579F2BA006AD")]
+Private Interface ICoreWebView2NavigationStartingEventArgs2 Extends ICoreWebView2NavigationStartingEventArgs
+    Property Get AdditionalAllowedFrameAncestors() As LongPtr
+    Property Let AdditionalAllowedFrameAncestors(ByVal Value As LongPtr)
+End Interface

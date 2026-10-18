@@ -115,6 +115,7 @@ const TARGETS = {
     stub("twinBASIC_win64_noDEP", "win64", false, false),
   ],
 };
+const DEFAULT_TARGETS = ["launcher", "probe"];
 
 // What a variant must share with the file it stands in for. The shell's
 // stand-in, twinBASIC.exe, is an MSVC build, so the linker's own fields (the
@@ -152,7 +153,7 @@ if (opts.values.help) {
   process.exit(0);
 }
 const srcRoot = path.resolve(opts.values.src);
-const names = opts.positionals.length ? opts.positionals : Object.keys(TARGETS);
+const names = opts.positionals.length ? opts.positionals : DEFAULT_TARGETS;
 // The files each target includes (its tBLaunch.json), read before anything starts: a bad file is exit 2.
 const includes = {};
 for (const n of names) {

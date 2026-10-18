@@ -1,0 +1,50 @@
+[COMCreatable(False)]
+Public Class WebView2Request
+    Private Request As ICoreWebView2WebResourceRequest
+    Sub New(Request As ICoreWebView2WebResourceRequest)
+        Set Me.Request = Request
+    End Sub
+    
+    Public Property Get Method() As String
+        Return WStringToBSTRAndFree(Request.Method)
+    End Property
+    
+    Public Property Get Uri() As String
+        Return WStringToBSTRAndFree(Request.Uri)
+    End Property
+    
+    Public Property Get Headers() As WebView2RequestHeaders
+        Return New WebView2RequestHeaders(Request.Headers)
+    End Property
+    
+    Public Property Get ContentBytes() As Variant
+        Dim ContentStream As VB.IStream = Request.Content
+        If ContentStream Is Nothing Then Return Empty
+            
+        Dim size As LongLong
+        Dim newPos As LongLong
+        Dim readAmount As Long
+        ContentStream.Seek(0, VB.STREAM_SEEK_END, size)
+        Dim RetVal() As Byte
+        ReDim RetVal(CLng(size) - 1) As Byte
+        ContentStream.Seek(0, VB.STREAM_SEEK_SET, newPos)
+        ContentStream.Read(VarPtr(RetVal(0)), CLng(size), readAmount)
+        Return RetVal
+    End Property
+    
+    Public Property Let ContentBytes(Value As Variant)
+        Dim Data() As Byte
+        Data = Value
+        Set Request.Content = SHCreateMemStream(VarPtr(Data(0)), (UBound(Data) - LBound(Data)) + 1)
+    End Property
+     
+    Public Property Get ContentUTF8() As String
+        Return CStr(StrConv(CStr(ContentBytes), vbFromUTF8))
+    End Property
+    
+    Public Property Let ContentUTF8(ByVal Value As String)
+        Dim utf8String As String = CStr(StrConv(Value, VbStrConv.vbUTF8))
+        Set Request.Content = SHCreateMemStream(StrPtr(utf8String), LenB(utf8String))
+    End Property
+    
+End Class

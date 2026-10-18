@@ -1,0 +1,47 @@
+[InterfaceId("b96d755e-0319-4e92-a296-23436f46a1fc")]
+Private Interface ICoreWebView2Environment Extends stdole.IUnknown
+    Sub CreateCoreWebView2Controller(ByVal parentWindow As LongPtr, ByVal handler As ICoreWebView2CreateCoreWebView2ControllerCompletedHandler)
+    Function CreateWebResourceResponse(ByVal content As VB.IStream, ByVal statusCode As Long, ByVal reasonPhrase As String, ByVal headers As String) As ICoreWebView2WebResourceResponse
+    Property Get BrowserVersionString() As LongPtr      ' LPWSTR
+    Sub add_NewBrowserVersionAvailable(ByVal eventHandler As ICoreWebView2NewBrowserVersionAvailableEventHandler, ByRef token As LongLong)
+    Sub remove_NewBrowserVersionAvailable(ByVal token As LongLong)
+End Interface
+
+[InterfaceId("41F3632B-5EF4-404F-AD82-2D606C5A9A21")]
+Private Interface ICoreWebView2Environment2 Extends ICoreWebView2Environment
+   Function CreateWebResourceRequest(ByVal uri As String, ByVal method As String, ByVal postData As VB.IStream, ByVal headers As String) As ICoreWebView2WebResourceRequest
+End Interface
+
+[InterfaceId("80a22ae3-be7c-4ce2-afe1-5a50056cdeeb")]
+Private Interface ICoreWebView2Environment3 Extends ICoreWebView2Environment2
+    Function CreateCoreWebView2CompositionController(ByVal parentWindow As LongPtr) As ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler
+    Function CreateCoreWebView2PointerInfo() As ICoreWebView2PointerInfo
+End Interface
+
+[InterfaceId("20944379-6dcf-41d6-a0a0-abc0fc50de0d")]
+Private Interface ICoreWebView2Environment4 Extends ICoreWebView2Environment3
+    Function GetProviderForHwnd(ByVal hWnd As LongPtr) As stdole.IUnknown
+End Interface
+
+[InterfaceId("319e423d-e0d7-4b8d-9254-ae9475de9b17")]
+Private Interface ICoreWebView2Environment5 Extends ICoreWebView2Environment4
+    Sub add_BrowserProcessExited(ByVal eventHandler As ICoreWebView2BrowserProcessExitedEventHandler, ByRef token As LongLong)
+    Sub remove_BrowserProcessExited(ByVal token As LongLong)
+End Interface
+
+[InterfaceId("e59ee362-acbd-4857-9a8e-d3644d9459a9")]
+Private Interface ICoreWebView2Environment6 Extends ICoreWebView2Environment5
+    Function CreatePrintSettings() As ICoreWebView2PrintSettings
+End Interface
+
+[InterfaceId("43C22296-3BBD-43A4-9C00-5C0DF6DD29A2")]
+Private Interface ICoreWebView2Environment7 Extends ICoreWebView2Environment6
+    Property Get UserDataFolder() As LongPtr
+End Interface
+
+[InterfaceId("D6EB91DD-C3D2-45E5-BD29-6DC2BC4DE9CF")]
+Private Interface ICoreWebView2Environment8 Extends ICoreWebView2Environment7
+    Sub add_ProcessInfosChanged(ByVal eventHandler As ICoreWebView2ProcessInfosChangedEventHandler, ByRef token As LongLong)
+    Sub remove_ProcessInfosChanged(ByVal token As LongLong)
+    Function GetProcessInfos() As ICoreWebView2ProcessInfoCollection
+End Interface

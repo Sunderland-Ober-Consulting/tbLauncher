@@ -1,42 +1,36 @@
-' Packing an exported project folder into a project container, in memory, the way scripts/impexp.mjs's
-' import does (importProject, buildTree and serialize in the docs repo), minus the writing of the file.
-' The folder is only read: nothing is written to it or beside it.
+' Packing an exported project folder into a project container, in memory, with the docs repo's impexp
+' (Impexp.PackTree, the twinBASIC edition of scripts/impexp.mjs's import, which tBLaunch.json includes),
+' minus the writing of the file. The folder is only read: nothing is written to it or beside it.
 '
-' What the packer decides, each as impexp decides it:
-'   * the five standard folders (ImportedTypeLibraries, Miscellaneous, Packages, Resources, Sources)
-'     are added, empty, where the folder lacks them (an entry of the name in any case, file or folder,
-'     counts as having it): at the root, and in each folder directly under Packages (any case) that
-'     holds a file named exactly Settings;
-'   * an entry named .git, in any case, file or folder, is left out; .meta is packed;
+' impexp decides what a container holds (the standard folders it adds, .git left out, the order, CRLF in
+' code files, the categories, the root's name). What tblaunch adds, it gives impexp through PackSource,
+' which reads the folder for it (the Source* functions below):
 '   * the files a tBLaunch.json in the root names are packed at the paths it gives, and the JSON itself is
-'     left out (see LoadIncludes; this is ours, not impexp's);
-'   * the entries of a folder are sorted by UTF-16 code unit, as JavaScript's default sort does, and
-'     written folders first, then files;
-'   * a file whose name ends in .twin, .bas or .cls (any case, with something before the dot) has each
-'     LF that no CR precedes turned into CRLF; every other file is stored as it is;
-'   * a folder or file named exactly Resources, Sources, Settings, ImportedTypeLibraries,
-'     Miscellaneous or Packages has that category (2 to 7), at any depth; the root has category 0;
-'   * the root is named after the project.name of Settings, else after the folder.
-' The container's layout is in Container.twin's header comment. The output grows in one buffer and the
-' folders are written as they are read, so the tree is never held in memory beside its container.
+'     left out (see LoadIncludes);
+'   * with SetExe, Sources gains TbRun.twin; with SetWrap, the probe's file is wrapped; with SetSink, the
+'     Settings packed get the VB reference's overrideSymbol;
+'   * paths of 240 characters or more are read through the \\?\ prefix; a folder nested more than 64 deep,
+'     a file or a project over 1 GiB is refused, with its own message.
 Module Pack
 
-    Private Const PK_MAGIC As Long = &HEA0BA51C
     Private Const MAX_OUT As Long = 1073741824
     Private Const MAX_DEPTH As Long = 64
     Private Const PK_CREATE_NEW As Long = 1
     Private Const PK_FILE_EXISTS As Long = 80
+    ' What the Source* functions raise, for PackFolder: failWhy says why.
+    Private Const PACK_FAILED As Long = vbObjectError + &H5101
 
-    Private ob() As Byte
-    Private obLen As Long
-    Private obCap As Long
+    Private srcRoot As String
+    Private lastRel As String
+    Private lastNames() As String
+    Private lastDir() As Boolean
+    Private lastCount As Long
+    Private readTotal As LongLong
     Private fbuf() As Byte
     Private fcap As Long
     Private failed As Boolean
     Private failWhy As String
     Private lastUs As LongLong
-    Private stdNames() As String
-    Private stdLower() As String
     Private Const WRAPPER_SUB As String = "tbrun_RunProbe"
     Private wrapSentinel As String
     Private wrapPath As String
@@ -134,42 +128,45 @@ Module Pack
             Why = failWhy
             Return False
         End If
-        stdNames = Split("ImportedTypeLibraries|Miscellaneous|Packages|Resources|Sources", "|")
-        ReDim stdLower(4)
-        Dim k As Long
-        For k = 0 To 4
-            stdLower(k) = PkLower(stdNames(k), True)
-        Next
-        Dim rootName As String = ProjectName(settingsPath)
-        If failed Then
+        ' Settings is read once here, so that a Settings that cannot be read is the failure reported.
+        Dim n As Long
+        If Not ReadFileInto(settingsPath, n) Then
             Why = failWhy
             Return False
         End If
-        If Len(rootName) = 0 Then rootName = FolderName
         ScanWrap Folder
         If failed Then
             Why = failWhy
             Return False
         End If
-        obCap = 65536
-        ReDim ob(obCap - 1)
-        obLen = 0
-        PutU32 PK_MAGIC
-        PackDir Folder, rootName, 0, ""
-        If failed Then
-            Why = failWhy
-            Erase ob
-            Erase fbuf
-            fcap = 0
-            Return False
-        End If
-        ReDim Preserve ob(obLen - 1)
-        Packed = ob
-        Erase ob
+        srcRoot = Folder
+        lastRel = vbNullChar
+        lastCount = 0
+        readTotal = 0
+        On Error GoTo Refused
+        n = Impexp.PackTree(New PackSource, FolderName, Packed)
+        On Error GoTo 0
+        Erase lastNames
+        Erase lastDir
         Erase fbuf
         fcap = 0
+        If n > MAX_OUT Then
+            Erase Packed
+            Why = "the project folder is too large to pack (1 GiB is the limit)"
+            Return False
+        End If
         lastUs = Proc.TicksToUs(Proc.NowTicks() - t0)
         Return True
+    Refused:
+        ' What a Source* function raised (failWhy says why), or an error of impexp's own.
+        If Not failed Then failWhy = Err.Description
+        Why = failWhy
+        Erase Packed
+        Erase lastNames
+        Erase lastDir
+        Erase fbuf
+        fcap = 0
+        Return False
     End Function
 
     ' Writes Data to a file that must not exist yet. False, with Why, when it exists or cannot be written.
@@ -456,36 +453,39 @@ Module Pack
         Return ""
     End Function
 
-    ' ---- one folder ---------------------------------------------------------------------
+    ' ---- the folder as impexp reads it (PackSource) ---------------------------------------------
+    '
+    ' Impexp.PackTree reads the folder through PackSource, whose three members are these. Rel is a path from the
+    ' root with forward slashes ("" for the root). A failure is PkFail, then PACK_FAILED raised, which PackFolder
+    ' turns into its Why.
 
-    ' The folder at Path as an entry: its head, its child count, then its folders and its files, each in
-    ' code unit order. Depth 0 is the root, which is named Name and carries the format version. TopName
-    ' is the name of the folder directly under the root that holds this one (a package is a folder
-    ' directly under one named Packages).
-    Private Sub PackDir(ByVal Path As String, ByVal Name As String, ByVal Depth As Long, ByVal TopName As String)
-        If failed Then Exit Sub
-        If Depth > MAX_DEPTH Then
-            PkFail Path & " is nested too deeply to pack"
-            Exit Sub
+    ' The entries of the folder at Rel: the folder's own (tBLaunch.json left out of the root's), what the
+    ' includes put in it, and TbRun.twin in Sources when it is added.
+    Public Function SourceListNames(ByVal Rel As String, ByRef Names() As String) As Long
+        Dim relDir As String = Replace(Rel, "/", "\")
+        Dim path As String = srcRoot
+        Dim depth As Long = 0
+        If Len(Rel) > 0 Then
+            path = srcRoot & "\" & relDir
+            depth = UBound(Split(Rel, "/")) + 1
+        End If
+        If depth > MAX_DEPTH Then
+            PkFail path & " is nested too deeply to pack"
+            RaiseFailed
         End If
         Dim rawNames() As String
         Dim rawDir() As Boolean
         Dim rawCount As Long
-        Dim relDir As String = ""
-        If Depth > 0 Then relDir = Mid$(Path, Len(incRoot) + 2)
-        If GetFileAttributesW(StrPtr(Wide(Path))) = INVALID_FILE_ATTRIBUTES Then
+        If GetFileAttributesW(StrPtr(Wide(path))) = INVALID_FILE_ATTRIBUTES Then
             ' a folder only an include makes
             rawCount = 0
-        ElseIf Not ListDir(Path, rawNames, rawDir, rawCount) Then
-            Exit Sub
+        ElseIf Not ListDir(path, rawNames, rawDir, rawCount) Then
+            RaiseFailed
         End If
-        If Depth = 0 Then DropIncFile rawNames, rawDir, rawCount
+        If depth = 0 Then DropIncFile rawNames, rawDir, rawCount
         If incCount > 0 Then AddIncluded relDir, rawNames, rawDir, rawCount
-
         Dim i As Long
-        Dim j As Long
-        Dim k As Long
-        If addTbRun And Depth = 1 And StrComp(Name, "Sources", vbBinaryCompare) = 0 Then
+        If addTbRun And depth = 1 And StrComp(Rel, "Sources", vbBinaryCompare) = 0 Then
             Dim clash As Boolean = False
             For i = 0 To rawCount - 1
                 If StrComp(rawNames(i), TBRUN_FILE, vbTextCompare) = 0 Then clash = True
@@ -501,188 +501,87 @@ Module Pack
                 rawNames(rawCount) = TBRUN_FILE
                 rawDir(rawCount) = False
                 rawCount += 1
-                virtualPath = Path & "\" & TBRUN_FILE
+                virtualPath = path & "\" & TBRUN_FILE
             End If
         End If
-        Dim wantStd As Boolean = False
-        If Depth = 0 Then
-            wantStd = True
-        ElseIf Depth = 2 Then
-            If PkLower(TopName, False) = "packages" Then
-                For i = 0 To rawCount - 1
-                    If StrComp(rawNames(i), "Settings", vbBinaryCompare) = 0 Then wantStd = True
-                Next
-            End If
-        End If
-        Dim isMissing(0 To 4) As Boolean
-        Dim missCount As Long = 0
-        If wantStd Then
-            For k = 0 To 4
-                isMissing(k) = True
-                For i = 0 To rawCount - 1
-                    If Len(rawNames(i)) = Len(stdLower(k)) Then
-                        If PkLower(rawNames(i), True) = stdLower(k) Then isMissing(k) = False
-                    End If
-                Next
-                If isMissing(k) Then missCount += 1
-            Next
-        End If
-
-        Dim total As Long = rawCount + missCount
-        Dim nDir As Long = 0
-        Dim nFile As Long = 0
-        Dim allNames() As String
-        Dim allKind() As Long
-        Dim ord() As Long
-        Dim dirIdx() As Long
-        Dim fileIdx() As Long
-        If total > 0 Then
-            ReDim allNames(total - 1)
-            ReDim allKind(total - 1)
+        lastRel = Rel
+        lastNames = rawNames
+        lastDir = rawDir
+        lastCount = rawCount
+        Erase Names
+        If rawCount > 0 Then
+            ReDim Names(rawCount - 1)
             For i = 0 To rawCount - 1
-                allNames(i) = rawNames(i)
-                If rawDir(i) Then
-                    allKind(i) = 1
-                Else
-                    allKind(i) = 0
-                End If
+                Names(i) = rawNames(i)
             Next
-            j = rawCount
-            If wantStd Then
-                For k = 0 To 4
-                    If isMissing(k) Then
-                        allNames(j) = stdNames(k)
-                        allKind(j) = 2
-                        j += 1
-                    End If
-                Next
-            End If
-            SortIndex allNames, total, ord
-            ReDim dirIdx(total - 1)
-            ReDim fileIdx(total - 1)
-            For i = 0 To total - 1
-                j = ord(i)
-                If allKind(j) = 2 Then
-                    dirIdx(nDir) = j
-                    nDir += 1
-                ElseIf IsGit(allNames(j)) Then
-                    ' left out
-                ElseIf allKind(j) = 1 Then
-                    dirIdx(nDir) = j
-                    nDir += 1
-                Else
-                    fileIdx(nFile) = j
-                    nFile += 1
+        End If
+        Return rawCount
+    End Function
+
+    ' FileSys.KIND_FOLDER or KIND_FILE for an entry SourceListNames gave, as its listing (or the include) says.
+    Public Function SourceKindOf(ByVal Rel As String) As Long
+        Dim at As Long = InStrRev(Rel, "/")
+        Dim parent As String = ""
+        If at > 0 Then parent = Left$(Rel, at - 1)
+        Dim name As String = Mid$(Rel, at + 1)
+        Dim i As Long
+        If parent = lastRel Then
+            For i = 0 To lastCount - 1
+                If StrComp(lastNames(i), name, vbBinaryCompare) = 0 Then
+                    If lastDir(i) Then Return FileSys.KIND_FOLDER
+                    Return FileSys.KIND_FILE
                 End If
             Next
         End If
+        ' Not from the last listing (impexp asks for each folder's entries before it reads any deeper).
+        Dim attrs As Long = GetFileAttributesW(StrPtr(Wide(srcRoot & "\" & Replace(Rel, "/", "\"))))
+        If attrs = INVALID_FILE_ATTRIBUTES Then Return FileSys.KIND_NONE
+        If (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then Return FileSys.KIND_FOLDER
+        Return FileSys.KIND_FILE
+    End Function
 
-        If Depth = 0 Then
-            PutDirHead 1, Name, 0, nDir + nFile
-        Else
-            PutDirHead 2, Name, CategoryFor(Name), nDir + nFile
-        End If
-        Dim childTop As String
-        For i = 0 To nDir - 1
-            j = dirIdx(i)
-            If allKind(j) = 2 Then
-                PutDirHead 2, allNames(j), CategoryFor(allNames(j)), 0
-            Else
-                If Depth = 0 Then
-                    childTop = allNames(j)
-                Else
-                    childTop = TopName
-                End If
-                PackDir Path & "\" & allNames(j), allNames(j), Depth + 1, childTop
-            End If
-        Next
-        For i = 0 To nFile - 1
-            j = fileIdx(i)
-            PackFile Path & "\" & allNames(j), allNames(j), IncludedSource(relDir, allNames(j))
-        Next
-    End Sub
-
-    ' The file at Path as an entry. Its LFs become CRLF when it is a code file. ReadFrom is the file an include
-    ' puts there, "" for the file at Path itself.
-    Private Sub PackFile(ByVal Path As String, ByVal Name As String, ByVal ReadFrom As String)
+    ' The bytes impexp packs for the file at Rel: TbRun.twin's text, the file an include puts there, or the
+    ' folder's own, then wrapped (the probe's file) or given the sink's overrideSymbol (Settings).
+    Public Function SourceReadAll(ByVal Rel As String, ByRef Data() As Byte) As Long
+        Dim path As String = srcRoot & "\" & Replace(Rel, "/", "\")
+        Dim at As Long = InStrRev(Rel, "/")
+        Dim relDir As String = ""
+        If at > 0 Then relDir = Replace(Left$(Rel, at - 1), "/", "\")
         Dim n As Long
-        If Len(virtualPath) > 0 And StrComp(Path, virtualPath, vbTextCompare) = 0 Then
+        If Len(virtualPath) > 0 And StrComp(path, virtualPath, vbTextCompare) = 0 Then
             n = LoadAscii(TbRunText())
-        ElseIf Len(ReadFrom) > 0 Then
-            If Not ReadFileInto(ReadFrom, n) Then Exit Sub
-        ElseIf Not ReadFileInto(Path, n) Then
-            Exit Sub
+        Else
+            Dim readFrom As String = IncludedSource(relDir, Mid$(Rel, at + 1))
+            If Len(readFrom) = 0 Then readFrom = path
+            If Not ReadFileInto(readFrom, n) Then RaiseFailed
         End If
         If Len(wrapPath) > 0 Then
-            If StrComp(Path, wrapPath, vbTextCompare) = 0 Then n = ApplyWrap(n)
+            If StrComp(path, wrapPath, vbTextCompare) = 0 Then n = ApplyWrap(n)
         End If
         If Len(settingsPath) > 0 Then
-            If StrComp(Path, settingsPath, vbTextCompare) = 0 Then n = ApplySinkSettings(n)
+            If StrComp(path, settingsPath, vbTextCompare) = 0 Then n = ApplySinkSettings(n)
         End If
-        PutI16 1
-        PutName Name
-        PutTail 2, CategoryFor(Name)
-        Dim i As Long
-        Dim extra As Long = 0
-        If IsCodeFile(Name) Then
-            For i = 0 To n - 1
-                If LoneLf(i) Then extra += 1
-            Next
+        readTotal += n
+        If readTotal > MAX_OUT Then
+            PkFail "the project folder is too large to pack (1 GiB is the limit)"
+            RaiseFailed
         End If
-        PutU32 n + extra
+        Erase Data
         If n > 0 Then
-            If extra = 0 Then
-                AppendFrom VarPtr(fbuf(0)), n
-            Else
-                Dim start As Long = 0
-                For i = 0 To n - 1
-                    If LoneLf(i) Then
-                        AppendFrom VarPtr(fbuf(start)), i - start
-                        PutU8 13
-                        start = i
-                    End If
-                Next
-                AppendFrom VarPtr(fbuf(start)), n - start
-            End If
+            ReDim Data(n - 1)
+            RtlMoveMemory VarPtr(Data(0)), VarPtr(fbuf(0)), n
         End If
-        PutU32 0
+        Return n
+    End Function
+
+    Private Sub RaiseFailed()
+        Err.Raise PACK_FAILED, "Pack", failWhy
     End Sub
 
-    ' True when byte I of fbuf is an LF that no CR precedes.
-    Private Function LoneLf(ByVal I As Long) As Boolean
-        If fbuf(I) <> 10 Then Return False
-        If I = 0 Then Return True
-        Return fbuf(I - 1) <> 13
-    End Function
-
-    ' True when impexp's toCrlf converts the file: Node's extname of the name, lower-cased, is .twin, .bas
-    ' or .cls. A name that is only the extension (".twin") has no extension for Node.
-    Private Function IsCodeFile(ByVal Name As String) As Boolean
-        Dim n As Long = Len(Name)
-        If n < 5 Then Return False
-        Dim lc As String = PkLower(Name, True)
-        If Right$(lc, 5) = ".twin" Then Return n > 5
-        If Right$(lc, 4) = ".bas" Then Return True
-        If Right$(lc, 4) = ".cls" Then Return True
-        Return False
-    End Function
-
+    ' Whether ScanDir leaves a folder out as impexp does: .git, in any case.
     Private Function IsGit(ByVal Name As String) As Boolean
         If Len(Name) <> 4 Then Return False
         Return PkLower(Name, True) = ".git"
-    End Function
-
-    ' The category impexp gives a name: the exact, case-sensitive names of the six well-known entries.
-    Private Function CategoryFor(ByVal Name As String) As Long
-        Dim n As Long = Len(Name)
-        If n < 7 Or n > 21 Then Return 0
-        If StrComp(Name, "Resources", vbBinaryCompare) = 0 Then Return 2
-        If StrComp(Name, "Sources", vbBinaryCompare) = 0 Then Return 3
-        If StrComp(Name, "Settings", vbBinaryCompare) = 0 Then Return 4
-        If StrComp(Name, "ImportedTypeLibraries", vbBinaryCompare) = 0 Then Return 5
-        If StrComp(Name, "Miscellaneous", vbBinaryCompare) = 0 Then Return 6
-        If StrComp(Name, "Packages", vbBinaryCompare) = 0 Then Return 7
-        Return 0
     End Function
 
     ' JavaScript's toLowerCase, for the names compared here: the ASCII capitals and, with Kelvin, the
@@ -702,36 +601,6 @@ Module Pack
             r = r & ChrW$(c)
         Next
         Return r
-    End Function
-
-    ' Settings' project.name; "" when the file is not JSON, holds no such member (the last one counts, as
-    ' in JSON.parse), or it is not a string or is empty. impexp's projectNameIn.
-    Private Function ProjectName(ByVal SettingsPath As String) As String
-        Dim n As Long
-        If Not ReadFileInto(SettingsPath, n) Then Return ""
-        Dim at As Long = 0
-        If n >= 3 Then
-            If fbuf(0) = &HEF And fbuf(1) = &HBB And fbuf(2) = &HBF Then at = 3
-        End If
-        If n - at <= 0 Then Return ""
-        Dim raw() As Byte
-        ReDim raw(n - at - 1)
-        RtlMoveMemory VarPtr(raw(0)), VarPtr(fbuf(at)), n - at
-        Dim text As String = StrConv(raw, vbFromUTF8)
-        Dim v As JsonValue
-        Dim why As String
-        If Not Json.TryParse(text, v, why) Then Return ""
-        If v.Kind <> jkObject Then Return ""
-        Dim m As JsonValue
-        Dim i As Long
-        For i = v.Count - 1 To 0 Step -1
-            If v.KeyAt(i) = "project.name" Then
-                Set m = v.ItemAt(i)
-                If m.Kind = jkString Then Return m.StrValue
-                Return ""
-            End If
-        Next
-        Return ""
     End Function
 
     ' ---- the file system -----------------------------------------------------------------
@@ -1386,143 +1255,11 @@ Module Pack
         Return True
     End Function
 
-    ' ---- sorting -----------------------------------------------------------------------------
-
-    ' Ord(0 To N - 1): the indices of Names(0 To N - 1) ordered by UTF-16 code unit (a stable merge sort,
-    ' for there can be thousands of names in one folder).
-    Private Sub SortIndex(ByRef Names() As String, ByVal N As Long, ByRef Ord() As Long)
-        ReDim Ord(N - 1)
-        Dim tmp() As Long
-        ReDim tmp(N - 1)
-        Dim i As Long
-        For i = 0 To N - 1
-            Ord(i) = i
-        Next
-        Dim width As Long = 1
-        Dim lo As Long
-        Dim midAt As Long
-        Dim hi As Long
-        Dim a As Long
-        Dim b As Long
-        Dim k As Long
-        Do While width < N
-            lo = 0
-            Do While lo < N
-                midAt = lo + width
-                If midAt > N Then midAt = N
-                hi = midAt + width
-                If hi > N Then hi = N
-                a = lo
-                b = midAt
-                k = lo
-                Do While a < midAt And b < hi
-                    If Json.CompareUnits(Names(Ord(a)), Names(Ord(b))) <= 0 Then
-                        tmp(k) = Ord(a)
-                        a += 1
-                    Else
-                        tmp(k) = Ord(b)
-                        b += 1
-                    End If
-                    k += 1
-                Loop
-                Do While a < midAt
-                    tmp(k) = Ord(a)
-                    a += 1
-                    k += 1
-                Loop
-                Do While b < hi
-                    tmp(k) = Ord(b)
-                    b += 1
-                    k += 1
-                Loop
-                lo = hi
-            Loop
-            For i = 0 To N - 1
-                Ord(i) = tmp(i)
-            Next
-            width = width * 2
-        Loop
-    End Sub
-
-    ' ---- the output buffer ----------------------------------------------------------------------
+    ' ---- failures ----------------------------------------------------------------------------------
 
     Private Sub PkFail(ByVal Why As String)
         If Not failed Then failWhy = Why
         failed = True
-    End Sub
-
-    ' Room for Count more bytes in ob, or the failure.
-    Private Sub Need(ByVal Count As Long)
-        If failed Then Exit Sub
-        If CLngLng(obLen) + Count > MAX_OUT Then
-            PkFail "the project folder is too large to pack (1 GiB is the limit)"
-            Exit Sub
-        End If
-        If obLen + Count <= obCap Then Exit Sub
-        Dim cap As Long = obCap
-        Do While cap < obLen + Count
-            If cap >= 536870912 Then
-                cap = MAX_OUT
-            Else
-                cap = cap * 2
-            End If
-        Loop
-        ReDim Preserve ob(cap - 1)
-        obCap = cap
-    End Sub
-
-    Private Sub PutU32(ByVal V As Long)
-        Need 4
-        If failed Then Exit Sub
-        PutMem4 VarPtr(ob(obLen)), V
-        obLen += 4
-    End Sub
-
-    Private Sub PutI16(ByVal V As Long)
-        Need 2
-        If failed Then Exit Sub
-        PutMem2 VarPtr(ob(obLen)), CInt(V)
-        obLen += 2
-    End Sub
-
-    Private Sub PutU8(ByVal V As Long)
-        Need 1
-        If failed Then Exit Sub
-        PutMem1 VarPtr(ob(obLen)), CByte(V)
-        obLen += 1
-    End Sub
-
-    Private Sub AppendFrom(ByVal Src As LongPtr, ByVal Count As Long)
-        If Count <= 0 Then Exit Sub
-        Need Count
-        If failed Then Exit Sub
-        RtlMoveMemory VarPtr(ob(obLen)), Src, Count
-        obLen += Count
-    End Sub
-
-    ' A name: u32 length, then the UTF-8.
-    Private Sub PutName(ByVal Name As String)
-        Dim u() As Byte = Codec.StringToUtf8(Name)
-        Dim n As Long = Codec.ByteCount(u)
-        PutU32 n
-        If n > 0 Then AppendFrom VarPtr(u(0)), n
-    End Sub
-
-    ' What follows an entry's name: revision (u64), flags (u32), category (u8).
-    Private Sub PutTail(ByVal Revision As Long, ByVal Category As Long)
-        PutU32 Revision
-        PutU32 0
-        PutU32 0
-        PutU8 Category
-    End Sub
-
-    ' A folder's entry up to its children: kind (the format version for the root), name, revision,
-    ' flags, category, child count.
-    Private Sub PutDirHead(ByVal Kind As Long, ByVal Name As String, ByVal Category As Long, ByVal Children As Long)
-        PutI16 Kind
-        PutName Name
-        PutTail 0, Category
-        PutU32 Children
     End Sub
 
 End Module

@@ -1,0 +1,5 @@
+[InterfaceId("6c4819f3-c9b7-4260-8127-c9f5bde7f68c")]
+Private Interface ICoreWebView2CreateCoreWebView2ControllerCompletedHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal errorCode As Long, ByVal createdController As ICoreWebView2Controller)
+End Interface
+ 

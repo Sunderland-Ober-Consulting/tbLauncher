@@ -50,7 +50,7 @@ Module Session
     Private Const PH_BUILD As Long = 5
 
     ' tblaunch build: how long to wait for the licence result (root push 250), for the doBuild reply and
-    ' for push 236 after it. The page waits 5 s for the licence; tbbuild's Build press waits 60 s, as this does.
+    ' for push 236 after it. The page waits 5 s for the licence; tbbuild's Build press waits 60 s; this waits Harness.LicenceMs (10 s).
     Private Const LICENCE_MIN_LEN As Long = 84     ' a shorter key is Community without asking the compiler, as on the page
     ' push 236's wait after a successful doBuild reply, at most this long and inside the build limit (Harness.BuildMs)
     Private Const PUSH_WAIT_MS As Long = 3000
@@ -66,7 +66,12 @@ Module Session
     Private oLlvm As Boolean             ' oOptions has +llvm as a word (Opts.HasLlvmWord)
     Private oProjectId As String         ' --project-id: project.id is set to it in request 24's answer; "" leaves the project's
     Private oCommunity As Boolean        ' --community: PreInitialize is sent an empty licence key, whatever IDESettings holds
-    Private bStage As Long               ' what the build waits for: 0 the licence result, 1 the doBuild reply, 2 push 236
+    Private bStage As Long               ' what the build waits for now, one of BS_*
+    Private Const BS_LICENCE As Long = 0     ' the licence result (root push 250)
+    Private Const BS_REPLY As Long = 1       ' the doBuild reply, or push 236 (a build with a [RunAfterBuild] procedure gets no reply)
+    Private Const BS_PUSH As Long = 2        ' push 236, after a reply that says success
+    Private Const BS_RUN As Long = 3         ' a run: the Executing line, then the procedure's sentinel (RunWait)
+    Private Const BS_RAB_OUTPUT As Long = 4  ' a build: the first output of a [RunAfterBuild] procedure after push 236 with no reply
     Private bReplied As Boolean
     Private bPushed As Boolean
     Private bReply As String             ' the doBuild reply, as JSON
@@ -166,11 +171,8 @@ Module Session
     Private Const RK_PACKAGE As Long = 6
     Private Const RK_MASSAGE As Long = 7
 
-    Private Const HKEY_CURRENT_USER_VALUE As LongPtr = &H80000001
-    Private Const RRF_RT_REG_SZ As Long = 2
     Private Const FILE_ATTRIBUTE_DIR As Long = &H10
 
-    Private Declare PtrSafe Function SsRegGetValue Lib "advapi32" Alias "RegGetValueW" (ByVal hKey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByVal pdwType As LongPtr, ByVal pvData As LongPtr, ByRef pcbData As Long) As Long
     Private Declare PtrSafe Function SsCreateDirectory Lib "kernel32" Alias "CreateDirectoryW" (ByVal lpPathName As LongPtr, ByVal lpSecurityAttributes As LongPtr) As Long
     Private Declare PtrSafe Function SsRemoveDirectory Lib "kernel32" Alias "RemoveDirectoryW" (ByVal lpPathName As LongPtr) As Long
     Private Declare PtrSafe Function SsDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
@@ -461,6 +463,57 @@ Module Session
         lvStopEvent = ""
         lvStopText = ""
         lvStopTicks = 0
+        rLicenceResult = 0
+        ResetBuildRun
+    End Sub
+
+    ' The build's and the run's state, to the values a process starts with (eExecIdx and rReturned to -1, as SetRun had
+    ' them). Every module variable is reset here or in ResetState, or is one of: an option (o*, set before Compile); an
+    ' array whose count is reset (its items are never read past the count); or an input Compile assigns before any use
+    ' (rStub, rDep, rLaa, projectPath, inFolder, inPacked, installRoot, licence, workDir, commonDir, langBytes,
+    ' folderBytes, oTimeoutMs, tStart, tLaunch, compilerPid, rPid, rRootPort, and what the replies fill only when they
+    ' come, each guarded by its rHave* flag). tools/reset-check.mjs checks that rule.
+    Private Sub ResetBuildRun()
+        bStage = BS_LICENCE
+        bReplied = False
+        bPushed = False
+        bReply = ""
+        bLineCount = 0
+        bPartial = ""
+        rBuilt = ""
+        rCompRunFailed = False
+        rCompRunMsg = ""
+        rLogFailMsg = ""
+        rBuildLogCount = 0
+        rBuildSeen = False
+        bCrashTimer = 0
+        bCrashed = False
+        bCloseText = ""
+        bT0 = 0
+        bExecWaitMs = 0
+        rLlvmRefused = False
+        bRawCount = 0
+        cStart = 0
+        rErasedCount = 0
+        eExecIdx = -1
+        bExecSeen = False
+        bExecLine = ""
+        bSentinel = False
+        bLastOut = 0
+        bStopped = 0
+        bClears = 0
+        bRunTimedOut = False
+        bTruncated = False
+        bDropped = 0
+        bStoredChars = 0
+        bFirstDeb = -1
+        bDebFrom = -1
+        bTruncNoted = False
+        bMsgTooBig = False
+        bExecTicks = 0
+        bWaitT0 = 0
+        rRunOutCount = 0
+        rReturned = -1
         bOkTicks = 0
     End Sub
 
@@ -485,11 +538,9 @@ Module Session
             sFail 2, "root: connect failed (" & why & ")"
             Exit Sub
         End If
-        inRun = True
         If Trace.IsOn() Then Trace.Log "run load begin"
-        ok = WebSocket.Run(Harness.LoadMs())
+        ok = Wait(Harness.LoadMs())
         If Trace.IsOn() Then Trace.Log "run load end ok=" & CStr(ok) & " allLoaded=" & CStr(allLoaded)
-        inRun = False
         If rFailed Then Exit Sub
         If Not ok Then
             sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.LoadMs()) & " s (waiting for " & waitingFor & ")"
@@ -517,11 +568,9 @@ Module Session
                 Exit Sub
             End If
         Next
-        inRun = True
         If Trace.IsOn() Then Trace.Log "run setup begin (fs, language, debugger connecting)"
-        ok = WebSocket.Run(Harness.SetupMs())
+        ok = Wait(Harness.SetupMs())
         If Trace.IsOn() Then Trace.Log "run setup end ok=" & CStr(ok) & " startReplied=" & CStr(startReplied) & " isDone=" & CStr(isDone)
-        inRun = False
         If rFailed Then Exit Sub
         If Not ok Then
             sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.SetupMs()) & " s (waiting for " & waitingFor & ")"
@@ -538,11 +587,9 @@ Module Session
         phase = PH_COMPILE
         waitingFor = "the compile"
         If Not isDone Then
-            inRun = True
             If Trace.IsOn() Then Trace.Log "run compile begin"
-            ok = WebSocket.Run(oTimeoutMs)
+            ok = Wait(oTimeoutMs)
             If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(isDone)
-            inRun = False
             If rFailed Then Exit Sub
             If Not ok And Not isDone Then
                 If Len(crashText) > 0 Then
@@ -567,10 +614,8 @@ Module Session
             If lateTicks > lastEvent Then lastEvent = lateTicks
             Dim quietMs As Long = CLng(Proc.TicksToUs(Proc.NowTicks() - lastEvent) \ 1000)
             If quietMs >= SETTLE_MS Then Exit For
-            inRun = True
             If Trace.IsOn() Then Trace.Log "run settle settleRound " & CStr(settleRound) & " begin (" & CStr(pubEvents) & " publishes so far, quiet " & CStr(quietMs) & " ms)"
-            WebSocket.Run SETTLE_MS - quietMs
-            inRun = False
+            Wait SETTLE_MS - quietMs
             If rFailed Then Exit Sub
         Next
         If Trace.IsOn() Then
@@ -671,285 +716,17 @@ Module Session
             licence = ""
             sNote "--community: PreInitialize is sent with an empty licence key"
         Else
-            licence = ReadLicence()
+            licence = PageInputs.ReadLicence()
             If Len(licence) = 0 Then sNote "no LicenceKey in IDESettings; PreInitialize is sent with an empty one"
         End If
-        If Not BuildFolderList(Why) Then Return False
-        If Not BuildLanguage(installRoot & "\locale\en-gb.lang", Why) Then Return False
+        If Not PageInputs.BuildFolderList(installRoot, folderBytes, Why) Then Return False
+        If Not PageInputs.BuildLanguage(installRoot & "\locale\en-gb.lang", langBytes, rLangKeys, rLangChars, rLangBytes, rLangFnv, Why) Then Return False
         Return True
-    End Function
-
-    ' IDESettings\LicenceKey, read only. "" when there is none.
-    Private Function ReadLicence() As String
-        Dim subKey As String = "Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings"
-        Dim valueName As String = "LicenceKey"
-        Dim cb As Long = 0
-        Dim rc As Long = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, 0, cb)
-        If rc <> 0 Or cb < 2 Then Return ""
-        Dim buf As String = String$(cb \ 2 + 1, vbNullChar)
-        rc = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, StrPtr(buf), cb)
-        If rc <> 0 Then Return ""
-        Dim z As Long = InStr(buf, vbNullChar)
-        If z > 0 Then Return Left$(buf, z - 1)
-        Return buf
-    End Function
-
-    ' The names of the built-in package folders, sorted by UTF-16 code unit as the page lists them,
-    ' each followed by "?", as Initialize's packages string (UTF-8 in folderBytes).
-    Private Function BuildFolderList(ByRef Why As String) As Boolean
-        Dim pattern As String = installRoot & "\packages\*"
-        Dim data(0 To 591) As Byte
-        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
-        If h = INVALID_HANDLE_VALUE Then
-            Why = "cannot list the packages of the install: " & installRoot & "\packages (error " & CStr(Err.LastDllError) & ")"
-            Return False
-        End If
-        Dim names() As String
-        Dim n As Long = 0
-        Dim found As String
-        Do
-            found = WStr(VarPtr(data(44)))
-            If (CLng(data(0)) And FILE_ATTRIBUTE_DIR) <> 0 And found <> "." And found <> ".." Then
-                If n = 0 Then
-                    ReDim names(31)
-                ElseIf n > UBound(names) Then
-                    ReDim Preserve names(n * 2 - 1)
-                End If
-                names(n) = found
-                n += 1
-            End If
-        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
-        FindClose h
-        If n = 0 Then
-            Why = "the install has no packages folder content: " & installRoot & "\packages"
-            Return False
-        End If
-        Dim i As Long
-        Dim j As Long
-        Dim tmp As String
-        For i = 1 To n - 1
-            tmp = names(i)
-            j = i - 1
-            Do While j >= 0
-                If Json.CompareUnits(names(j), tmp) <= 0 Then Exit Do
-                names(j + 1) = names(j)
-                j -= 1
-            Loop
-            names(j + 1) = tmp
-        Next
-        Dim b As New JsonBuf
-        For i = 0 To n - 1
-            b.Append names(i)
-            b.Append "?"
-        Next
-        folderBytes = Codec.StringToUtf8(b.Value())
-        Return True
-    End Function
-
-    ' The page's applyLanguagePack for en-gb (no inheritance) and JSON.stringify of its result: the
-    ' .lang text to one JSON object of keys and values, UTF-8 in langBytes. An empty one opens a modal
-    ' box in the compiler that nobody can answer.
-    Private Function BuildLanguage(ByVal LangPath As String, ByRef Why As String) As Boolean
-        Dim raw() As Byte
-        Dim size As Long
-        If Not SReadFile(LangPath, raw, size, Why) Then Return False
-        Dim text As String = Codec.Utf8ToString(raw)
-        If Len(text) > 0 Then
-            If (AscW(Left$(text, 1)) And &HFFFF&) = &HFEFF& Then text = Mid$(text, 2)
-        End If
-        text = StripBlockComments(text & vbCrLf)
-        text = Replace(text, "; ", "%;%", 1, -1, vbBinaryCompare)
-        text = Replace(text, ";" & vbTab, "%;%", 1, -1, vbBinaryCompare)
-        text = Replace(text, ";" & vbLf, "%;%", 1, -1, vbBinaryCompare)
-        text = Replace(text, ";" & vbCrLf, "%;%", 1, -1, vbBinaryCompare)
-        Dim parts() As String = Split(text, "%;%")
-        Dim obj As JsonValue = Json.NewObject()
-        Dim i As Long
-        Dim colon As Long
-        Dim key As String
-        For i = 0 To UBound(parts)
-            colon = InStr(parts(i), ":")
-            If colon > 0 Then
-                key = JsTrim(Left$(parts(i), colon - 1))
-                obj.SetMember key, Json.NewString(ParseQuoted(Mid$(parts(i), colon + 1)))
-            End If
-        Next
-        Dim langText As String = Json.Serialize(obj)
-        langBytes = Codec.StringToUtf8(langText)
-        rLangKeys = obj.Count
-        rLangChars = Len(langText)
-        rLangBytes = Codec.ByteCount(langBytes)
-        rLangFnv = Fnv1a(langBytes)
-        Return True
-    End Function
-
-    ' The page's parseQuotedString2: what is inside the double quotes, a doubled quote being one
-    ' quote; outside the quotes only a carriage return is kept.
-    Private Function ParseQuoted(ByVal Text As String) As String
-        Dim b As New JsonBuf
-        Dim inQuote As Boolean = False
-        Dim justClosed As Boolean = False
-        Dim i As Long
-        Dim c As Long
-        For i = 1 To Len(Text)
-            c = AscW(Mid$(Text, i, 1)) And &HFFFF&
-            If Not inQuote Then
-                If c = 34 Then
-                    inQuote = True
-                    If justClosed Then b.AppendUnit 34
-                ElseIf c = 13 Then
-                    b.AppendUnit 13
-                End If
-                justClosed = False
-            ElseIf c = 34 Then
-                inQuote = False
-                justClosed = True
-            Else
-                b.AppendUnit c
-            End If
-        Next
-        Return b.Value()
-    End Function
-
-    ' The text with every /* ... */ removed (an unterminated one stays).
-    Private Function StripBlockComments(ByVal Text As String) As String
-        Dim b As New JsonBuf
-        Dim pos As Long = 1
-        Dim a As Long
-        Dim z As Long
-        Do
-            a = InStr(pos, Text, "/*", vbBinaryCompare)
-            If a = 0 Then
-                b.Append Mid$(Text, pos)
-                Exit Do
-            End If
-            z = InStr(a + 2, Text, "*/", vbBinaryCompare)
-            If z = 0 Then
-                b.Append Mid$(Text, pos)
-                Exit Do
-            End If
-            b.Append Mid$(Text, pos, a - pos)
-            pos = z + 2
-        Loop
-        Return b.Value()
-    End Function
-
-    ' JavaScript's \s: what String.prototype.trim and the page's regular expressions call white space.
-    Private Function IsJsSpace(ByVal C As Long) As Boolean
-        Select Case C
-            Case 9 To 13, 32, 160, &H1680&, &H2000& To &H200A&, &H2028&, &H2029&, &H202F&, &H205F&, &H3000&, &HFEFF&
-                Return True
-        End Select
-        Return False
-    End Function
-
-    Private Function JsTrim(ByVal Text As String) As String
-        Dim a As Long = 1
-        Dim z As Long = Len(Text)
-        Do While a <= z
-            If Not IsJsSpace(AscW(Mid$(Text, a, 1)) And &HFFFF&) Then Exit Do
-            a += 1
-        Loop
-        Do While z >= a
-            If Not IsJsSpace(AscW(Mid$(Text, z, 1)) And &HFFFF&) Then Exit Do
-            z -= 1
-        Loop
-        Return Mid$(Text, a, z - a + 1)
-    End Function
-
-    ' The row text as the problems panel shows it: every <...> becomes a space, runs of white space
-    ' become one space, and the ends are trimmed.
-    Private Function CleanText(ByVal Text As String) As String
-        Dim b As New JsonBuf
-        Dim pos As Long = 1
-        Dim lt As Long
-        Dim gt As Long
-        Do
-            lt = InStr(pos, Text, "<", vbBinaryCompare)
-            If lt = 0 Then
-                b.Append Mid$(Text, pos)
-                Exit Do
-            End If
-            gt = InStr(lt + 1, Text, ">", vbBinaryCompare)
-            If gt = 0 Then
-                b.Append Mid$(Text, pos)
-                Exit Do
-            End If
-            b.Append Mid$(Text, pos, lt - pos)
-            b.Append " "
-            pos = gt + 1
-        Loop
-        Dim t As String = b.Value()
-        Dim o As New JsonBuf
-        Dim i As Long
-        Dim c As Long
-        Dim gap As Boolean = False
-        For i = 1 To Len(t)
-            c = AscW(Mid$(t, i, 1)) And &HFFFF&
-            If IsJsSpace(c) Then
-                gap = True
-            Else
-                If gap And o.Length > 0 Then o.AppendUnit 32
-                gap = False
-                o.AppendUnit c
-            End If
-        Next
-        Return o.Value()
-    End Function
-
-    ' FNV-1a (32 bits) of the bytes, as 8 hex digits.
-    Private Function Fnv1a(ByRef Data() As Byte) As String
-        Dim m32 As LongLong = 4294967296
-        Dim h As LongLong = 2166136261
-        Dim i As Long
-        For i = 0 To UBound(Data)
-            h = h Xor CLngLng(Data(i))
-            h = h * 16777619
-            h = h - (h \ m32) * m32
-        Next
-        Return Right$("00000000" & LCase$(Hex$(h)), 8)
     End Function
 
     ' ================================================================================
     ' Files and folders
     ' ================================================================================
-
-    ' The whole file. Data holds exactly its Size bytes.
-    Private Function SReadFile(ByVal Path As String, ByRef Data() As Byte, ByRef Size As Long, ByRef Why As String) As Boolean
-        Dim h As LongPtr = CreateFileW(StrPtr(Path), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
-        If h = INVALID_HANDLE_VALUE Then
-            Why = "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
-            Return False
-        End If
-        Dim total As LongLong
-        If GetFileSizeEx(h, total) = 0 Then
-            Why = "cannot read the size of " & Path & " (error " & CStr(Err.LastDllError) & ")"
-            CloseHandle h
-            Return False
-        End If
-        If total = 0 Or total > 1073741824 Then
-            Why = Path & " is empty or too large"
-            CloseHandle h
-            Return False
-        End If
-        Size = CLng(total)
-        ReDim Data(Size - 1)
-        Dim done As Long = 0
-        Dim got As Long
-        Dim ok As Long
-        Do While done < Size
-            got = 0
-            ok = ReadFile(h, VarPtr(Data(0)) + done, Size - done, got, 0)
-            If ok = 0 Or got = 0 Then
-                Why = "cannot read " & Path & " (error " & CStr(Err.LastDllError) & ")"
-                CloseHandle h
-                Return False
-            End If
-            done += got
-        Loop
-        CloseHandle h
-        Return True
-    End Function
 
     ' %TEMP%\tblaunch-<pid>-<n>\common\ with the sub-folders the page's common folder has: the
     ' compiler is told this one, never the user's %APPDATA%\twinBASIC.
@@ -1176,6 +953,16 @@ Module Session
         Return -1
     End Function
 
+    ' One wait of the message loop, at most LimitMs: True when a handler stopped it (StageCheck, sFail and the others
+    ' call WebSocket.StopLoop), False when the limit passed. inRun is True only inside it, which is how a handler knows
+    ' there is a loop to stop.
+    Private Function Wait(ByVal LimitMs As Long) As Boolean
+        inRun = True
+        Dim ok As Boolean = WebSocket.Run(LimitMs)
+        inRun = False
+        Return ok
+    End Function
+
     Private Sub StageCheck()
         Select Case phase
             Case PH_LOAD
@@ -1369,7 +1156,7 @@ Oops:
         Dim raw() As Byte
         Dim size As Long
         Dim why As String
-        If Not SReadFile(path, raw, size, why) Then
+        If Not PageInputs.ReadFileBytes(path, raw, size, why) Then
             sFail 2, why
             Exit Sub
         End If
@@ -1662,7 +1449,7 @@ Oops:
             If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 And Len(crashText) = 0 Then
                 ' The compiler runs user code and the compile in one process: a crash is in the
                 ' console and the sockets close a moment later. The compile gets 2 s to finish anyway.
-                crashText = Left$(CleanText(o.StrValue), 160)
+                crashText = Left$(ConsoleText.CleanText(o.StrValue), 160)
                 If Len(crashText) = 0 Then crashText = "NATIVE EXCEPTION"
                 crashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf CrashTimerProc)
             End If
@@ -1696,7 +1483,7 @@ Oops:
                         End If
                     End If
                     If Trace.IsOn() Then Trace.Log "liveness R2: " & It.Name & " after the Executing line" & IIf(Len(lvStopText) > 0, " (" & lvStopText & ")", "")
-                    If inRun And bStage = 3 Then WebSocket.StopLoop
+                    If inRun And bStage = BS_RUN Then WebSocket.StopLoop
                 End If
             End If
         End If
@@ -1736,7 +1523,7 @@ Oops:
         If Mid$(Text, i, 1) <> " " Then Return False
         Dim tm As String = Mid$(Text, i + 1, 12)
         If Not (tm Like "##:##:##.###") Then Return False
-        Return sStarts(Mid$(Text, i + 14), "NATIVE EXCEPTION:") And Mid$(Text, i + 13, 1) = " "
+        Return ConsoleText.StartsWith(Mid$(Text, i + 14), "NATIVE EXCEPTION:") And Mid$(Text, i + 13, 1) = " "
     End Function
 
     Private Sub LvStopTimer()
@@ -1893,28 +1680,6 @@ Oops:
         Return False
     End Function
 
-    Private Function BaseName(ByVal Uri As String) As String
-        Return Mid$(Uri, InStrRev(Uri, "/") + 1)
-    End Function
-
-    Private Function SeverityLabel(ByVal Sev As JsonValue) As String
-        If Sev Is Nothing Then Return "{SEVERITYundefined}"
-        If Sev.Kind = jkNumber And Sev.IsInteger Then
-            Select Case Sev.IntValue
-                Case 1
-                    Return "{ERROR}"
-                Case 2
-                    Return "{WARNING}"
-                Case 3
-                    Return "{INFO}"
-                Case 4
-                    Return "{HINT}"
-            End Select
-            Return "{SEVERITY" & CStr(Sev.IntValue) & "}"
-        End If
-        Return "{SEVERITY" & Json.Serialize(Sev) & "}"
-    End Function
-
     ' tbbuild's rows: {SEVERITY} <path> [line,col]: <TBnnnn message>, as the problems panel shows them.
     ' The panel keeps a file's diagnostics in the order the compiler published them and sorts the files
     ' by their lower-cased base name, a file with an equal name going in before the existing one; the
@@ -1936,10 +1701,10 @@ Oops:
                 Set diags = pubDoc(i).Find("diagnostics")
                 If Not diags Is Nothing Then
                     If diags.Kind = jkArray And diags.Count > 0 Then
-                        key = LCase$(BaseName(u))
+                        key = LCase$(ConsoleText.UriBaseName(u))
                         k = 0
                         Do While k < nOrdered
-                            If Json.CompareUnits(key, LCase$(BaseName(ordered(k)))) > 0 Then k += 1 Else Exit Do
+                            If Json.CompareUnits(key, LCase$(ConsoleText.UriBaseName(ordered(k)))) > 0 Then k += 1 Else Exit Do
                         Loop
                         If nOrdered = 0 Then
                             ReDim ordered(15)
@@ -1954,10 +1719,10 @@ Oops:
                         nOrdered += 1
                     End If
                 End If
-                rCounts(0) += CountOf(pubDoc(i), "errorCount")
-                rCounts(1) += CountOf(pubDoc(i), "warningCount")
-                rCounts(2) += CountOf(pubDoc(i), "hintCount")
-                rCounts(3) += CountOf(pubDoc(i), "infoCount")
+                rCounts(0) += ConsoleText.CountOf(pubDoc(i), "errorCount")
+                rCounts(1) += ConsoleText.CountOf(pubDoc(i), "warningCount")
+                rCounts(2) += ConsoleText.CountOf(pubDoc(i), "hintCount")
+                rCounts(3) += ConsoleText.CountOf(pubDoc(i), "infoCount")
             End If
         Next
         Dim seen(0 To 3) As Long
@@ -1994,10 +1759,10 @@ Oops:
                         If msgv.Kind = jkString Then msg = msgv.StrValue Else msg = Json.Serialize(msgv)
                     End If
                     Set sev = d.Find("severity")
-                    LineAndColumn d, lineNo, colNo
+                    ConsoleText.LineAndColumn d, lineNo, colNo
                 End If
-                text = CleanText("<span>" & code & "</span>" & msg)
-                AddTo rRows, rRowCount, SeverityLabel(sev) & " " & Mid$(ordered(i), Len("twinbasic:") + 1) & " [" & CStr(lineNo) & "," & CStr(colNo) & "]: " & text
+                text = ConsoleText.CleanText("<span>" & code & "</span>" & msg)
+                AddTo rRows, rRowCount, ConsoleText.SeverityLabel(sev) & " " & Mid$(ordered(i), Len("twinbasic:") + 1) & " [" & CStr(lineNo) & "," & CStr(colNo) & "]: " & text
                 If Not sev Is Nothing Then
                     If sev.Kind = jkNumber And sev.IsInteger Then
                         Select Case sev.IntValue
@@ -2026,31 +1791,6 @@ Oops:
         Next
         If Len(unknown) > 0 Then sNote "published for files that are not in the fs tree, left out:" & unknown
     End Sub
-
-    ' A diagnostic's range.start.line and .character, plus one each, as the panel shows them.
-    Private Sub LineAndColumn(ByVal D As JsonValue, ByRef LineNo As Long, ByRef ColNo As Long)
-        Dim r As JsonValue = D.Find("range")
-        If r Is Nothing Then Exit Sub
-        If r.Kind <> jkObject Then Exit Sub
-        Dim s As JsonValue = r.Find("start")
-        If s Is Nothing Then Exit Sub
-        If s.Kind <> jkObject Then Exit Sub
-        Dim v As JsonValue = s.Find("line")
-        If Not v Is Nothing Then
-            If v.Kind = jkNumber And v.IsInteger Then LineNo = CLng(v.IntValue) + 1
-        End If
-        Set v = s.Find("character")
-        If Not v Is Nothing Then
-            If v.Kind = jkNumber And v.IsInteger Then ColNo = CLng(v.IntValue) + 1
-        End If
-    End Sub
-
-    Private Function CountOf(ByVal Doc As JsonValue, ByVal Member As String) As Long
-        Dim v As JsonValue = Doc.Find(Member)
-        If v Is Nothing Then Return 0
-        If v.Kind = jkNumber And v.IsInteger Then Return CLng(v.IntValue)
-        Return 0
-    End Function
 
     ' ================================================================================
     ' The result
@@ -2094,8 +1834,9 @@ Oops:
     End Function
 
     ' The object of headless.mjs's --json, one run of it, for tblaunch's own run: the same keys where
-    ' there is the same thing to say, on one line.
-    Public Function ResultJson(ByVal Project As String) As String
+    ' there is the same thing to say, on one line. Extra is the verb's own fields (",""built"":...", LaunchCmd), added
+    ' at the end of the run object.
+    Public Function ResultJson(ByVal Project As String, Optional ByVal Extra As String = "") As String
         Dim b As New JsonBuf
         Dim i As Long
         b.Append "{""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""timeouts"":" & Harness.TimeoutsJson()
@@ -2160,6 +1901,7 @@ Oops:
         End If
         b.Append PhasesJson()
         b.Append LivenessJson()
+        b.Append Extra
         b.Append "}]}"
         Return b.Value()
     End Function
@@ -2315,13 +2057,13 @@ Oops:
     Private Sub BuildCheck()
         If phase <> PH_BUILD Then Exit Sub
         If Not inRun Then Exit Sub
-        If bStage = 0 And rHaveLicenceResult Then WebSocket.StopLoop
+        If bStage = BS_LICENCE And rHaveLicenceResult Then WebSocket.StopLoop
         ' The 120 s wait (Step 3): with a [RunAfterBuild] procedure the doBuild reply never comes (buildReply null
         ' after 120 s in phase3/verify-build-1c.json) but push 236 does (buildPush true), so push 236 ends this
         ' wait as well as the reply.
-        If bStage = 1 And (bReplied Or bPushed) Then WebSocket.StopLoop
-        If bStage = 2 And bPushed Then WebSocket.StopLoop
-        If bStage = 3 And bSentinel Then WebSocket.StopLoop
+        If bStage = BS_REPLY And (bReplied Or bPushed) Then WebSocket.StopLoop
+        If bStage = BS_PUSH And bPushed Then WebSocket.StopLoop
+        If bStage = BS_RUN And bSentinel Then WebSocket.StopLoop
     End Sub
 
     ' The build, after a compile with no errors (a warning does not stop it, as in tbbuild). The page waits for
@@ -2332,7 +2074,7 @@ Oops:
     Private Sub RunBuild()
         Dim ok As Boolean
         phase = PH_BUILD
-        bStage = 0
+        bStage = BS_LICENCE
         ' The page's own rule (main.js, on debugger connect; the same in BETA 1010): with no key, or one shorter than
         ' 84 characters, it declares COMMUNITY itself and does not wait, and the compiler sends no push 250 then.
         If Not rHaveLicenceResult And Len(licence) < LICENCE_MIN_LEN Then
@@ -2344,10 +2086,8 @@ Oops:
         If Not rHaveLicenceResult Then
             waitingFor = "the licence result (root push 250)"
             PhaseBegin "licence"
-            inRun = True
             If Trace.IsOn() Then Trace.Log "run build: waiting for the licence result"
-            ok = WebSocket.Run(Harness.LicenceMs())
-            inRun = False
+            ok = Wait(Harness.LicenceMs())
             If rFailed Then Exit Sub
             If bCrashed Then
                 phase = PH_END
@@ -2384,7 +2124,7 @@ Oops:
         End If
         ' a server registered before the compiler's first LLVM build, outside this process's compiler job
         CacheServer.Ensure installRoot, oLlvm
-        bStage = 1
+        bStage = BS_REPLY
         waitingFor = "the build's reply"
         Dim req As String = "{""seq"":1,""type"":""request"",""command"":""doBuild"",""arguments"":{""projectFullPath"":" & Json.Quote(projectPath) & ",""cleanOnly"":false,""ignoreOldBuild"":false}}"
         Dim hook As String = Environ$("TBLAUNCH_TEST_END_COMPILER")
@@ -2406,22 +2146,18 @@ Oops:
             If Trace.IsOn() Then Trace.Log "test hook: TerminateProcess on the compiler"
             Proc.TestTerminate cp
         End If
-        inRun = True
-        ok = WebSocket.Run(BuildLeftMs(Harness.BuildMs()))
-        inRun = False
+        ok = Wait(BuildLeftMs(Harness.BuildMs()))
         If rFailed Then Exit Sub
         If oRun And bExecSeen Then
             ' the procedure is running: RunWait below waits for it, not for the reply or push 236
-            bStage = 3
+            bStage = BS_RUN
         ElseIf bReplied Then
-            bStage = 2
+            bStage = BS_PUSH
             ' push 236 follows a reply that says success; after a failed build it does not come (checked on
             ' Sample 23), so that wait is skipped. The reply only shortens the wait: the log decides the result.
             If Not bPushed And InStr(bReply, """success"":true") > 0 And BuildLeftMs(0) > 0 Then
                 waitingFor = "the build's completion push (236)"
-                inRun = True
-                ok = WebSocket.Run(BuildLeftMs(PUSH_WAIT_MS))
-                inRun = False
+                ok = Wait(BuildLeftMs(PUSH_WAIT_MS))
                 If rFailed Then Exit Sub
             End If
         ElseIf bPushed And Not oRun And BuildLeftMs(0) > 0 Then
@@ -2429,11 +2165,9 @@ Oops:
             ' are in, and the "[BUILD] Executing" line and the procedure's first output follow within
             ' milliseconds (tbbuild's log has them); read for a moment longer, so that the log is not cut short,
             ' and do not wait for the procedure to end (build does not wait for it).
-            bStage = 4
+            bStage = BS_RAB_OUTPUT
             waitingFor = "the first output of a [RunAfterBuild] procedure"
-            inRun = True
-            ok = WebSocket.Run(BuildLeftMs(PUSH_SETTLE_MS))
-            inRun = False
+            ok = Wait(BuildLeftMs(PUSH_SETTLE_MS))
             If rFailed Then Exit Sub
         End If
         If oRun Then
@@ -2453,8 +2187,8 @@ Oops:
     ' ================================================================================
 
     ' Set before Compile, after SetBuild. QuietMs: the capture is complete after this long with no output
-    ' (tbrun --quiet, 2500). RunTimeoutMs: the longest wait from the procedure's Executing line (tbrun
-    ' --timeout, 120 s). ExpectSentinel: the project was wrapped by tbrun's wrapper (scripts/lib/tb-probe.mjs),
+    ' (Harness.CompilerRunQuietMs: --compiler-run-quiet, 8 s). RunTimeoutMs: the longest wait from the procedure's
+    ' Executing line (Harness.CompilerRunMs: --compiler-run-timeout, 10 s). ExpectSentinel: the project was wrapped by tbrun's wrapper (scripts/lib/tb-probe.mjs),
     ' so a missing sentinel line means the procedure ended before it returned (exit 5).
     ' Sentinel: the line that says the procedure returned, "" for tbrun's.
     ' Wrap: tblaunch run adds tbrun's wrapper to the packed copy of a project folder (Pack.SetWrap), which
@@ -2468,8 +2202,6 @@ Oops:
         oRunTimeoutMs = RunTimeoutMs
         If MaxLines > 0 Then oMaxLines = MaxLines
         oExpectSentinel = ExpectSentinel
-        eExecIdx = -1
-        rReturned = -1
     End Sub
 
     Private Function ElapsedMs(ByVal TFrom As LongLong) As Long
@@ -2495,7 +2227,7 @@ Oops:
     Private Function HasSuccessLine() As Boolean
         Dim i As Long
         For i = 0 To bLineCount - 1
-            If sStarts(bLines(i), OK_PREFIX) Then Return True
+            If ConsoleText.StartsWith(bLines(i), OK_PREFIX) Then Return True
         Next
         Return False
     End Function
@@ -2508,7 +2240,7 @@ Oops:
         Dim ok As Boolean
         Dim t0 As LongLong = Proc.NowTicks()
         Dim tExec As LongLong
-        bStage = 3
+        bStage = BS_RUN
         waitingFor = "the [RunAfterBuild] procedure's Executing line"
         If bLastOut = 0 Then bLastOut = t0
         Dim lvR6 As Boolean = False
@@ -2531,9 +2263,7 @@ Oops:
         Do While Not bExecSeen
             If ElapsedMs(t0) >= bExecWaitMs Then Exit Do
             If bCrashed Then Exit Do
-            inRun = True
-            ok = WebSocket.Run(100)
-            inRun = False
+            ok = Wait(100)
             If rFailed Then Exit Sub
         Loop
         If Not bExecSeen Then
@@ -2557,9 +2287,7 @@ Oops:
                 bRunTimedOut = True
                 Exit Do
             End If
-            inRun = True
-            ok = WebSocket.Run(100)
-            inRun = False
+            ok = Wait(100)
             If rFailed Then Exit Sub
         Loop
         Mark "run done"
@@ -2576,7 +2304,7 @@ Oops:
     ' re-evaluates its conditions when the loop returns, so this only has to return the loop.
     Private Sub RunClockCheck()
         If Not inRun Then Exit Sub
-        If bStage <> 3 Then Exit Sub
+        If bStage <> BS_RUN Then Exit Sub
         If Not bExecSeen Then
             If ElapsedMs(bWaitT0) >= bExecWaitMs Then WebSocket.StopLoop
         ElseIf ElapsedMs(bExecTicks) >= oRunTimeoutMs Then
@@ -2592,10 +2320,10 @@ Oops:
         Dim i As Long
         bClears += 1
         bLastOut = Proc.NowTicks()
-        If Len(JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
+        If Len(ConsoleText.JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
         bPartial = ""
         For i = cStart To bLineCount - 1
-            If sStarts(LineAt(i), EXECUTING_PREFIX) Then eExecIdx = rErasedCount
+            If ConsoleText.StartsWith(LineAt(i), EXECUTING_PREFIX) Then eExecIdx = rErasedCount
             AddTo rErased, rErasedCount, bRaw(i)
         Next
         cStart = bLineCount
@@ -2618,7 +2346,7 @@ Oops:
             bStoredChars += Len(s)
         End If
         AddTo bRaw, bRawCount, s
-        If bDebFrom >= 0 Then AddTo bLines, bLineCount, vbNullString Else AddTo bLines, bLineCount, JsTrim(Raw)
+        If bDebFrom >= 0 Then AddTo bLines, bLineCount, vbNullString Else AddTo bLines, bLineCount, ConsoleText.JsTrim(Raw)
     End Sub
 
     ' What a truncated capture says about itself (the message of exit 5, and the one line on standard error).
@@ -2630,19 +2358,8 @@ Oops:
 
     ' The trimmed line I: bLines holds it, except for a run's debuggee lines, which only bRaw holds.
     Private Function LineAt(ByVal I As Long) As String
-        If bDebFrom >= 0 And I >= bDebFrom Then Return JsTrim(bRaw(I))
+        If bDebFrom >= 0 And I >= bDebFrom Then Return ConsoleText.JsTrim(bRaw(I))
         Return bLines(I)
-    End Function
-
-    ' The line feeds in Text from position From on.
-    Private Function CountLf(ByRef Text As String, ByVal From As Long) As Long
-        Dim n As Long = 0
-        Dim p As Long = InStr(From, Text, vbLf)
-        Do While p > 0
-            n += 1
-            p = InStr(p + 1, Text, vbLf)
-        Loop
-        Return n
     End Function
 
     ' tbrun's judgement of a capture (scripts/tbrun.mjs, checkCapture and the code after it), once the build
@@ -2666,11 +2383,11 @@ Oops:
             hi -= 1
         Loop
         For i = lo To hi
-            If sSame(bRaw(i), oSentinel) Then sentAt = i
+            If ConsoleText.SameText(bRaw(i), oSentinel) Then sentAt = i
         Next
         If sentAt >= 0 Then
             For i = sentAt + 1 To hi
-                If Not sSame(bRaw(i), AFTER_RETURN_TEXT) Then afterOk = False
+                If Not ConsoleText.SameText(bRaw(i), AFTER_RETURN_TEXT) Then afterOk = False
             Next
         End If
         If sentAt >= 0 And afterOk Then
@@ -2712,7 +2429,7 @@ Oops:
         ' the build log's (BuildLogFailure), and every line is read, so that a later one after Executing is found.
         Dim firstFail As Long = -1
         For i = lo To hi
-            If IsFailureLine(LineAt(i)) Then
+            If ConsoleText.IsFailureLine(LineAt(i)) Then
                 If firstFail < 0 Then firstFail = i
                 If Len(rBuilt) = 0 Then Exit For
                 If FailureIsCompilerRun(i, lo) Then
@@ -2732,12 +2449,12 @@ Oops:
         End If
         If eExecIdx >= 0 Then
             For i = eExecIdx + 1 To rErasedCount - 1
-                If IsFailureLine(JsTrim(rErased(i))) Then
+                If ConsoleText.IsFailureLine(ConsoleText.JsTrim(rErased(i))) Then
                     rExit = 2
-                    rMessage = "the procedure's Debug.Cls erased a failure the IDE reported as the procedure started: " & JsTrim(rErased(i))
+                    rMessage = "the procedure's Debug.Cls erased a failure the IDE reported as the procedure started: " & ConsoleText.JsTrim(rErased(i))
                     If Len(rBuilt) > 0 Then
                         rCompRunFailed = True
-                        rCompRunMsg = JsTrim(rErased(i))
+                        rCompRunMsg = ConsoleText.JsTrim(rErased(i))
                     End If
                     Exit Sub
                 End If
@@ -2796,10 +2513,10 @@ Oops:
     ' codegen line anywhere, or any failure line after the "[BUILD] Executing" line (in the capture, or erased by a clear).
     Private Function FailureIsCompilerRun(ByVal I As Long, ByVal Lo As Long) As Boolean
         Dim j As Long
-        If sStarts(LineAt(I), "[LLVM] codegen error occurred when compiling ") Then Return True
+        If ConsoleText.StartsWith(LineAt(I), "[LLVM] codegen error occurred when compiling ") Then Return True
         If eExecIdx >= 0 Then Return True
         For j = Lo To I - 1
-            If sStarts(LineAt(j), EXECUTING_PREFIX) Then Return True
+            If ConsoleText.StartsWith(LineAt(j), EXECUTING_PREFIX) Then Return True
         Next
         Return False
     End Function
@@ -2848,14 +2565,14 @@ Oops:
     ' into lines at the line feeds, each trimmed as tbbuild's console reader trims.
     Private Sub BuildOutput(ByVal Html As String)
         Dim text As String = Html
-        If Not bExecSeen Then text = PlainText(Html)
+        If Not bExecSeen Then text = ConsoleText.PlainText(Html)
         Dim p As Long
         Dim ln As String
         If Trace.IsOn() Then Trace.Log "build output: " & Left$(Replace(text, vbCrLf, "|"), 200)
         bLastOut = Proc.NowTicks()
         If bTruncated Then
             ' past the cap: the lines are only counted (a flood's frames are large, so nothing else is done with them)
-            bDropped += CountLf(text, 1)
+            bDropped += ConsoleText.CountLf(text, 1)
             If oRun And inRun Then WebSocket.StopLoop
             Exit Sub
         End If
@@ -2867,7 +2584,7 @@ Oops:
             AddBuildLine Mid$(bPartial, start, p - start)
             start = p + 1
             If bTruncated Then
-                bDropped += CountLf(bPartial, start)
+                bDropped += ConsoleText.CountLf(bPartial, start)
                 start = Len(bPartial) + 1
                 If oRun And inRun Then WebSocket.StopLoop
                 Exit Do
@@ -2875,9 +2592,9 @@ Oops:
             ln = LineAt(bLineCount - 1)
             If InStr(ln, "NATIVE EXCEPTION:") > 0 Then StartBuildCrashTimer
             If bOkTicks = 0 And Not bExecSeen Then
-                If sStarts(ln, OK_PREFIX) Then bOkTicks = Proc.NowTicks()
+                If ConsoleText.StartsWith(ln, OK_PREFIX) Then bOkTicks = Proc.NowTicks()
             End If
-            If sStarts(ln, EXECUTING_PREFIX) Then
+            If ConsoleText.StartsWith(ln, EXECUTING_PREFIX) Then
                 If Not bExecSeen Then
                     bFirstDeb = bLineCount
                     If oRun Then bDebFrom = bLineCount
@@ -2889,10 +2606,10 @@ Oops:
                 ' (a run's build wait ends here too: push 236 and the doBuild reply come only after the procedure
                 ' has ended, so a procedure that never ends would otherwise keep the wait for BUILD_WAIT_MS and
                 ' --run-timeout would never start)
-                If inRun And (bStage = 3 Or (bStage = 1 And oRun)) Then WebSocket.StopLoop
+                If inRun And (bStage = BS_RUN Or (bStage = BS_REPLY And oRun)) Then WebSocket.StopLoop
             End If
             If oRun Then
-                If sSame(bRaw(bRawCount - 1), oSentinel) Then bSentinel = True
+                If ConsoleText.SameText(bRaw(bRawCount - 1), oSentinel) Then bSentinel = True
             End If
         Loop
         bPartial = Mid$(bPartial, start)
@@ -2948,14 +2665,14 @@ Oops:
         Dim pkgFile As String
         Dim havePkg As Boolean = False
         LvStopTimer
-        If Len(JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
+        If Len(ConsoleText.JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
         bPartial = ""
         If bTruncated And Not bTruncNoted Then
             bTruncNoted = True
             StdIo.ErrOut "tblaunch: " & TruncatedText()
         End If
         For i = 0 To bLineCount - 1
-            If sSame(bLines(i), "[BUILD] Starting...") Then
+            If ConsoleText.SameText(bLines(i), "[BUILD] Starting...") Then
                 start = i
                 Exit For
             End If
@@ -2966,17 +2683,17 @@ Oops:
                 ' a run keeps the debuggee's lines in its capture only; the log stops at the Executing line
                 If bDebFrom < 0 Or i < bDebFrom Then AddTo rBuildLog, rBuildLogCount, line
                 If Len(rBuilt) = 0 Then
-                    If sStarts(line, OK_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(OK_PREFIX) + 1 Then
+                    If ConsoleText.StartsWith(line, OK_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(OK_PREFIX) + 1 Then
                         rBuilt = Mid$(line, Len(OK_PREFIX) + 1, Len(line) - Len(OK_PREFIX) - 1)
-                    ElseIf Not havePkg And sStarts(line, PKG_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(PKG_PREFIX) + 1 Then
+                    ElseIf Not havePkg And ConsoleText.StartsWith(line, PKG_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(PKG_PREFIX) + 1 Then
                         havePkg = True
                         pkgFile = Mid$(line, Len(PKG_PREFIX) + 1, Len(line) - Len(PKG_PREFIX) - 1)
-                    ElseIf havePkg And sSame(line, "[BUILD] successful.") Then
+                    ElseIf havePkg And ConsoleText.SameText(line, "[BUILD] successful.") Then
                         rBuilt = pkgFile
                     End If
                 End If
                 If Len(failing) = 0 Then
-                    If IsFailureLine(line) Then
+                    If ConsoleText.IsFailureLine(line) Then
                         failing = line
                         failAt = i
                     End If
@@ -2998,7 +2715,7 @@ Oops:
         rExit = 5
         If Len(failing) > 0 Then
             rMessage = failing
-            If failAt >= 0 And sSame(failing, "[BUILD] failed") Then
+            If failAt >= 0 And ConsoleText.SameText(failing, "[BUILD] failed") Then
                 Dim lead As String = LinesBeforeFailure(failAt)
                 If Len(lead) > 0 Then rMessage = lead
             End If
@@ -3022,29 +2739,19 @@ Oops:
     Private Function LinesBeforeFailure(ByVal FailAt As Long) As String
         Dim j As Long = FailAt - 1
         Do While j >= 0
-            If sSame(LineAt(j), "[BUILD] Starting...") Then Exit Do
+            If ConsoleText.SameText(LineAt(j), "[BUILD] Starting...") Then Exit Do
             j -= 1
         Loop
         Dim text As String
         Dim line As String
         For j = j + 1 To FailAt - 1
-            line = JsTrim(LineAt(j))
+            line = ConsoleText.JsTrim(LineAt(j))
             If Len(line) > 0 Then
                 If Len(text) > 0 Then text = text & " | "
                 text = text & line
             End If
         Next
         Return text
-    End Function
-
-    ' A line of the form "LLVM compilation error in '<Proc>': ..." or "codegen error occurred when compiling '<Proc>':
-    ' ...", with or without a "[LLVM] " prefix.
-    Private Function IsLlvmRefusalLine(ByVal L As String) As Boolean
-        Dim s As String = L
-        If sStarts(s, "[LLVM] ") Then s = Mid$(s, Len("[LLVM] ") + 1)
-        If sStarts(s, "LLVM compilation error in ") Then Return True
-        If sStarts(s, "codegen error occurred when compiling ") Then Return True
-        Return False
     End Function
 
     ' Each distinct LLVM refusal line of the console (the build's and, for a run, the procedure's, erased ones included),
@@ -3055,7 +2762,7 @@ Oops:
         Dim text As String
         For i = 0 To bLineCount - 1
             ln = LineAt(i)
-            If IsLlvmRefusalLine(ln) Then
+            If ConsoleText.IsLlvmRefusalLine(ln) Then
                 If InStr(" | " & text & " | ", " | " & ln & " | ") = 0 Then
                     If Len(text) > 0 Then text = text & " | "
                     text = text & ln
@@ -3070,128 +2777,12 @@ Oops:
         Return rLlvmRefused
     End Function
 
-    ' tbbuild's BUILD_FAILED and BUILD_CRASHED.
-    Private Function IsFailureLine(ByVal L As String) As Boolean
-        Dim rest As String = ""
-        If sStarts(L, "[LINKER] ") Then
-            rest = Mid$(L, Len("[LINKER] ") + 1)
-        ElseIf sStarts(L, "[BUILD] ") Then
-            rest = Mid$(L, Len("[BUILD] ") + 1)
-        End If
-        If Len(rest) > 0 Then
-            If WordStart(rest, "FAILED") Or WordStart(rest, "ERROR") Or WordStart(rest, "failed") Then Return True
-        End If
-        If sStarts(L, "[LINKER] compilation (codegen) error") Then Return True
-        If sStarts(L, "LLVM compilation error in ") Then Return True
-        If InStr(L, "NATIVE EXCEPTION:") > 0 Then Return True
-        Return False
-    End Function
-
-    ' S starts with W and the next character, if any, is not a word character (a regular expression's \b).
-    Private Function WordStart(ByVal S As String, ByVal W As String) As Boolean
-        If Not sStarts(S, W) Then Return False
-        If Len(S) = Len(W) Then Return True
-        Dim c As String = Mid$(S, Len(W) + 1, 1)
-        Return InStr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", c) = 0
-    End Function
-
-    Private Function sStarts(ByVal S As String, ByVal P As String) As Boolean
-        Return StrComp(Left$(S, Len(P)), P, vbBinaryCompare) = 0
-    End Function
-
-    Private Function sSame(ByVal A As String, ByVal B As String) As Boolean
-        Return StrComp(A, B, vbBinaryCompare) = 0
-    End Function
-
     Private Function CrashLineInBuild() As String
         Dim i As Long
         For i = 0 To bLineCount - 1
             If InStr(LineAt(i), "NATIVE EXCEPTION:") > 0 Then Return LineAt(i)
         Next
         Return ""
-    End Function
-
-    ' What an element's textContent would be: tags dropped, character references decoded.
-    Private Function PlainText(ByVal Html As String) As String
-        Dim b As New JsonBuf
-        Dim i As Long = 1
-        Dim n As Long = Len(Html)
-        Dim ch As String
-        Dim j As Long
-        Dim v As Long
-        Do While i <= n
-            ch = Mid$(Html, i, 1)
-            If ch = "<" Then
-                j = InStr(i + 1, Html, ">")
-                If j = 0 Then
-                    b.Append Mid$(Html, i)
-                    Exit Do
-                End If
-                i = j + 1
-            ElseIf ch = "&" Then
-                j = InStr(i + 1, Html, ";")
-                v = -1
-                If j > 0 And j - i <= 10 Then v = EntityCode(Mid$(Html, i + 1, j - i - 1))
-                If v > 0 Then
-                    b.AppendUnit v
-                    i = j + 1
-                Else
-                    b.Append ch
-                    i += 1
-                End If
-            Else
-                b.Append ch
-                i += 1
-            End If
-        Loop
-        Return b.Value()
-    End Function
-
-    ' The code of an HTML character reference (the five named ones, nbsp, &#nn; and &#xhh;), or -1.
-    Private Function EntityCode(ByVal E As String) As Long
-        Select Case E
-            Case "amp"
-                Return 38
-            Case "lt"
-                Return 60
-            Case "gt"
-                Return 62
-            Case "quot"
-                Return 34
-            Case "apos"
-                Return 39
-            Case "nbsp"
-                Return 160
-        End Select
-        Dim v As Long = 0
-        Dim i As Long
-        Dim c As Long
-        If Left$(E, 2) = "#x" Or Left$(E, 2) = "#X" Then
-            If Len(E) < 3 Or Len(E) > 6 Then Return -1
-            For i = 3 To Len(E)
-                c = AscW(Mid$(E, i, 1))
-                If c >= 48 And c <= 57 Then
-                    v = v * 16 + (c - 48)
-                ElseIf c >= 97 And c <= 102 Then
-                    v = v * 16 + (c - 87)
-                ElseIf c >= 65 And c <= 70 Then
-                    v = v * 16 + (c - 55)
-                Else
-                    Return -1
-                End If
-            Next
-        ElseIf Left$(E, 1) = "#" Then
-            If Len(E) < 2 Or Len(E) > 6 Then Return -1
-            For i = 2 To Len(E)
-                c = AscW(Mid$(E, i, 1))
-                If c < 48 Or c > 57 Then Return -1
-                v = v * 10 + (c - 48)
-            Next
-        Else
-            Return -1
-        End If
-        If v < 1 Or v > 65535 Then Return -1
-        Return v
     End Function
 
     ' What `build` prints after the compile's text: the file written, and for exit 5 the log (tbbuild prints

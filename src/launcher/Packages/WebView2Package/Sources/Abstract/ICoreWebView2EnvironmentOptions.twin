@@ -1,0 +1,13 @@
+
+[InterfaceId("2fde08a8-1e9a-4766-8c05-95a9ceb9d1c5")]
+Private Interface ICoreWebView2EnvironmentOptions Extends stdole.IUnknown
+    Property Get AdditionalBrowserArguments() As LongPtr
+    Property Let AdditionalBrowserArguments(ByVal value As LongPtr)
+    Property Get Language() As LongPtr
+    Property Let Language(ByVal value As LongPtr)
+    Property Get TargetCompatibleBrowserVersion() As LongPtr
+    Property Let TargetCompatibleBrowserVersion(ByVal value As LongPtr)
+    Property Get AllowSingleSignOnUsingOSPrimaryAccount() As Long
+    Property Let AllowSingleSignOnUsingOSPrimaryAccount(ByVal value As Long)
+End Interface
+ 

@@ -1,0 +1,288 @@
+Private Module WebView2Misc
+
+    ' FIXME sort this mess out
+    
+    Private Const TRUE As Long = 1
+    Private Const FALSE As Long = 0
+    
+    Public Const RPC_E_TIMEOUT As Long = &H8001011F
+
+    Private DeclareWide PtrSafe Function SysAllocString Lib "oleaut32" (ByVal StringPtr As LongPtr) As String
+    Private DeclareWide PtrSafe Function CoTaskMemAlloc Lib "ole32" (ByVal Size As LongPtr) As LongPtr
+    Private DeclareWide PtrSafe Sub CoTaskMemFree Lib "ole32" (ByVal StringPtr As LongPtr)
+    Public DeclareWide PtrSafe Function SHCreateMemStream Lib "Shlwapi" (ByVal Data As LongPtr, ByVal cbInit As Long) As VB.IStream
+    Public DeclareWide PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+    Private DeclareWide PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal lpDest As LongPtr, ByVal lpSource As LongPtr, ByVal Size As LongPtr)
+
+    Public Function VariantBoolToWinBool(ByVal Value As Boolean) As Long
+    	Return If(Value, WebView2Misc.TRUE, WebView2Misc.FALSE)
+    End Function
+
+    Public Function HResultToString(ByVal HResult As Long) As String
+        If HResult = 0 Then Return vbNullString
+        On Error Resume Next
+        Err.Raise HResult
+        Return Err.Description
+    End Function
+
+    Public Function BSTRToWString(ByVal value As String) As LongPtr
+        If StrPtr(value) = 0 Then Return 0
+        Dim sizeIncTerminator As Long = (Len(value) + 1) * 2
+        Dim retVal As LongPtr = CoTaskMemAlloc(sizeIncTerminator)
+        RtlMoveMemory(retVal, StrPtr(value), sizeIncTerminator)
+        Return retVal
+    End Function
+    
+    Public Function WStringToBSTRAndFree(ByVal StringPtr As LongPtr) As String
+        If StringPtr = 0 Then Return vbNullString
+        Dim retVal As String = SysAllocString(StringPtr)
+        CoTaskMemFree(StringPtr)
+        Return retVal
+    End Function
+    
+    Public Function WStringToBSTR(ByVal StringPtr As LongPtr) As String
+        If StringPtr = 0 Then Return vbNullString
+        Dim retVal As String = SysAllocString(StringPtr)
+        Return retVal
+    End Function
+
+    Public Function DecodeJSONString(ByVal jsonValue As String) As String
+
+        jsonValue = Mid$(jsonValue, 2, Len(jsonValue) - 2)      ' remove the outer double-quotation marks
+        
+        Dim numCharsToCopy As Long = 0
+        Dim valueBytes() As Byte
+        valueBytes = jsonValue
+        
+        Dim byteValue As Byte
+        Dim lastByte As Byte
+        Dim ToggleByte As Boolean
+        Dim currentPosition As Long
+        Dim retVal As String
+        Dim overrideOutput As String
+        Dim nextIsEscaped As Boolean
+        Dim processingUnicodeEncodedCharIndex As Long
+        Dim interimHexValue As String
+        ' FIXME this is a very rough JSON string decoder.  Needs further work and tests! (or use a library)
+        
+        Const tCharIndex As Long = 116          ' Asc("t")
+        Const fCharIndex As Long = 102          ' Asc("f")
+        Const bCharIndex As Long = 98           ' Asc("b")
+        Const rCharIndex As Long = 114          ' Asc("r")
+        Const nCharIndex As Long = 110          ' Asc("n")
+        Const uCharIndex As Long = 117          ' Asc("u")
+        Const doubleQuoteCharIndex As Long = 34         ' Asc("""")
+        Const backslashCharIndex As Long = 92           ' Asc("\")
+        Const forwardSlashCharIndex As Long = 47        ' Asc("/")
+
+        For Each byteValue In valueBytes
+            If ToggleByte Then
+                Dim currentChar As Long = lastByte Or (CLng(byteValue) << 8)
+                
+                If processingUnicodeEncodedCharIndex Then
+                    interimHexValue += Chr$(currentChar)
+                    processingUnicodeEncodedCharIndex -= 1
+                    If processingUnicodeEncodedCharIndex = 0 Then
+                        retVal += ChrW$(CLng("&H" & interimHexValue))
+                        interimHexValue = ""
+                    End If
+                ElseIf nextIsEscaped Then
+                    Select Case currentChar
+                        Case tCharIndex: overrideOutput = vbTab
+                        Case fCharIndex: overrideOutput = vbFormFeed
+                        Case bCharIndex: overrideOutput = vbBack
+                        Case rCharIndex: overrideOutput = vbCr
+                        Case nCharIndex: overrideOutput = vbLf
+                        Case doubleQuoteCharIndex: overrideOutput = """"
+                        Case backslashCharIndex: overrideOutput = "\"
+                        Case forwardSlashCharIndex: overrideOutput = "/"
+                        Case uCharIndex: processingUnicodeEncodedCharIndex = 4 ' must be followed by exactly 4 hex digits
+                            
+                        ' FIXME is it allowed to quote other characters?
+                    End Select
+                    nextIsEscaped = False
+                ElseIf currentChar = backslashCharIndex Then
+                    ' this is an escape character
+                    nextIsEscaped = True
+                Else
+                    numCharsToCopy += 1
+                End If
+                                
+                If nextIsEscaped Then
+                    If numCharsToCopy > 0 Then
+                        retVal += Mid$(jsonValue, (currentPosition - numCharsToCopy) + 1, numCharsToCopy)
+                        numCharsToCopy = 0
+                    End If
+                ElseIf Len(overrideOutput) > 0 Then
+                    retVal += overrideOutput
+                    overrideOutput = vbNullString
+                End If
+                
+                currentPosition += 1
+            End If
+            lastByte = byteValue
+            ToggleByte = Not ToggleByte
+        Next
+        
+        If numCharsToCopy > 0 Then
+            retVal += Mid$(jsonValue, (currentPosition - numCharsToCopy) + 1, numCharsToCopy)
+        End If
+        
+        Return retVal
+        
+    End Function
+    
+    Public Function EncodeJSONString(ByVal value As String) As String
+        
+        Dim numCharsToCopy As Long = 0
+        Dim valueBytes() As Byte
+        valueBytes = value
+        
+        Dim byteValue As Byte
+        Dim lastByte As Byte
+        Dim ToggleByte As Boolean
+        Dim currentPosition As Long
+        Dim retVal As String = """"
+        Dim overrideOutput As String
+        
+        ' FIXME this is a very rough JSON string encoder.  Needs further work and tests! (or use a library)
+        
+        Const tabCharIndex As Long = 9                  ' Asc(vbTab)
+        Const carriageReturnCharIndex As Long = 13      ' Asc(vbCr)
+        Const lineFeedCharIndex As Long = 10            ' Asc(vbLf)
+        Const formFeedCharIndex As Long = 12            ' Asc(vbFormFeed)
+        Const backCharIndex As Long = 8                 ' Asc(vbBack)
+        Const doubleQuoteCharIndex As Long = 34         ' Asc("""")
+        Const backslashCharIndex As Long = 92           ' Asc("\")
+        Const forwardSlashCharIndex As Long = 47        ' Asc("/")
+        
+        For Each byteValue In valueBytes
+            If ToggleByte Then
+                Dim currentChar As Long = lastByte Or (CLng(byteValue) << 8)
+                Select Case currentChar
+                    Case 0: overrideOutput = "\u0000"
+                    Case tabCharIndex: overrideOutput = "\t"
+                    Case carriageReturnCharIndex: overrideOutput = "\r"
+                    Case lineFeedCharIndex: overrideOutput = "\n"
+                    Case formFeedCharIndex: overrideOutput = "\f"
+                    Case backCharIndex: overrideOutput = "\b"
+                    Case doubleQuoteCharIndex: overrideOutput = "\"""
+                    Case backslashCharIndex: overrideOutput = "\\"
+                    Case forwardSlashCharIndex: overrideOutput = "\/"
+                    Case Else
+                        numCharsToCopy += 1
+                End Select
+                
+                If Len(overrideOutput) Then
+                    ' these characters were escaped
+                    If numCharsToCopy > 0 Then
+                        retVal += Mid$(value, (currentPosition - numCharsToCopy) + 1, numCharsToCopy)
+                        numCharsToCopy = 0
+                    End If
+                    retVal += overrideOutput
+                    overrideOutput = vbNullString
+                End If
+                
+                currentPosition += 1
+            End If
+            lastByte = byteValue
+            ToggleByte = Not ToggleByte
+        Next
+        
+        If numCharsToCopy > 0 Then
+            retVal += Mid$(value, (currentPosition - numCharsToCopy) + 1, numCharsToCopy)
+        End If
+        
+        retVal += """"
+        Return retVal
+        
+    End Function
+
+    Public Function JSONValueToVariant(ByVal jsonValue As String) As Variant
+        
+        ' FIXME this is a very rough JSON decoder.  Needs further work and tests! (or use a library)
+
+        Select Case jsonValue
+            
+            Case "true"
+                Return True
+            
+            Case "false"
+                Return False
+            
+            Case "undefined"
+                Return Empty
+                
+            Case "null"
+                Return Null
+                
+            Case Else
+                Dim firstChar As String = Left$(jsonValue, 1)
+                If firstChar = """" Then
+                    Return DecodeJSONString(jsonValue)
+                ElseIf firstChar = "[" Then
+                    ' parse the array
+                    Err.Raise 5             ' Not yet supported as requires more general JSON parsing
+                End If
+                
+                ' In JSON, all numerics are doubles   FIXME check
+                Return CDbl(jsonValue)
+        End Select
+        
+    End Function
+    
+    Public Function VariantToJSONValue(ByVal value As Variant) As String
+        
+        ' FIXME this is a very rough JSON encoder.  Needs further work and tests! (or use a library)
+
+        Dim vt As Long = VarType(value)
+        While vt = VbVarType.vbObject
+            ' we don't support outputting class instances to json here, so just evaluate default members
+            value = (value)
+            vt = VarType(value)
+        Wend
+        
+        If vt And VbVarType.vbArray Then
+            Dim retVal As String
+            retVal += "["
+                Dim arrayValue As Variant
+                Dim arrayValueCount As Long
+                For Each arrayValue In value
+                    If arrayValueCount > 0 Then retVal += ","
+                    retVal += VariantToJSONValue(arrayValue)
+                    arrayValueCount += 1
+                Next
+            retVal += "]"
+            Return retVal
+        End If
+        
+        Select Case vt
+            Case VbVarType.vbBoolean
+                Return If(value, "true", "false")
+                
+            Case VbVarType.vbDate
+                Return CStr(CDbl(value))          ' fixme convert to javascript time
+                
+            Case VbVarType.vbEmpty
+                Return "undefined"
+                
+            Case VbVarType.vbNull
+                Return "null"
+                
+            Case VbVarType.vbString
+                Return EncodeJSONString(CStr(value))
+                
+            Case Else
+                ' integral and floating point types should pass through without conversion
+                Return CStr(value)
+            
+        End Select
+            
+    End Function
+
+End Module
+
+[InterfaceId("FCFB3D25-A0FA-1068-A738-08002B3371B5")]
+[COMExtensible]   ' turns off TYPEFLAG_FNONEXTENSIBLE, making this essentially the same as Object
+Private Interface ControlAlt        ' Named differently so not as to conflict with Control in WinNativeForms
+End Interface

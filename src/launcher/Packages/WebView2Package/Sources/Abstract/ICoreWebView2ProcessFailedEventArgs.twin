@@ -1,0 +1,6 @@
+
+[InterfaceId("8155a9a4-1474-4a86-8cae-151b0fa6b8ca")]
+Private Interface ICoreWebView2ProcessFailedEventArgs Extends stdole.IUnknown
+    Property Get ProcessFailedKind() As wv2ProcessFailedKind
+End Interface
+ 

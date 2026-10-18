@@ -1,0 +1,5 @@
+[InterfaceId("00F206A7-9D17-4605-91F6-4E8E4DE192E3")]
+Private Interface ICoreWebView2TrySuspendCompletedHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal errorCode As Long, ByVal isSuccessful As Long)
+End Interface
+ 

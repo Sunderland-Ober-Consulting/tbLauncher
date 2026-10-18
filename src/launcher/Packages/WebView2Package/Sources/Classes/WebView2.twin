@@ -1,0 +1,1527 @@
+[WindowsControl("/miscellaneous/ICONS/WebView2_48.png")]  ' [WindowsControl("/miscellaneous/ICONS/WebView2_??.png")]
+[ClassId("93B7E07E-6C7F-4758-8E51-4B1B17EC0A62")]
+[InterfaceId("8163681D-7C3C-4ADD-BCBC-B9A270D7E004")]
+[COMCreatable(False)]
+Class WebView2
+	    
+	#Region "INHERITANCE"
+
+        Inherits VB.BaseControlFocusableNoFont
+        
+        Implements VB.IWindowElementEventsCommon
+        
+        [WithDispatchForwarding] Implements ControlAlt
+        Implements VB.IWindowsControl
+        
+        Implements ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler
+        Implements ICoreWebView2CreateCoreWebView2ControllerCompletedHandler
+        Implements ICoreWebView2PermissionRequestedEventHandler
+        Implements ICoreWebView2NavigationStartingEventHandler
+        Implements ICoreWebView2NavigationCompletedEventHandler
+        Implements ICoreWebView2SourceChangedEventHandler
+        Implements ICoreWebView2AcceleratorKeyPressedEventHandler
+        Implements ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler
+        Implements ICoreWebView2WebResourceRequestedEventHandler
+        Implements ICoreWebView2DocumentTitleChangedEventHandler
+        Implements ICoreWebView2ProcessFailedEventHandler
+        Implements ICoreWebView2ScriptDialogOpeningEventHandler
+        Implements ICoreWebView2DOMContentLoadedEventHandler
+        Implements ICoreWebView2TrySuspendCompletedHandler
+        Implements ICoreWebView2DownloadStartingEventHandler
+        Implements ICoreWebView2PrintToPdfCompletedHandler
+        Implements ICoreWebView2NewWindowRequestedEventHandler
+        Implements IExecuteScriptCompleteCallback
+        Implements ICoreWebView2WebMessageReceivedEventHandler
+        Implements ICoreWebView2WindowCloseRequestedEventHandler     ' vendored (tblaunch)
+
+        Implements IDeferredCallback
+        
+    #End Region
+    
+    #Region "STATE"
+    	
+            Public EnvironmentOptions As WebView2EnvironmentOptions = New WebView2EnvironmentOptions
+            Public UseDeferredEvents As Boolean = True
+            Public AdditionalAllowedFrameAncestors As String
+
+            [CustomDesigner("designer_SpectrumWindows")]
+            [Description("This is the color applied whilst the WebView2 is loading")]
+                Public BackColor As OLE_COLOR = &Ha0bd95
+
+            Private Environment As ICoreWebView2Environment
+            Private Controller As ICoreWebView2Controller
+            Private Settings1 As ICoreWebView2Settings
+            Private Settings2 As ICoreWebView2Settings2
+            Private Settings3 As ICoreWebView2Settings3
+            Private Settings4 As ICoreWebView2Settings4
+            Private Settings5 As ICoreWebView2Settings5
+            Private Settings6 As ICoreWebView2Settings6
+            Private CoreWebView As ICoreWebView2
+            Private CoreWebView2 As ICoreWebView2_2
+            Private CoreWebView3 As ICoreWebView2_3
+            Private CoreWebView4 As ICoreWebView2_4
+            Private CoreWebView5 As ICoreWebView2_5
+            Private CoreWebView6 As ICoreWebView2_6
+            Private CoreWebView7 As ICoreWebView2_7
+            Private CoreWebView8 As ICoreWebView2_8
+            Private CoreWebView9 As ICoreWebView2_9
+
+            Private PermissionRequestedDelegateToken As LongLong
+            Private NavigationStartingDelegateToken As LongLong
+            'Private FrameNavigationStartingDelegateToken As LongLong
+            Private NavigationCompletedDelegateToken As LongLong
+            Private SourceChangedDelegateToken As LongLong
+            Private AcceleratorKeyPressedDelegateToken As LongLong
+            Private WebResourceRequestedDelegateToken As LongLong
+            Private DocumentTitleChangedDelegateToken As LongLong
+            Private ProcessFailedDelegateToken As LongLong
+            Private ScriptDialogOpeningDelegateToken As LongLong
+            Private DOMContentLoadedDelegateToken As LongLong
+            Private DownloadStartingDelegateToken As LongLong
+            Private NewWindowRequestedDelegateToken As LongLong
+            Private WebMessageReceivedDelegateToken As LongLong
+            Private WindowCloseRequestedDelegateToken As LongLong     ' vendored (tblaunch)
+            Private DevToolsEventSubs() As WebView2DevToolsEventCallback     ' vendored (tblaunch): one per subscribed event name
+            Private DevToolsEventSubCount As Long
+
+            Private AsyncExecuteToken As LongLong
+            Private CreateEventHasFired As Boolean
+            Private IsDesignMode As Boolean
+            Private InstanceCount As Long = 0
+            
+            [Serialize(True, "!DocumentURL")]
+            [Description("Sets the URL to open.  URI requires protocol prefix, such as http://.  e.g. https://www.google.com")]
+            Private DocumentURL_INIT As String = "https://www.twinbasic.com"
+
+            [Serialize(True, "ZoomFactor")]
+            [Description("Sets the overall zoom factor.  e.g. a value of 1.5 gives a 50% zoom")]
+            Private ZoomFactor_INIT As Double
+            
+            [Serialize(True, "IsScriptEnabled")]
+            [Description("Controls whether javascript is enabled or not inside the webview")]
+            Private IsScriptEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsWebMessageEnabled")]
+            [Description("Controls whether the PostWebMessage feature is enabled")]
+            Private IsWebMessageEnabled_INIT As Boolean = True
+
+            [Serialize(True, "AreDefaultScriptDialogsEnabled")]
+            [Description("Controls whether default script dialogs are enabled (e.g. javascript alert() function).  To implement your own dialogs, set this to False and listen for ScriptDialogOpening events")]
+            Private AreDefaultScriptDialogsEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsStatusBarEnabled")]
+            [Description("Controls whether the status bar is enabled")]
+            Private IsStatusBarEnabled_INIT As Boolean = True
+
+            [Serialize(True, "AreDevToolsEnabled")]
+            [Description("Controls whether the user is allowed to open DevTools via the Context Menu or accelerator keys (does not affect the OpenDevToolsWindow function)")]
+            Private AreDevToolsEnabled_INIT As Boolean = True
+
+            [Serialize(True, "AreDefaultContextMenusEnabled")]
+            [Description("Controls whether the default Edge context menus are enabled.  To use your own, set to False and listen for UserContextMenu events")]
+            Private AreDefaultContextMenusEnabled_INIT As Boolean = True
+
+            [Serialize(True, "AreHostObjectsAllowed")]
+            [Description("Controls whether host COM objects can be shared with the javascript engine, using the AddObject feature")]
+            Private AreHostObjectsAllowed_INIT As Boolean = True
+
+            [Serialize(True, "IsZoomControlEnabled")]
+            [Description("Controls whether the user is allowed to change the zoom factor with Ctrl++/Ctr+-/Ctrl+mousewheel")]
+            Private IsZoomControlEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsBuiltInErrorPageEnabled")]
+            [Description("Controls whether the built-in error pages are enabled (such as 404 navigation errors)")]
+            Private IsBuiltInErrorPageEnabled_INIT As Boolean = True
+
+            [Serialize(True, "UserAgent")]
+            [Description("Sets the UserAgent string that will be used in HTTP request headers")]
+            Private UserAgent_INIT As String
+
+            [Serialize(True, "AreBrowserAcceleratorKeysEnabled")]
+            [Description("Controls whether all the default accelerator keys are enabled.  e.g. F5 for Reload")]
+            Private AreBrowserAcceleratorKeysEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsPasswordAutoSaveEnabled")]
+            [Description("Controls whether password information will be autosaved")]
+            Private IsPasswordAutoSaveEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsGeneralAutoFillEnabled")]
+            [Description("Controls whether general form information will be saved and autofilled")]
+            Private IsGeneralAutoFillEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsPinchZoomEnabled")]
+            [Description("Controls whether pinching motions control zooming on touch devices")]
+            Private IsPinchZoomEnabled_INIT As Boolean = True
+
+            [Serialize(True, "IsSwipeNavigationEnabled")]
+            [Description("Controls whether swipe motions control page navigation on touch devices")]
+            Private IsSwipeNavigationEnabled_INIT As Boolean = True
+            
+            [Serialize(True, "IsMuted")]
+            [Description("Controls whether audio is muted from the webview")]
+            Private IsMuted_INIT As Boolean = False
+                        
+    #End Region
+
+    #Region "EVENTS"
+    
+            [Description("The Create event fires just before the creation of the WebView2 control.  Use this to control EnvironmentOptions such as UserDataFolder")]
+            Public Event Create()
+            
+            [Description("The Ready event fires after the WebView2 control is created and ready for use")]
+            Public Event Ready()
+            
+            [Description("The Error event is used to catch errors that occur during initialization of the WebView2 control")]
+            Public Event Error(ByVal code As Long, ByVal msg As String)
+
+            [Description("The NavigationStarting event fires before the navigation starts")]
+            Public Event NavigationStarting(ByVal Uri As String, ByVal IsUserInitiated As Boolean, ByVal IsRedirected As Boolean, ByVal RequestHeaders As WebView2RequestHeaders, ByRef Cancel As Boolean)
+                        
+            [Description("The NavigationComplete event fires after calls such as Navigate, NavigateCustom and NavigateToString")]
+            Public Event NavigationComplete(ByVal IsSuccess As Boolean, ByVal WebErrorStatus As Long)
+            
+            [Description("The SourceChanged event fires when the DocumentURL property has been updated, typically after page navigation.  For example, use this to keep a URL bar in-sync")]
+            Public Event SourceChanged(ByVal IsNewDocument As Boolean)
+            
+            [Description("The DocumentTitleChanged event fires when the DocumentTitle property has been updated, typically after page navigation")]
+            Public Event DocumentTitleChanged()
+            
+            [Description("The PermissionRequested event fires when the webpage needs authorization for a task, such as reading from the clipboard, or viewing live camera footage")]
+            Public Event PermissionRequested(ByVal IsUserInitiated As Boolean, ByRef State As wv2PermissionState, ByVal Uri As String, ByVal PermissionKind As wv2PermissionKind)
+            
+            [Description("The AcceleratorKeyPressed event fires when accelerator keys have been pressed")]
+            Public Event AcceleratorKeyPressed(ByRef KeyState As wv2KeyEventKind, ByVal IsExtendedKey As Boolean, ByVal WasKeyDown As Boolean, ByVal IsKeyReleased As Boolean, ByVal IsMenuKeyDown As Boolean, ByVal RepeatCount As Long, ByVal ScanCode As Long, ByRef IsHandled As Boolean)
+            
+            [Description("The WebResourceRequested event fires when a HTTP request is made that matches a URI that has been set up through AddWebResourceRequestedFilter")]
+            Public Event WebResourceRequested(ByVal Request As WebView2Request, ByVal Response As WebView2Response)
+            
+            [Description("The ProcessFailed event fires when one of the external EXE processes used by WebView2 fails (e.g. the rendering or javascript external processes)")]
+            Public Event ProcessFailed(ByVal Kind As wv2ProcessFailedKind)
+            
+            [Description("The ScriptDialogOpening event fires when AreDefaultScriptDialogsEnabled is set to False and allows you to present custom dialogs.  For example, you could use MsgBox to implement javascript alert()")]
+            Public Event ScriptDialogOpening(ByVal ScriptDialogKind As wv2ScriptDialogKind, ByRef Accept As Boolean, ByVal ResultText As String, ByVal URI As String, ByVal Message As String, ByVal DefaultText As String)
+            
+            [Description("The UserContextMenu event fires when the user right-clicks inside the WebView control.  Set AreDefaultContextMenusEnabled to False and use this event to implement your own context menus.")]
+            Public Event UserContextMenu(X As Single, Y As Single)
+            
+            [Description("The DOMContentLoaded event fires when the DOM document is fully loaded and ready to access from the javascript side")]
+            Public Event DOMContentLoaded()
+            
+            [Description("The SuspendCompleted event fires in response to a successful Suspend request")]
+            Public Event SuspendCompleted()
+
+            [Description("The SuspendFailed event fires in response to a failed Suspend request")]
+            Public Event SuspendFailed()
+
+            [Description("The DownloadStarting event fires when the user has clicked on something that will be downloaded, allowing you to override the download path or cancel the operation")]
+            Public Event DownloadStarting(ByRef ResultFilePath As String, ByRef Cancel As Boolean, ByRef Handled As Boolean)
+
+            [Description("The PrintToPdfCompleted event fires in response to a successful PrintToPdf request")]
+            Public Event PrintToPdfCompleted()
+
+            [Description("The PrintToPdfCompleted event fires in response to a failed PrintToPdf request")]
+            Public Event PrintToPdfFailed()
+
+            [Description("The NewWindowRequested event fires when a new webpage window is to be opened.  Set IsHandled to True if you have handled the request (and so to suppress the default behaviour of opening a new Edge window).")]
+            Public Event NewWindowRequested(ByVal IsUserInitiated As Boolean, ByRef IsHandled As Boolean, ByVal Uri As String, ByVal HasPosition As Long, ByVal HasSize As Long, ByVal Left As Long, ByVal Top As Long, ByVal Width As Long, ByVal Height As Long, ByVal ShouldDisplayMenuBar As Long, ByVal ShouldDisplayStatus As Long, ByVal ShouldDisplayToolbar As Long, ByVal ShouldDisplayScrollBars As Long)
+            
+            [Description("The JsAsyncResult event fires in response to the JsRunAsync function, providing the javascript result asynchronously")]
+            Public Event JsAsyncResult(ByVal Result As Variant, Token As LongLong, ErrString As String)
+
+            [Description("The JsMessage event fires when the javascript side calls window.chrome.webview.postMessage(...).  IsWebMessageEnabled must be True.")]
+            Public Event JsMessage(ByVal Message As Variant)
+            
+            [Description("The DevToolsProtocolResponse event fires in response to CallDevToolsProtocolMethod")]
+            Public Event DevToolsProtocolResponse(ByVal CustomEventId As Variant, ByVal JsonResponse As String)
+
+            ' vendored (tblaunch): the three events below are not in the shipped package.
+            [Description("The DevToolsProtocolEvent event fires for each DevTools protocol event subscribed with SubscribeDevToolsProtocolEvent.  It is raised at once, not deferred, in order with DevToolsProtocolResponse.")]
+            Public Event DevToolsProtocolEvent(ByVal EventName As String, ByVal JsonParams As String)
+
+            [Description("The CapturePreviewCompleted event fires when a CapturePreview call completes.  ImageBytes is a Byte array (Empty when ErrorCode is not 0).  It is raised at once, not deferred.")]
+            Public Event CapturePreviewCompleted(ByVal CustomEventId As Variant, ByVal ErrorCode As Long, ByVal ImageBytes As Variant)
+
+            [Description("The WindowCloseRequested event fires when the page calls window.close()")]
+            Public Event WindowCloseRequested()
+
+    #End Region
+               
+    #Region "MEMBERS"
+    
+        Public Sub New()
+            BaseControlFocusableNoFont.New(ControlTypeConstants.vbWebView2)
+        End Sub
+        
+        Private Sub HandleInitialize(ByVal ControlContext As VB.ControlContext) _
+                Implements VB.IWindowsControl.Initialize
+            
+            InternalStateResetRect()
+            
+            Dim SerializeInfo As Any = ControlContext.RuntimeUICtxGetSerializer()
+            If Not SerializeInfo.RuntimeUISrzDeserialize(Me) Then
+                'Caption_INIT = "WebView2"
+            End If
+            IsDesignMode = SerializeInfo.RuntimeUISrzIsDesignMode()
+            
+            If Me.EnvironmentOptions Is Nothing Then Set Me.EnvironmentOptions = New WebView2EnvironmentOptions
+            
+            Dim InitData As VB.WindowCreationData
+            InitData.WindowAtomIdx = CInt(VB.EnumWindowAtoms.AtomIdx_ThunderWebViewControl)
+            CreateRootWindowElement(ControlContext, InitData)
+            RootWindowElementBase.RuntimeUISetAndSinkEvents(Me)
+        End Sub
+        
+        Private Sub HandleDestroy() _
+                Implements VB.IWindowsControl.Destroy
+            
+            On Error Resume Next    ' Always cleanup as best we can...
+            If Me.AcceleratorKeyPressedDelegateToken <> 0 Then Me.Controller.remove_AcceleratorKeyPressed(Me.AcceleratorKeyPressedDelegateToken)
+            If Me.PermissionRequestedDelegateToken <> 0 Then Me.CoreWebView.remove_PermissionRequested(Me.PermissionRequestedDelegateToken)
+            If Me.NavigationStartingDelegateToken <> 0 Then Me.CoreWebView.remove_NavigationStarting(Me.NavigationStartingDelegateToken)
+            'If Me.FrameNavigationStartingDelegateToken <> 0 Then Me.CoreWebView.remove_FrameNavigationStarting(Me.FrameNavigationStartingDelegateToken)
+            If Me.NavigationCompletedDelegateToken <> 0 Then Me.CoreWebView.remove_NavigationCompleted(Me.NavigationCompletedDelegateToken)
+            If Me.SourceChangedDelegateToken <> 0 Then Me.CoreWebView.remove_SourceChanged(Me.SourceChangedDelegateToken)
+            If Me.WebResourceRequestedDelegateToken <> 0 Then Me.CoreWebView.remove_WebResourceRequested(Me.WebResourceRequestedDelegateToken)
+            If Me.DocumentTitleChangedDelegateToken <> 0 Then Me.CoreWebView.remove_DocumentTitleChanged(Me.DocumentTitleChangedDelegateToken)
+            If Me.ProcessFailedDelegateToken <> 0 Then Me.CoreWebView.remove_ProcessFailed(Me.ProcessFailedDelegateToken)
+            If Me.ScriptDialogOpeningDelegateToken <> 0 Then Me.CoreWebView.remove_ScriptDialogOpening(Me.ScriptDialogOpeningDelegateToken)
+            If Me.NewWindowRequestedDelegateToken <> 0 Then Me.CoreWebView.remove_NewWindowRequested(Me.NewWindowRequestedDelegateToken)
+            If Me.WebMessageReceivedDelegateToken <> 0 Then Me.CoreWebView.remove_WebMessageReceived(Me.WebMessageReceivedDelegateToken)
+            If Me.WindowCloseRequestedDelegateToken <> 0 Then Me.CoreWebView.remove_WindowCloseRequested(Me.WindowCloseRequestedDelegateToken)
+            Dim subIndex As Long
+            For subIndex = 0 To Me.DevToolsEventSubCount - 1
+                Me.DevToolsEventSubs(subIndex).Unsubscribe
+                Set Me.DevToolsEventSubs(subIndex) = Nothing
+            Next
+            Me.DevToolsEventSubCount = 0
+            If Me.DOMContentLoadedDelegateToken <> 0 Then Me.CoreWebView2.remove_DOMContentLoaded(Me.DOMContentLoadedDelegateToken)
+            If Me.DownloadStartingDelegateToken <> 0 Then Me.CoreWebView4.remove_DownloadStarting(Me.DownloadStartingDelegateToken)
+            
+            Set Me.Settings1 = Nothing
+            Set Me.Settings2 = Nothing
+            Set Me.Settings3 = Nothing
+            Set Me.Settings4 = Nothing
+            Set Me.Settings5 = Nothing
+            Set Me.Settings6 = Nothing
+
+            Set Me.CoreWebView = Nothing
+            Set Me.CoreWebView2 = Nothing
+            Set Me.CoreWebView3 = Nothing
+            Set Me.CoreWebView4 = Nothing
+            Set Me.CoreWebView5 = Nothing
+            Set Me.CoreWebView6 = Nothing
+            Set Me.CoreWebView7 = Nothing
+            Set Me.CoreWebView8 = Nothing
+            Set Me.CoreWebView9 = Nothing
+            
+            Set Me.Environment = Nothing
+            Set Me.Controller = Nothing
+        End Sub
+
+        Private Sub Class_Terminate()
+            'Debug.Print "WebView2.Class_Terminate"
+        End Sub
+		        
+        Private Sub HandleCreate() _
+                Implements VB.IWindowElementEventsCommon.Create
+
+            RaiseEvent Create()
+            Me.CreateEventHasFired = True
+            
+            On Error GoTo ErrorCreate
+                CreateCoreWebView2Environment(Me.EnvironmentOptions.BrowserExecutableFolder, _
+                                                Me.EnvironmentOptions.UserDataFolder, _
+                                                Me.EnvironmentOptions, Me)
+                Exit Sub
+            
+ErrorCreate:
+            RaiseEvent Error(Err.Number, "WebView2 Error: " & Err.Description & vbCrLf & vbCrLf & "Check that the WebView2 runtime (Evergreen) is installed.")
+        End Sub
+        
+        Private Sub HandleChangePosition() _
+                Implements VB.IWindowElementEventsCommon.Resize
+
+            If Me.Controller Is Nothing Then Exit Sub
+            Dim bounds As VB.tbRECT = RootWindowElementBase.GetClientRect()
+            #If WIN64 Then
+                Me.Controller.put_Bounds(bounds)
+            #Else
+                Me.Controller.put_Bounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom)
+            #End If
+        End Sub
+        
+        Private Sub HandleEraseBackground(ByVal hdc As VB.HDC, ByRef Handled As Boolean) _
+                Implements VB.IWindowElementEventsCommon.EraseBackground
+                
+            If Me.IsDesignMode Then
+                Dim backColor As Long = TranslateColor(Me.BackColor)
+                Dim backBrush As LongPtr = VB.GDI32.CreateSolidBrush(backColor)
+                RootWindowElementBase.FillWithBrush(hdc, backBrush)
+                
+                ' Draw a "WEBVIEW2" angled banner over the area, only in design mode
+                Dim font As IFont = CType(Of IFont)(New StdFont)
+                font.Name = "Segoe UI"
+                font.Size = 11
+                font.Bold = True
+                font.SetRatio RootWindowElementBase.RuntimeUIGetDPI(), 2540
+                
+                Dim LF As VB.LOGFONT
+                VB.GDI32.GetObjectW(font.hFont, LenB(LF), LF)
+                LF.LFQuality = CByte(VB.ANTIALIASED_QUALITY)
+                LF.LFEscapement = 180
+                Dim newFont As LongPtr = VB.GDI32.CreateFontIndirectW(LF)
+                Dim oldFont As LongPtr = hdc.SelectObject(newFont)
+                Dim size As VB.SIZE
+                
+                hdc.SetTextColor(backColor Xor &HC0DDF5)
+                hdc.SetBkMode(VB.TRANSPARENT)
+                hdc.GetTextExtentPointW("WEBVIEW2", 8, size)
+                
+                Dim widthPixels As Long = RootWindowElementBase.RuntimeUIGetCurrentWidth()
+                Dim heightPixels As Long = RootWindowElementBase.RuntimeUIGetCurrentHeight()
+                Dim y As Long = CLng(-size.cy / 2)
+                While y < heightPixels
+                    Dim x As Long = CLng(-size.cx / 2)
+                    While x < widthPixels
+                        hdc.TextOutW(x, y, StrPtr("WEBVIEW2"), 8)
+                        x += CLng(size.cx * 1.1)
+                    Wend
+                    y += CLng(size.cy * 1.1)
+                Wend
+        
+                hdc.SelectObject(oldFont)
+                VB.GDI32.DeleteObject(newFont)
+                VB.GDI32.DeleteObject(backBrush)
+                Handled = True
+            Else
+                Handled = True
+            End If
+        End Sub
+        
+        Private Sub HandleMouseDown(ByVal Button As VBRUN.MouseButtonConstants, _
+                    ByVal ShiftState As VBRUN.ShiftConstants, _
+                    ByVal X As Single, ByVal Y As Single) _
+                Implements VB.IWindowElementEventsCommon.MouseDown
+
+            ' The ThunderWebViewControl WNDPROC specially handles WM_PARENTNOTIFY to forward mouse clicks onto us
+            ' otherwise we wouldn't get notified of them.
+            If Button = vbRightButton Then
+                If AreDefaultContextMenusEnabled = False Then
+                    RaiseEvent UserContextMenu(X, Y)
+                End If
+            End If
+        End Sub
+        
+        Private Sub Invoke(ByVal errorCode As Long, ByVal createdEnvironment As ICoreWebView2Environment) _
+                Implements ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler.Invoke
+                
+            If errorCode < 0 Then
+                RaiseEvent Error(errorCode, "Error occurred creating the WebView2 environment")
+                Exit Sub
+            End If
+
+        	createdEnvironment.CreateCoreWebView2Controller(RootWindowElementBase.RuntimeUIGetHandle(), Me)
+            Set Me.Environment = createdEnvironment
+        End Sub
+        
+        Private Sub Invoke(ByVal errorCode As Long, ByVal createdController As ICoreWebView2Controller) _
+                Implements ICoreWebView2CreateCoreWebView2ControllerCompletedHandler.Invoke
+        	 
+            If errorCode < 0 Then
+                'MsgBox "ERROR: " & EnvironmentOptions.UserDataFolder
+                If Len(EnvironmentOptions.UserDataFolder) > 0 Then
+                    If InstanceCount < 10 Then
+                        ' FIXME this is a bodge job that creates another sub directory to hold the user data
+                        ' as WebView2 can lock the user data folder for any new instances
+                        ' and keeps trying until it succeeds...
+                        EnvironmentOptions.UserDataFolder &= "nextInstance\"
+                        InstanceCount += 1
+                        
+                        CreateCoreWebView2Environment(Me.EnvironmentOptions.BrowserExecutableFolder, _
+                                                Me.EnvironmentOptions.UserDataFolder, _
+                                                Me.EnvironmentOptions, Me)
+                        Exit Sub
+                    End If
+                End If
+
+                RaiseEvent Error(errorCode, "Error occurred creating the WebView2 controller")
+                Exit Sub
+            End If
+
+            Set Me.Controller = createdController
+            Set Me.CoreWebView = createdController.CoreWebView2
+            
+            CacheWebViewObjects
+            CacheSettingsObjects
+             
+            On Error Resume Next
+                Me.IsScriptEnabled = Me.IsScriptEnabled_INIT
+                Me.IsWebMessageEnabled = Me.IsWebMessageEnabled_INIT
+                Me.AreDefaultScriptDialogsEnabled = Me.AreDefaultScriptDialogsEnabled_INIT
+                Me.IsStatusBarEnabled = Me.IsStatusBarEnabled_INIT
+                Me.AreDevToolsEnabled = Me.AreDevToolsEnabled_INIT
+                Me.AreDefaultContextMenusEnabled = Me.AreDefaultContextMenusEnabled_INIT
+                Me.AreHostObjectsAllowed = Me.AreHostObjectsAllowed_INIT
+                Me.IsZoomControlEnabled = Me.IsZoomControlEnabled_INIT
+                Me.IsBuiltInErrorPageEnabled = Me.IsBuiltInErrorPageEnabled_INIT
+                Me.UserAgent = Me.UserAgent_INIT
+                Me.AreBrowserAcceleratorKeysEnabled = Me.AreBrowserAcceleratorKeysEnabled_INIT
+                Me.IsPasswordAutoSaveEnabled = Me.IsPasswordAutoSaveEnabled_INIT
+                Me.IsGeneralAutoFillEnabled = Me.IsGeneralAutoFillEnabled_INIT
+                Me.IsPinchZoomEnabled = Me.IsPinchZoomEnabled_INIT
+                Me.IsSwipeNavigationEnabled = Me.IsSwipeNavigationEnabled_INIT
+                Me.IsMuted = Me.IsMuted_INIT
+
+            On Error GoTo 0
+            
+            ' With CoreWebView.Settings
+            '     .IsScriptEnabled = Win32.TRUE
+            '     .AreDefaultScriptDialogsEnabled = Win32.TRUE
+            '     .IsWebMessageEnabled = Win32.TRUE
+            '     .AreDefaultContextMenusEnabled = Win32.FALSE
+            '     .AreBrowserAcceleratorKeysEnabled = Win32.FALSE
+            ' End With
+            
+            ' Resize the WebView2 control to fit the bounds of the parent window
+            Dim bounds As VB.tbRECT = RootWindowElementBase.GetClientRect()
+            #If WIN64 Then
+                Me.Controller.put_Bounds(bounds)
+            #Else
+                Me.Controller.put_Bounds(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom)
+            #End If
+            Me.Controller.add_AcceleratorKeyPressed(Me, Me.AcceleratorKeyPressedDelegateToken)
+            Me.CoreWebView.add_PermissionRequested(Me, Me.PermissionRequestedDelegateToken)
+            Me.CoreWebView.add_NavigationStarting(Me, Me.NavigationStartingDelegateToken)
+            'Me.CoreWebView.add_FrameNavigationStarting(Me, Me.FrameNavigationStartingDelegateToken)
+            Me.CoreWebView.add_NavigationCompleted(Me, Me.NavigationCompletedDelegateToken)
+            Me.CoreWebView.add_SourceChanged(Me, Me.SourceChangedDelegateToken)
+            Me.CoreWebView.add_WebResourceRequested(Me, Me.WebResourceRequestedDelegateToken)
+            Me.CoreWebView.add_DocumentTitleChanged(Me, Me.DocumentTitleChangedDelegateToken)
+            Me.CoreWebView.add_ProcessFailed(Me, Me.ProcessFailedDelegateToken)
+            Me.CoreWebView.add_ScriptDialogOpening(Me, Me.ScriptDialogOpeningDelegateToken)
+            Me.CoreWebView.add_NewWindowRequested(Me, Me.NewWindowRequestedDelegateToken)
+            Me.CoreWebView.add_WebMessageReceived(Me, Me.WebMessageReceivedDelegateToken)
+            Me.CoreWebView.add_WindowCloseRequested(Me, Me.WindowCloseRequestedDelegateToken)
+
+            If Me.CoreWebView2 IsNot Nothing Then Me.CoreWebView2.add_DOMContentLoaded(Me, Me.DOMContentLoadedDelegateToken)
+            If Me.CoreWebView4 IsNot Nothing Then Me.CoreWebView4.add_DownloadStarting(Me, Me.DownloadStartingDelegateToken)
+            
+            If Len(Me.DocumentURL_INIT) > 0 Then Me.Navigate(Me.DocumentURL_INIT)
+            If Me.ZoomFactor_INIT <> 0 Then Me.ZoomFactor = Me.ZoomFactor_INIT
+                
+            Me.Controller.IsVisible = True
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "Ready"))
+            Else
+                RaiseEvent Ready
+            End If
+                        
+        End Sub
+        
+        Private Sub PermissionRequestedCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2PermissionRequestedEventArgs) _
+                Implements WebView2Package.ICoreWebView2PermissionRequestedEventHandler.Invoke
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredCallback(Me, "PermissionRequested", args, args.GetDeferral))
+            Else
+                PermissionRequestedCallback_RaiseEvent args, Nothing
+            End If
+
+        End Sub
+
+        Private Sub PermissionRequestedCallback_RaiseEvent(ByVal args As ICoreWebView2PermissionRequestedEventArgs, ByVal Deferral As ICoreWebView2Deferral) _
+                Implements IDeferredCallback.PermissionRequested
+        	
+            Dim argsState As wv2PermissionState = args.State
+            Dim argsStateBefore As wv2PermissionState = argsState
+            
+            RaiseEvent PermissionRequested(args.IsUserInitiated, argsState, WStringToBSTRAndFree(args.Uri), args.PermissionKind)
+            
+            If argsState <> argsStateBefore Then
+                args.State = argsState
+            End If
+            
+            If Deferral IsNot Nothing Then Deferral.Complete
+        End Sub
+        
+        Private Sub NavigationStartingCallback(ByVal CoreWebView As ICoreWebView2, ByVal args As ICoreWebView2NavigationStartingEventArgs) _
+                Implements WebView2Package.ICoreWebView2NavigationStartingEventHandler.Invoke
+            Dim Cancel As Boolean = args.Cancel
+            Dim requestHeaders As WebView2RequestHeaders = New WebView2RequestHeaders(args.RequestHeaders)
+            RaiseEvent NavigationStarting(WStringToBSTRAndFree(args.Uri), args.IsUserInitiated <> 0, args.IsRedirected <> 0, requestHeaders, Cancel)
+            args.Cancel = VariantBoolToWinBool(Cancel)
+            
+            If Len(Me.AdditionalAllowedFrameAncestors) > 0 Then
+                If TypeOf args Is ICoreWebView2NavigationStartingEventArgs2 Then
+                    Dim args2 As Any = CType(Of ICoreWebView2NavigationStartingEventArgs2)(args)
+                    args2.AdditionalAllowedFrameAncestors = StrPtr(Me.AdditionalAllowedFrameAncestors)
+                End If
+            End If
+        End Sub
+
+        Private Sub NavigationCompletedCallback(ByVal CoreWebView As ICoreWebView2, ByVal args As ICoreWebView2NavigationCompletedEventArgs) _
+                Implements WebView2Package.ICoreWebView2NavigationCompletedEventHandler.Invoke
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "NavigationComplete", args.IsSuccess, args.WebErrorStatus))
+            Else
+                RaiseEvent NavigationComplete(args.IsSuccess, args.WebErrorStatus)
+            End If
+
+        End Sub
+        
+        Private Sub SourceChangedCallback(ByVal CoreWebView As ICoreWebView2, ByVal Args As ICoreWebView2SourceChangedEventArgs) _
+                Implements WebView2Package.ICoreWebView2SourceChangedEventHandler.Invoke
+        	
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "SourceChanged", Args.IsNewDocument))
+            Else
+                RaiseEvent SourceChanged(Args.IsNewDocument)
+            End If
+        End Sub
+
+        Private Sub AcceleratorKeyPressedCallback(ByVal sender As ICoreWebView2Controller, ByVal args As ICoreWebView2AcceleratorKeyPressedEventArgs) _
+                Implements WebView2Package.ICoreWebView2AcceleratorKeyPressedEventHandler.Invoke
+            
+            ' We can't really support deferred events for this one, since the args objects does not support GetDeferral
+            ' which makes sense as this is a system event, and so re-entrancy should be OK
+            Dim keyState As COREWEBVIEW2_PHYSICAL_KEY_STATUS = args.PhysicalKeyStatus
+            Dim handled As Boolean = args.Handled
+            Dim handledBefore As Boolean = handled
+            
+            RaiseEvent AcceleratorKeyPressed(args.KeyEventKind, keyState.IsExtendedKey, keyState.WasKeyDown, keyState.IsKeyReleased, keyState.IsMenuKeyDown, keyState.RepeatCount, keyState.ScanCode, handled)
+            
+            If handled <> handledBefore Then
+                args.Handled = handled
+            End If
+            
+        End Sub
+        
+        Private Sub AddScriptToExecuteOnDocumentCreatedCallback(ByVal errorCode As Long, ByVal id As LongPtr) _
+                Implements WebView2Package.ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler.Invoke
+        	
+            ' id is a string that can be passed to RemoveScriptToExecuteOnDocumentCreated
+        End Sub
+        
+        Private Sub WebResourceRequestedCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2WebResourceRequestedEventArgs) _
+                Implements WebView2Package.ICoreWebView2WebResourceRequestedEventHandler.Invoke
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredCallback(Me, "WebResourceRequested", args, args.GetDeferral))
+            Else
+                WebResourceRequested_RaiseEvent args, Nothing
+            End If
+        End Sub
+
+        Private Sub WebResourceRequested_RaiseEvent(ByVal args As ICoreWebView2WebResourceRequestedEventArgs, ByVal Deferral As ICoreWebView2Deferral) _
+                Implements IDeferredCallback.WebResourceRequested
+        	
+            Set args.Response = Environment.CreateWebResourceResponse(Nothing, 200, "OK", "")
+            Dim Response As WebView2Response = New WebView2Response(args.Response)
+            RaiseEvent WebResourceRequested(New WebView2Request(args.Request), Response)
+            If Response.HasBeenSet = False Then
+                Set args.Response = Nothing
+            End If
+            
+            If Deferral IsNot Nothing Then Deferral.Complete
+        End Sub
+        
+        Private Sub DocumentTitleChangedCallback(ByVal sender As ICoreWebView2, ByVal args As stdole.IUnknown) _
+                Implements WebView2Package.ICoreWebView2DocumentTitleChangedEventHandler.Invoke
+
+            ' subscriber can read the new title via DocumentTitle property
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "DocumentTitleChanged"))
+            Else
+                RaiseEvent DocumentTitleChanged()
+            End If
+        End Sub
+        
+        Private Sub ProcessFailedCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2ProcessFailedEventArgs) _
+                Implements WebView2Package.ICoreWebView2ProcessFailedEventHandler.Invoke
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "ProcessFailed", args.ProcessFailedKind))
+            Else
+                RaiseEvent ProcessFailed(args.ProcessFailedKind)
+            End If
+        End Sub
+        
+        Private Sub ScriptDialogOpeningCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2ScriptDialogOpeningEventArgs) _
+                Implements WebView2Package.ICoreWebView2ScriptDialogOpeningEventHandler.Invoke
+        	
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredCallback(Me, "ScriptDialogOpening", args, args.GetDeferral))
+            Else
+                ScriptDialogOpening_RaiseEvent args, Nothing
+            End If
+
+        End Sub
+
+        Private Sub ScriptDialogOpening_RaiseEvent(ByVal args As ICoreWebView2ScriptDialogOpeningEventArgs, ByVal Deferral As ICoreWebView2Deferral) _
+                Implements IDeferredCallback.ScriptDialogOpening
+        	
+            Dim Accept As Boolean
+            Dim ResultText As String = WStringToBSTRAndFree(args.ResultText)
+            RaiseEvent ScriptDialogOpening(args.Kind, Accept, ResultText, WStringToBSTRAndFree(args.Uri), WStringToBSTRAndFree(args.Message), WStringToBSTRAndFree(args.DefaultText))
+            args.ResultText = StrPtr(ResultText)
+            If Accept Then
+                args.Accept()
+            End If
+            
+            If Deferral IsNot Nothing Then Deferral.Complete
+        End Sub
+        
+        Private Sub DOMContentLoadedCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2DOMContentLoadedEventArgs) _
+                Implements WebView2Package.ICoreWebView2DOMContentLoadedEventHandler.Invoke
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "DOMContentLoaded"))
+            Else
+                RaiseEvent DOMContentLoaded()   '(args.NavigationId)  - what use is this?
+            End If
+        End Sub
+
+        Private Sub TrySuspendCallback(ByVal errorCode As Long, ByVal isSuccessful As Long) _
+                Implements WebView2Package.ICoreWebView2TrySuspendCompletedHandler.Invoke
+        	
+            If isSuccessful Then
+                If UseDeferredEvents = True Then
+                    ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "SuspendCompleted"))
+                Else
+                    RaiseEvent SuspendCompleted()
+                End If
+            Else
+                If UseDeferredEvents = True Then
+                    ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "SuspendFailed"))
+                Else
+                    RaiseEvent SuspendFailed()
+                End If
+            End If
+        End Sub
+
+        Private Sub DownloadStartingCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2DownloadStartingEventArgs) _
+                Implements WebView2Package.ICoreWebView2DownloadStartingEventHandler.Invoke
+            
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredCallback(Me, "DownloadStarting", args, args.GetDeferral))
+            Else
+                DownloadStarting_RaiseEvent args, Nothing
+            End If
+            
+        End Sub
+
+        Private Sub DownloadStarting_RaiseEvent(ByVal args As ICoreWebView2DownloadStartingEventArgs, ByVal Deferral As ICoreWebView2Deferral) _
+                Implements IDeferredCallback.DownloadStarting
+        	
+            Dim ResultFilePath As String = WStringToBSTRAndFree(args.ResultFilePath)
+            Dim Cancel As Boolean = args.Cancel
+            Dim Handled As Boolean = args.Handled
+            RaiseEvent DownloadStarting(ResultFilePath, Cancel, Handled)
+            args.ResultFilePath = StrPtr(ResultFilePath)
+            args.Cancel = VariantBoolToWinBool(Cancel)
+            args.Handled = VariantBoolToWinBool(Handled)
+            
+            If Deferral IsNot Nothing Then Deferral.Complete
+        End Sub
+
+        Private Sub PrintToPdfCallback(ByVal errorCode As Long, ByVal isSuccessful As Long) _
+                Implements WebView2Package.ICoreWebView2PrintToPdfCompletedHandler.Invoke
+        	
+            If isSuccessful Then
+                If UseDeferredEvents = True Then
+                    ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "PrintToPdfCompleted"))
+                Else
+                    RaiseEvent PrintToPdfCompleted()
+                End If
+            Else
+                If UseDeferredEvents = True Then
+                    ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "PrintToPdfFailed"))
+                Else
+                    RaiseEvent PrintToPdfFailed()
+                End If
+            End If
+        End Sub
+        
+        Private Sub NewWindowRequestedCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2NewWindowRequestedEventArgs) _
+                Implements WebView2Package.ICoreWebView2NewWindowRequestedEventHandler.Invoke
+        	
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredCallback(Me, "NewWindowRequested", args, args.GetDeferral))
+            Else
+                NewWindowRequestedCallback_RaiseEvent args, Nothing
+            End If
+
+        End Sub
+
+        Private Sub NewWindowRequestedCallback_RaiseEvent(ByVal args As ICoreWebView2NewWindowRequestedEventArgs, ByVal Deferral As ICoreWebView2Deferral) _
+                Implements IDeferredCallback.NewWindowRequested
+        	Dim Handled As Boolean = args.Handled
+            Dim features As ICoreWebView2WindowFeatures = args.WindowFeatures
+            RaiseEvent NewWindowRequested(args.IsUserInitiated, Handled, WStringToBSTRAndFree(args.Uri), features.HasPosition, features.HasSize, features.Left, features.Top, features.Width, features.Height, features.ShouldDisplayMenuBar, features.ShouldDisplayStatus, features.ShouldDisplayToolbar, features.ShouldDisplayScrollBars)
+            args.Handled = Handled
+            If Deferral IsNot Nothing Then Deferral.Complete
+        End Sub
+
+        Private Sub WebMessageReceivedCallback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2WebMessageReceivedEventArgs) _
+                Implements WebView2Package.ICoreWebView2WebMessageReceivedEventHandler.Invoke
+            
+            Dim value As Variant = JSONValueToVariant(WStringToBSTRAndFree(args.WebMessageAsJson))
+
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "JSMessage", value))
+            Else
+                RaiseEvent JsMessage(value)
+            End If
+        End Sub
+
+        Private Sub CacheSettingsObjects()
+            On Error Resume Next
+            
+            ' Older versions of webview may not support ALL of the setting interfaces
+            Set Me.Settings1 = Me.CoreWebView.Settings
+            Set Me.Settings2 = CType(Of ICoreWebView2Settings2)(Me.CoreWebView.Settings)
+            Set Me.Settings3 = CType(Of ICoreWebView2Settings3)(Me.CoreWebView.Settings)
+            Set Me.Settings4 = CType(Of ICoreWebView2Settings4)(Me.CoreWebView.Settings)
+            Set Me.Settings5 = CType(Of ICoreWebView2Settings5)(Me.CoreWebView.Settings)
+            Set Me.Settings6 = CType(Of ICoreWebView2Settings6)(Me.CoreWebView.Settings)
+        End Sub
+        
+        Private Sub CacheWebViewObjects()
+            On Error Resume Next
+            
+            ' Older versions of webview may not support ALL of the interfaces
+            Set Me.CoreWebView2 = CType(Of ICoreWebView2_2)(Me.CoreWebView)
+            Set Me.CoreWebView3 = CType(Of ICoreWebView2_3)(Me.CoreWebView)
+            Set Me.CoreWebView4 = CType(Of ICoreWebView2_4)(Me.CoreWebView)
+            Set Me.CoreWebView5 = CType(Of ICoreWebView2_5)(Me.CoreWebView)
+            Set Me.CoreWebView6 = CType(Of ICoreWebView2_6)(Me.CoreWebView)
+            Set Me.CoreWebView7 = CType(Of ICoreWebView2_7)(Me.CoreWebView)
+            Set Me.CoreWebView8 = CType(Of ICoreWebView2_8)(Me.CoreWebView)
+            Set Me.CoreWebView9 = CType(Of ICoreWebView2_9)(Me.CoreWebView)
+        End Sub
+
+        Private Sub RaiseNotReadyError()
+        	Err.Raise 5, , "WebView2 control is not ready."
+        End Sub
+
+        Private Sub RaiseUnsupportedError()
+        	Err.Raise 5, , "The executing version of WebView2 does not support the requested feature"
+        End Sub
+
+        [Serialize(False)]
+        [Description("Returns the HWND window handle of the container")]
+        Public Property Get hWnd() As LongPtr
+            Return Me.RootWindowElementBase.RuntimeUIGetHandle()
+        End Property
+        
+        [Description("Sets the focus to the WebView control")]
+        Public Sub MoveFocus()
+            If Me.Controller Is Nothing Then RaiseNotReadyError
+            Me.Controller.MoveFocus(0)
+        End Sub
+                
+        Private Sub FixupURI(ByRef value As String)
+        	If InStr(value, ":") = 0 Then
+                value = "https://" & value
+            End If
+        End Sub
+
+        [Description("Navigates to the requested URI.  URI requires protocol prefix, such as http://.  Fires the NavigationStarting and NavigationComplete event")]
+        Public Sub Navigate(ByVal uri As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            FixupURI(uri)
+            Me.CoreWebView.Navigate(uri)
+        End Sub
+        
+        [Serialize(False)]
+        Public Property Get SupportsNavigateCustomFeatures() As Boolean
+        	Return If(Me.CoreWebView2 IsNot Nothing, True, False)
+        End Property
+
+        [Description("Navigates to the requested URI using the indicated HTTP method (e.g. GET/POST), optional HTTP headers (vbCrLf delimited), and optional POST data.  URI requires protocol prefix, such as http://.  Fires the NavigationStarting and NavigationComplete event")]
+        Public Sub NavigateCustom(ByVal uri As String, method As String, Optional headers As String, Optional postData As Variant, Optional postDataAsUTF8 As Boolean = True)
+            If Me.CoreWebView2 Is Nothing Then RaiseUnsupportedError
+
+            FixupURI(uri)
+
+            Dim env As Any = CType(Of ICoreWebView2Environment2)(Me.Environment)
+            If env Is Nothing Then Err.Raise 5
+                
+            Dim postDataStream As VB.IStream = Nothing
+            If IsMissing(postData) = False Then
+                Dim Data() As Byte
+                If (postDataAsUTF8 = True) And (VarType(postData) = vbString) Then
+                    Data = StrConv(postData, VbStrConv.vbUTF8)
+                Else
+                    Data = postData
+                End If
+                Set postDataStream = SHCreateMemStream(VarPtr(Data(0)), (UBound(Data) - LBound(Data)) + 1)
+            End If
+            
+            Dim request As ICoreWebView2WebResourceRequest = _
+                    env.CreateWebResourceRequest(uri, method, postDataStream, headers)
+
+            Me.CoreWebView2.NavigateWithWebResourceRequest(request)
+        End Sub
+        
+        [Description("Navigates to the requested HTML string content.  Fires the NavigateStarted and NavigationComplete event")]
+        Public Sub NavigateToString(ByVal htmlContent As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.NavigateToString(htmlContent)
+        End Sub
+        
+        [Serialize(False)]
+        [Description("Returns the current document URL")]
+        Public Property Get DocumentURL() As String
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Return WStringToBSTRAndFree(Me.CoreWebView.Source)
+        End Property
+
+        [Serialize(False)]
+        [Description("Sets the current document URL")]
+        Public Property Let DocumentURL(ByVal Value As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.Navigate(Value)
+        End Property
+
+        [Serialize(False)]
+        [Description("Returns the current document title, as given by the HTML content")]
+        Public Property Get DocumentTitle() As String
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Return WStringToBSTRAndFree(Me.CoreWebView.DocumentTitle)
+        End Property
+                    
+        [Serialize(False)]
+        [Description("Gets the overall zoom factor.  e.g. a value of 1.5 gives a 50% zoom")]
+        Public Property Get ZoomFactor() As Double
+            If Me.Controller Is Nothing Then RaiseNotReadyError
+            Return Me.Controller.ZoomFactor
+        End Property
+        
+        [Serialize(False)]
+        [Description("Sets the overall zoom factor.  e.g. a value of 1.5 gives a 50% zoom")]
+        Public Property Let ZoomFactor(ByVal Value As Double)
+            If Me.Controller Is Nothing Then RaiseNotReadyError
+            Me.Controller.ZoomFactor = Value
+        End Property
+
+        [Serialize(False)]
+        [Description("Gets the ProcessID of the external browser EXE process")]
+        Public Property Get BrowserProcessId() As Long
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Return Me.CoreWebView.BrowserProcessId
+        End Property
+        
+        [Serialize(False)]
+        [Description("Determines if there is navigation history for the GoBack feature")]
+        Public Property Get CanGoBack() As Boolean
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Return Me.CoreWebView.CanGoBack
+        End Property
+        
+        [Description("Navigates to the previous URL in the browser navigation history")]
+        Public Sub GoBack()
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.GoBack()
+        End Sub
+
+        [Serialize(False)]
+        [Description("Determines if there is navigation history for the GoForward feature")]
+        Public Property Get CanGoForward() As Boolean
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Return Me.CoreWebView.CanGoForward
+        End Property
+
+        [Description("Navigates to the next URL in the browser navigation history")]
+        Public Sub GoForward()
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.GoForward()
+        End Sub
+        
+        [Description("Makes a COM object accessible to the javascript side, through the chrome.webview.hostObjects.ObjName javascript syntax")]
+        Public Sub AddObject(ByVal ObjName As String, ByVal Object As Object, ByVal UseDeferredInvoke As Boolean = False)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            ' UseDeferredInvoke means that Invoke calls from the javascript will be deffered and called by the WNDPROC
+            '  this in turn means that you can safely call back into the WebView methods (re-entrancy)
+            '  but this also means that you cannot RETURN a value back to the javascript side.
+            '  to RETURN values to the javascript side, you need to add an object with UseDeferredInvoke = False
+            If UseDeferredInvoke = True Then Set Object = ControlContext.RuntimeUICtxCreateDeferredDispatchWrapper(Object)
+            Me.CoreWebView.AddHostObjectToScript(ObjName, Object)
+        End Sub
+        
+        [Description("Removes a COM object previously exposed through the AddObject function")]
+        Public Sub RemoveObject(ByVal ObjName As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.RemoveHostObjectFromScript(ObjName)
+        End Sub
+        
+        [Description("Sets javascript code to be injected to every subsequent webpage that is navigated to.  Only takes effect on the next URL navigation.")]
+        Public Sub AddScriptToExecuteOnDocumentCreated(ByVal jsCode As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.AddScriptToExecuteOnDocumentCreated(jsCode, Me)
+        End Sub
+        
+        [Description("Sets a URL filter that will trigger WebResourceRequested events.  Use * and ? for wildcard matching")]
+        Public Sub AddWebResourceRequestedFilter(ByVal sFilter As String, ByVal FilterContext As wv2WebResourceContext)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.AddWebResourceRequestedFilter(sFilter, FilterContext)
+        End Sub
+        
+        [Description("Removes a URL filter previously added with AddWebResourceRequestedFilter")]
+        Public Sub RemoveWebResourceRequestedFilter(ByVal sFilter As String, ByVal FilterContext As wv2WebResourceContext)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.RemoveWebResourceRequestedFilter(sFilter, FilterContext)
+        End Sub
+        
+        [Description("Opens the Developer Tools window")]
+        Public Sub OpenDevToolsWindow()
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.OpenDevToolsWindow()
+        End Sub
+        
+        [Description("Sends protocol messages to the Developer Tools window.  If CustomEventId is provided, this will fire a DevToolsProtocolResponse event with the result.")]
+        Public Sub CallDevToolsProtocolMethod(ByVal MethodName As String, ByVal ParamsAsJson As String, Optional CustomEventId As Variant)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+
+            Dim eventHandler As ICoreWebView2CallDevToolsProtocolMethodCompletedHandler = Nothing
+            If IsMissing(CustomEventId) = False Then
+            	Set eventHandler = New WebView2DevToolsProtocolCallback(Me, CStr(CustomEventId))
+            End If
+            
+            ' e.g. CallDevToolsProtocolMethod("Emulation.setScriptExecutionDisabled", "{""value"":true}")
+            Me.CoreWebView.CallDevToolsProtocolMethod(MethodName, ParamsAsJson, eventHandler)
+        End Sub
+
+        ' ---- vendored (tblaunch): DevTools protocol events, CapturePreview, WindowCloseRequested ----
+
+        [Description("Subscribes to a DevTools protocol event, e.g. ""Page.loadEventFired"": each one then fires DevToolsProtocolEvent.  The domain must also be enabled with CallDevToolsProtocolMethod (e.g. ""Page.enable"").  Subscribing twice to one name does nothing.")]
+        Public Sub SubscribeDevToolsProtocolEvent(ByVal EventName As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            If FindDevToolsEventSub(EventName) >= 0 Then Exit Sub
+            If Me.DevToolsEventSubCount = 0 Then
+                ReDim Me.DevToolsEventSubs(7)
+            ElseIf Me.DevToolsEventSubCount > UBound(Me.DevToolsEventSubs) Then
+                ReDim Preserve Me.DevToolsEventSubs(2 * Me.DevToolsEventSubCount - 1)
+            End If
+            Set Me.DevToolsEventSubs(Me.DevToolsEventSubCount) = New WebView2DevToolsEventCallback(Me, Me.CoreWebView, EventName)
+            Me.DevToolsEventSubCount += 1
+        End Sub
+
+        [Description("Ends a subscription made with SubscribeDevToolsProtocolEvent.  Unsubscribing from a name not subscribed does nothing.")]
+        Public Sub UnsubscribeDevToolsProtocolEvent(ByVal EventName As String)
+            Dim i As Long = FindDevToolsEventSub(EventName)
+            If i < 0 Then Exit Sub
+            Me.DevToolsEventSubs(i).Unsubscribe
+            Dim j As Long
+            For j = i To Me.DevToolsEventSubCount - 2
+                Set Me.DevToolsEventSubs(j) = Me.DevToolsEventSubs(j + 1)
+            Next
+            Me.DevToolsEventSubCount -= 1
+            Set Me.DevToolsEventSubs(Me.DevToolsEventSubCount) = Nothing
+        End Sub
+
+        Private Function FindDevToolsEventSub(ByVal EventName As String) As Long
+            Dim i As Long
+            For i = 0 To Me.DevToolsEventSubCount - 1
+                If StrComp(Me.DevToolsEventSubs(i).EventName, EventName, vbBinaryCompare) = 0 Then Return i
+            Next
+            Return -1
+        End Function
+
+        [Description("Captures the visible page as an image (ImageFormat 0 PNG, 1 JPEG) and fires CapturePreviewCompleted with its bytes")]
+        Public Sub CapturePreview(Optional ByVal ImageFormat As Long = 0, Optional CustomEventId As Variant)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Dim handler As WebView2CapturePreviewCallback = New WebView2CapturePreviewCallback(Me, If(IsMissing(CustomEventId), Empty, CustomEventId))
+            Me.CoreWebView.CapturePreview(ImageFormat, handler.Stream, handler)
+        End Sub
+
+        Private Sub WindowCloseRequestedCallback(ByVal sender As ICoreWebView2, ByVal args As stdole.IUnknown) _
+                Implements WebView2Package.ICoreWebView2WindowCloseRequestedEventHandler.Invoke
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "WindowCloseRequested"))
+            Else
+                RaiseEvent WindowCloseRequested()
+            End If
+        End Sub
+        
+        [Description("Triggers execution of the provided javascript code.  Does NOT wait for it to complete and does NOT provide a result.")]
+        Public Sub ExecuteScript(ByVal jsCode As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.ExecuteScript(jsCode, Nothing)
+        End Sub
+        
+        Private Function BuildJsFuncString(ByVal FuncName As String, args() As Variant) As String
+            Dim retVal As String
+            Dim arg As Variant
+            Dim argCount As Long
+            
+            retVal += FuncName
+            retVal += "("
+            For Each arg In args
+                If (argCount > 0) Then retVal += ","
+                retVal += VariantToJSONValue(arg)
+                argCount += 1
+            Next
+            retVal += ")"
+            Return retVal
+        End Function
+        
+        [Serialize(False)]
+        Public JsCallTimeOutSeconds As Double
+
+        Private Function ExecuteSync(expression As String) As Variant
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+
+            Dim Handler As WebView2ExecuteScriptCompleteHandler2 = New WebView2ExecuteScriptCompleteHandler2()
+            Me.CoreWebView.ExecuteScript(expression, Handler)
+            
+            Dim startTime As Double = CDbl(Now())
+            Dim Timedout As Boolean = False
+            
+            While Handler.IsComplete = False
+                Sleep 10
+                DoEvents
+                
+                If (Me.JsCallTimeOutSeconds <> 0) AndAlso (DateDiff("s", startTime, Now) > Me.JsCallTimeOutSeconds) Then
+                    Timedout = True
+                    Exit While
+                End If
+            Wend
+            
+            If Timedout Then
+                Err.Raise RPC_E_TIMEOUT ' This operation returned because the timeout period expired    
+            End If
+            
+            If Handler.ResultErrorCode <> 0 Then
+                Err.Raise Handler.ResultErrorCode
+            End If
+            
+            Return Handler.Result
+        End Function
+        
+        [Description("Executes the javascript function with the provided arguments, waits for it to complete, and returns the result.")]
+        Public Function JsRun(ByVal FuncName As String, ParamArray args() As Variant) As Variant
+            Return ExecuteSync(BuildJsFuncString(FuncName, args))
+        End Function
+        
+        [Description("Triggers asynchronous execution of the given javascript function with the provided arguments.  Returns a token for identification.  Raises event JsAsyncResult when the result comes in (which provides the token as one of its arguments)")]
+        Public Function JsRunAsync(ByVal FuncName As String, ParamArray args() As Variant) As LongLong
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Dim funcString As String = BuildJsFuncString(FuncName, args)
+            Me.AsyncExecuteToken += 1
+            Me.CoreWebView.ExecuteScript(funcString, New WebView2ExecuteScriptCompleteHandler(Me, Me.AsyncExecuteToken))
+            Return Me.AsyncExecuteToken
+        End Function
+        
+        [Description("Executes the given javascript code (e.g. 'document.url'), waits for it to complete, and returns the result.")]
+        Public Function JsProp(ByVal PropName As String) As Variant
+            Return ExecuteSync(PropName)
+        End Function
+            
+        Private Sub ExecuteScriptCompleteCallback(ByVal Result As Variant, ByVal Token As LongLong, ByVal errorCode As Long) _
+                Implements WebView2Package.IExecuteScriptCompleteCallback.ExecuteScriptComplete
+            
+            Dim ErrorMsg As String = HResultToString(errorCode)
+
+            If UseDeferredEvents = True Then
+                ControlContext.RuntimeUICtxScheduleCallback(New WebView2DeferredRaiseEvent(Me, "JSAsyncResult", Result, Token, ErrorMsg))
+            Else
+                RaiseEvent JsAsyncResult(Result, Token, ErrorMsg)
+            End If
+        End Sub
+        
+        [Description("Posts a message to the javascript side, which can be picked up via window.chrome.webview.addEventListener('message', handler).  Requires IsWebMessageEnabled to be set to True.")]
+        Public Sub PostWebMessage(Message As Variant)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            If VarType(Message) = vbString Then
+                Me.CoreWebView.PostWebMessageAsString(CStr(Message))
+            Else
+                Me.CoreWebView.PostWebMessageAsJson(VariantToJSONValue(Message))
+            End If
+        End Sub
+        
+        [Description("Posts a raw JSON value to the javascript side, which can be picked up via window.chrome.webview.addEventListener('message', handler).  Requires IsWebMessageEnabled to be set to True.")]
+        Public Sub PostWebMessageJSON(jsonString As String)
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.PostWebMessageAsJson(jsonString)
+        End Sub
+        
+        [Description("Reloads the current URL, like F5 key")]
+        Public Sub Reload()
+            If Me.CoreWebView Is Nothing Then RaiseNotReadyError
+            Me.CoreWebView.Reload
+        End Sub
+        
+        [Serialize(False)]
+        Public Property Get SupportsSuspendResumeFeatures() As Boolean
+        	Return If(Me.CoreWebView3 IsNot Nothing, True, False)
+        End Property
+
+        [Description("Suspends the WebView2 processing/rendering.  Useful for creating tabs.  Use SupportsSuspendResumeFeatures to check if this feature is supported.")]
+        Public Sub Suspend()
+            If Me.CoreWebView3 Is Nothing Then RaiseUnsupportedError
+            Me.Controller.IsVisible = False     ' this is needed before trying to suspend
+            Me.CoreWebView3.TrySuspend(Me)
+        End Sub
+        
+        [Description("Resumes the WebView2 processing/rendering after a previous Suspend call.  Use SupportsSuspendResumeFeatures to check if this feature is supported.")]
+        Public Sub Resume()
+            If Me.CoreWebView3 Is Nothing Then RaiseUnsupportedError
+            Me.Controller.IsVisible = True
+            Me.CoreWebView3.Resume
+        End Sub
+        
+        [Serialize(False)]
+        [Description("Indicates if the WebView2 processing/rendering has been suspended.  Use SupportsSuspendResumeFeatures to check if this feature is supported.")]
+        Public Property Get IsSuspended() As Boolean
+            If Me.CoreWebView3 Is Nothing Then RaiseUnsupportedError
+            Return Me.CoreWebView3.get_IsSuspended
+        End Property
+        
+        [Serialize(False)]
+        Public Property Get SupportsAudioFeatures() As Boolean
+        	Return If(Me.CoreWebView8 IsNot Nothing, True, False)
+        End Property
+
+        [Serialize(False)]
+        [Description("Indicates if the WebView2 audio is currently muted.  Use SupportsAudioFeatures to check if this feature is supported.")]
+        Public Property Get IsMuted() As Boolean
+            If Me.CoreWebView8 Is Nothing Then RaiseUnsupportedError
+            Return Me.CoreWebView8.IsMuted
+        End Property
+        [Serialize(False)]
+        [Description("Indicates if the WebView2 audio is currently muted.  Use SupportsAudioFeatures to check if this feature is supported.")]
+        Public Property Let IsMuted(Value As Boolean)
+            If Me.CoreWebView8 Is Nothing Then RaiseUnsupportedError
+            Me.CoreWebView8.IsMuted = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Indicates if the WebView2 current document is playing audio.  Use SupportsAudioFeatures to check if this feature is supported.")]
+        Public Property Get IsDocumentPlayingAudio() As Boolean
+            If Me.CoreWebView8 Is Nothing Then RaiseUnsupportedError
+            Return Me.CoreWebView8.IsDocumentPlayingAudio
+        End Property
+
+        [Serialize(False)]
+        Public Property Get SupportsDownloadDialogFeatures() As Boolean
+        	Return If(Me.CoreWebView9 IsNot Nothing, True, False)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Indicates whether the built-in Download manager dialog is currently open.  Use SupportsDownloadDialogFeatures to check if this feature is supported.")]
+        Public Property Get IsDefaultDownloadDialogOpen() As Boolean
+            If Me.CoreWebView9 Is Nothing Then RaiseUnsupportedError
+            Return Me.CoreWebView9.IsDefaultDownloadDialogOpen
+        End Property
+        
+        [Description("Opens the built-in Download manager dialog.  Use SupportsDownloadDialogFeatures to check if this feature is supported.")]
+        Public Sub OpenDefaultDownloadDialog()
+            If Me.CoreWebView9 Is Nothing Then RaiseUnsupportedError
+            Me.CoreWebView9.OpenDefaultDownloadDialog()
+        End Sub
+        
+        [Description("Closes the built-in Download manager dialog.  Use SupportsDownloadDialogFeatures to check if this feature is supported.")]
+        Public Sub CloseDefaultDownloadDialog()
+            If Me.CoreWebView9 Is Nothing Then RaiseUnsupportedError
+            Me.CoreWebView9.CloseDefaultDownloadDialog()
+        End Sub
+        
+        [Serialize(False)]
+        Public Property Get SupportsTaskManagerFeatures() As Boolean
+        	Return If(Me.CoreWebView7 IsNot Nothing, True, False)
+        End Property
+
+        [Description("Opens the built-in Task manager dialog.  Use SupportsTaskManagerFeatures to check if this feature is supported.")]
+        Public Sub OpenTaskManagerWindow()
+            If Me.CoreWebView7 Is Nothing Then RaiseUnsupportedError
+            Me.CoreWebView7.OpenTaskManagerWindow
+        End Sub
+        
+        [Serialize(False)]
+        Public Property Get SupportsFolderMappingFeatures() As Boolean
+        	Return If(Me.CoreWebView5 IsNot Nothing, True, False)
+        End Property
+
+        ' Due to a WebView2 bug, this can cause a 2-second delay in name resolution if you are not careful with the choice of hostname
+        '  see https://github.com/MicrosoftEdge/WebView2Feedback/issues/2381
+        [Description("Creates a virtual mapping of a specified hostname to a local folder.  Use SupportsFolderMappingFeatures to check if this feature is supported.")]
+        Public Sub SetVirtualHostNameToFolderMapping(ByVal hostName As String, ByVal folderPath As String, ByVal accessKind As wv2HostResourceAccessKind = wv2HostResourceAccessKind.wv2ResourceAllow)
+            If Me.CoreWebView5 Is Nothing Then RaiseUnsupportedError
+            Me.CoreWebView5.SetVirtualHostNameToFolderMapping(hostName, folderPath, accessKind)
+        End Sub
+        
+        [Description("Removes a virtual mapping of a specified hostname previously set with the SetVirtualHostNameToFolderMapping function.  Use SupportsFolderMappingFeatures to check if this feature is supported.")]
+        Public Sub ClearVirtualHostNameToFolderMapping(ByVal hostName As String)
+            If Me.CoreWebView5 Is Nothing Then RaiseUnsupportedError
+            Me.CoreWebView5.ClearVirtualHostNameToFolderMapping(hostName)
+        End Sub
+
+        [Serialize(False)]
+        Public Property Get SupportsPdfFeatures() As Boolean
+        	Return If(Me.CoreWebView7 IsNot Nothing, True, False)
+        End Property
+        
+        [Description("Saves the current document to a PDF file.  Use SupportsPdfFeatures to check if this feature is supported.")]
+        Public Sub PrintToPdf(ByVal outputPath As String, _
+                                Optional ByVal Orientation As wv2PrintOrientation = wv2PrintOrientation.wv2PrintPortrait, _
+                                Optional ByVal ScaleFactor As Variant, Optional PageWidth As Variant, Optional PageHeight As Variant, _
+                                Optional ByVal MarginTop As Variant, Optional ByVal MarginBottom As Variant, Optional ByVal MarginLeft As Variant, _
+                                Optional ByVal MarginRight As Variant, Optional ByVal ShouldPrintBackgrounds As Boolean = False, _
+                                Optional ByVal ShouldPrintSelectionOnly As Boolean = False, Optional ByVal ShouldPrintHeaderAndFooter As Boolean = True, _
+                                Optional ByVal HeaderTitle As Variant, Optional ByVal FooterUri As Variant)
+            If Me.CoreWebView7 Is Nothing Then RaiseUnsupportedError
+            Dim env As Any = CType(Of ICoreWebView2Environment6)(Me.Environment)
+            If env Is Nothing Then Err.Raise 5
+                
+            Dim printSettings As ICoreWebView2PrintSettings = env.CreatePrintSettings
+            With printSettings
+                .Orientation = Orientation
+                If IsMissing(ScaleFactor) = False Then .ScaleFactor = CDbl(ScaleFactor)
+                If IsMissing(ScaleFactor) = False Then .PageWidth = CDbl(PageWidth)
+                If IsMissing(ScaleFactor) = False Then .PageHeight = CDbl(PageHeight)
+                If IsMissing(ScaleFactor) = False Then .MarginTop = CDbl(MarginTop)
+                If IsMissing(ScaleFactor) = False Then .MarginBottom = CDbl(MarginBottom)
+                If IsMissing(ScaleFactor) = False Then .MarginLeft = CDbl(MarginLeft)
+                If IsMissing(ScaleFactor) = False Then .MarginRight = CDbl(MarginRight)
+                .ShouldPrintBackgrounds = VariantBoolToWinBool(ShouldPrintBackgrounds)
+                .ShouldPrintSelectionOnly = VariantBoolToWinBool(ShouldPrintSelectionOnly)
+                .ShouldPrintHeaderAndFooter = VariantBoolToWinBool(ShouldPrintHeaderAndFooter)
+                Dim HeaderTitleStr As String = CStr(HeaderTitle)
+                Dim FooterUriStr As String = CStr(FooterUri)
+                If IsMissing(HeaderTitle) = False Then .HeaderTitle = StrPtr(HeaderTitleStr)
+                If IsMissing(FooterUri) = False Then .FooterUri = StrPtr(FooterUriStr)
+            End With
+            Me.CoreWebView7.PrintToPdf outputPath, printSettings, Me
+        End Sub
+        
+        [Serialize(False)]
+        [Description("Controls whether javascript is enabled or not inside the webview")]
+        Property Get IsScriptEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.IsScriptEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether javascript is enabled or not inside the webview")]
+        Property Let IsScriptEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.IsScriptEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether the PostWebMessage feature is enabled")]
+        Property Get IsWebMessageEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.IsWebMessageEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether the PostWebMessage feature is enabled")]
+        Property Let IsWebMessageEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.IsWebMessageEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether default script dialogs are enabled (e.g. javascript alert() function).  To implement your own dialogs, set this to False and listen for ScriptDialogOpening events")]
+        Property Get AreDefaultScriptDialogsEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.AreDefaultScriptDialogsEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether default script dialogs are enabled (e.g. javascript alert() function).  To implement your own dialogs, set this to False and listen for ScriptDialogOpening events")]
+        Property Let AreDefaultScriptDialogsEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.AreDefaultScriptDialogsEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether the status bar is enabled")]
+        Property Get IsStatusBarEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.IsStatusBarEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether the status bar is enabled")]
+        Property Let IsStatusBarEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.IsStatusBarEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether the user is allowed to open DevTools via the Context Menu or accelerator keys (does not affect the OpenDevToolsWindow function)")]
+        Property Get AreDevToolsEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.AreDevToolsEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether the user is allowed to open DevTools via the Context Menu or accelerator keys (does not affect the OpenDevToolsWindow function)")]
+        Property Let AreDevToolsEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.AreDevToolsEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether the default Edge context menus are enabled.  To use your own, set to False and listen for UserContextMenu events")]
+        Property Get AreDefaultContextMenusEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.AreDefaultContextMenusEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether the default Edge context menus are enabled.  To use your own, set to False and listen for UserContextMenu events")]
+        Property Let AreDefaultContextMenusEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.AreDefaultContextMenusEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether host COM objects can be shared with the javascript engine, using the AddObject feature")]
+        Property Get AreHostObjectsAllowed() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.AreHostObjectsAllowed
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether host COM objects can be shared with the javascript engine, using the AddObject feature")]
+        Property Let AreHostObjectsAllowed(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.AreHostObjectsAllowed = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether the user is allowed to change the zoom factor with Ctrl++/Ctr+-/Ctrl+mousewheel")]
+        Property Get IsZoomControlEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.IsZoomControlEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether the user is allowed to change the zoom factor with Ctrl++/Ctr+-/Ctrl+mousewheel")]
+        Property Let IsZoomControlEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.IsZoomControlEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether the built-in error pages are enabled (such as 404 navigation errors)")]
+        Property Get IsBuiltInErrorPageEnabled() As Boolean
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Return Me.Settings1.IsBuiltInErrorPageEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether the built-in error pages are enabled (such as 404 navigation errors)")]
+        Property Let IsBuiltInErrorPageEnabled(ByVal Value As Boolean)
+            If Me.Settings1 Is Nothing Then RaiseNotReadyError
+            Me.Settings1.IsBuiltInErrorPageEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        Public Property Get SupportsUserAgentFeatures() As Boolean
+        	Return If(Me.Settings2 IsNot Nothing, True, False)
+        End Property
+
+        [Serialize(False)]
+        [Description("Sets the UserAgent string that will be used in HTTP request headers.  Use SupportsUserAgentFeatures to check if this feature is supported.")]
+        Property Get UserAgent() As String
+            If Me.Settings2 Is Nothing Then RaiseUnsupportedError
+            Return WStringToBSTRAndFree(Me.Settings2.UserAgent)
+        End Property
+        [Serialize(False)]
+        [Description("Sets the UserAgent string that will be used in HTTP request headers.  Use SupportsUserAgentFeatures to check if this feature is supported.")]
+        Property Let UserAgent(ByVal Value As String)
+            If Me.Settings2 Is Nothing Then RaiseUnsupportedError
+            Me.Settings2.UserAgent = StrPtr(Value)
+        End Property
+        
+        [Serialize(False)]
+        Public Property Get SupportsAcceleratorKeysFeatures() As Boolean
+        	Return If(Me.Settings3 IsNot Nothing, True, False)
+        End Property
+
+        [Serialize(False)]
+        [Description("Controls whether all the default accelerator keys are enabled.  e.g. F5 for Reload.  Use AreBrowserAcceleratorKeysEnabled to check if this feature is supported.")]
+        Property Get AreBrowserAcceleratorKeysEnabled() As Boolean
+            If Me.Settings3 Is Nothing Then RaiseUnsupportedError
+            Return Me.Settings3.AreBrowserAcceleratorKeysEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether all the default accelerator keys are enabled.  e.g. F5 for Reload. Use AreBrowserAcceleratorKeysEnabled to check if this feature is supported.")]
+        Property Let AreBrowserAcceleratorKeysEnabled(ByVal Value As Boolean)
+            If Me.Settings3 Is Nothing Then RaiseUnsupportedError
+            Me.Settings3.AreBrowserAcceleratorKeysEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        Public Property Get SupportsAutoFillFeatures() As Boolean
+        	Return If(Me.Settings4 IsNot Nothing, True, False)
+        End Property
+
+        [Serialize(False)]
+        [Description("Controls whether password information will be autosaved.  Use SupportsAutoFillFeatures to check if this feature is supported.")]
+        Property Get IsPasswordAutoSaveEnabled() As Boolean
+            If Me.Settings4 Is Nothing Then RaiseUnsupportedError
+            Return Me.Settings4.IsPasswordAutoSaveEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether password information will be autosaved. Use SupportsAutoFillFeatures to check if this feature is supported.")]
+        Property Let IsPasswordAutoSaveEnabled(ByVal Value As Boolean)
+            If Me.Settings4 Is Nothing Then RaiseUnsupportedError
+            Me.Settings4.IsPasswordAutoSaveEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether general form information will be saved and autofilled.  Use SupportsAutoFillFeatures to check if this feature is supported.")]
+        Property Get IsGeneralAutoFillEnabled() As Boolean
+            If Me.Settings4 Is Nothing Then RaiseUnsupportedError
+            Return Me.Settings4.IsGeneralAutoFillEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether general form information will be saved and autofilled.  Use SupportsAutoFillFeatures to check if this feature is supported.")]
+        Property Let IsGeneralAutoFillEnabled(ByVal Value As Boolean)
+            If Me.Settings4 Is Nothing Then RaiseUnsupportedError
+            Me.Settings4.IsGeneralAutoFillEnabled = VariantBoolToWinBool(Value)
+        End Property
+
+        [Serialize(False)]
+        Public Property Get SupportsPinchZoomFeatures() As Boolean
+        	Return If(Me.Settings5 IsNot Nothing, True, False)
+        End Property
+        
+        [Serialize(False)]
+        [Description("Controls whether pinching motions control zooming on touch devices.  Use SupportsPinchZoomFeatures to check if this feature is supported.")]
+        Property Get IsPinchZoomEnabled() As Boolean
+            If Me.Settings5 Is Nothing Then RaiseUnsupportedError
+            Return Me.Settings5.IsPinchZoomEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether pinching motions control zooming on touch devices.  Use SupportsPinchZoomFeatures to check if this feature is supported.")]
+        Property Let IsPinchZoomEnabled(ByVal Value As Boolean)
+            If Me.Settings5 Is Nothing Then RaiseUnsupportedError
+            Me.Settings5.IsPinchZoomEnabled = VariantBoolToWinBool(Value)
+        End Property
+
+        [Serialize(False)]
+        Public Property Get SupportsSwipeNavigationFeatures() As Boolean
+        	Return If(Me.Settings6 IsNot Nothing, True, False)
+        End Property
+                   
+        [Serialize(False)]
+        [Description("Controls whether swipe motions control page navigation on touch devices.  Use SupportsSwipeNavigationFeatures to check if this feature is supported.")]
+        Property Get IsSwipeNavigationEnabled() As Boolean
+            If Me.Settings6 Is Nothing Then RaiseUnsupportedError
+            Return Me.Settings6.IsSwipeNavigationEnabled
+        End Property
+        [Serialize(False)]
+        [Description("Controls whether swipe motions control page navigation on touch devices.  Use SupportsSwipeNavigationFeatures to check if this feature is supported.")]
+        Property Let IsSwipeNavigationEnabled(ByVal Value As Boolean)
+            If Me.Settings6 Is Nothing Then RaiseUnsupportedError
+            Me.Settings6.IsSwipeNavigationEnabled = VariantBoolToWinBool(Value)
+        End Property
+        
+        Private Sub Class_BeforeFirstMethodAccess()
+            'Debug.Print CurrentComponentName & "." & CurrentProcedureName
+            [_HiddenModule].EnsureContainerIsLoaded(Me)
+        End Sub
+        
+    #End Region
+	
+End Class

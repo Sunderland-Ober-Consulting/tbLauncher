@@ -1,0 +1,21 @@
+' The project folder as Pack gives it to impexp's packer (Impexp.PackTree): the folder's files with what tblaunch
+' adds to them. The members are Pack's Source* functions, which hold the state; see Pack.twin.
+Class PackSource
+    Implements ImpexpSource
+
+    ' impexp's own disk source takes its folder here; Pack sets its folder before it packs.
+    Private Sub ImpexpSource_Init(ByVal root As String, ByVal selfKey As String)
+    End Sub
+
+    Private Function ImpexpSource_ListNames(ByVal rel As String, names() As String) As Long
+        ImpexpSource_ListNames = Pack.SourceListNames(rel, names)
+    End Function
+
+    Private Function ImpexpSource_KindOf(ByVal rel As String) As Long
+        ImpexpSource_KindOf = Pack.SourceKindOf(rel)
+    End Function
+
+    Private Function ImpexpSource_ReadAll(ByVal rel As String, data() As Byte) As Long
+        ImpexpSource_ReadAll = Pack.SourceReadAll(rel, data)
+    End Function
+End Class

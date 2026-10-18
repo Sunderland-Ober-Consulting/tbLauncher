@@ -1,0 +1,10 @@
+
+[InterfaceId("453e667f-12c7-49d4-be6d-ddbe7956f57a")]
+Private Interface ICoreWebView2WebResourceRequestedEventArgs Extends stdole.IUnknown
+    Property Get Request() As ICoreWebView2WebResourceRequest
+    Property Get Response() As ICoreWebView2WebResourceResponse
+    Property Set Response(ByVal Value As ICoreWebView2WebResourceResponse)
+    Function GetDeferral() As ICoreWebView2Deferral
+    Property Get ResourceContext() As wv2WebResourceContext
+End Interface
+ 

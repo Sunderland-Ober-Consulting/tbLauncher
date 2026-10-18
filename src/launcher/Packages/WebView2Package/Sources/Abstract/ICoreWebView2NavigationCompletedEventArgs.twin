@@ -1,0 +1,7 @@
+[InterfaceId("30d68b7d-20d9-4752-a9ca-ec8448fbb5c1")]
+Private Interface ICoreWebView2NavigationCompletedEventArgs Extends stdole.IUnknown
+    Property Get IsSuccess() As Long
+    Property Get WebErrorStatus() As wv2ErrorStatus
+    Property Get NavigationId() As LongLong
+End Interface
+ 

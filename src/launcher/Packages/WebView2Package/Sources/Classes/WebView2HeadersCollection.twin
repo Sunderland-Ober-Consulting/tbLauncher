@@ -1,0 +1,74 @@
+[InterfaceId("00020404-0000-0000-C000-000000000046")]
+Private Interface tbIEnumVARIANT Extends stdole.IUnknown
+    Type CArrayOfVariants
+        Elements(1) As Variant
+    End Type
+
+    Sub Next(ByVal celt As Long, ByRef rgVar As CArrayOfVariants, ByRef pCeltFetched As Long)    ' Technically rgVar is an array, but we only need to support celt==1, so it doesn't matter for our use case
+    Sub Skip(ByVal celt As Long)
+    Sub Reset()
+    Function Clone() As IEnumVARIANT
+End Interface
+
+[COMCreatable(False)]
+Public Class WebView2HeadersCollection
+    Implements tbIEnumVARIANT
+    Protected Iterator As ICoreWebView2HttpHeadersCollectionIterator
+    Protected IterationIdx As Long
+    
+    Protected Sub New(ByVal Iterator As ICoreWebView2HttpHeadersCollectionIterator)
+        Set Me.Iterator = Iterator
+    End Sub
+    
+    [ArrayBoundsChecks(False)]
+    Protected Sub Next(ByVal celt As Long, ByRef rgVar As CArrayOfVariants, ByRef pCeltFetched As Long) Implements WebView2Package.tbIEnumVARIANT.Next
+        If VarPtr(pCeltFetched) Then pCeltFetched = 0
+        
+        If celt < 0 Then            ' FIXME need ULONG support
+            Err.ReturnHResult = &H8000FFFF      ' E_FAIL
+            Return
+        End If
+        
+        For elementIdx As Long = 0 To celt - 1
+            If Iterator.HasCurrentHeader() = False Then
+                Err.ReturnHResult = VB.S_FALSE      ' End of iteration
+                Return
+            End If
+            
+            Dim outName As LongPtr
+            Dim outValue As LongPtr
+            Iterator.GetCurrentHeader(outName, outValue)
+            Iterator.MoveNext
+            IterationIdx += 1
+
+            Set rgVar.Elements(elementIdx) = New WebView2Header(WStringToBSTRAndFree(outName), WStringToBSTRAndFree(outValue))
+
+            If VarPtr(pCeltFetched) Then pCeltFetched += 1
+        Next
+    End Sub
+
+    Protected Sub Skip(ByVal celt As Long) Implements WebView2Package.tbIEnumVARIANT.Skip
+        If celt < 0 Then            ' FIXME need ULONG support
+            Err.ReturnHResult = &H8000FFFF      ' E_FAIL
+            Return
+        End If
+        
+        While celt
+            If Iterator.HasCurrentHeader() = False Then
+                Err.ReturnHResult = VB.S_FALSE      ' End of iteration
+                Return
+            End If
+            Iterator.MoveNext
+            IterationIdx += 1
+            celt -= 1
+        Wend
+    End Sub
+
+    Overridable Protected Sub Reset() Implements WebView2Package.tbIEnumVARIANT.Reset         ' FIXME make pure virtual
+        Err.ReturnHResult = VB.E_NOTIMPL
+    End Sub
+
+    Overridable Protected Function Clone() As IEnumVARIANT Implements WebView2Package.tbIEnumVARIANT.Clone        ' FIXME make pure virtual
+        Err.ReturnHResult = VB.E_NOTIMPL
+    End Function
+End Class

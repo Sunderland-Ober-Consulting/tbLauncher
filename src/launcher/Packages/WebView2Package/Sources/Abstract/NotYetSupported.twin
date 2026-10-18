@@ -1,0 +1,104 @@
+[InterfaceId("364471e7-f2be-4910-bdba-d72077d51c4b")]
+Private Interface ICoreWebView2ContentLoadingEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("c79a420c-efd9-4058-9295-3e8b4bcab645")]
+Private Interface ICoreWebView2HistoryChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface 
+
+[InterfaceId("e45d98b1-afef-45be-8baf-6c7728867f73")]
+Private Interface ICoreWebView2ContainsFullScreenElementChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("5c19e9e0-092f-486b-affa-ca8231913039")]
+Private Interface ICoreWebView2WindowCloseRequestedEventHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal sender As ICoreWebView2, ByVal args As stdole.IUnknown)     ' vendored (tblaunch): supported
+End Interface
+
+[InterfaceId("7DE9898A-24F5-40C3-A2DE-D4F458E69828")]
+Private Interface ICoreWebView2WebResourceResponseReceivedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("177CD9E7-B6F5-451A-94A0-5D7A3A4C4141")]
+Private Interface ICoreWebView2CookieManager Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("38059770-9baa-11eb-a8b3-0242ac130003")]
+Private Interface ICoreWebView2FrameCreatedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("d7175ba2-bcc3-11eb-8529-0242ac130003")]
+Private Interface ICoreWebView2ClientCertificateRequestedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("57D90347-CD0E-4952-A4A2-7483A2756F08")]
+Private Interface ICoreWebView2IsMutedChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("5DEF109A-2F4B-49FA-B7F6-11C39E513328")]
+Private Interface ICoreWebView2IsDocumentPlayingAudioChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("3117da26-ae13-438d-bd46-edbeb2c4ce81")]
+Private Interface ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("b52d71d6-c4df-4543-a90c-64a3e60f38cb")]
+Private Interface ICoreWebView2ZoomFactorChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("69035451-6dc7-4cb8-9bce-b2bd70ad289f")]
+Private Interface ICoreWebView2MoveFocusRequestedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("05ea24bd-6452-4926-9014-4b82b498135d")]
+Private Interface ICoreWebView2FocusChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("f9a2976e-d34e-44fc-adee-81b6b57ca914")]
+Private Interface ICoreWebView2NewBrowserVersionAvailableEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("02fab84b-1428-4fb7-ad45-1b2e64736184")]
+Private Interface ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("e6995887-d10d-4f5d-9359-4ce46e4f96b9")]
+Private Interface ICoreWebView2PointerInfo Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("3d6b6cf2-afe1-44c7-a995-c65117714336")]
+Private Interface ICoreWebView2DownloadOperation Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("fa504257-a216-4911-a860-fe8825712861")]
+Private Interface ICoreWebView2BrowserProcessExitedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("F4AF0C39-44B9-40E9-8B11-0484CFB9E0A1")]
+Private Interface ICoreWebView2ProcessInfosChangedEventHandler Extends stdole.IUnknown
+    ' Not yet supported
+End Interface
+
+[InterfaceId("402B99CD-A0CC-4FA5-B7A5-51D86A1D2339")]
+Private Interface ICoreWebView2ProcessInfoCollection Extends stdole.IUnknown
+    ' Not yet supported
+End Interface

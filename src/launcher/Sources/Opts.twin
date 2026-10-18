@@ -9,6 +9,9 @@
 ' (a project is given, --arch, --print-sink needs --exe, --overwrite needs --import). It returns PARSE_OK, PARSE_HELP
 ' (the usage was printed: the verb exits 0) or PARSE_REFUSED (the message was printed: the verb exits 2). What
 ' follows in a verb (the harness file and timeouts, --max-output, --cache-threads, the install) stays in the verb.
+'
+' Opts.ParseTestVerb is the same loop for the test verbs spawn, read-settings and pack, which take a few options with
+' a value and some other arguments, with the same three answers.
 Module Opts
 
     Public Const VERB_COMPILE As Long = 1
@@ -189,6 +192,50 @@ Module Opts
                 Return PARSE_REFUSED
             End If
         End If
+        Return PARSE_OK
+    End Function
+
+    ' A test verb's command line, args(2) and on: --help or -h prints the usage, each option Names lists is read into
+    ' the same index of Values (Launcher.TakeOption: "--name value" or "--name=value"), any other argument that starts
+    ' with a dash is an unknown option, and every other argument goes into the first place of Places (0 to Count - 1)
+    ' that is still empty, an argument with no place being refused with TooMany & the argument. Count 0 takes any
+    ' number of arguments and keeps none. Each check is made where the loop reaches its argument, so the first one
+    ' wins. What the verb needs of the arguments it got is checked by the verb.
+    Public Function ParseTestVerb(ByRef Args() As String, ByRef Names() As String, ByRef Values() As String, ByRef Places() As String, ByVal Count As Long, ByVal TooMany As String) As Long
+        Dim i As Long = 2
+        Dim k As Long
+        Dim r As Long
+        Dim a As String
+        Do While i <= UBound(Args)
+            a = Args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Launcher.Usage()
+                Return PARSE_HELP
+            End If
+            r = 0
+            For k = 0 To UBound(Names)
+                r = Launcher.TakeOption(Args, i, Names(k), Values(k))
+                If r <> 0 Then Exit For
+            Next
+            If r < 0 Then Return PARSE_REFUSED
+            If r = 0 Then
+                If Left$(a, 1) = "-" And Len(a) > 1 Then
+                    ErrOut "tblaunch: unknown option " & a
+                    Return PARSE_REFUSED
+                End If
+                If Count > 0 Then
+                    For k = 0 To Count - 1
+                        If Len(Places(k)) = 0 Then Exit For
+                    Next
+                    If k = Count Then
+                        ErrOut TooMany & a
+                        Return PARSE_REFUSED
+                    End If
+                    Places(k) = a
+                End If
+                i += 1
+            End If
+        Loop
         Return PARSE_OK
     End Function
 

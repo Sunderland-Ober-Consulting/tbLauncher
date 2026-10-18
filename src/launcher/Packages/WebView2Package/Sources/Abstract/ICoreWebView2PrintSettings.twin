@@ -1,0 +1,29 @@
+[InterfaceId("377f3721-c74e-48ca-8db1-df68e51d60e2")]
+Private Interface ICoreWebView2PrintSettings Extends stdole.IUnknown
+    Property Get Orientation() As wv2PrintOrientation
+    Property Let Orientation(ByVal Value As wv2PrintOrientation)
+    Property Get ScaleFactor() As Double
+    Property Let ScaleFactor(ByVal Value As Double)
+    Property Get PageWidth() As Double
+    Property Let PageWidth(ByVal Value As Double)
+    Property Get PageHeight() As Double
+    Property Let PageHeight(ByVal Value As Double)
+    Property Get MarginTop() As Double
+    Property Let MarginTop(ByVal Value As Double) 
+    Property Get MarginBottom() As Double
+    Property Let MarginBottom(ByVal Value As Double)
+    Property Get MarginLeft() As Double
+    Property Let MarginLeft(ByVal Value As Double)
+    Property Get MarginRight() As Double
+    Property Let MarginRight(ByVal Value As Double)
+    Property Get ShouldPrintBackgrounds() As Long
+    Property Let ShouldPrintBackgrounds(ByVal Value As Long)
+    Property Get ShouldPrintSelectionOnly() As Long
+    Property Let ShouldPrintSelectionOnly(ByVal Value As Long)
+    Property Get ShouldPrintHeaderAndFooter() As Long
+    Property Let ShouldPrintHeaderAndFooter(ByVal Value As Long)
+    Property Get HeaderTitle() As LongPtr
+    Property Let HeaderTitle(ByVal Value As LongPtr)
+    Property Get FooterUri() As LongPtr
+    Property Let FooterUri(ByVal Value As LongPtr)
+End Interface

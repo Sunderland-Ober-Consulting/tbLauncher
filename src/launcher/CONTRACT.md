@@ -81,7 +81,7 @@ Rules for every verb:
 
 ### 2.1 `compile <project>`
 
-Compiles with no IDE. Source: `CompileCmd.twin`, `Session.twin`.
+Compiles with no IDE. Source: `LaunchCmd.twin`, `Session.twin`.
 
 | Option | Value | Default | Meaning |
 |---|---|---|---|
@@ -127,7 +127,7 @@ error))`. The compiler of BETA 1010 writes nothing on standard error, crashing o
 ### 2.2 `build <project>`
 
 Compiles as `compile` does and, when there are no errors (a warning does not stop it), builds as
-the IDE's Build button does. Source: `BuildCmd.twin`, `Session.RunBuild`, `Session.FinishBuild`.
+the IDE's Build button does. Source: `LaunchCmd.twin`, `Session.RunBuild`, `Session.FinishBuild`.
 It takes every `compile` option, and:
 
 | Option | Value | Default | Meaning |
@@ -164,13 +164,13 @@ says so). The one exception to exit 5 is a compiler crash (exit 4).
 
 Any other failure line is one that starts `[LINKER] ` or `[BUILD] ` and then a word `FAILED`, `ERROR` or
 `failed`; or `[LINKER] compilation (codegen) error`; or contains `NATIVE EXCEPTION:`
-(`Session.IsFailureLine`). A build that has written its file is exit 0 even when such a line is in its log
+(`ConsoleText.IsFailureLine`). A build that has written its file is exit 0 even when such a line is in its log
 (for `run`, `run.buildLogFailure` and `run.compilerRun`, section 3.4).
 
 ### 2.3 `run <tree|project>`
 
 Builds as `build` does, then waits for the project's `[RunAfterBuild]` procedure and reports what
-it wrote to the DEBUG CONSOLE (`Debug.Cls` empties the capture). Source: `RunCmd.twin`,
+it wrote to the DEBUG CONSOLE (`Debug.Cls` empties the capture). Source: `LaunchCmd.twin`,
 `Session.RunWait`, `Session.RunFinish`, `ExeRun.twin`. It takes every `build` option, and the
 **LLVM licence refusal is wider than `build`'s, as tbrun's `usesLlvm` is wider than tbbuild's**: besides the
 option string, `run` is refused (exit 2, before `doBuild`, on a licence that is not Professional or Ultimate,
@@ -348,6 +348,76 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
+### 2.8 `ide [<project>]` (version 9)
+
+`tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>]
+[--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--buildAndExit32 | --buildAndExit64]`
+
+**It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
+and tools start it only on a private desktop (the docs repo's `launchOnDesktop`, or a broker lease), and pass
+`--no-save` or `--settings <app>` (the IDE state, below).
+
+**What it does.** It shows the install's own IDE page in a window of tblaunch's, as the install's `twinBASIC.exe`
+shows it.
+- The window is a WebView2. The page gets a `hostAppObject` of tblaunch's, the 60 members the page calls
+  (`plan/facts-host.md`).
+- The page is served by the install's page server, `bin\twinBASIC_win32.exe --ide=<tblaunch's pid>`.
+- The compilers the page asks for are `bin\<variant>.exe [--nocompile] --compiler=<the window's handle>`, the variant
+  as the page names it.
+- The page talks to its compilers directly: tblaunch only starts them, and ends one when the page asks
+  (`Shell("taskkill /PID n /F")`, honoured for a compiler of tblaunch's only).
+- `--ide` is the install's `twinBASIC.exe`, as for every verb.
+- `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
+  So are `--buildAndExit32` and `--buildAndExit64`, the page's own options.
+- **Any other argument that starts with `-` is refused**: exit 2, the message and the usage on standard error,
+  nothing on standard output. The command line is checked before any window, page server or WebView2 exists
+  (`IdeCmd.Start`), so a refusal shows nothing. `experiments/webview-ide/ide-refusals.mjs` checks eight cases.
+
+**The IDE state.**
+- By default `tblaunch ide` reads and writes the shipped IDE's own state (`twinBASIC_IDE`), by design, for a person
+  using it in place of `twinBASIC.exe`.
+- **Every automated use must pass `--no-save` or `--settings <app>`**, so that the user's IDE options are never
+  written: tests, the screenshot runner and any tool (the docs repo's IDE_FLAGS rule for every tool). Every write of
+  IDE state, the window's position included, goes through `IdeSettings.SaveS`, which `--no-save` turns off.
+- **It is enforced** (`HostOpts.StateGuard`): when standard output is not a console (a file or a pipe: a tool is
+  starting it) and neither option is given, `ide` is refused with exit 2 before anything starts. A person at a
+  console may use the shipped IDE's state.
+- This repository's runners pass both (`experiments/webview-ide/run-tbide.mjs` and `compare-start.mjs`:
+  `--settings tbide-test --no-save`).
+
+| Option | Meaning |
+|---|---|
+| `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
+| `--no-save` | No IDE state is written |
+| `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide` |
+| `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
+| `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either |
+| `--exit-after <s>` | Ends the run after that many seconds, exit 0 |
+| `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process) |
+| `--size <w>x<h>` | The window's outer size in logical pixels. Without it, the window takes the rectangle and state the IDE saved (the `Window` key), else 1280x880, and saves them at the end unless `--no-save` is given |
+
+**Its children** are started as the compiler is (6.1): each in a job of its own with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
+42-byte handshake read for the page server and the compilers. The differences from 6.1:
+- stdin and stderr are the NUL device (ChildErr follows the one compiler of `compile`, `build` and `run`);
+- there is no `--stub`;
+- the version gate (`DllVersion.Gate`) is applied to each compiler the page asks for, not to the page server.
+
+A compiler the gate refuses, or that gives no handshake, is answered with port 0: the page then stops, as the shipped
+shell's page does. Every child ends with tblaunch, however tblaunch ends. Source: `Proc.StartChild`,
+`Proc.RunCapture`, `Proc.EndChild`; `Sources/Ide/`.
+
+**How it ends.** Closing the window asks the page (`WINDOW-CLOSE`). The page saves or asks, then calls `Exit`, and
+tblaunch ends with its children.
+
+**Streams.** The log goes to standard output, a line per event with milliseconds since the start. Nothing is promised
+about its lines. There is no `--json`.
+
+**Exit codes:** 0 the page called `Exit`, or `--exit-after` ran out; 1 it could not start (no install, the page
+server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts.
+
+**Needs** the WebView2 runtime (Evergreen), which the IDE itself needs.
+
 ## 3. The `--json` object
 
 One line on standard output, for `compile`, `build` and `run`. It has the shape of
@@ -361,7 +431,7 @@ prints the `--exe` note there.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 8. A version 1 build has no such field |
+| `contractVersion` | number | the contract version of this build (the integer `--version` prints): 9. A version 1 build has no such field |
 | `timeouts` | object | the effective timeouts of section 2.6, in seconds, keyed by the phase names: `{handshake, load, setup, compile, licence, build, compilerRun, compilerRunQuiet, exeRun}` |
 | `project` | string | the project argument as a full path |
 | `runs` | array | one object (3.2) |
@@ -697,7 +767,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 8.
+A build that reports none is version 1. The newest is 9.
+
+### Version 9 (2026-10-18)
+
+The `ide` verb, asked for by the owner (`plan/PLAN-webview-ide.md` section 12: tblaunch as a stand-alone UI test
+machine for the IDE), built by the webview-ide session. Changes from version 8:
+
+- **`tblaunch ide`** (section 2.8). In version 8, `ide` is an unknown command (exit 2).
+- **tblaunch carries two packages:** a vendored copy of the install's WebView2 package (MIT), with its own project id
+  and added CDP events, `CapturePreview` and `WindowCloseRequested`; and the WinNativeForms package. The stripped packs
+  keep the package's `LICENCE.md` (`tools/pack-stripped.mjs --drop-md` keeps licence files).
+- **Start-up costs about 6 ms more** (`echo`: win32 29 to 35 ms, win64 25 to 31 ms, medians of 30). A run that is not
+  `ide` also loads `advapi32.dll` and `comctl32.dll`, and no WebView2 DLL.
+- **Size:** `tblaunch.exe` grows from 1.53 to 2.48 MB, `tblaunch64.exe` from 2.34 to 3.69 MB, and the stripped packs
+  from 677 to 945 KB.
+- `contractVersion` is 9. Nothing else changes: `compile`, `build`, `run`, `broker`, impexp's commands and their output
+  are version 8's.
 
 ### Version 8 (2026-10-18)
 

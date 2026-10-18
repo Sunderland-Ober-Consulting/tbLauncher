@@ -1,0 +1,72 @@
+[COMCreatable(False)]
+Public Class WebView2ResponseHeaders
+    Private Headers As ICoreWebView2HttpResponseHeaders
+    Sub New(Headers As ICoreWebView2HttpResponseHeaders)
+        Set Me.Headers = Headers
+    End Sub
+    
+    Sub AppendHeader(ByVal name As String, ByVal value As String)
+        Headers.AppendHeader(name, value)
+    End Sub
+    
+    Function Contains(ByVal name As String) As Boolean
+        Return Headers.Contains(name)
+    End Function
+    
+    Function GetHeader(ByVal name As String) As String
+        Return WStringToBSTRAndFree(Headers.GetHeader(name))
+    End Function
+
+    Function GetHeaders(ByVal name As String) As WebView2HeadersCollection
+        Return CType(Of WebView2HeadersCollection)(New WebView2HeadersCollection_ResponseGetHeaders(Headers, name, 0))
+    End Function
+    
+    [Enumerator]
+    Public Function _NewEnum() As WebView2HeadersCollection
+        Return CType(Of WebView2HeadersCollection)(New WebView2HeadersCollection_ResponseEnumerator(Headers, 0))
+    End Function
+    
+End Class
+
+[COMCreatable(False)]
+Public Class WebView2HeadersCollection_ResponseGetHeaders
+    Inherits WebView2HeadersCollection
+    Protected Headers As ICoreWebView2HttpResponseHeaders
+    Protected Name As String
+    
+    Sub New(ByVal Headers As ICoreWebView2HttpResponseHeaders, ByVal Name As String, ByVal IterationIdxStart As Long)
+        Set Me.Headers = Headers
+        Me.Name = Name
+        WebView2HeadersCollection.New(Headers.GetHeaders(Name))
+        Skip(IterationIdxStart)
+    End Sub
+    
+    Private Sub Reset() Overrides WebView2HeadersCollection.Reset
+        Set Iterator = Headers.GetHeaders(Name)
+    End Sub
+
+    Private Function Clone() As IEnumVARIANT Overrides WebView2HeadersCollection.Clone
+        Return CType(Of IEnumVARIANT)(New WebView2HeadersCollection_ResponseGetHeaders(Headers, Name, IterationIdx))
+    End Function
+End Class
+
+[COMCreatable(False)]
+Public Class WebView2HeadersCollection_ResponseEnumerator
+    Inherits WebView2HeadersCollection
+    Protected Headers As ICoreWebView2HttpResponseHeaders
+    Protected Name As String
+        
+    Sub New(ByVal Headers As ICoreWebView2HttpResponseHeaders, ByVal IterationIdxStart As Long)
+        Set Me.Headers = Headers
+        WebView2HeadersCollection.New(Headers.GetIterator())
+        Skip(IterationIdxStart)
+    End Sub
+        
+    Private Sub Reset() Overrides WebView2HeadersCollection.Reset
+        Set Iterator = Headers.GetIterator()
+    End Sub
+
+    Private Function Clone() As IEnumVARIANT Overrides WebView2HeadersCollection.Clone
+        Return CType(Of IEnumVARIANT)(New WebView2HeadersCollection_ResponseEnumerator(Headers, IterationIdx))
+    End Function
+End Class

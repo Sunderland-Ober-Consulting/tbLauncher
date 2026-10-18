@@ -1,0 +1,106 @@
+Module WebViewEnums
+    
+    Enum wv2PermissionKind       ' COREWEBVIEW2_PERMISSION_KIND
+        wv2UnknownPermission = 0
+        wv2Microphone = 1
+        wv2Camera = 2 
+        wv2Geolocation = 3
+        wv2Notifications = 4
+        wv2Sensors = 5
+        wv2ClipboardRead = 6
+    End Enum
+    
+    Enum wv2PermissionState      ' COREWEBVIEW2_PERMISSION_STATE
+        wv2StateDefault = 0
+        wv2StateAllow = 1
+        wv2StateDeny = 2
+    End Enum
+    
+    Enum wv2ErrorStatus      ' COREWEBVIEW2_WEB_ERROR_STATUS
+        wv2StateUnknown = 0
+        wv2CertificateCommonNameIsIncorrect = 1
+        wv2CertificateExpired = 2
+        wv2ClientCertificateContainsErrors = 3
+        wv2CertificateRevoked = 4
+        wv2CertificateIsInvalid = 5
+        wv2ServerUnreachable = 6
+        wv2Timeout = 7
+        wv2ErrorHttpInvalidServerResponse = 8
+        wv2ConnectionAborted = 9
+        wv2ConnectionReset = 10
+        wv2Disconnected = 11
+        wv2CannotConnect = 12
+        wv2HostNameNotResolved = 13
+        wv2OperationCanceled = 14
+        wv2RedirectFailed = 15
+        wv2UnexpectedError = 16
+        wv2ValidAuthenticationCredentialsRequired = 17
+        wv2ValidProxyAuthenticationRequired = 18
+    End Enum
+    
+    Enum wv2KeyEventKind        ' COREWEBVIEW2_KEY_EVENT_KIND
+        wv2EventKeyDown = 0
+        wv2EventKeyUp = 1
+        wv2EventSystemKeyDown = 2
+        wv2EventSystemKeyUp = 3
+    End Enum
+    
+    Enum wv2WebResourceContext  ' COREWEBVIEW2_WEB_RESOURCE_CONTEXT
+        wv2All = 0
+        wv2Document = 1
+        wv2Stylesheet = 2
+        wv2Image = 3
+        wv2Media = 4
+        wv2Font = 5
+        wv2Script = 6
+        wv2XMLHttpRequest = 7
+        wv2Fetch = 8
+        wv2TextTrack = 9
+        wv2EventSource = 10
+        wv2WebSocket = 11
+        wv2Manifest = 12
+        wv2SignedExchange = 13
+        wv2Ping = 14
+        wv2CspViolationReport = 15
+        wv2Other = 16
+    End Enum
+    
+    Enum wv2ProcessFailedKind   ' COREWEBVIEW2_PROCESS_FAILED_KIND
+        wv2BrowserProcessExited = 0
+        wv2RenderProcessExited = 1
+        wv2RenderProcessUnresponsive = 2
+        wv2FrameRenderProcessExited = 3
+        wv2UtilityProcessExited = 4
+        wv2SandboxHelperProcessExited = 5
+        wv2GpuProcessExited = 6
+        wv2PpapiPluginProcessExited = 7
+        wv2PpapiBrokerProcessExited = 8
+        wv2UnknownProcessExited = 9
+    End Enum
+    
+    Enum wv2ScriptDialogKind    ' COREWEBVIEW2_SCRIPT_DIALOG_KIND
+        wv2DialogAlert = 0
+        wv2DialogConfirm = 1
+        wv2DialogPrompt = 2
+        wv2DialogBeforeUnload = 3
+    End Enum
+    
+    Enum wv2HostResourceAccessKind     ' COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND
+        wv2ResourceDeny = 0
+        wv2ResourceAllow = 1
+        wv2ResourceDenyCors = 2
+    End Enum
+    
+    Enum wv2PrintOrientation             ' COREWEBVIEW2_PRINT_ORIENTATION
+        wv2PrintPortrait = 0
+        wv2PrintLandscape = 1
+    End Enum
+    
+    Enum wv2DefaultDownloadCornerAlign      ' COREWEBVIEW2_DEFAULT_DOWNLOAD_DIALOG_CORNER_ALIGNMENT
+        wv2CornerTopLeft = 0
+        wv2CornerTopRight = 1
+        wv2CornerBottomLeft = 2
+        wv2CornerBottomRight = 3
+    End Enum
+    
+End Module

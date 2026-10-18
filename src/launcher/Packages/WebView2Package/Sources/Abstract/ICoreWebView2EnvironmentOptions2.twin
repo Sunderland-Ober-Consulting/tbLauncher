@@ -1,0 +1,13 @@
+
+[InterfaceId("FF85C98A-1BA7-4A6B-90C8-2B752C89E9E2")]
+Private Interface ICoreWebView2EnvironmentOptions2 Extends stdole.IUnknown
+    Property Get ExclusiveUserDataFolderAccess() As Long
+    Property Let ExclusiveUserDataFolderAccess(ByVal value As Long)
+End Interface
+
+[InterfaceId("0ae35d64-c47f-4464-814e-259c345d1501")]
+Private Interface ICoreWebView2EnvironmentOptions5 Extends stdole.IUnknown
+    Property Get EnableTrackingPrevention() As Long
+    Property Let EnableTrackingPrevention(ByVal value As Long)
+End Interface
+ 

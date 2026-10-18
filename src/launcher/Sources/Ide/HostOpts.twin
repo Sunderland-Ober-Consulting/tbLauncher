@@ -1,0 +1,194 @@
+' tblaunch ide's command line and its log.
+'
+'   tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>]
+'         [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>]
+'
+'   [--buildAndExit32 | --buildAndExit64]
+'
+' <project> is handed to the page through GetCmdLine, as twinBASIC.exe hands its
+' argument, and so are --buildAndExit32 and --buildAndExit64, the page's own options.
+' Any other token that starts with - is refused (exit 2), and IdeCmd.Start checks the
+' command line before any window, page server or WebView2 exists: a mistyped test
+' command line shows nothing (2026-10-18: an unknown option handed on once opened the
+' IDE on the user's desktop). --ide finds the install as tblaunch does (else TB_IDE, else the newest
+' install on the Desktop). --settings keeps the IDE state under another GetSetting
+' app: reads look there first and then in twinBASIC_IDE, writes go only there.
+' --no-save drops every write of IDE state. --udf is the WebView2 profile (default
+' %LOCALAPPDATA%\tblaunch\ide). --answer-dialogs takes the page's alert, confirm and
+' prompt boxes (which nobody can answer on a private desktop) into the log and
+' accepts them. --exit-after ends the host after that many seconds, after writing
+' the page to --shot as a PNG when that is given. --size is the window's outer size
+' in logical pixels; without it the window takes the rectangle and state the IDE saved
+' (the Window key of the IDE state, in physical pixels), else 1280x880, and saves them at exit.
+'
+' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
+' start (no install, the page server, the WebView2); 2 a mistake in the command line.
+Module HostOpts
+
+    Public Project As String
+    Public PassOn As String
+    Public IdeArg As String
+    Public SettingsApp As String
+    Public NoSave As Boolean
+    Public Udf As String
+    Public LogFile As String
+    Public AnswerDialogs As Boolean
+    Public ExitAfterMs As Long
+    Public ShotFile As String
+    Public WinWidth As Long = 1280
+    Public WinHeight As Long = 880
+    Public SizeGiven As Boolean
+
+    Private parsed As Boolean
+    Private parseResult As String
+    Private t0 As Double
+    Private freq As LongLong
+
+    ' Milliseconds on the performance counter.
+    Public Function NowMs() As Double
+        If freq = 0 Then QueryPerformanceFrequency freq
+        Return Proc.NowTicks() * 1000# / freq
+    End Function
+
+    ' Parses the command line once (later calls give the first answer). "" when it is good,
+    ' else what is wrong.
+    Public Function Parse() As String
+        If parsed Then Return parseResult
+        parsed = True
+        t0 = NowMs()
+        parseResult = ParseArgs()
+        Return parseResult
+    End Function
+
+    Private Function ParseArgs() As String
+        Dim n As Long
+        Dim argv As LongPtr = CommandLineToArgvW(GetCommandLineW(), n)
+        Dim a() As String
+        Dim i As Long
+        If n > 0 Then
+            ReDim a(0 To n - 1)
+            For i = 0 To n - 1
+                Dim p As LongPtr
+                GetMemPtr argv + i * LenB(p), p
+                a(i) = WStr(p)
+            Next
+            LocalFree argv
+        End If
+        Dim v As String
+        ' a(0) is the program and a(1) the verb, ide
+        i = 2
+        Do While i < n
+            Select Case LCase$(a(i))
+                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size"
+                    If i + 1 >= n Then Return a(i) & " needs a value"
+                    v = a(i + 1)
+                    Select Case LCase$(a(i))
+                        Case "--ide": IdeArg = v
+                        Case "--settings": SettingsApp = v
+                        Case "--udf": Udf = v
+                        Case "--log": LogFile = v
+                        Case "--shot": ShotFile = v
+                        Case "--exit-after"
+                            If Not IsNumeric(v) Then Return "--exit-after needs seconds"
+                            ExitAfterMs = CLng(CDbl(v) * 1000)
+                        Case "--size"
+                            Dim x As Long = InStr(LCase$(v), "x")
+                            If x < 2 Then Return "--size needs <w>x<h>"
+                            WinWidth = CLng(Val(Left$(v, x - 1)))
+                            WinHeight = CLng(Val(Mid$(v, x + 1)))
+                            If WinWidth < 200 Or WinHeight < 200 Then Return "--size is too small"
+                            SizeGiven = True
+                    End Select
+                    i += 2
+                Case "--no-save"
+                    NoSave = True
+                    i += 1
+                Case "--answer-dialogs"
+                    AnswerDialogs = True
+                    i += 1
+                Case "--buildandexit32", "--buildandexit64"
+                    PassOn = PassOn & " " & a(i)
+                    i += 1
+                Case Else
+                    ' anything else that looks like an option is a mistake: refused before any window exists
+                    If Left$(a(i), 1) = "-" Then
+                        Return "unknown option " & a(i)
+                    ElseIf Len(Project) = 0 Then
+                        Project = a(i)
+                    Else
+                        Return "more than one project: " & a(i)
+                    End If
+                    i += 1
+            End Select
+        Loop
+        If Len(ShotFile) > 0 And ExitAfterMs = 0 Then Return "--shot needs --exit-after"
+        If Len(Project) > 0 Then Project = Install.FullPath(Project)
+        Return ""
+    End Function
+
+    ' "" when the IDE state may be written; else why not. A tool that starts tblaunch ide (its standard output is a file
+    ' or a pipe, not a console) must pass --no-save or --settings <app>, so that the user's own IDE state is never
+    ' written by a test (the docs repo's IDE_FLAGS rule; launcher-re 21, 2026-10-18). A person at a console may use the
+    ' shipped IDE's state, as twinBASIC.exe does.
+    Public Function StateGuard() As String
+        If NoSave Or Len(SettingsApp) > 0 Then Return ""
+        Dim mode As Long
+        If GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), mode) <> 0 Then Return ""
+        Return "standard output is not a console, so a tool is starting this: pass --no-save or --settings <app>, so that the user's IDE state is not written"
+    End Function
+
+    ' What GetCmdLine answers: the arguments after the program, as the page parses them.
+    Public Function PageCmdLine() As String
+        Dim s As String
+        If Len(Project) > 0 Then s = """" & Project & """"
+        s = s & PassOn
+        Return Trim$(s)
+    End Function
+
+    ' One line to standard output and to --log, prefixed with milliseconds since start.
+    Public Sub LogLine(ByVal Text As String)
+        Dim line As String = Format$(NowMs() - t0, "0.0") & " " & Text
+        WriteOut line & vbCrLf
+        If Len(LogFile) > 0 Then
+            On Error Resume Next
+            Dim f As Integer = FreeFile
+            Open LogFile For Append As #f
+            Print #f, line
+            Close #f
+        End If
+    End Sub
+
+    ' A shortened, one-line form of a value for the log.
+    Public Function Brief(ByVal V As Variant, Optional ByVal Max As Long = 160) As String
+        Dim s As String
+        If IsMissing(V) Then Return "(missing)"
+        If IsArray(V) Then Return "(array)"
+        If IsObject(V) Then Return "(object)"
+        If IsNull(V) Then Return "null"
+        If VarType(V) = vbString Then
+            s = """" & Replace(Replace(V, vbCr, "\r"), vbLf, "\n") & """"
+        Else
+            s = CStr(V)
+        End If
+        If Len(s) > Max Then s = Left$(s, Max) & "... (" & CStr(Len(s)) & " chars)"
+        Return s
+    End Function
+
+    Private Sub WriteOut(ByVal s As String)
+        Dim h As LongPtr = GetStdHandle(STD_OUTPUT_HANDLE)
+        If h = 0 Or h = INVALID_HANDLE_VALUE Then Exit Sub
+        Dim mode As Long
+        Dim written As Long
+        If GetConsoleMode(h, mode) <> 0 Then
+            WriteConsoleW h, StrPtr(s), Len(s), written, 0
+            Exit Sub
+        End If
+        Dim n As Long = WideCharToMultiByte(CP_UTF8, 0, StrPtr(s), Len(s), 0, 0, 0, 0)
+        If n <= 0 Then Exit Sub
+        Dim b() As Byte
+        ReDim b(0 To n - 1)
+        WideCharToMultiByte CP_UTF8, 0, StrPtr(s), Len(s), VarPtr(b(0)), n, 0, 0
+        WriteFile h, VarPtr(b(0)), n, written, 0
+    End Sub
+
+End Module

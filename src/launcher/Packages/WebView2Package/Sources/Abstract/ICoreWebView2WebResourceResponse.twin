@@ -1,0 +1,10 @@
+[InterfaceId("aafcc94f-fa27-48fd-97df-830ef75aaec9")]
+Private Interface ICoreWebView2WebResourceResponse Extends stdole.IUnknown
+    Property Get Content() As VB.IStream
+    Property Set Content(ByVal Value As VB.IStream)
+    Property Get Headers() As ICoreWebView2HttpResponseHeaders
+    Property Get StatusCode() As Long
+    Property Let StatusCode(ByVal Value As Long)
+    Property Get ReasonPhrase() As LongPtr
+    Property Let ReasonPhrase(ByVal Value As LongPtr)
+End Interface

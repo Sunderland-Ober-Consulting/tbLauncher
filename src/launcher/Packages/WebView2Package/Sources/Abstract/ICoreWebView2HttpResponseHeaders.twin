@@ -1,0 +1,9 @@
+[InterfaceId("03c5ff5a-9b45-4a88-881c-89a9f328619c")]
+Private Interface ICoreWebView2HttpResponseHeaders Extends stdole.IUnknown
+    Sub AppendHeader(ByVal name As String, ByVal value As String)
+    Function Contains(ByVal name As String) As Long
+    Function GetHeader(ByVal name As String) As LongPtr
+    Function GetHeaders(ByVal name As String) As ICoreWebView2HttpHeadersCollectionIterator
+    Function GetIterator() As ICoreWebView2HttpHeadersCollectionIterator
+End Interface
+ 

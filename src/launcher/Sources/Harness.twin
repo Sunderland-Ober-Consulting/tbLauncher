@@ -18,7 +18,11 @@
 ' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 8
+    Public Const CONTRACT_VERSION As Long = 9
+    ' The version a person reads: <contract>.<n>, n counting the installs within that contract. It is set by hand, with
+    ' the project's version in Settings (versionMajor.versionMinor.0.0) and a section of CHANGELOG.md; build.mjs refuses
+    ' an install where the three disagree, or where the sources changed and this did not (CONTRACT.md section 9).
+    Public Const TBLAUNCH_VERSION As String = "9.0"
     Public Const FILE_VERSION As Long = 1
 
     Public Const HP_HANDSHAKE As Long = 0
@@ -420,8 +424,8 @@ Module Harness
     ' ---- tblaunch --version ------------------------------------------------------------------
 
     ' tblaunch --version [--json] [--harness <file>] [per-phase options]: the contract version, alone on a line
-    ' (text), or {"contractVersion":N,"timeouts":{...},"liveness":true} with the effective timeouts, in seconds, and
-    ' whether the liveness rules are on (--liveness, TB_LIVENESS).
+    ' (text), or {"contractVersion":N,"version":"N.n","timeouts":{...},"liveness":true} with tblaunch's version, the
+    ' effective timeouts, in seconds, and whether the liveness rules are on (--liveness, TB_LIVENESS).
     Public Function CmdVersion(ByRef args() As String) As Long
         Dim asJson As Boolean = False
         Dim i As Long = 2
@@ -447,7 +451,7 @@ Module Harness
         Loop
         If Not Resolve() Then Return 2
         If asJson Then
-            Out "{""contractVersion"":" & CStr(CONTRACT_VERSION) & ",""timeouts"":" & TimeoutsJson() & ",""liveness"":" & IIf(mLiveness, "true", "false") & "}"
+            Out "{""contractVersion"":" & CStr(CONTRACT_VERSION) & ",""version"":""" & TBLAUNCH_VERSION & """,""timeouts"":" & TimeoutsJson() & ",""liveness"":" & IIf(mLiveness, "true", "false") & "}"
         Else
             Out CStr(CONTRACT_VERSION)
         End If

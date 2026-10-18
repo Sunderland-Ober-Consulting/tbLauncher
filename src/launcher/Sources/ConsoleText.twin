@@ -1,0 +1,254 @@
+' ConsoleText.twin: how the IDE page reads text, as Session uses it. The DEBUGGER CONSOLE's lines (an output event's
+' HTML as its textContent, PlainText; JavaScript's notion of white space, JsTrim), the problems panel's rows
+' (CleanText, SeverityLabel, LineAndColumn, UriBaseName, CountOf), and tbbuild's rules for a build log's lines
+' (IsFailureLine, IsLlvmRefusalLine; contract 2.2). Every procedure is a function of its arguments: no state.
+Module ConsoleText
+
+    ' JavaScript's \s: what String.prototype.trim and the page's regular expressions call white space.
+    Public Function IsJsSpace(ByVal C As Long) As Boolean
+        Select Case C
+            Case 9 To 13, 32, 160, &H1680&, &H2000& To &H200A&, &H2028&, &H2029&, &H202F&, &H205F&, &H3000&, &HFEFF&
+                Return True
+        End Select
+        Return False
+    End Function
+
+    Public Function JsTrim(ByVal Text As String) As String
+        Dim a As Long = 1
+        Dim z As Long = Len(Text)
+        Do While a <= z
+            If Not IsJsSpace(AscW(Mid$(Text, a, 1)) And &HFFFF&) Then Exit Do
+            a += 1
+        Loop
+        Do While z >= a
+            If Not IsJsSpace(AscW(Mid$(Text, z, 1)) And &HFFFF&) Then Exit Do
+            z -= 1
+        Loop
+        Return Mid$(Text, a, z - a + 1)
+    End Function
+
+    ' The row text as the problems panel shows it: every <...> becomes a space, runs of white space
+    ' become one space, and the ends are trimmed.
+    Public Function CleanText(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim pos As Long = 1
+        Dim lt As Long
+        Dim gt As Long
+        Do
+            lt = InStr(pos, Text, "<", vbBinaryCompare)
+            If lt = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            gt = InStr(lt + 1, Text, ">", vbBinaryCompare)
+            If gt = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            b.Append Mid$(Text, pos, lt - pos)
+            b.Append " "
+            pos = gt + 1
+        Loop
+        Dim t As String = b.Value()
+        Dim o As New JsonBuf
+        Dim i As Long
+        Dim c As Long
+        Dim gap As Boolean = False
+        For i = 1 To Len(t)
+            c = AscW(Mid$(t, i, 1)) And &HFFFF&
+            If IsJsSpace(c) Then
+                gap = True
+            Else
+                If gap And o.Length > 0 Then o.AppendUnit 32
+                gap = False
+                o.AppendUnit c
+            End If
+        Next
+        Return o.Value()
+    End Function
+
+    ' What an element's textContent would be: tags dropped, character references decoded.
+    Public Function PlainText(ByVal Html As String) As String
+        Dim b As New JsonBuf
+        Dim i As Long = 1
+        Dim n As Long = Len(Html)
+        Dim ch As String
+        Dim j As Long
+        Dim v As Long
+        Do While i <= n
+            ch = Mid$(Html, i, 1)
+            If ch = "<" Then
+                j = InStr(i + 1, Html, ">")
+                If j = 0 Then
+                    b.Append Mid$(Html, i)
+                    Exit Do
+                End If
+                i = j + 1
+            ElseIf ch = "&" Then
+                j = InStr(i + 1, Html, ";")
+                v = -1
+                If j > 0 And j - i <= 10 Then v = EntityCode(Mid$(Html, i + 1, j - i - 1))
+                If v > 0 Then
+                    b.AppendUnit v
+                    i = j + 1
+                Else
+                    b.Append ch
+                    i += 1
+                End If
+            Else
+                b.Append ch
+                i += 1
+            End If
+        Loop
+        Return b.Value()
+    End Function
+
+    ' The code of an HTML character reference (the five named ones, nbsp, &#nn; and &#xhh;), or -1.
+    Public Function EntityCode(ByVal E As String) As Long
+        Select Case E
+            Case "amp"
+                Return 38
+            Case "lt"
+                Return 60
+            Case "gt"
+                Return 62
+            Case "quot"
+                Return 34
+            Case "apos"
+                Return 39
+            Case "nbsp"
+                Return 160
+        End Select
+        Dim v As Long = 0
+        Dim i As Long
+        Dim c As Long
+        If Left$(E, 2) = "#x" Or Left$(E, 2) = "#X" Then
+            If Len(E) < 3 Or Len(E) > 6 Then Return -1
+            For i = 3 To Len(E)
+                c = AscW(Mid$(E, i, 1))
+                If c >= 48 And c <= 57 Then
+                    v = v * 16 + (c - 48)
+                ElseIf c >= 97 And c <= 102 Then
+                    v = v * 16 + (c - 87)
+                ElseIf c >= 65 And c <= 70 Then
+                    v = v * 16 + (c - 55)
+                Else
+                    Return -1
+                End If
+            Next
+        ElseIf Left$(E, 1) = "#" Then
+            If Len(E) < 2 Or Len(E) > 6 Then Return -1
+            For i = 2 To Len(E)
+                c = AscW(Mid$(E, i, 1))
+                If c < 48 Or c > 57 Then Return -1
+                v = v * 10 + (c - 48)
+            Next
+        Else
+            Return -1
+        End If
+        If v < 1 Or v > 65535 Then Return -1
+        Return v
+    End Function
+
+    ' The line feeds in Text from position From on.
+    Public Function CountLf(ByRef Text As String, ByVal From As Long) As Long
+        Dim n As Long = 0
+        Dim p As Long = InStr(From, Text, vbLf)
+        Do While p > 0
+            n += 1
+            p = InStr(p + 1, Text, vbLf)
+        Loop
+        Return n
+    End Function
+
+    ' tbbuild's BUILD_FAILED and BUILD_CRASHED.
+    Public Function IsFailureLine(ByVal L As String) As Boolean
+        Dim rest As String = ""
+        If StartsWith(L, "[LINKER] ") Then
+            rest = Mid$(L, Len("[LINKER] ") + 1)
+        ElseIf StartsWith(L, "[BUILD] ") Then
+            rest = Mid$(L, Len("[BUILD] ") + 1)
+        End If
+        If Len(rest) > 0 Then
+            If WordStart(rest, "FAILED") Or WordStart(rest, "ERROR") Or WordStart(rest, "failed") Then Return True
+        End If
+        If StartsWith(L, "[LINKER] compilation (codegen) error") Then Return True
+        If StartsWith(L, "LLVM compilation error in ") Then Return True
+        If InStr(L, "NATIVE EXCEPTION:") > 0 Then Return True
+        Return False
+    End Function
+
+    ' A line of the form "LLVM compilation error in '<Proc>': ..." or "codegen error occurred when compiling '<Proc>':
+    ' ...", with or without a "[LLVM] " prefix.
+    Public Function IsLlvmRefusalLine(ByVal L As String) As Boolean
+        Dim s As String = L
+        If StartsWith(s, "[LLVM] ") Then s = Mid$(s, Len("[LLVM] ") + 1)
+        If StartsWith(s, "LLVM compilation error in ") Then Return True
+        If StartsWith(s, "codegen error occurred when compiling ") Then Return True
+        Return False
+    End Function
+
+    ' S starts with W and the next character, if any, is not a word character (a regular expression's \b).
+    Public Function WordStart(ByVal S As String, ByVal W As String) As Boolean
+        If Not StartsWith(S, W) Then Return False
+        If Len(S) = Len(W) Then Return True
+        Dim c As String = Mid$(S, Len(W) + 1, 1)
+        Return InStr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", c) = 0
+    End Function
+
+    Public Function StartsWith(ByVal S As String, ByVal P As String) As Boolean
+        Return StrComp(Left$(S, Len(P)), P, vbBinaryCompare) = 0
+    End Function
+
+    Public Function SameText(ByVal A As String, ByVal B As String) As Boolean
+        Return StrComp(A, B, vbBinaryCompare) = 0
+    End Function
+
+    Public Function SeverityLabel(ByVal Sev As JsonValue) As String
+        If Sev Is Nothing Then Return "{SEVERITYundefined}"
+        If Sev.Kind = jkNumber And Sev.IsInteger Then
+            Select Case Sev.IntValue
+                Case 1
+                    Return "{ERROR}"
+                Case 2
+                    Return "{WARNING}"
+                Case 3
+                    Return "{INFO}"
+                Case 4
+                    Return "{HINT}"
+            End Select
+            Return "{SEVERITY" & CStr(Sev.IntValue) & "}"
+        End If
+        Return "{SEVERITY" & Json.Serialize(Sev) & "}"
+    End Function
+
+    ' A diagnostic's range.start.line and .character, plus one each, as the panel shows them.
+    Public Sub LineAndColumn(ByVal D As JsonValue, ByRef LineNo As Long, ByRef ColNo As Long)
+        Dim r As JsonValue = D.Find("range")
+        If r Is Nothing Then Exit Sub
+        If r.Kind <> jkObject Then Exit Sub
+        Dim s As JsonValue = r.Find("start")
+        If s Is Nothing Then Exit Sub
+        If s.Kind <> jkObject Then Exit Sub
+        Dim v As JsonValue = s.Find("line")
+        If Not v Is Nothing Then
+            If v.Kind = jkNumber And v.IsInteger Then LineNo = CLng(v.IntValue) + 1
+        End If
+        Set v = s.Find("character")
+        If Not v Is Nothing Then
+            If v.Kind = jkNumber And v.IsInteger Then ColNo = CLng(v.IntValue) + 1
+        End If
+    End Sub
+
+    Public Function CountOf(ByVal Doc As JsonValue, ByVal Member As String) As Long
+        Dim v As JsonValue = Doc.Find(Member)
+        If v Is Nothing Then Return 0
+        If v.Kind = jkNumber And v.IsInteger Then Return CLng(v.IntValue)
+        Return 0
+    End Function
+
+    Public Function UriBaseName(ByVal Uri As String) As String
+        Return Mid$(Uri, InStrRev(Uri, "/") + 1)
+    End Function
+
+End Module

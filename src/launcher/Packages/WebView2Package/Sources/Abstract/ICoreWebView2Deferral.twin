@@ -1,0 +1,4 @@
+[InterfaceId("c10e7f7b-b585-46f0-a623-8befbf3e4ee0")]
+Private Interface ICoreWebView2Deferral Extends stdole.IUnknown
+    Sub Complete()
+End Interface 

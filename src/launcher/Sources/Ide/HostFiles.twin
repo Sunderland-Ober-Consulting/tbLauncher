@@ -1,0 +1,134 @@
+' File and folder helpers for the host's members, and Later: work a host call must
+' not do inside the call (anything that touches the WebView2 control, which would
+' deadlock a non-deferred host object; plan/facts-host.md section 1.1) goes on a
+' queue that a thread timer drains on the message loop.
+Module HostFiles
+
+    Private Declare PtrSafe Function ExpandEnvironmentStringsW Lib "kernel32" (ByVal lpSrc As LongPtr, ByVal lpDst As LongPtr, ByVal nSize As Long) As Long
+    Private Declare PtrSafe Function SHCreateDirectoryExW Lib "shell32" (ByVal hwnd As LongPtr, ByVal pszPath As LongPtr, ByVal psa As LongPtr) As Long
+    Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Function KillTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr) As Long
+
+    Private laterActions As New Collection
+    Private laterArgs As New Collection
+    Private laterTimer As LongPtr
+    Private timerWhich As New Collection
+
+    Public Function ExpandEnv(ByVal S As String) As String
+        Dim n As Long = ExpandEnvironmentStringsW(StrPtr(S), 0, 0)
+        If n <= 0 Then Return S
+        Dim buf As String = String$(n, vbNullChar)
+        ExpandEnvironmentStringsW StrPtr(S), StrPtr(buf), n
+        Return Left$(buf, n - 1)
+    End Function
+
+    Public Function WithSlash(ByVal Path As String) As String
+        If Right$(Path, 1) = "\" Then Return Path
+        Return Path & "\"
+    End Function
+
+    Public Sub EnsureFolder(ByVal Path As String)
+        SHCreateDirectoryExW 0, StrPtr(Path), 0
+    End Sub
+
+    ' The file's bytes in Data; the byte count, or -1 when it cannot be read.
+    Public Function ReadBytes(ByVal Path As String, ByRef Data() As Byte) As Long
+        Dim h As LongPtr = CreateFileW(StrPtr(Path), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then Return -1
+        Dim size As LongLong
+        GetFileSizeEx h, size
+        If size <= 0 Then
+            CloseHandle h
+            Return 0
+        End If
+        ReDim Data(0 To CLng(size) - 1)
+        Dim got As Long
+        Dim ok As Long = ReadFile(h, VarPtr(Data(0)), CLng(size), got, 0)
+        CloseHandle h
+        If ok = 0 Or got <> CLng(size) Then Return -1
+        Return got
+    End Function
+
+    ' The file's text as UTF-8 (a byte order mark dropped); "" when it cannot be read.
+    Public Function ReadText(ByVal Path As String) As String
+        Dim b() As Byte
+        Dim n As Long = ReadBytes(Path, b)
+        If n <= 0 Then Return ""
+        Return Proc.Utf8Text(VarPtr(b(0)), n)
+    End Function
+
+    Public Function ReadBase64(ByVal Path As String) As String
+        Dim b() As Byte
+        If ReadBytes(Path, b) <= 0 Then Return ""
+        Return Base64.Encode(b)
+    End Function
+
+    ' The names in Folder, folders (Dirs) or files (not Dirs), in the order the file
+    ' system gives them, joined with "?". Prefix, when given, must start each name
+    ' (compared without regard to case).
+    Public Function ListNames(ByVal Folder As String, ByVal Dirs As Boolean, Optional ByVal Prefix As String = "") As String
+        ' WIN32_FIND_DATAW: 592 bytes; dwFileAttributes at 0, cFileName at 44.
+        Dim data(0 To 591) As Byte
+        Dim pattern As String = WithSlash(Folder) & "*"
+        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then Return ""
+        Dim result As String
+        Dim nm As String
+        Dim attrs As Long
+        Dim isDir As Boolean
+        Do
+            GetMem4 VarPtr(data(0)), attrs
+            nm = WStr(VarPtr(data(44)))
+            isDir = (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0
+            If nm <> "." And nm <> ".." And isDir = Dirs Then
+                If Len(Prefix) = 0 Or StrComp(Left$(nm, Len(Prefix)), Prefix, vbTextCompare) = 0 Then
+                    If Len(result) > 0 Then result = result & "?"
+                    result = result & nm
+                End If
+            End If
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        Return result
+    End Function
+
+    ' ---- timers -------------------------------------------------------------------------
+
+    ' HostForm.TimerFired(Which) after Ms milliseconds, once.
+    Public Sub After(ByVal Ms As Long, ByVal Which As String)
+        Dim id As LongPtr = SetTimer(0, 0, Ms, AddressOf TimerTick)
+        timerWhich.Add Which, "t" & CStr(id)
+    End Sub
+
+    Private Sub TimerTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
+        KillTimer 0, idEvent
+        Dim w As String
+        On Error Resume Next
+        w = timerWhich("t" & CStr(idEvent))
+        timerWhich.Remove "t" & CStr(idEvent)
+        On Error GoTo 0
+        If Len(w) > 0 Then HostForm.TimerFired w
+    End Sub
+
+    ' ---- Later ------------------------------------------------------------------------
+
+    Public Sub Later(ByVal Action As String, Optional ByVal Arg As Variant)
+        laterActions.Add Action
+        If IsMissing(Arg) Then laterArgs.Add Empty Else laterArgs.Add Arg
+        If laterTimer = 0 Then laterTimer = SetTimer(0, 0, 0, AddressOf LaterTick)
+    End Sub
+
+    Private Sub LaterTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
+        KillTimer 0, idEvent
+        laterTimer = 0
+        Dim a As String
+        Dim v As Variant
+        Do While laterActions.Count > 0
+            a = laterActions(1)
+            v = laterArgs(1)
+            laterActions.Remove 1
+            laterArgs.Remove 1
+            HostForm.DoLater a, v
+        Loop
+    End Sub
+
+End Module

@@ -1,0 +1,63 @@
+[COMCreatable(False)]
+Public Class WebView2Response
+    Private Response As ICoreWebView2WebResourceResponse
+    Public HasBeenSet As Boolean = False
+    Sub New(Response As ICoreWebView2WebResourceResponse)
+        Set Me.Response = Response
+    End Sub
+    
+    Public Property Get ContentBytes() As Variant
+        Dim ContentStream As VB.IStream = Response.Content
+        If ContentStream Is Nothing Then Return Empty
+            
+        Dim size As LongLong
+        Dim newPos As LongLong
+        Dim readAmount As Long
+        ContentStream.Seek(0, VB.STREAM_SEEK_END, size)
+        Dim RetVal() As Byte
+        ReDim RetVal(CLng(size) - 1) As Byte
+        ContentStream.Seek(0, VB.STREAM_SEEK_SET, newPos)
+        ContentStream.Read(VarPtr(RetVal(0)), CLng(size), readAmount)
+        Return RetVal
+    End Property
+    
+    Public Property Let ContentBytes(Value As Variant)
+        Dim Data() As Byte
+        Data = Value
+        Set Response.Content = SHCreateMemStream(VarPtr(Data(0)), (UBound(Data) - LBound(Data)) + 1)
+        HasBeenSet = True
+    End Property
+     
+    Public Property Get ContentUTF8() As String
+        Return CStr(StrConv(CStr(ContentBytes), vbFromUTF8))
+    End Property
+    
+    Public Property Let ContentUTF8(ByVal Value As String)
+        Dim utf8String As String = CStr(StrConv(Value, VbStrConv.vbUTF8))
+        Set Response.Content = SHCreateMemStream(StrPtr(utf8String), LenB(utf8String))
+        HasBeenSet = True
+    End Property
+            
+    Public Property Get StatusCode() As Long
+        Return Response.StatusCode
+    End Property
+    
+    Public Property Let StatusCode(Value As Long)
+        Response.StatusCode = Value
+        HasBeenSet = True
+    End Property
+    
+    Public Property Get ReasonPhrase() As String
+        Return WStringToBSTRAndFree(Response.ReasonPhrase)
+    End Property
+    
+    Public Property Let ReasonPhrase(Value As String)
+        Response.ReasonPhrase = StrPtr(Value)
+        HasBeenSet = True
+    End Property
+        
+    Public Property Get Headers() As WebView2ResponseHeaders
+        Return New WebView2ResponseHeaders(Response.Headers)
+    End Property
+    
+End Class

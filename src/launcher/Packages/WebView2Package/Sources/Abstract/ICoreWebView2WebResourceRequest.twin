@@ -1,0 +1,10 @@
+[InterfaceId("97055cd4-512c-4264-8b5f-e3f446cea6a5")]
+Private Interface ICoreWebView2WebResourceRequest Extends stdole.IUnknown
+    Property Get Uri() As LongPtr
+    Property Let Uri(ByVal Value As LongPtr)
+    Property Get Method() As LongPtr
+    Property Let Method(ByVal Value As LongPtr)
+    Property Get Content() As VB.IStream
+    Property Set Content(ByVal Value As VB.IStream)
+    Property Get Headers() As ICoreWebView2HttpRequestHeaders
+End Interface

@@ -6,11 +6,21 @@
 		["../../../../scripts/impexp/src/Sources/Entry.twin", "Sources/Impexp/Entry.twin"],
 		["../../../../scripts/impexp/src/Sources/FileSys.twin", "Sources/Impexp/FileSys.twin"],
 		["../../../../scripts/impexp/src/Sources/Impexp.twin", "Sources/Impexp/Impexp.twin"],
+		["../../../../scripts/impexp/src/Sources/ImpexpSource.twin", "Sources/Impexp/ImpexpSource.twin"],
 		["../../../../scripts/impexp/src/Sources/JsonMember.twin", "Sources/Impexp/JsonMember.twin"],
 		["../../../../scripts/impexp/src/Sources/MainModule.twin", "Sources/Impexp/MainModule.twin"],
 		["../../../../scripts/impexp/src/Sources/Outcome.twin", "Sources/Impexp/Outcome.twin"],
 		["../../../../scripts/impexp/src/Sources/ProjectFormat.twin", "Sources/Impexp/ProjectFormat.twin"],
 		["../../../../scripts/impexp/src/Sources/SelfTest.twin", "Sources/Impexp/SelfTest.twin"],
-		["../../../../scripts/impexp/src/Sources/TextKit.twin", "Sources/Impexp/TextKit.twin"]
+		["../../../../scripts/impexp/src/Sources/TextKit.twin", "Sources/Impexp/TextKit.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerByteList.twin", "Sources/Broker/BrokerByteList.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerConn.twin", "Sources/Broker/BrokerConn.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerLease.twin", "Sources/Broker/BrokerLease.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerMain.twin", "Sources/Broker/BrokerMain.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerPool.twin", "Sources/Broker/BrokerPool.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerRequest.twin", "Sources/Broker/BrokerRequest.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerServer.twin", "Sources/Broker/BrokerServer.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerText.twin", "Sources/Broker/BrokerText.twin"],
+		["../../../../scripts/broker/src/Sources/BrokerWaiter.twin", "Sources/Broker/BrokerWaiter.twin"]
 	]
 }

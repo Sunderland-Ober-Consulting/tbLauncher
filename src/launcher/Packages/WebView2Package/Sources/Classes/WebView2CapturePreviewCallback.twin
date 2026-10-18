@@ -1,0 +1,43 @@
+' Vendored (tblaunch): completes a CapturePreview call. The image is written into a memory stream the
+' call owns; on completion its bytes are read out and the control's CapturePreviewCompleted event is raised
+' at once (not deferred), as WebView2DevToolsProtocolCallback raises DevToolsProtocolResponse.
+[COMCreatable(False)]
+[ClassId("EDC82496-BBEE-4753-BE70-6478BB029230")]
+[InterfaceId("23C5678D-2D96-479B-9292-3D0D4B93CB9E")]
+Private Class WebView2CapturePreviewCallback
+	Implements ICoreWebView2CapturePreviewCompletedHandler
+
+    Private Control As WebView2
+    Private CustomEventId As Variant
+    Public Stream As VB.IStream
+
+    Public Sub New(ByVal Control As WebView2, ByVal CustomEventId As Variant)
+    	Set Me.Control = Control
+        Me.CustomEventId = CustomEventId
+        Set Me.Stream = SHCreateMemStream(0, 0)
+    End Sub
+
+    Private Sub Callback(ByVal errorCode As Long) _
+        Implements ICoreWebView2CapturePreviewCompletedHandler.Invoke
+
+        Dim bytes As Variant = Empty
+        If errorCode = 0 Then bytes = StreamBytes()
+        Set Me.Stream = Nothing
+        RaiseEventByName(Me.Control, "CapturePreviewCompleted", Array(Me.CustomEventId, errorCode, bytes))
+        Set Me.Control = Nothing
+    End Sub
+
+    Private Function StreamBytes() As Variant
+        Dim size As LongLong
+        Dim newPos As LongLong
+        Dim readAmount As Long
+        Me.Stream.Seek(0, VB.STREAM_SEEK_END, size)
+        If size <= 0 Then Return Empty
+        Dim RetVal() As Byte
+        ReDim RetVal(CLng(size) - 1) As Byte
+        Me.Stream.Seek(0, VB.STREAM_SEEK_SET, newPos)
+        Me.Stream.Read(VarPtr(RetVal(0)), CLng(size), readAmount)
+        Return RetVal
+    End Function
+
+End Class

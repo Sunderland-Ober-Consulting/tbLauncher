@@ -1,0 +1,12 @@
+Module WebViewTypes
+    
+    Public Type COREWEBVIEW2_PHYSICAL_KEY_STATUS
+        RepeatCount As Long
+        ScanCode  As Long
+        IsExtendedKey As Long
+        IsMenuKeyDown As Long
+        WasKeyDown As Long
+        IsKeyReleased As Long
+    End Type 
+    
+End Module

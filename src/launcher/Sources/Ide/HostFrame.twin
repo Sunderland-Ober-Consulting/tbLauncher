@@ -1,0 +1,67 @@
+' The window's frame. The page draws its own title bar (menu, title, minimise,
+' maximise, close) unless the RealTitlebar option is on, and says which through
+' ChangeWindowSetting("RealTitlebar", <Boolean>) at every options sync. Without the
+' real title bar the window keeps its usual styles (so snapping, the taskbar's
+' commands and the minimise and maximise animations stay), and WM_NCCALCSIZE gives
+' the caption's height back to the client: the left, right and bottom borders stay
+' (and resize the window), the caption and the top border go. A maximised window
+' extends past the monitor by its border, so its top keeps the border's width.
+' Moving the window is the page's DragFormStart.
+Module HostFrame
+
+    Private Declare PtrSafe Function SetWindowSubclass Lib "comctl32" (ByVal hWnd As LongPtr, ByVal pfnSubclass As LongPtr, ByVal uIdSubclass As LongPtr, ByVal dwRefData As LongPtr) As Long
+    Private Declare PtrSafe Function DefSubclassProc Lib "comctl32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function SetWindowPos Lib "user32" (ByVal hWnd As LongPtr, ByVal hWndInsertAfter As LongPtr, ByVal X As Long, ByVal Y As Long, ByVal cx As Long, ByVal cy As Long, ByVal uFlags As Long) As Long
+    Private Declare PtrSafe Function IsZoomed Lib "user32" (ByVal hWnd As LongPtr) As Long
+
+    Private Const WM_NCCALCSIZE As Long = &H83
+    Private Const SWP_NOSIZE As Long = 1
+    Private Const SWP_NOMOVE As Long = 2
+    Private Const SWP_NOZORDER As Long = 4
+    Private Const SWP_NOACTIVATE As Long = &H10
+    Private Const SWP_FRAMECHANGED As Long = &H20
+
+    Public Frameless As Boolean
+    Private hooked As LongPtr
+
+    Public Sub Hook(ByVal hWnd As LongPtr)
+        If hooked <> 0 Then Exit Sub
+        If SetWindowSubclass(hWnd, AddressOf FrameProc, 1, 0) <> 0 Then hooked = hWnd
+    End Sub
+
+    Public Sub SetFrameless(ByVal hWnd As LongPtr, ByVal Value As Boolean)
+        If Value = Frameless Then Exit Sub
+        Frameless = Value
+        SetWindowPos hWnd, 0, 0, 0, 0, 0, SWP_NOMOVE Or SWP_NOSIZE Or SWP_NOZORDER Or SWP_NOACTIVATE Or SWP_FRAMECHANGED
+    End Sub
+
+    Private Function FrameProc(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr, ByVal uIdSubclass As LongPtr, ByVal dwRefData As LongPtr) As LongPtr
+        If uMsg = WM_NCCALCSIZE And wParam <> 0 And Frameless Then
+            ' lParam is NCCALCSIZE_PARAMS; its first RECT is the proposed window rectangle on the
+            ' way in and the client rectangle on the way out. Let Windows take its borders off,
+            ' then give the top back.
+            Dim top0 As Long
+            Dim left0 As Long
+            Dim left1 As Long
+            GetMem4 lParam, left0
+            GetMem4 lParam + 4, top0
+            DefSubclassProc hWnd, uMsg, wParam, lParam
+            GetMem4 lParam, left1
+            If IsZoomed(hWnd) <> 0 Then
+                PutMem4 lParam + 4, top0 + (left1 - left0)
+            Else
+                ' The page also covers the one-pixel visible border Windows 10 draws inside the
+                ' left and right resize borders, as the shipped window's page does (measured: the
+                ' same client size gives the same pictures; the bottom needs nothing).
+                Dim right1 As Long
+                GetMem4 lParam + 8, right1
+                PutMem4 lParam, left1 - 1
+                PutMem4 lParam + 4, top0
+                PutMem4 lParam + 8, right1 + 1
+            End If
+            Return 0
+        End If
+        Return DefSubclassProc(hWnd, uMsg, wParam, lParam)
+    End Function
+
+End Module

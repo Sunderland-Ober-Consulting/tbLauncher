@@ -1,0 +1,5 @@
+[InterfaceId("efedc989-c396-41ca-83f7-07f845a55724")]
+Private Interface ICoreWebView2DownloadStartingEventHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2DownloadStartingEventArgs)
+End Interface
+ 

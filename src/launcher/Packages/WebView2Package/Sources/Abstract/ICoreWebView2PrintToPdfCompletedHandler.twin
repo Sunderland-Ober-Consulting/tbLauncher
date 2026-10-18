@@ -1,0 +1,5 @@
+[InterfaceId("ccf1ef04-fd8e-4d5f-b2de-0983e41b8c36")]
+Private Interface ICoreWebView2PrintToPdfCompletedHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal errorCode As Long, ByVal isSuccessful As Long)
+End Interface
+ 

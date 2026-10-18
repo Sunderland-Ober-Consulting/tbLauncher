@@ -1,0 +1,6 @@
+[InterfaceId("d33a35bf-1c49-4f98-93ab-006e0533fe1c")]
+Private Interface ICoreWebView2NavigationCompletedEventHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal sender As ICoreWebView2, ByVal Args As ICoreWebView2NavigationCompletedEventArgs)
+End Interface
+
+ 

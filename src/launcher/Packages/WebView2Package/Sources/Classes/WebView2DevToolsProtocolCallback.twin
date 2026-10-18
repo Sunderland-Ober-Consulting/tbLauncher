@@ -1,0 +1,22 @@
+[COMCreatable(False)]
+[ClassId("7F0992DA-7779-422C-A815-9AC88D8E5F0F")]
+[InterfaceId("D944A684-A7D1-4EBB-AFCD-393B311B2ECE")]
+Private Class WebView2DevToolsProtocolCallback
+	Implements ICoreWebView2CallDevToolsProtocolMethodCompletedHandler
+ 
+    Private Control As WebView2
+    Private CustomEventId As String
+
+    Public Sub New(ByVal Control As WebView2, ByVal CustomEventId As String)
+    	Set Me.Control = Control
+        Me.CustomEventId = CustomEventId
+    End Sub
+
+    Private Sub Callback(ByVal errorCode As Long, ByVal returnObjectAsJson As LongPtr) _
+        Implements ICoreWebView2CallDevToolsProtocolMethodCompletedHandler.Invoke
+        
+        Dim jsonResponse As String = WStringToBSTR(returnObjectAsJson)
+        RaiseEventByName(Me.Control, "DevToolsProtocolResponse", Array(Me.CustomEventId, jsonResponse))
+    End Sub
+
+End Class

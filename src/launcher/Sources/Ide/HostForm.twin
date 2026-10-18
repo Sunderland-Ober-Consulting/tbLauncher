@@ -1,0 +1,250 @@
+[FormDesignerId("3E5A8C71-2B94-4D0F-A6E3-71C9B25D8F41")]
+[PredeclaredId]
+Class HostForm
+    ' The IDE window: one WebView2 that shows the shipped page, served by the shipped
+    ' page server, with hostAppObject (HostApp) added before the page loads. What the
+    ' page needs from its host is plan/facts-host.md; how the shipped shell does it is
+    ' REPORT.md and plan/facts-protocol.md.
+    '
+    ' Host -> page messages sent here: ACTIVATE / DEACTIVATE (title-bar dimming),
+    ' WINDOW-MAXIMIZED / WINDOW-NORMAL (the maximize button), WINDOW-CLOSE (closing the
+    ' window asks the page, which saves or asks and then calls Exit).
+
+    Private Declare PtrSafe Function IsUserAnAdmin Lib "shell32" () As Long
+    Private Declare PtrSafe Function RegGetValueW Lib "advapi32" (ByVal hkey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByRef pdwType As Long, ByRef pvData As Long, ByRef pcbData As Long) As Long
+    Private Declare PtrSafe Function ReleaseCapture Lib "user32" () As Long
+    Private Declare PtrSafe Function SendMessageW Lib "user32" (ByVal hWnd As LongPtr, ByVal Msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+
+    Private Const HKEY_CURRENT_USER As LongPtr = &H80000001
+    Private Const RRF_RT_REG_DWORD As Long = &H10
+    Private Const WM_NCLBUTTONDOWN As Long = &HA1
+    Private Const HTCAPTION As Long = 2
+
+    Private host As HostApp
+    Private ready As Boolean
+    Private lastState As Long = -1
+    Private exitCode As Long
+
+    Sub New()
+    End Sub
+
+    Private Sub Form_Load()
+        Dim why As String = HostOpts.Parse()
+        If Len(why) > 0 Then
+            HostOpts.LogLine "tblaunch ide: " & why
+            Quit 2
+            Exit Sub
+        End If
+        why = HostState.FindInstall()
+        If Len(why) = 0 Then why = HostState.StartPageServer()
+        If Len(why) > 0 Then
+            HostOpts.LogLine "tblaunch ide: " & why
+            Quit 1
+            Exit Sub
+        End If
+        HostOpts.LogLine "install " & HostState.IdeInstallDir
+        Me.Caption = "twinBASIC"
+        HostFrame.Hook Me.hWnd
+        PlaceWindow
+        If HostOpts.ExitAfterMs > 0 Then HostFiles.After HostOpts.ExitAfterMs, "exit-after"
+    End Sub
+
+    ' --size in logical pixels (15 twips each at any DPI); else the rectangle and state the
+    ' IDE saved, in physical pixels; else 1280x880.
+    Private Sub PlaceWindow()
+        If Not HostOpts.SizeGiven Then
+            Dim l As String = IdeSettings.GetS("Window", "Left")
+            Dim t As String = IdeSettings.GetS("Window", "Top")
+            Dim w As String = IdeSettings.GetS("Window", "Width")
+            Dim h As String = IdeSettings.GetS("Window", "Height")
+            If IsNumeric(l) And IsNumeric(t) And IsNumeric(w) And IsNumeric(h) Then
+                If CLng(w) >= 200 And CLng(h) >= 200 Then
+                    Me.Move CLng(l) * Screen.TwipsPerPixelX, CLng(t) * Screen.TwipsPerPixelY, CLng(w) * Screen.TwipsPerPixelX, CLng(h) * Screen.TwipsPerPixelY
+                    If IdeSettings.GetS("Window", "State") = "2" Then Me.WindowState = vbMaximized
+                    Exit Sub
+                End If
+            End If
+        End If
+        Me.Move 0, 0, HostOpts.WinWidth * 15, HostOpts.WinHeight * 15
+    End Sub
+
+    ' The rectangle (when the window is normal) and the state, as the shipped shell keeps
+    ' them; not with --size, which is a test's.
+    Private Sub SaveWindow()
+        If HostOpts.SizeGiven Then Exit Sub
+        On Error Resume Next
+        If Me.WindowState = vbNormal Then
+            IdeSettings.SaveS "Window", "Left", CStr(Me.Left \ Screen.TwipsPerPixelX)
+            IdeSettings.SaveS "Window", "Top", CStr(Me.Top \ Screen.TwipsPerPixelY)
+            IdeSettings.SaveS "Window", "Width", CStr(Me.Width \ Screen.TwipsPerPixelX)
+            IdeSettings.SaveS "Window", "Height", CStr(Me.Height \ Screen.TwipsPerPixelY)
+        End If
+        If Me.WindowState <> vbMinimized Then IdeSettings.SaveS "Window", "State", CStr(Me.WindowState)
+        IdeSettings.SaveS "Window", "RealTitlebar", IIf(HostFrame.Frameless, "0", "1")
+    End Sub
+
+    ' Create comes before Form_Load, so the command line is read here first (Parse runs once;
+    ' a mistake in it is Form_Load's to report).
+    Private Sub WebView_Create() Handles WebView.Create
+        HostOpts.Parse
+        Dim udf As String = HostOpts.Udf
+        If Len(udf) = 0 Then udf = Environ$("LOCALAPPDATA") & "\tblaunch\ide"
+        WebView.EnvironmentOptions.UserDataFolder = udf
+        HostOpts.LogLine "WebView2 profile " & udf
+    End Sub
+
+    Private Sub WebView_Error(ByVal code As Long, ByVal msg As String) Handles WebView.Error
+        HostOpts.LogLine "tblaunch ide: the WebView2 failed: " & Hex$(code) & " " & msg
+        Quit 1
+    End Sub
+
+    Private Sub WebView_Ready() Handles WebView.Ready
+        HostOpts.LogLine "WebView2 ready, browser pid " & WebView.BrowserProcessId
+        If WebView.SupportsUserAgentFeatures Then WebView.UserAgent = "twinBASIC"
+        ' F5 is the IDE's Run key, not the browser's Reload.
+        WebView.AreBrowserAcceleratorKeysEnabled = False
+        If HostOpts.AnswerDialogs Then WebView.AreDefaultScriptDialogsEnabled = False
+        Set host = New HostApp
+        WebView.AddObject "hostAppObject", host, False
+        ready = True
+        HostOpts.LogLine "navigate " & Replace(HostState.PageUrl(), HostState.PageServer.Key, "{key}")
+        WebView.Navigate HostState.PageUrl()
+    End Sub
+
+    Private Sub WebView_NavigationComplete(ByVal IsSuccess As Boolean, ByVal WebErrorStatus As Long) Handles WebView.NavigationComplete
+        HostOpts.LogLine "page loaded: ok=" & IsSuccess & " status=" & WebErrorStatus
+    End Sub
+
+    Private Sub WebView_ProcessFailed(ByVal Kind As wv2ProcessFailedKind) Handles WebView.ProcessFailed
+        HostOpts.LogLine "WebView2 process failed, kind " & CStr(Kind)
+    End Sub
+
+    Private Sub WebView_PermissionRequested(ByVal IsUserInitiated As Boolean, State As wv2PermissionState, ByVal Uri As String, ByVal PermissionKind As wv2PermissionKind) Handles WebView.PermissionRequested
+        ' The page reads the clipboard through the web API (plan/facts-host.md 1.4).
+        If PermissionKind = wv2ClipboardRead Then State = wv2StateAllow Else State = wv2StateDeny
+        HostOpts.LogLine "permission " & CStr(PermissionKind) & " -> " & CStr(State)
+    End Sub
+
+    Private Sub WebView_NewWindowRequested(ByVal IsUserInitiated As Boolean, IsHandled As Boolean, ByVal Uri As String, ByVal HasPosition As Long, ByVal HasSize As Long, ByVal Left As Long, ByVal Top As Long, ByVal Width As Long, ByVal Height As Long, ByVal ShouldDisplayMenuBar As Long, ByVal ShouldDisplayStatus As Long, ByVal ShouldDisplayToolbar As Long, ByVal ShouldDisplayScrollBars As Long) Handles WebView.NewWindowRequested
+        IsHandled = True
+        HostOpts.LogLine "new window refused: " & Uri
+    End Sub
+
+    Private Sub WebView_DownloadStarting(ResultFilePath As String, Cancel As Boolean, Handled As Boolean) Handles WebView.DownloadStarting
+        Cancel = True
+        HostOpts.LogLine "download refused: " & ResultFilePath
+    End Sub
+
+    Private Sub WebView_ScriptDialogOpening(ByVal ScriptDialogKind As wv2ScriptDialogKind, Accept As Boolean, ByVal ResultText As String, ByVal URI As String, ByVal Message As String, ByVal DefaultText As String) Handles WebView.ScriptDialogOpening
+        Accept = True
+        HostOpts.LogLine "page dialog " & CStr(ScriptDialogKind) & " accepted: " & HostOpts.Brief(Message, 400)
+    End Sub
+
+    Private Sub WebView_DevToolsProtocolResponse(ByVal CustomEventId As Variant, ByVal JsonResponse As String) Handles WebView.DevToolsProtocolResponse
+        If CStr(CustomEventId) <> "shot" Then Exit Sub
+        Dim p As Long = InStr(JsonResponse, """data"":""")
+        If p > 0 Then
+            Dim q As Long = InStr(p + 8, JsonResponse, """")
+            Dim png() As Byte = Base64.Decode(Mid$(JsonResponse, p + 8, q - p - 8))
+            On Error Resume Next
+            Kill HostOpts.ShotFile
+            Dim f As Integer = FreeFile
+            Open HostOpts.ShotFile For Binary As #f
+            Put #f, 1, png
+            Close #f
+            HostOpts.LogLine "shot " & HostOpts.ShotFile & " (" & CStr(UBound(png) + 1) & " bytes)"
+            On Error GoTo 0
+        Else
+            HostOpts.LogLine "shot failed: " & HostOpts.Brief(JsonResponse)
+        End If
+        Quit 0
+    End Sub
+
+    Private Sub Form_Activate()
+        Post "ACTIVATE"
+    End Sub
+
+    Private Sub Form_Deactivate()
+        Post "DEACTIVATE"
+    End Sub
+
+    Private Sub Form_Resize()
+        If Me.WindowState = vbMinimized Or Me.WindowState = lastState Then Exit Sub
+        lastState = Me.WindowState
+        If lastState = vbMaximized Then Post "WINDOW-MAXIMIZED" Else Post "WINDOW-NORMAL"
+    End Sub
+
+    Private Sub Form_QueryUnload(Cancel As Integer, UnloadMode As Integer)
+        If HostState.Exiting Or Not ready Then Exit Sub
+        ' The page decides: it saves or asks, then calls Exit.
+        Cancel = True
+        Post "WINDOW-CLOSE"
+    End Sub
+
+    Private Sub Post(ByVal Message As String)
+        If Not ready Then Exit Sub
+        On Error Resume Next
+        WebView.PostWebMessage Message
+    End Sub
+
+    ' ---- what HostApp and the timers ask for ------------------------------------------
+
+    Public Sub DoLater(ByVal Action As String, ByVal Arg As Variant)
+        On Error Resume Next
+        Select Case Action
+            Case "exit": Quit 0
+            Case "title": Me.Caption = CStr(Arg)
+            Case "minimize": Me.WindowState = vbMinimized
+            Case "maximize": Me.WindowState = vbMaximized
+            Case "restore": Me.WindowState = vbNormal
+            Case "post": Post CStr(Arg)
+            Case "titlebar": HostFrame.SetFrameless Me.hWnd, Not CBool(Arg)
+            Case "focus": If ready Then WebView.MoveFocus
+            Case "devtools": If ready Then WebView.OpenDevToolsWindow
+            Case "drag"
+                ReleaseCapture
+                SendMessageW Me.hWnd, WM_NCLBUTTONDOWN, HTCAPTION, 0
+        End Select
+    End Sub
+
+    Public Sub TimerFired(ByVal Which As String)
+        Select Case Which
+            Case "exit-after"
+                HostOpts.LogLine "--exit-after reached"
+                If Len(HostOpts.ShotFile) > 0 And ready Then
+                    WebView.CallDevToolsProtocolMethod "Page.captureScreenshot", "{""format"":""png""}", "shot"
+                    HostFiles.After 3000, "shot-timeout"
+                Else
+                    Quit 0
+                End If
+            Case "shot-timeout"
+                HostOpts.LogLine "shot: no reply in 3 s"
+                Quit 0
+        End Select
+    End Sub
+
+    Public Function TextScaleFactor() As Long
+        Dim v As Long
+        Dim t As Long
+        Dim size As Long = 4
+        Dim subKey As String = "SOFTWARE\Microsoft\Accessibility"
+        Dim valueName As String = "TextScaleFactor"
+        If RegGetValueW(HKEY_CURRENT_USER, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_DWORD, t, v, size) = 0 And v > 0 Then Return v
+        Return 100
+    End Function
+
+    Public Function Elevated() As Boolean
+        Return IsUserAnAdmin() <> 0
+    End Function
+
+    ' Ends the children and the process with Code.
+    Public Sub Quit(ByVal Code As Long)
+        If HostState.Exiting Then Exit Sub
+        HostState.Exiting = True
+        HostOpts.LogLine "exit " & CStr(Code)
+        SaveWindow
+        HostState.EndAll
+        ExitProcess Code
+    End Sub
+
+End Class

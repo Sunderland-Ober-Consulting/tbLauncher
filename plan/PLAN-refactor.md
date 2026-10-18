@@ -170,7 +170,8 @@ impexp builds the whole tree in memory and keeps `BuildTree` private; that is a 
    line goes to impexp. tblaunch's test verb `settings` became `read-settings`. The docs repo's
    `check_impexp_parity.mjs` then takes `tblaunch.exe` itself as `IMPEXP_EXE`; its `--help` and `bogus` commands are
    the two that stay tblaunch's.
-3. **R3: yes**, a correction (after contract 7, with the rebase).
+3. **R3: yes**, a correction (after contract 7, with the rebase). CONTRACT.md 2.1-2.3 and 2.6 are corrected by the
+   tblaunch session (launcher-re 21) after its R2 fix; this branch corrects only `--help` (`Launcher.Usage`), after it.
 
 Shown for version 8 (logs in `experiments/refactor/`): parity of `tblaunch.exe` and `tblaunch64.exe` (20 built-in
 tests and 19 of 21 commands equal to impexp.mjs and impexp.py, the other two tblaunch's own); the split edition on
@@ -179,3 +180,88 @@ smoke, container-check (50 of 50, 23 of 23), harness-defaults-check, compile-che
 55; folder-check 627 of 628. The one failure is contract 6's as well (`--only compile`, 144 of 145 on both builds):
 `bugs/generic-array-type-argument-crash` win32 exits 4 from its folder and its file alike, and the two differ only in
 `liveness`. It is not this change's; it belongs to the liveness work (contract 6), and is open.
+
+## 5. Progress of goal 1
+
+- **R1 done** (after the rebase onto contract 7): `LaunchCmd.twin` is the one driver of `compile`, `build` and `run`, in
+  place of `CompileCmd`, `BuildCmd` and `RunCmd`; every module's options are set in one `Configure`, and
+  `Session.ResultJson(project, extra)` takes the verb's fields in place of the `}]}` splice. Shown unchanged against the
+  contract 8 build before it (`experiments/refactor/base8`): np0-cli-table `--strict-help` 770 of 770 equal (the usage
+  text included); `phase2/json-same.mjs` (new: the same command lines through two exes, times, pids and ports
+  masked) 22 of 22 cases of compile, build and run, `--json` and text, `--exe`, refusals. json-same is known to see a
+  difference: contract 7 against 8 differs in `contractVersion` and nothing else.
+- **R2 done, more simply than planned** (on main 0513274): of Session's 168 module variables only the build's and the
+  run's state (45) was never reset; everything else was reset already, or is an option, an array whose count is
+  reset, or an input `Compile` assigns before use. `ResetBuildRun` (called by `ResetState`) resets that group, and
+  `tools/reset-check.mjs` fails when a variable is neither reset nor of a listed kind (it lists 51 gaps in the old
+  Session, none in the new). That gives the guarantee the Types would have given, in about 60 lines in place of ~700
+  renamed references. Shown unchanged: json-same 22 of 22 against the tip before it.
+- **R5 done in part**: the build's sub-stages are named (`BS_LICENCE`, `BS_REPLY`, `BS_PUSH`, `BS_RUN`,
+  `BS_RAB_OUTPUT` in place of 0 to 4), the ten `inRun = True / WebSocket.Run / inRun = False` waits are one
+  `Wait(limitMs)`, and two comments that gave old limits are corrected. **Not done: one crash watcher.** The two timers
+  differ in what they do (the compile's fails the run with exit 4, the build's only ends the build's wait and the log
+  decides), so merging them would rework crash paths for little gain. Shown unchanged against R2: json-same 22 of 22;
+  `experiments/r39a/demo.mjs` (R1 in compile and build, R2 end and error, R6, each with liveness on and off) gives the
+  same exit, rule and message on both builds; `phase3/1c-a-endbuild.mjs` 13 runs as expected; 3-run-check plain win32
+  1137 of 1137.
+- **R4 done, as moves**: the 22 procedures of Session that read no module state left it (Session 3,315 lines to
+  2,843). `ConsoleText.twin`: how the page reads text (`PlainText`, `JsTrim`, `CleanText`, `SeverityLabel`,
+  `LineAndColumn`, `UriBaseName`, `CountOf`) and tbbuild's rules for a log line (`IsFailureLine`,
+  `IsLlvmRefusalLine`); `PageInputs.twin`: the licence key, the package list and the language JSON, the last two now
+  returning their results through arguments in place of writing Session's variables. Renamed on the way:
+  `sStarts`/`sSame` to `StartsWith`/`SameText`, `BaseName` to `UriBaseName` (impexp's `FileSys` has a public
+  `BaseName`), `SReadFile` to `PageInputs.ReadFileBytes`. Every call left in Session names the module. Session keeps
+  the protocol, the stages, the compile tracker, the build and run state and the result; splitting those further
+  would mean passing that state around, which is not simpler. Shown unchanged against R5: json-same 22 of 22,
+  compile-check 10 of 10, the liveness demo's 12 outcomes the same, 3-run-check plain win32 1137 of 1137.
+- **Order agreed with launcher-re 21 (2026-10-18)**: its R2 fix (contract 7, `Session.twin` around `lvStopEvent`)
+  lands on main first; this branch rebases onto it; R2, R4 and R5 (all of Session) come after that rebase.
+- **R6 closed with nothing to merge**: `Fmt.JsonQuote` and `Json.Quote` are not the same (`Json.Quote` escapes a lone
+  surrogate as JSON.stringify does; `Fmt.JsonQuote` writes it as it is), so merging them would change the output of
+  `spawn` and `read-settings` for such a name; `PageInputs.ReadFileBytes` and `Container.ReadAll` differ in their
+  messages for an empty or huge file; `BoolText` (Launcher, WsCheck) and `ElapsedMs` (Proc, Session) are four lines
+  each, and sharing them would only add a dependency between modules.
+- **R7 done, as shared sources rather than a drift check** (the user's choice, 2026-10-18): the docs repo's
+  `scripts/broker/src/Sources/` took tblaunch's `Broker*` names, `Sub Main` moved to `Program.twin`, and what differs
+  between the two programs went into a module each has its own of, `BrokerHost` (`PROGRAM_NAME`, `VERSION_SUFFIX`,
+  `SERVE_ARGS`, `ServerExe`, `WriteOut`, `WriteErr`; tblaunch's adds `Dispatch`, `CopyForServing`, `RemoveOldCopies`).
+  The shared entry is `BrokerMain.RunArgs(argv)` (not `Command`, which would hide VBA's). Docs `078c491a` and
+  `f453d1ec` (on staging). tblaunch deleted `Sources/Broker/*` and includes the nine modules through `tBLaunch.json`
+  at their old project paths. Shown unchanged against the installed contract 8: the 13 command lines of `broker`
+  (`experiments/refactor/r7-broker-cli.log`, and start, status with version `1.0 tblaunch`, stop on a private pipe)
+  on win32 and win64, np0 strict 770 equal and 0 differ, json-same 22 of 22, compile-check 10 of 10, smoke,
+  handshake-check 55 of 55. tbbroker the same against its HEAD build: broker.test 14 of 14 and the same command lines.
+- **R8 done**: `Opts.ParseTestVerb(args, Names, Values, Places, Count, TooMany)` is the loop of `spawn`,
+  `read-settings` and `pack` once (help, the options with a value through `Launcher.TakeOption`, unknown option, then
+  the first empty place of Places; Count 0 takes any number and keeps none). It keeps the loops' quirks: an empty
+  argument fills no place (`pack "" a b` packs a into b), each refusal is made where the loop reaches its argument,
+  `read-settings` refuses an option before it reads a file. Not smaller (79 lines in, 59 out): the gain is that the
+  three verbs read their arguments one way. Shown unchanged against R7: `experiments/refactor/test-verbs-same.mjs`
+  (new: 56 command lines of the three verbs through both exes, win32 and win64, 0 differ), folder-check pack, refuse
+  and settings 230 of 230, container-check, handshake-check 55 of 55, smoke, np0 strict 770 equal and 0 differ
+  against the installed contract 8.
+- **P1, the shared packer** (the user's word, 2026-10-18: "do the full sharing in two steps"). An agent found about
+  520 lines of Pack.twin duplicating impexp's twinBASIC edition, nearly all of it the folder packer. Step 1 (docs
+  79320105, branch impexp-source, read by tbdocs-10): `Impexp.PackTree(src As ImpexpSource, folderName, out)`, the
+  counterpart of Node's packFiles, with `ImpexpSource.twin` (a class: the disk below a folder; ListNames, KindOf,
+  ReadAll, paths relative with /); ToCrlf copies runs, SortOrdinal is a merge sort, ByteBuilder.Reserve does not
+  overflow (the VB package: impexp import 146 ms to 72 ms wall, tblaunch pack 75 ms); and the packer's folds use
+  TextKit.LowerAscii (U+212A as toLowerCase gives it), which tbdocs-10's new parity case needed. Step 2 (this
+  branch): Pack.PackFolder calls PackTree through `PackSource.twin` (Implements ImpexpSource), whose members are
+  Pack's SourceListNames, SourceKindOf and SourceReadAll: includes, TbRun.twin, the wrap and the sink Settings, depth
+  64, 1 GiB and long paths with their texts. Gone: PackDir, PackFile, the output buffer, SortIndex, CategoryFor,
+  IsCodeFile, LoneLf, ProjectName (401 lines out, 139 in). Settings is read once before ScanWrap, as ProjectName did,
+  so an unreadable Settings is still the failure reported. Shown unchanged against the installed 32d450f3
+  (experiments/refactor/p1-*.log): test-verbs-same 56/56, smoke, container-check, handshake-check 55/55, json-same
+  22/22, compile-check 10/10, np0 0 differ, folder-check 627 of 628 (the one, compile
+  bugs/generic-array-type-argument-crash win32 folder/file liveness, is the open item of RESUME-refactor.md, seen
+  before this change), 3-run-check plain win32 1136 of 1137 (FileSystemTools.md:846 raised error 70 on its temp file;
+  the page again: 28 of 28). Faster: folder-check timing, pack of the VB package median 53.8 ms (installed) to 44.2 ms,
+  launch to diagnostics of a folder 475 to 463 ms.
+- **Modules other programs compile** (launcher-re 21, 2026-10-18): tbide, the IDE host on branch `webview-ide`
+  (`src/ide/`), compiles `Install`, `Base64`, `Win32` and `DllVersion` unchanged through its `tBLaunch.json`. No
+  step here renames, splits or changes the public members of those four; one that has to says so here first, so
+  webview-ide can follow when it rebases. (None of R2 to R6 needs to: R6's file reader lives in `Container`.)
+- **folder-check fails on contract 7 itself** (it does not mask `compiler` and `phases`); told to launcher-re 21, whose
+  file it is. One intermittent false clean (`bugs/filed/static-ctor-args` win32, exit 0 once) did not repeat in 20 runs
+  on contract 7 or 8 (`experiments/refactor/static-ctor-args-repeat.log`).

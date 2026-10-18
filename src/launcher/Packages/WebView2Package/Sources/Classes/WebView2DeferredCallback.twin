@@ -1,0 +1,43 @@
+[COMCreatable(False)]
+[ClassId("383FCA6A-9D0B-4F03-B4D1-F040D7588B91")]
+[InterfaceId("304AEAC4-1717-4EF6-A14B-36FE63610EBD")]
+Private Class WebView2DeferredCallback
+	Implements VB.IScheduledCallback
+ 
+    Private Control As IDeferredCallback
+    Private EventName As String
+    Private Args As stdole.IUnknown
+    Private Deferral As ICoreWebView2Deferral
+
+    Public Sub New(ByVal Control As IDeferredCallback, ByVal EventName As String, ByVal Args As stdole.IUnknown, ByVal Deferral As ICoreWebView2Deferral)
+    	Set Me.Control = Control
+        Me.EventName = EventName
+        Set Me.Args = Args
+        Set Me.Deferral = Deferral
+    End Sub
+
+    Public Sub Execute() Implements VB.IScheduledCallback.Execute
+        Select Case Me.EventName
+        	Case "NewWindowRequested"
+                Control.NewWindowRequested(CType(Of ICoreWebView2NewWindowRequestedEventArgs)(Me.Args), Me.Deferral)
+            Case "PermissionRequested"
+                Control.PermissionRequested(CType(Of ICoreWebView2PermissionRequestedEventArgs)(Me.Args), Me.Deferral)
+            Case "WebResourceRequested"
+                Control.WebResourceRequested(CType(Of ICoreWebView2WebResourceRequestedEventArgs)(Me.Args), Me.Deferral)
+            Case "ScriptDialogOpening"
+                Control.ScriptDialogOpening(CType(Of ICoreWebView2ScriptDialogOpeningEventArgs)(Me.Args), Me.Deferral)
+            Case "DownloadStarting"
+                Control.DownloadStarting(CType(Of ICoreWebView2DownloadStartingEventArgs)(Me.Args), Me.Deferral)
+        End Select
+    End Sub
+
+End Class
+
+[InterfaceId("80A3F5E4-4A34-4190-8A13-8AF6569E5B85")]
+Interface IDeferredCallback
+	Sub NewWindowRequested(ByVal args As ICoreWebView2NewWindowRequestedEventArgs, ByVal Deferral As ICoreWebView2Deferral)
+    Sub PermissionRequested(ByVal args As ICoreWebView2PermissionRequestedEventArgs, ByVal Deferral As ICoreWebView2Deferral)
+    Sub WebResourceRequested(ByVal args As ICoreWebView2WebResourceRequestedEventArgs, ByVal Deferral As ICoreWebView2Deferral)
+    Sub ScriptDialogOpening(ByVal args As ICoreWebView2ScriptDialogOpeningEventArgs, ByVal Deferral As ICoreWebView2Deferral)
+    Sub DownloadStarting(ByVal args As ICoreWebView2DownloadStartingEventArgs, ByVal Deferral As ICoreWebView2Deferral)
+End Interface

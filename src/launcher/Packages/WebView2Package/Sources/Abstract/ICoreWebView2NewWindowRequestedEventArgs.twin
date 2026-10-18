@@ -1,0 +1,12 @@
+[InterfaceId("34acb11c-fc37-4418-9132-f9c21d1eafb9")]
+Private Interface ICoreWebView2NewWindowRequestedEventArgs Extends stdole.IUnknown
+    Property Get Uri() As LongPtr
+    Property Let NewWindow(ByVal Value As ICoreWebView2)
+    Property Get NewWindow() As ICoreWebView2
+    Property Let Handled(ByVal Value As Long)
+    Property Get Handled() As Long
+    Property Get IsUserInitiated() As Long
+    Function GetDeferral() As ICoreWebView2Deferral
+    Property Get WindowFeatures() As ICoreWebView2WindowFeatures
+End Interface
+     

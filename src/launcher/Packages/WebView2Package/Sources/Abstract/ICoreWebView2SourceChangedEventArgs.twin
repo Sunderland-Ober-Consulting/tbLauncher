@@ -1,0 +1,4 @@
+[InterfaceId("31e0e545-1dba-4266-8914-f63848a1f7d7")]
+Private Interface ICoreWebView2SourceChangedEventArgs Extends stdole.IUnknown
+    Property Get IsNewDocument() As Long
+End Interface 

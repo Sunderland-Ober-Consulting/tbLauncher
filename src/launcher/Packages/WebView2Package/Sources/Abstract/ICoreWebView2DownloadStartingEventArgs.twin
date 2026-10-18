@@ -1,0 +1,11 @@
+[InterfaceId("e99bbe21-43e9-4544-a732-282764eafa60")]
+Private Interface ICoreWebView2DownloadStartingEventArgs Extends stdole.IUnknown
+    Property Get DownloadOperation() As ICoreWebView2DownloadOperation '   this allows you to monitor a downloading file
+    Property Get Cancel() As Long
+    Property Let Cancel(ByVal Value As Long)
+    Property Get ResultFilePath() As LongPtr 
+    Property Let ResultFilePath(ByVal Value As LongPtr)
+    Property Get Handled() As Long
+    Property Let Handled(ByVal Value As Long)
+    Function GetDeferral() As ICoreWebView2Deferral
+End Interface

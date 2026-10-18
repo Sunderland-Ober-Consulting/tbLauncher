@@ -1,0 +1,15 @@
+[InterfaceId("b32ca51a-8371-45e9-9317-af021d080367")]
+Private Interface ICoreWebView2DevToolsProtocolEventReceiver Extends stdole.IUnknown
+    Sub add_DevToolsProtocolEventReceived(ByVal eventHandler As ICoreWebView2DevToolsProtocolEventReceivedEventHandler, ByRef token As LongLong)
+    Sub remove_DevToolsProtocolEventReceived(ByVal token As LongLong)
+End Interface
+
+[InterfaceId("e2fda4be-5456-406c-a261-3d452138362c")]
+Private Interface ICoreWebView2DevToolsProtocolEventReceivedEventHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2DevToolsProtocolEventReceivedEventArgs)
+End Interface
+
+[InterfaceId("653c2959-bb3a-4377-8632-b58ada4e66c4")]
+Private Interface ICoreWebView2DevToolsProtocolEventReceivedEventArgs Extends stdole.IUnknown
+    Property Get ParameterObjectAsJson() As LongPtr
+End Interface

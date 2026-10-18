@@ -1,0 +1,13 @@
+[InterfaceId("5eaf559f-b46e-4397-8860-e422f287ff1e")]
+Private Interface ICoreWebView2WindowFeatures Extends stdole.IUnknown
+    Property Get HasPosition() As Long
+    Property Get HasSize() As Long
+    Property Get Left() As Long
+    Property Get Top() As Long
+    Property Get Height() As Long
+    Property Get Width() As Long
+    Property Get ShouldDisplayMenuBar() As Long
+    Property Get ShouldDisplayStatus() As Long
+    Property Get ShouldDisplayToolbar() As Long
+    Property Get ShouldDisplayScrollBars() As Long
+End Interface 

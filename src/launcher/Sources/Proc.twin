@@ -27,11 +27,17 @@
 ' that way, so the pair is a named pipe (unique name, first instance, no remote
 ' clients) and a client handle opened for writing; the stub sees a pipe
 ' handle and nothing else.
+'
+' tblaunch ide starts other children the same way (StartChild, RunCapture, EndChild): the page server, the IDE's
+' compilers and the settings verb, with a command line of the caller's, no version gate of Proc's, and stderr on the
+' NUL device, since ChildErr follows the one compiler of a headless run.
 Module Proc
 
     Private Const HANDSHAKE_BYTES As Long = 42
     Private Const JOB_EMPTY_TIMEOUT_MS As Long = 5000
     Private Const PIPE_REJECT_REMOTE_CLIENTS As Long = 8
+
+    Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
 
     ' A compiler. Key is the compiler's own key, the 38-character braced GUID: it
     ' lets whoever holds it command the compiler, so it is never printed. The
@@ -278,6 +284,53 @@ Module Proc
         If StartRefused Then Return False
         C.Stub = Stub
 
+        ' --stub: the caller's command line, "{stub}" expanded, with no application name, so that CreateProcessW finds
+        ' its program as it does for a command line (this exe's folder, the current folder, the system folders, PATH).
+        Dim cmd As String
+        Dim appName As String
+        Dim createWhat As String
+        If Len(stubCmd) > 0 Then
+            cmd = Replace$(stubCmd, "{stub}", QuoteIfSpaced(exe))
+            createWhat = "--stub: CreateProcessW for the command line " & cmd
+        Else
+            cmd = """" & exe & """ --compiler=0"
+            appName = exe
+            createWhat = "CreateProcessW for " & exe
+        End If
+        Dim t0 As LongLong
+        If Not StartProcess(C, "the compiler", appName, cmd, binDir, True, createWhat, t0, Why) Then Return False
+
+        ' The handshake.
+        Dim hs(0 To 41) As Byte
+        If Not ReadHandshake("the compiler", C.hPipe, C.hProcess, t0, VarPtr(hs(0)), Why) Then Return False
+        C.HandshakeUs = TicksToUs(NowTicks() - t0)
+        Return TakeHandshake(C, "the compiler", hs, Why)
+    End Function
+
+    ' The port and key of a 42-byte handshake into C. False with Why when they are not usable.
+    Private Function TakeHandshake(ByRef C As CompilerProcess, ByVal What As String, ByRef hs() As Byte, ByRef Why As String) As Boolean
+        GetMem4 VarPtr(hs(0)), C.Port
+        Dim keyBytes(0 To 37) As Byte
+        RtlMoveMemory VarPtr(keyBytes(0)), VarPtr(hs(0)) + 4, 38
+        C.Key = StrConv(keyBytes, vbUnicode)
+        If C.Port < 1 Or C.Port > 65535 Then
+            Why = What & "'s handshake holds no usable port"
+            Return False
+        End If
+        If Not IsBracedGuid(C.Key) Then
+            Why = What & "'s handshake holds no braced GUID key"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' Starts the command line Cmd (AppName the program, or "" to let CreateProcessW find it from Cmd) in Cwd, suspended,
+    ' in a job of its own, and resumes it once it is in the job. Its stdout is the pipe C.hPipe, read overlapped; its
+    ' stdin is the NUL device; its stderr is ChildErr's pipe for a compiler (AsCompiler, which also records Cmd for
+    ' StubCommandLine) and the NUL device for anything else, since ChildErr follows one process. T0 is taken just
+    ' before CreateProcessW. CreateWhat names the CreateProcessW call in a failure. False with Why; the caller ends
+    ' whatever is left (Abandon, EndChild).
+    Private Function StartProcess(ByRef C As CompilerProcess, ByVal What As String, ByVal AppName As String, ByVal Cmd As String, ByVal Cwd As String, ByVal AsCompiler As Boolean, ByVal CreateWhat As String, ByRef T0 As LongLong, ByRef Why As String) As Boolean
         ' The job, with KILL_ON_JOB_CLOSE. JOBOBJECT_EXTENDED_LIMIT_INFORMATION is
         ' 112 bytes on win32 and 144 on win64, and LimitFlags is at offset 16 in both.
         Dim e As Long
@@ -326,7 +379,7 @@ Module Proc
         sa.bInheritHandle = 1
         Dim hWrite As LongPtr = CreateFileW(StrPtr(pipeName), GENERIC_WRITE Or FILE_READ_ATTRIBUTES, 0, VarPtr(sa), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
         If hWrite = INVALID_HANDLE_VALUE Then
-            Why = Failed("opening the compiler's end of the pipe", Err.LastDllError)
+            Why = Failed("opening " & What & "'s end of the pipe", Err.LastDllError)
             Return False
         End If
         Dim nulName As String = "NUL"
@@ -337,11 +390,13 @@ Module Proc
             Why = Failed("opening NUL", e)
             Return False
         End If
-        Dim hErr As LongPtr
-        If Not ChildErr.Begin(hErr, Why) Then
-            CloseHandle hWrite
-            CloseHandle hNul
-            Return False
+        Dim hErr As LongPtr = hNul
+        If AsCompiler Then
+            If Not ChildErr.Begin(hErr, Why) Then
+                CloseHandle hWrite
+                CloseHandle hNul
+                Return False
+            End If
         End If
 
         ' The process, suspended. The command line goes in a buffer of its own,
@@ -353,34 +408,21 @@ Module Proc
         si.hStdOutput = hWrite
         si.hStdError = hErr
         Dim pi As PROCESS_INFORMATION
-        ' --stub: the caller's command line, "{stub}" expanded, with no application name, so that CreateProcessW finds
-        ' its program as it does for a command line (this exe's folder, the current folder, the system folders, PATH).
-        Dim cmd As String
-        Dim appName As LongPtr
-        If Len(stubCmd) > 0 Then
-            cmd = Replace$(stubCmd, "{stub}", QuoteIfSpaced(exe))
-            appName = 0
-        Else
-            cmd = """" & exe & """ --compiler=0"
-            appName = StrPtr(exe)
-        End If
-        lastCmd = cmd
+        Dim appPtr As LongPtr
+        If Len(AppName) > 0 Then appPtr = StrPtr(AppName)
+        If AsCompiler Then lastCmd = Cmd
         Dim cmdBytes() As Byte
-        ReDim cmdBytes(Len(cmd) * 2 + 1)
-        RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
-        Dim t0 As LongLong = NowTicks()
-        Dim made As Long = CreateProcessW(appName, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, StrPtr(binDir), VarPtr(si), VarPtr(pi))
+        ReDim cmdBytes(Len(Cmd) * 2 + 1)
+        RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(Cmd), Len(Cmd) * 2
+        T0 = NowTicks()
+        Dim made As Long = CreateProcessW(appPtr, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, StrPtr(Cwd), VarPtr(si), VarPtr(pi))
         e = Err.LastDllError
-        ' The stub has its own copies of the three handles now.
+        ' The child has its own copies of the three handles now.
         CloseHandle hWrite
         CloseHandle hNul
-        CloseHandle hErr
+        If AsCompiler Then CloseHandle hErr
         If made = 0 Then
-            If Len(stubCmd) > 0 Then
-                Why = Failed("--stub: CreateProcessW for the command line " & cmd, e)
-            Else
-                Why = Failed("CreateProcessW for " & exe, e)
-            End If
+            Why = Failed(CreateWhat, e)
             Return False
         End If
         C.hProcess = pi.hProcess
@@ -394,37 +436,152 @@ Module Proc
         End If
         C.Assigned = True
         ' standard error is read from before the first instruction runs
-        If Not ChildErr.StartDrain(Why) Then
-            CloseHandle pi.hThread
-            Return False
+        If AsCompiler Then
+            If Not ChildErr.StartDrain(Why) Then
+                CloseHandle pi.hThread
+                Return False
+            End If
         End If
         ResumeThread pi.hThread
         CloseHandle pi.hThread
-
-        ' The handshake.
-        Dim hs(0 To 41) As Byte
-        If Not ReadHandshake(C.hPipe, C.hProcess, t0, VarPtr(hs(0)), Why) Then Return False
-        C.HandshakeUs = TicksToUs(NowTicks() - t0)
-        GetMem4 VarPtr(hs(0)), C.Port
-        Dim keyBytes(0 To 37) As Byte
-        RtlMoveMemory VarPtr(keyBytes(0)), VarPtr(hs(0)) + 4, 38
-        C.Key = StrConv(keyBytes, vbUnicode)
-        If C.Port < 1 Or C.Port > 65535 Then
-            Why = "the compiler's handshake holds no usable port"
-            Return False
-        End If
-        If Not IsBracedGuid(C.Key) Then
-            Why = "the compiler's handshake holds no braced GUID key"
-            Return False
-        End If
         Return True
+    End Function
+
+    ' ---- other children (tblaunch ide): the page server, the IDE's compilers, the settings verb ----
+
+    ' Starts Exe with Args (what follows its own quoted path) in Cwd, as StartProcess starts it, with no version gate
+    ' and stderr on the NUL device, and reads its 42-byte handshake when Handshake is True. What names it in messages
+    ' and goes in C.Stub. True with C filled in; False with Why, and nothing left running.
+    Public Function StartChild(ByRef C As CompilerProcess, ByVal What As String, ByVal Exe As String, ByVal Args As String, ByVal Cwd As String, ByVal Handshake As Boolean, ByRef Why As String) As Boolean
+        Dim blank As CompilerProcess
+        C = blank
+        C.Stub = What
+        If Not Install.FileExists(Exe) Then
+            Why = "no such file: " & Exe
+            Return False
+        End If
+        Dim cmd As String = """" & Exe & """"
+        If Len(Args) > 0 Then cmd = cmd & " " & Args
+        Dim t0 As LongLong
+        If StartProcess(C, What, Exe, cmd, Cwd, False, "CreateProcessW for " & Exe, t0, Why) Then
+            If Not Handshake Then Return True
+            Dim hs(0 To 41) As Byte
+            If ReadHandshake(What, C.hPipe, C.hProcess, t0, VarPtr(hs(0)), Why) Then
+                C.HandshakeUs = TicksToUs(NowTicks() - t0)
+                If TakeHandshake(C, What, hs, Why) Then Return True
+            End If
+        End If
+        EndChild C
+        Return False
+    End Function
+
+    ' Runs Exe with Args in Cwd and returns its whole standard output, decoded as UTF-8, once it closes it (normally by
+    ' exiting). False with Why on a failed start or when TimeoutMs passes first; the child is ended either way.
+    Public Function RunCapture(ByVal What As String, ByVal Exe As String, ByVal Args As String, ByVal Cwd As String, ByVal TimeoutMs As Long, ByRef Output As String, ByRef Why As String) As Boolean
+        Dim C As CompilerProcess
+        Output = ""
+        If Not StartChild(C, What, Exe, Args, Cwd, False, Why) Then Return False
+        Dim t0 As LongLong = NowTicks()
+        Dim all() As Byte
+        Dim total As Long = 0
+        ReDim all(0 To 65535)
+        Dim n As Long
+        Do
+            If total + 4096 > UBound(all) + 1 Then ReDim Preserve all(0 To (UBound(all) + 1) * 2 - 1)
+            Why = ""
+            n = ReadSome(C, What, VarPtr(all(total)), 4096, TimeoutMs - ElapsedMs(t0), Why)
+            If n <= 0 Then Exit Do
+            total += n
+        Loop
+        EndChild C
+        If Len(Why) > 0 Then Return False
+        Output = Utf8Text(VarPtr(all(0)), total)
+        Return True
+    End Function
+
+    ' Ends a child of StartChild (its whole job, waited for as EndCompiler waits) and closes its handles. Safe on an
+    ' empty one, and on one already ended. ChildErr is not touched: it follows the compiler only.
+    Public Sub EndChild(ByRef C As CompilerProcess)
+        If C.Assigned Then
+            TerminateJobObject C.hJob, 1
+            WaitJobEmpty C.hPort, JOB_EMPTY_TIMEOUT_MS
+        ElseIf C.hProcess <> 0 Then
+            TerminateProcess C.hProcess, 1
+            WaitForSingleObject C.hProcess, JOB_EMPTY_TIMEOUT_MS
+        End If
+        CloseHandles C
+    End Sub
+
+    ' Reads what is there, up to Want bytes, into Buf within WaitMs. The bytes read; 0 at the end of the output (Why
+    ' empty), or on a failure or the timeout (Why says which).
+    Private Function ReadSome(ByRef C As CompilerProcess, ByVal What As String, ByVal Buf As LongPtr, ByVal Want As Long, ByVal WaitMs As Long, ByRef Why As String) As Long
+        Dim hEvent As LongPtr = CreateEventW(0, 1, 0, 0)
+        If hEvent = 0 Then
+            Why = Failed("CreateEventW", Err.LastDllError)
+            Return 0
+        End If
+        Dim ov As OVERLAPPED
+        ov.hEvent = hEvent
+        Dim n As Long
+        Dim ok As Long = ReadFile(C.hPipe, Buf, Want, n, VarPtr(ov))
+        Dim e As Long = Err.LastDllError
+        If ok = 0 Then
+            If e = ERROR_BROKEN_PIPE Then
+                CloseHandle hEvent
+                Return 0
+            End If
+            If e <> ERROR_IO_PENDING Then
+                CloseHandle hEvent
+                Why = Failed("reading " & What & "'s output", e)
+                Return 0
+            End If
+            If WaitMs < 0 Then WaitMs = 0
+            If WaitForSingleObject(hEvent, WaitMs) <> WAIT_OBJECT_0 Then
+                ' the read is cancelled and waited for, so that nothing refers to ov or Buf afterwards
+                n = 0
+                CancelIoEx C.hPipe, VarPtr(ov)
+                GetOverlappedResult C.hPipe, VarPtr(ov), n, 1
+                CloseHandle hEvent
+                Why = What & " did not finish its output in time"
+                Return 0
+            End If
+        End If
+        n = 0
+        If GetOverlappedResult(C.hPipe, VarPtr(ov), n, 0) = 0 Then
+            e = Err.LastDllError
+            If e <> ERROR_BROKEN_PIPE Then Why = Failed("reading " & What & "'s output", e)
+            n = 0
+        End If
+        CloseHandle hEvent
+        Return n
+    End Function
+
+    ' N bytes of UTF-8 at P as a string, a byte order mark left out.
+    Public Function Utf8Text(ByVal P As LongPtr, ByVal N As Long) As String
+        If N <= 0 Then Return ""
+        Dim b0 As Byte, b1 As Byte, b2 As Byte
+        If N >= 3 Then
+            GetMem1 P, b0
+            GetMem1 P + 1, b1
+            GetMem1 P + 2, b2
+            If b0 = &HEF And b1 = &HBB And b2 = &HBF Then
+                P += 3
+                N -= 3
+                If N = 0 Then Return ""
+            End If
+        End If
+        Dim w As Long = MultiByteToWideChar(CP_UTF8, 0, P, N, 0, 0)
+        If w <= 0 Then Return ""
+        Dim s As String = String$(w, vbNullChar)
+        MultiByteToWideChar CP_UTF8, 0, P, N, StrPtr(s), w
+        Return s
     End Function
 
     ' Reads exactly 42 bytes of the compiler's stdout into Buf, with no more than
     ' the handshake limit (Harness.HandshakeMs) since T0 (a NowTicks value). The read is overlapped and
     ' the wait is on its event and the process handle: no polling, and no byte read
     ' past the 42.
-    Private Function ReadHandshake(ByVal hPipe As LongPtr, ByVal hProcess As LongPtr, ByVal T0 As LongLong, ByVal Buf As LongPtr, ByRef Why As String) As Boolean
+    Private Function ReadHandshake(ByVal What As String, ByVal hPipe As LongPtr, ByVal hProcess As LongPtr, ByVal T0 As LongLong, ByVal Buf As LongPtr, ByRef Why As String) As Boolean
         Dim hEvent As LongPtr = CreateEventW(0, 1, 0, 0)
         If hEvent = 0 Then
             Why = Failed("CreateEventW", Err.LastDllError)
@@ -450,9 +607,9 @@ Module Proc
                 If e <> ERROR_IO_PENDING Then
                     CloseHandle hEvent
                     If e = ERROR_BROKEN_PIPE Then
-                        Why = ClosedBeforeHandshake(hProcess)
+                        Why = ClosedBeforeHandshake(What, hProcess)
                     Else
-                        Why = Failed("reading the compiler's output", e)
+                        Why = Failed("reading " & What & "'s output", e)
                     End If
                     Return False
                 End If
@@ -473,13 +630,13 @@ Module Proc
                         If got >= HANDSHAKE_BYTES Then Exit Do
                     End If
                     If w = WAIT_TIMEOUT Then
-                        Why = "no handshake from the compiler within " & Harness.SecText(Harness.HandshakeMs()) & " s"
+                        Why = "no handshake from " & What & " within " & Harness.SecText(Harness.HandshakeMs()) & " s"
                     ElseIf w = WAIT_OBJECT_0 + 1 Then
                         code = 0
                         GetExitCodeProcess hProcess, code
-                        Why = "the compiler ended with exit code " & CStr(code) & " before its handshake"
+                        Why = What & " ended with exit code " & CStr(code) & " before its handshake"
                     Else
-                        Why = Failed("waiting for the compiler", Err.LastDllError)
+                        Why = Failed("waiting for " & What, Err.LastDllError)
                     End If
                     CloseHandle hEvent
                     Return False
@@ -490,9 +647,9 @@ Module Proc
                 e = Err.LastDllError
                 CloseHandle hEvent
                 If e = ERROR_BROKEN_PIPE Then
-                    Why = ClosedBeforeHandshake(hProcess)
+                    Why = ClosedBeforeHandshake(What, hProcess)
                 Else
-                    Why = Failed("reading the compiler's output", e)
+                    Why = Failed("reading " & What & "'s output", e)
                 End If
                 Return False
             End If
@@ -505,14 +662,14 @@ Module Proc
     ' The pipe broke before 42 bytes came: every handle to its write end is closed,
     ' which is what a compiler that ends does. The process handle is waited for, a
     ' second at most, to say with what exit code.
-    Private Function ClosedBeforeHandshake(ByVal hProcess As LongPtr) As String
+    Private Function ClosedBeforeHandshake(ByVal What As String, ByVal hProcess As LongPtr) As String
         Dim code As Long
         If WaitForSingleObject(hProcess, 1000) = WAIT_OBJECT_0 Then
             If GetExitCodeProcess(hProcess, code) <> 0 Then
-                Return "the compiler ended with exit code " & CStr(code) & " before its handshake"
+                Return What & " ended with exit code " & CStr(code) & " before its handshake"
             End If
         End If
-        Return "the compiler closed its output before its handshake"
+        Return What & " closed its output before its handshake"
     End Function
 
     ' True when Text is a braced GUID in capitals: {8-4-4-4-12}.

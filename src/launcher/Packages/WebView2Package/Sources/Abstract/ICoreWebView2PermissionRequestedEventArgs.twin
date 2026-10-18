@@ -1,0 +1,10 @@
+
+[InterfaceId("973ae2ef-ff18-4894-8fb2-3c758f046810")]
+Private Interface ICoreWebView2PermissionRequestedEventArgs Extends stdole.IUnknown
+    Property Get Uri() As LongPtr
+    Property Get PermissionKind() As wv2PermissionKind
+    Property Get IsUserInitiated() As Long
+    Property Get State() As wv2PermissionState
+    Property Let State(ByVal Value As wv2PermissionState)
+    Function GetDeferral() As ICoreWebView2Deferral
+End Interface 

@@ -1,0 +1,5 @@
+[InterfaceId("4e8a3389-c9d8-4bd2-b6b5-124fee6cc14d")]
+Private Interface ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal errorCode As Long, ByVal createdEnvironment As ICoreWebView2Environment)
+End Interface
+ 

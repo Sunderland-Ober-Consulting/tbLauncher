@@ -1,0 +1,82 @@
+' The IDE's state, where the shipped shell keeps it: the GetSetting store,
+' HKCU\Software\VB and VBA Program Settings\twinBASIC_IDE\<section>\<key>, all
+' strings (plan/facts-host.md section 4). The compiler reads IDESettings\LicenceKey
+' from there itself.
+'
+' By default the state is shared with the shipped IDE (PLAN-launcher, decision 2).
+' With --settings <app>, reads look in <app> first and then in twinBASIC_IDE, and
+' writes go to <app> only. --no-save drops every write. LicenceKey is read from
+' twinBASIC_IDE and never written: the launcher never edits a licence.
+Module IdeSettings
+
+    Public Const SHIPPED_APP As String = "twinBASIC_IDE"
+    Private Const RECENT_SLOTS As Long = 21
+
+    Private Function WriteApp() As String
+        If Len(HostOpts.SettingsApp) > 0 Then Return HostOpts.SettingsApp
+        Return SHIPPED_APP
+    End Function
+
+    Public Function GetS(ByVal Section As String, ByVal Key As String) As String
+        On Error Resume Next
+        Dim v As String
+        If Section = "IDESettings" And Key = "LicenceKey" Then Return GetSetting(SHIPPED_APP, Section, Key, "")
+        If Len(HostOpts.SettingsApp) > 0 Then
+            v = GetSetting(HostOpts.SettingsApp, Section, Key, vbNullChar)
+            If v <> vbNullChar Then Return v
+        End If
+        Return GetSetting(SHIPPED_APP, Section, Key, "")
+    End Function
+
+    ' True when written; False when the write was dropped (and why goes to the log).
+    Public Function SaveS(ByVal Section As String, ByVal Key As String, ByVal Value As String) As Boolean
+        If Section = "IDESettings" And Key = "LicenceKey" Then
+            HostOpts.LogLine "  (not written: the launcher never writes the licence key)"
+            Return False
+        End If
+        If HostOpts.NoSave Then Return False
+        On Error Resume Next
+        SaveSetting WriteApp(), Section, Key, Value
+        Return Err.Number = 0
+    End Function
+
+    ' RecentlyOpened\0 .. 20, newest first.
+    Public Function Recents() As String()
+        Dim r() As String
+        ReDim r(0 To RECENT_SLOTS - 1)
+        Dim i As Long
+        For i = 0 To RECENT_SLOTS - 1
+            r(i) = GetS("RecentlyOpened", CStr(i))
+        Next
+        Return r
+    End Function
+
+    Public Sub SaveRecents(ByRef R() As String)
+        Dim i As Long
+        For i = 0 To RECENT_SLOTS - 1
+            If i <= UBound(R) Then SaveS "RecentlyOpened", CStr(i), R(i) Else SaveS "RecentlyOpened", CStr(i), ""
+        Next
+    End Sub
+
+    ' Path moved to the front (Add) or taken out (not Add), compared without regard to case.
+    Public Sub EditRecents(ByVal Path As String, ByVal Add As Boolean)
+        If HostOpts.NoSave Then Exit Sub
+        Dim old() As String = Recents()
+        Dim r() As String
+        ReDim r(0 To RECENT_SLOTS - 1)
+        Dim n As Long = 0
+        If Add Then
+            r(0) = Path
+            n = 1
+        End If
+        Dim i As Long
+        For i = 0 To RECENT_SLOTS - 1
+            If Len(old(i)) > 0 And StrComp(old(i), Path, vbTextCompare) <> 0 And n < RECENT_SLOTS Then
+                r(n) = old(i)
+                n += 1
+            End If
+        Next
+        SaveRecents r
+    End Sub
+
+End Module

@@ -1,0 +1,75 @@
+[COMCreatable(False)]
+[ClassId("185E63C0-E641-47ED-B6A9-8565168A7FCF")]
+[InterfaceId("E610040A-F023-4DC4-A766-2C2B75BDCC11")]
+Private Class WebView2EnvironmentOptions
+    Implements ICoreWebView2EnvironmentOptions
+    Implements ICoreWebView2EnvironmentOptions2
+    Implements ICoreWebView2EnvironmentOptions5
+
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public BrowserExecutableFolder As String
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public UserDataFolder As String
+
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public AdditionalBrowserArguments As String
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public Language As String
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public TargetCompatibleBrowserVersion As String = "86.0.616.0"     ' this is the minimum version of the runtime required to load WebView2
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public AllowSingleSignOnUsingOSPrimaryAccount As Boolean
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public ExclusiveUserDataFolderAccess As Boolean
+    [Description("Property must be set before or during the Create event in order to take effect")]
+    Public EnableTrackingPrevention As Boolean = True 
+    
+    Private Property Get impl_AdditionalBrowserArguments() As LongPtr Implements WebView2Package.ICoreWebView2EnvironmentOptions.AdditionalBrowserArguments
+        Return BSTRToWString(AdditionalBrowserArguments)
+    End Property
+
+    Private Property Let impl_AdditionalBrowserArguments(ByVal value As LongPtr) Implements WebView2Package.ICoreWebView2EnvironmentOptions.AdditionalBrowserArguments
+    	AdditionalBrowserArguments = WStringToBSTR(value)
+    End Property
+
+    Private Property Get impl_Language() As LongPtr Implements WebView2Package.ICoreWebView2EnvironmentOptions.Language
+        Return BSTRToWString(Language)
+    End Property
+
+    Private Property Let impl_Language(ByVal value As LongPtr) Implements WebView2Package.ICoreWebView2EnvironmentOptions.Language
+    	Language = WStringToBSTR(value)
+    End Property
+
+    Private Property Get impl_TargetCompatibleBrowserVersion() As LongPtr Implements WebView2Package.ICoreWebView2EnvironmentOptions.TargetCompatibleBrowserVersion
+        Return BSTRToWString(TargetCompatibleBrowserVersion)
+    End Property
+
+    Private Property Let impl_TargetCompatibleBrowserVersion(ByVal value As LongPtr) Implements WebView2Package.ICoreWebView2EnvironmentOptions.TargetCompatibleBrowserVersion
+    	TargetCompatibleBrowserVersion = WStringToBSTR(value)
+    End Property
+
+    Private Property Get impl_AllowSingleSignOnUsingOSPrimaryAccount() As Long Implements WebView2Package.ICoreWebView2EnvironmentOptions.AllowSingleSignOnUsingOSPrimaryAccount
+        Return VariantBoolToWinBool(AllowSingleSignOnUsingOSPrimaryAccount)
+    End Property
+
+    Private Property Let impl_AllowSingleSignOnUsingOSPrimaryAccount(ByVal value As Long) Implements WebView2Package.ICoreWebView2EnvironmentOptions.AllowSingleSignOnUsingOSPrimaryAccount
+    	AllowSingleSignOnUsingOSPrimaryAccount = If(value, True, False)
+    End Property
+
+    Private Property Get impl_ExclusiveUserDataFolderAccess() As Long Implements WebView2Package.ICoreWebView2EnvironmentOptions2.ExclusiveUserDataFolderAccess
+        Return VariantBoolToWinBool(ExclusiveUserDataFolderAccess)
+    End Property
+
+    Private Property Let impl_ExclusiveUserDataFolderAccess(ByVal value As Long) Implements WebView2Package.ICoreWebView2EnvironmentOptions2.ExclusiveUserDataFolderAccess
+    	ExclusiveUserDataFolderAccess = If(value, True, False)
+    End Property
+    
+    Private Property Get impl_EnableTrackingPrevention() As Long Implements WebView2Package.ICoreWebView2EnvironmentOptions5.EnableTrackingPrevention
+        Return VariantBoolToWinBool(EnableTrackingPrevention)
+    End Property
+    
+    Private Property Let impl_EnableTrackingPrevention(ByVal value As Long) Implements WebView2Package.ICoreWebView2EnvironmentOptions5.EnableTrackingPrevention
+        EnableTrackingPrevention = If(value, True, False)
+    End Property
+    
+End Class

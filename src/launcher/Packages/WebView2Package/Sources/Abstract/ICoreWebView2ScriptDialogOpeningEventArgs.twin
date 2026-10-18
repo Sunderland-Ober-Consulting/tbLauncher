@@ -1,0 +1,11 @@
+[InterfaceId("7390bb70-abe0-4843-9529-f143b31b03d6")]
+Private Interface ICoreWebView2ScriptDialogOpeningEventArgs Extends stdole.IUnknown
+    Property Get Uri() As LongPtr
+    Property Get Kind() As wv2ScriptDialogKind
+    Property Get Message() As LongPtr
+    Sub Accept()
+    Property Get DefaultText() As LongPtr
+    Property Get ResultText() As LongPtr
+    Property Let ResultText(ByVal Value As LongPtr)
+    Function GetDeferral() As ICoreWebView2Deferral
+End Interface 

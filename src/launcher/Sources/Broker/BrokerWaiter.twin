@@ -1,9 +1,0 @@
-' tbbroker, docs repo 2c25f3b4, scripts/broker/src/Sources/Waiter.twin; changed: names with a Broker prefix (uses of Text, Server, Pool and the classes).
-' A lease request that asked to wait for a free slot, answered when one comes free.
-Class BrokerWaiter
-    Public ConnId As Long
-    Public ClientPid As Long
-    Public IdText As String
-    Public WantPort As Boolean
-    Public Tag As String
-End Class

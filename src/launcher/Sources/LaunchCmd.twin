@@ -1,0 +1,166 @@
+' tblaunch compile | build | run <project> [options]: the three verbs that start a compiler (contract 2.1 to 2.3), in one
+' driver. They differ only in how far they go (compile; then build; then the [RunAfterBuild] procedure and --exe) and in
+' what they print, so this module is the one sequence, with the verb deciding each step that differs:
+'
+'   1. Opts.Parse reads the command line (which options the verb accepts is Opts' table), then the checks that need no
+'      install: Harness.Resolve (the timeouts), --max-output (run), --cache-threads (build, run), the install (--ide).
+'      The order of the checks is the order of the refusals a caller sees, and is kept (phase2/np0-cli-table.mjs).
+'   2. Configure sets every module the run reads, in one place and in this order: Trace, Container (--import), Session,
+'      Proc (--stub), ChildErr (--child-stderr), Pack (--exe, --print-sink) and Session's run options.
+'   3. Session.Compile runs the compiler: the compile, and for build and run the build and the procedure.
+'   4. run --exe: RunExe runs the exe the build wrote (ExeRun.twin).
+'   5. The result: --json is Session's object with the verb's fields added at the end of the run object (build's, then
+'      run's, then --exe's), or the text each verb prints.
+'
+' Exit codes are tbbuild's for compile and build (0 clean, 1 errors, 2 harness failure or refusal, 3 the compile never
+' settled, 4 the compiler crashed, 5 the build failed) and tbrun's for run (contract 2.3; 6 from --exe).
+Module LaunchCmd
+
+    Public Function Run(ByRef args() As String, ByVal Verb As Long) As Long
+        Dim o As LaunchOptions
+        Dim pr As Long = Opts.Parse(args, Verb, o)
+        If pr = PARSE_HELP Then Return 0
+        If pr <> PARSE_OK Then Return 2
+        If Not Harness.Resolve() Then Return 2
+        Dim maxOutLines As Long = 200000
+        If Verb = VERB_RUN Then
+            If Not CountOption(o.MaxOutText, "--max-output", 1, 2000000, maxOutLines) Then Return 2
+        End If
+        If Verb >= VERB_BUILD Then
+            Dim cacheThreads As Long = 1
+            If Not CacheServer.ParseThreads(o.CacheThreadsText, cacheThreads) Then Return 2
+            CacheServer.SetOptions Not o.NoCacheServer, cacheThreads
+        End If
+        Dim ide As String = Install.ResolveIde(o.IdeArg)
+        If Len(ide) = 0 Then
+            ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
+            Return 2
+        End If
+        ide = Install.FullPath(ide)
+        If Not Install.FileExists(ide) Then
+            ErrOut "tblaunch: no such file: " & ide
+            Return 2
+        End If
+
+        Configure o, Verb, maxOutLines
+        If Verb >= VERB_BUILD Then
+            Dim why As String
+            If Not Session.PrepareOut(why) Then
+                ErrOut "tblaunch: " & why
+                Return 2
+            End If
+        End If
+        Dim code As Long = Session.Compile(o.Project, o.Arch, ide, Harness.CompileMs())
+        Dim exeRan As Boolean = False
+        Dim exeNote As String
+        If Verb = VERB_RUN And o.DoExe Then RunExe code, exeRan, exeNote
+        ' the trace is written after the exe has run, so that it holds the exe's broker lease
+        If Len(o.TraceArg) > 0 Then
+            If Not Trace.Flush() Then ErrOut "tblaunch: the trace file could not be written: " & o.TraceArg
+        End If
+
+        If o.AsJson Then
+            Dim extra As String
+            If Verb >= VERB_BUILD Then extra = Session.BuildJsonFields()
+            If Verb = VERB_RUN Then
+                extra = extra & Session.RunJsonFields()
+                If o.DoExe Then extra = extra & ExeRun.JsonField(exeRan)
+            End If
+            Out Session.ResultJson(Install.FullPath(o.Project), extra)
+            If Len(exeNote) > 0 Then ErrOut "tblaunch: " & exeNote
+        Else
+            If Verb = VERB_RUN And code <> 1 Then
+                Dim rt As String = Session.RunText()
+                If Len(rt) > 0 Then Out rt
+                If exeRan Then Out ExeRun.Text()
+            Else
+                Out Session.ResultText()
+                If Verb = VERB_BUILD Then
+                    Dim bt As String = Session.BuildText()
+                    If Len(bt) > 0 Then Out bt
+                End If
+            End If
+            If Len(exeNote) > 0 Then ErrOut "tblaunch: " & exeNote
+            If Len(Session.FailureMessage()) > 0 Then ErrOut "tblaunch: " & Session.FailureMessage()
+            If Len(Session.NoteText()) > 0 Then ErrOut "tblaunch: note: " & Session.NoteText()
+        End If
+        Return code
+    End Function
+
+    ' Every module the run reads its options from, set in one place. A module a verb does not use keeps the value a
+    ' process starts with (compile builds nothing, so Session's build and run options and Pack's stay off).
+    Private Sub Configure(ByRef O As LaunchOptions, ByVal Verb As Long, ByVal MaxOutLines As Long)
+        If Len(O.TraceArg) > 0 Then Trace.Enable Install.FullPath(O.TraceArg)
+        Container.SetImport O.DoImport, O.DoOverwrite
+        Session.SetCommunity O.Community
+        If Verb >= VERB_BUILD Then Session.SetBuild True, OutDir(O.OutArg), O.NoRegister
+        Session.SetCompilerOptions Opts.EffectiveOptions(O), Opts.OptionName(O)
+        Proc.SetStub O.StubCmd
+        If Len(O.ChildStderr) > 0 Then ChildErr.SetFile Install.FullPath(O.ChildStderr) Else ChildErr.SetFile ""
+        If Verb >= VERB_BUILD Then Session.SetProjectId O.ProjectId
+        If Verb = VERB_RUN Then
+            Pack.SetExe O.DoExe
+            Pack.SetSink O.PrintSink
+            Session.SetRun Harness.CompilerRunQuietMs(), Harness.CompilerRunMs(), O.ExpectSentinel, O.SentinelArg, (Not O.NoWrap) And Len(O.SentinelArg) = 0, MaxOutLines
+        End If
+    End Sub
+
+    ' --out as a full path without trailing backslashes (a drive root keeps its own); "" when not given.
+    Private Function OutDir(ByVal OutArg As String) As String
+        If Len(OutArg) = 0 Then Return ""
+        Dim d As String = Install.FullPath(OutArg)
+        Do While Len(d) > 3 And Right$(d, 1) = "\"
+            d = Left$(d, Len(d) - 1)
+        Loop
+        Return d
+    End Function
+
+    ' --exe: the exe the build wrote, run as tbrun's runExe does (ExeRun.twin). It runs after a build that compiled (exit
+    ' 0, 5 or 3), and 3 (the project has no [RunAfterBuild] procedure, or it printed nothing) does not fail the run,
+    ' because the exe is what was asked for; an exit 5 stays, and a 6 comes only when the run itself gave 0. It also runs
+    ' after a failed compiler run (exit 2 with Session.CompilerRunFailed: the build linked and the exe was written; the
+    ' compiler's own, second compile of the project for its run failed code generation). tbrun --exe stops there (it dies
+    ' with 2 before runExe); tblaunch goes on because the exe is what was asked for. The exit stays 2,
+    ' `run.compilerRun.failed` or `run.buildLogFailure` says which in --json, and the exe's result is reported all the same.
+    ' An LLVM refusal fails the build: "that exe is presumed to be useless" (the owner), so the exe is not run then.
+    Private Sub RunExe(ByRef Code As Long, ByRef ExeRan As Boolean, ByRef ExeNote As String)
+        If Session.LlvmRefused() Then
+            Session.AddNote "--exe: the exe was not run, because the build failed with an LLVM refusal"
+            Exit Sub
+        End If
+        If Not (Code = 0 Or Code = 3 Or Code = 5 Or (Code = 2 And Session.ExeWrittenDespiteFailure())) Then Exit Sub
+        Dim built As String = Session.BuiltFile()
+        If Len(built) < 5 Then
+            ExeNote = "--exe, but the build wrote no exe"
+            Code = 2
+        ElseIf LCase$(Right$(built, 4)) <> ".exe" Then
+            ExeNote = "--exe, but the build wrote no exe (it wrote " & built & ")"
+            Code = 2
+        ElseIf ExeRun.Run(built, Harness.ExeRunMs(), ExeNote) Then
+            ExeRan = True
+            Session.PhaseMark "exeRun", ExeRun.StartTicks(), ExeRun.EndTicks()
+            ExeNote = ExeRun.Message()
+            If Code = 3 Then Code = 0
+            If Code = 0 And ExeRun.Verdict() <> 0 Then Code = ExeRun.Verdict()
+        Else
+            Code = 2
+        End If
+    End Sub
+
+    ' A whole-number option in [Lo, Hi]; Text "" leaves Value as it is.
+    Private Function CountOption(ByVal Text As String, ByVal Name As String, ByVal Lo As Long, ByVal Hi As Long, ByRef Value As Long) As Boolean
+        If Len(Text) = 0 Then Return True
+        If Not Install.AllDigits(Text) Or Len(Text) > 7 Then
+            ErrOut "tblaunch: " & Name & " is a whole number from " & CStr(Lo) & " to " & CStr(Hi) & ", not " & Text
+            Return False
+        End If
+        Dim v As Long = CLng(Text)
+        If v < Lo Or v > Hi Then
+            ErrOut "tblaunch: " & Name & " is a whole number from " & CStr(Lo) & " to " & CStr(Hi) & ", not " & Text
+            Return False
+        End If
+        Value = v
+        Return True
+    End Function
+
+End Module

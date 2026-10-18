@@ -1,0 +1,4 @@
+[InterfaceId("16B1E21A-C503-44F2-84C9-70ABA5031283")]
+Private Interface ICoreWebView2DOMContentLoadedEventArgs Extends stdole.IUnknown
+    Property Get NavigationId() As LongLong
+End Interface 

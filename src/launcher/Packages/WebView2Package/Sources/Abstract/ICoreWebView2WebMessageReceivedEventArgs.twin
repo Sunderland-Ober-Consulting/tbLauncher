@@ -1,0 +1,6 @@
+[InterfaceId("0f99a40c-e962-4207-9e92-e3d542eff849")]
+Private Interface ICoreWebView2WebMessageReceivedEventArgs Extends stdole.IUnknown
+    Property Get Source() As LongPtr
+    Property Get WebMessageAsJson() As LongPtr
+    Function TryGetWebMessageAsString() As LongPtr
+End Interface 

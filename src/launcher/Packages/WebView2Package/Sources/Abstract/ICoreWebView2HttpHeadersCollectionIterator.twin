@@ -1,0 +1,7 @@
+[InterfaceId("0702fc30-f43b-47bb-ab52-a42cb552ad9f")]
+Private Interface ICoreWebView2HttpHeadersCollectionIterator Extends stdole.IUnknown
+    Sub GetCurrentHeader(ByRef name As LongPtr, ByRef value As LongPtr)
+    Property Get HasCurrentHeader() As Long
+    Function MoveNext() As Long
+End Interface
+ 

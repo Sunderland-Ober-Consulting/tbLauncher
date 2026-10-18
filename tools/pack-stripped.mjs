@@ -1,6 +1,6 @@
 // Strips every comment from the source files of a twinBASIC project and packs the result into a .twinproj.
 //
-//   node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md] [--dry-run]
+//   node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md [--keep-md <pattern>]...] [--dry-run]
 //
 // The input is either an exported tree (the folder holding Settings and Sources, what impexp exports) or a
 // .twinproj file; the output is always a .twinproj. Nothing in the input is changed. A tree is copied, and a
@@ -22,7 +22,13 @@
 // and written as Latin-1, byte for byte. --keep-lines leaves each removed line as an empty one, so that every line
 // number is unchanged. --drop-md leaves every .md file (any folder, any case of the extension) out of the packed
 // project: the notes beside a project's sources (src/launcher's CONTRACT.md and NOTES.md) are for this repository,
-// not for whoever gets the stripped project (the user, 2026-10-18). --dry-run strips and checks and writes nothing.
+// not for whoever gets the stripped project (the user, 2026-10-18). A licence file (LICENCE.md or LICENSE.md, any
+// folder, any case) is always kept, so that an embedded package's licence notice (the MIT notice of the vendored
+// WebView2 package) goes with it (the user, 2026-10-18). --keep-md <pattern> keeps other .md files as well; it can be
+// given more than once and needs --drop-md. A pattern without a / is matched against the file's name in any folder,
+// one with a / against its path from the root (/ between folders); * is any run of characters within a name, and
+// the match ignores case: --keep-md README.md, --keep-md Packages/*/CHANGELOG.md. --dry-run strips and checks and
+// writes nothing.
 //
 // What a comment is, and how it is removed, is stripComments in the docs repo's scripts/lib/twin-api.mjs (the
 // one twinBASIC scanner): `'`, `Rem` as a statement (after a `:` too), `/* ... */` across lines, and a `'` or
@@ -198,11 +204,24 @@ export function stripTree(tree, { keepLines = false, strip = stripComments } = {
   return r;
 }
 
-const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md] [--dry-run]";
+const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md [--keep-md <pattern>]...] [--dry-run]";
 
 /** The .md files of a tree, as paths relative to it (any folder, any case of the extension). */
 export function markdownFiles(tree) {
   return walk(tree, tree, []).filter((f) => path.extname(f.rel).toLowerCase() === ".md").map((f) => f.rel);
+}
+
+/** Whether --drop-md keeps the .md file at Rel (a path relative to the tree): a licence file always, else one that a
+ * --keep-md pattern matches (see the header). */
+export function keepsMarkdown(rel, patterns = []) {
+  const p = rel.split(path.sep).join("/");
+  const name = p.slice(p.lastIndexOf("/") + 1);
+  if (/^licen[cs]e\.md$/i.test(name)) return true;
+  const escape = (s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  return patterns.some((pat) => {
+    const re = new RegExp("^" + pat.split("*").map(escape).join("[^/]*") + "$", "i");
+    return re.test(pat.includes("/") ? p : name);
+  });
 }
 
 async function main() {
@@ -210,10 +229,14 @@ async function main() {
   try {
     opts = parseArgs({
       allowPositionals: true,
-      options: { "keep-lines": { type: "boolean", default: false }, "drop-md": { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
+      options: { "keep-lines": { type: "boolean", default: false }, "drop-md": { type: "boolean", default: false }, "keep-md": { type: "string", multiple: true, default: [] }, "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
     });
   } catch (e) {
     console.error(`${e.message}\n${USAGE}`);
+    return 2;
+  }
+  if (opts.values["keep-md"].length && !opts.values["drop-md"]) {
+    console.error(`pack-stripped: --keep-md needs --drop-md (without it every .md file is packed)\n${USAGE}`);
     return 2;
   }
   if (opts.values.help) {
@@ -284,8 +307,11 @@ async function main() {
       console.error(`pack-stripped: ${r.failures.length} file(s) failed the check; nothing written`);
       return 1;
     }
-    const dropped = opts.values["drop-md"] ? markdownFiles(tree) : [];
-    const summary = `pack-stripped: ${r.files} of ${r.sources} source files stripped, ${r.comments} comments, ${r.linesRemoved} lines removed, ${r.before} -> ${r.after} bytes${opts.values["drop-md"] ? `; ${dropped.length} .md file(s) left out${dropped.length ? ` (${dropped.join(", ")})` : ""}` : ""}`;
+    const md = opts.values["drop-md"] ? markdownFiles(tree) : [];
+    const kept = md.filter((rel) => keepsMarkdown(rel, opts.values["keep-md"]));
+    const dropped = md.filter((rel) => !kept.includes(rel));
+    const list = (xs) => (xs.length ? ` (${xs.join(", ")})` : "");
+    const summary = `pack-stripped: ${r.files} of ${r.sources} source files stripped, ${r.comments} comments, ${r.linesRemoved} lines removed, ${r.before} -> ${r.after} bytes${opts.values["drop-md"] ? `; ${dropped.length} .md file(s) left out${list(dropped)}; ${kept.length} kept${list(kept)}` : ""}`;
     if (opts.values["dry-run"]) {
       console.log(`${summary}; dry run, nothing written`);
       return 0;

@@ -1,0 +1,807 @@
+# Plan: tblaunch hosts the IDE pane (preliminary study)
+
+A study, written 2026-10-18 on BETA 1010, branch `webview-ide`. **Option A is now built, as `tbide`
+(`src/ide`); section 11 has its state.** Nothing in tblaunch itself is changed.
+It extends [PLAN-launcher.md](../PLAN-launcher.md) Phase 4 ("the IDE": `Host`) and Phase 5 ("the
+relay"), which were planned 2026-10-04 and never started. The host contract is already compiled
+in [facts-host.md](facts-host.md) (60 members, tiers a-d, section 6; open questions, section 7),
+and this study does not restate it. Sources: REPORT.md, PROTOCOL-*.md, plan/facts-*.md, the tblaunch
+sources and CONTRACT.md, the install's `ide\main.js` (BETA 1010), and the docs repo's WebView2 reference,
+WIP.Broker.md, WIP.Harness.md, WIP.Screenshots.md and `scripts/lib/tb-ide.mjs`. Two small probes ran on a
+private desktop (section 4).
+
+## 0. Answer in brief
+
+- **It is feasible, and it is the shipped design.** The shipped shell, `bin\twinBASIC_ide_win32.dll`,
+  is itself a twinBASIC program built on this same WebView2 package. Its strings include `MainForm`,
+  `WebView2`, `WebView2EnvironmentOptions` and the package's loader (`EBWebView\x86\EmbeddedBrowserWebView.dll`).
+  A tB host made from the package is therefore the same kind of host as the original.
+- **The probes say the basics work** (section 4):
+  - A tB WebView2 form, built by tblaunch, runs on a tbbroker desktop. `Ready` came about
+    0.22 s after the process started, with a fresh profile, and the whole run lasted 2.9 s.
+  - An in-process `Page.captureScreenshot` costs about 60 ms at 1x (1500x1050), 140-190 ms at 2x
+    (2560x1760) and 36 ms for a 400x300 clip.
+  - Captures of a minimized or hidden window still come out freshly rendered.
+  - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` reaches a user program's WebView2 too, so the docs tools'
+    external CDP keeps working.
+- **Recommendation: option A, then B.** First tblaunch hosts the page with its own `hostAppObject`,
+  serves the page through the shipped page server, and starts the compilers itself; the page talks
+  to the compilers directly. Then comes the relay, Phase 5. Serving the page in-process (C) is a later
+  optimisation. Hooking the shipped shell (E) is useful only as a cheap relay or oracle, not as the
+  product. Driving a plain Chrome (D) is last. Section 5 has the ranking.
+- **For screenshots** the gain is in control rather than in the capture call. The host owns the
+  registry state, the focus, the window and its DPI, and the compiler start. The capture runs in
+  process with no settle loop needed for host-side waits. One host can be reused across projects by
+  restarting only the compiler and the page. The page-side choreography stays as slow as it is now
+  (section 7).
+
+## 1. How the real launcher opens the IDE pane today
+
+Notes: [CONF] means seen in a capture. [DOC] means a static read. Details and citations are in the
+group's notes `webview-ide-A-real-launcher.md` and in facts-protocol.md and facts-host.md.
+
+- **Process tree** [CONF, REPORT.md, facts-protocol.md]:
+  - `twinBASIC.exe` (a 17 KB stub) loads `bin\twinBASIC_ide_win32.dll` (the shell, a tB program) in
+    process and calls `TWINBASIC_INIT`.
+  - The shell starts three kinds of children, each with `CreatePipe` + `CreateProcessW`, handles
+    inherited and the environment inherited:
+    1. `bin\twinBASIC_win32.exe --ide=<shell pid>`, the page server (plain keep-alive HTTP over
+       `ide\`, 26 files, with `{PASSKEY}` in `main.htm`'s `<base href>`).
+    2. `twinBASIC_win32_LAA.exe settings "<pkg>.twinpack"`, once per user package, one after another.
+    3. `twinBASIC_win32_<variant>.exe --compiler=<HWND>`. On a default project it starts twice: first
+       `noDEP_LAA`, answered with -5, then the right variant.
+  - The compiler starts `twinBASIC_nativedbg_win32.exe`, and on the first LLVM build the cache server.
+  - The WebView2 runtime adds about 7 `msedgewebview2.exe` processes.
+  - The shell also loads `bin\twinBASIC_win32.dll` into its own process, at 94 ms. Why is unknown;
+    `inProcessConnect` is the TBA mode.
+- **WebView2 host**: in process in the shell, through the tB package's loader. It honours
+  `WEBVIEW2_USER_DATA_FOLDER`, `..._BROWSER_EXECUTABLE_FOLDER` and `..._RELEASE_CHANNEL_PREFERENCE`. The
+  runtime itself reads `..._ADDITIONAL_BROWSER_ARGUMENTS`.
+  - The profile is `%LOCALAPPDATA%\twinBASIC\v0\EBWebView` (`twinBASIC_Admin` when elevated). The web
+    panel's second WebView2 uses `twinBASIC_WebPanel\v0` (both are on disk here).
+  - The window class is `ThunderForm`.
+  - The user agent is the fixed string `twinBASIC`.
+- **URL, port and passkey**:
+  - The shell navigates to `http://localhost:<port>/<{GUID}>/main.htm`. That is not a virtual host,
+    has no query string, and injects no script.
+  - Every child binds `127.0.0.1:0` and writes a 4-byte LE port and a 38-byte braced GUID to its
+    stdout; the shell reads those 42 bytes. Nothing goes on a command line or in the environment.
+  - The page learns the compiler's endpoint from `hostAppObject.CreateCompilerInstance(isMain, arch,
+    noCompile, dep, laa)`, which returns the root port, and then `GetCompilerPassKey("ignore")`
+    (main.js, BETA 1010; checked here).
+- **What the page talks to**:
+  - It opens WebSockets **directly to the compiler**: `ws://localhost:<root>/<key>/root`, then `/fs`,
+    `/language` and `/debugger` on the ports the Initialize reply lists. The reply also lists the
+    formImage and liveBackup ports.
+  - The shell relays nothing; no twinBASIC process ever calls `connect()`.
+  - The shell is involved only through the one host object (60 members, async proxy, non-deferred),
+    ten string messages sent to the page (`WINDOW-*`, `ACTIVATE`, `URL-CHANGE:`, `SCREENSHOT:`, ...),
+    and the page globals `inProcessConnect` and `TestLatencyResult`.
+- **Licence**:
+  - The page reads `LicenceKey` through `GetIDESetting` and sends it in PreInitialize.
+  - The compiler answers with root push 250 `KeyValidationResult` ("the licence answer") about 1 s
+    after StartCompiler. The page waits for it (`licenceIsSet`) before a build.
+  - The compiler also reads `LicenceKey` from the registry itself.
+- **State and writes**:
+  - All of the page's state goes through the host, into `HKCU\Software\VB and VBA Program
+    Settings\twinBASIC_IDE\{IDESettings,ProjectState,RecentlyOpened,Window}`.
+  - The host also creates the `%APPDATA%\twinBASIC\...` folders and re-points the `.twinproj`
+    association.
+  - The docs repo's `IDE_FLAGS` (`--no-update-recent-files --no-save-ide-settings`) stop only the
+    settings writes and the recents. `ProjectState` (every 5 s), `Window`, `RemoveRecentsList` and the
+    association are still written, and `scripts/lib/tb-registry.mjs` puts them back.
+- **Focus**: the page calls `ForceFocus` from `window.onload`. Only a private desktop stops the IDE from
+  taking the foreground. Native dialogs on such a desktop are invisible, which is why the Save dialog
+  can hang a build.
+- **CDP**: the shipped IDE opens no debugging port of its own. The harness passes
+  `--remote-debugging-port=0 --remote-allow-origins=*` through the environment variable and reads
+  `EBWebView\DevToolsActivePort`. The shell itself calls CDP only for the web panel's
+  `Page.captureScreenshot` and for `OpenDevTools`.
+
+## 2. What tblaunch does today, and what an IDE pane needs from it
+
+Details are in the group's notes `webview-ide-B-tblaunch.md`.
+
+- **Today** tblaunch is a console exe that plays the page itself. It starts the compiler (`--compiler=0`,
+  suspended, in a kill-on-close job, stdout on a pipe), reads the 42 bytes, and is a WebSocket
+  **client** on root, fs, language and debugger. It sends the page's subset: 22, 0, 1/2, 3, 4, 24, 40, 9,
+  `threads` and `doBuild`.
+- **It has no server**: no TCP listener, no HTTP, no window apart from a message-only one, no forms,
+  and no WebView2 or VB package reference.
+- **Its runtime fits a GUI.** It is single-threaded and event-driven: `WSAAsyncSelect` posts to a hidden
+  window, `SetTimer` callbacks run with hwnd 0, and `WebSocket.Run` is a `GetMessage` loop. A form's
+  message loop can carry the same work, but two loops must not nest (open question 2).
+- **Reusable for a host**, about 4-5k of its 15.3k lines: `Proc` (stub choice, job, handshake), `Install`,
+  `CompilerVersion`, `Json`, `Base64`, `Codec`, the `WebSocket` framing and event loop, `Trace`, `Fmt`,
+  `Opts`, `Harness`, `Container` and `Pack` (for `ReadProjectSettings` and the package list), and the
+  Broker.
+- **`Session` is not reusable as a relay.** It is the client, and one global-state module. Pieces of it
+  can become a decoded-traffic watcher in B: the licence and 243 answers, R1/R2 and the build-line
+  parsing.
+- **Missing for option A**:
+  - a window with the WebView2;
+  - `hostAppObject`, with tiers a and b first (32 members, facts-host.md section 6);
+  - a compiler lifecycle (variant choice, restart on -4/-5/-6, `taskkill` through `Shell`, Safe Mode's
+    `noCompile`);
+  - a long-lived drain of each child's stdout;
+  - starting the page server.
+- **Missing in addition for option B**:
+  - `bind`, `listen`, `accept` and `FD_ACCEPT`;
+  - a server-side upgrade, with the framing roles reversed (today it rejects masked frames and always
+    masks its own);
+  - six listening ports per compiler (root plus the five in the Initialize reply);
+  - the port rewrite in the Initialize reply;
+  - per-message logging through `Codec`.
+
+## 3. What the twinBASIC WebView2 package offers
+
+Details and citations are in the group's notes `webview-ide-C-webview2-docs.md`. The package source
+(BETA 1010, MIT, `WebView2.twin` 1452 lines) was exported with the docs repo's `scripts/impexp.mjs` into
+a scratch folder.
+
+- **Creation**:
+  - `WebView2` is a form control (`Inherits VB.BaseControlFocusableNoFont`). The events are `Create`
+    (the last chance to set `EnvironmentOptions`), then `Ready`, or `Error`.
+  - The environment and controller come from the runtime global `CreateCoreWebView2Environment`, which
+    is not defined in the package source.
+  - A controller failure is retried with `nextInstance\` appended to the profile folder, up to 10 times.
+- **Navigation**: `Navigate`, `NavigateCustom`, `NavigateToString`, `Reload`, `BrowserProcessId`.
+  `SetVirtualHostNameToFolderMapping` serves `https://<host>/...` URLs.
+- **Host objects**: `AddObject name, obj [, UseDeferredInvoke]`.
+  - Non-deferred calls return values, but must not re-enter the control: that deadlocks, as the
+    Re-entrancy tutorial says.
+  - `AddScriptToExecuteOnDocumentCreated`, `PostWebMessage` / `PostWebMessageJSON`, `JsMessage`,
+    `ExecuteScript` (no result), `JsRun` / `JsProp` / `JsRunAsync`.
+- **Interception**: `AddWebResourceRequestedFilter` and the `WebResourceRequested(Request, Response)`
+  event. Setting any Response property answers the request in memory, whole bodies only. Setting none
+  lets the request through to the network.
+- **CDP**: `CallDevToolsProtocolMethod name, json [, id]`, answered by the `DevToolsProtocolResponse(id,
+  json)` event.
+- **Gaps** (each is a stub, a `NotYetSupported` placeholder or a private interface):
+  - no CDP event subscription (`GetDevToolsProtocolEventReceiver` is a stub);
+  - no `CapturePreview`;
+  - no `WindowCloseRequested`;
+  - no `BrowserProcessExited`;
+  - no CookieManager;
+  - no composition controller.
+
+  The package is MIT, so tblaunch can carry a modified copy of its source to get these; that is open
+  question 4. PLAN-launcher already names this, as risk 5.
+- **EnvironmentOptions**: `AdditionalBrowserArguments`, `UserDataFolder` (default `<exe>.WebView2`),
+  `BrowserExecutableFolder`, `Language`, `TargetCompatibleBrowserVersion` (86.0.616.0),
+  `ExclusiveUserDataFolderAccess`, `EnableTrackingPrevention`.
+- **Private desktop**:
+  - Proven for the shipped IDE: 13 processes in a job on `tbpool-N` (WIP.Harness.md).
+  - Proven for a tB WebView2 program of our own by probe 1.
+  - tbbroker leases the slot.
+  - The docs repo's `launchOnDesktop` (`scripts/lib/tb-ide.mjs`) starts a program there in a kill-on-close
+    job.
+
+## 4. Probes (experiments/webview-ide/)
+
+`probe1/` is a tree of one form, `ProbeForm`, with a docked `WebView2` and the WebView2 and
+WinNativeForms package references, taken from the shipped "Sample 1a. WebView2 Examples".
+- It sets `UserDataFolder` from `%WVPROBE_UDF%` and navigates to a generated page (a 60x16 table of
+  synthetic text).
+- It then calls `Page.captureScreenshot` 8 times at 1x, sets
+  `Emulation.setDeviceMetricsOverride` to 1280x880 at 2x, and captures 5 times.
+- Then it captures a clip, then a capture with the shell's own flags (`fromSurface`,
+  `optimizeForSpeed`), then captures minimized, hidden and shown again.
+- It logs to `wvprobe.log` and closes itself.
+- Each step runs from a thread timer, outside any WebView2 callback, under a 3 s watchdog.
+
+`probe2/` is the same, plus a `Runtime.evaluate` that changes the heading while the window is minimized
+and again while it is hidden. That shows whether those captures are fresh or a stale frame.
+
+Both were built with `tblaunch build` (exit 0, 2.1 s). That was the main checkout's old tblaunch, not the installed one, and it makes no difference to a build of a form (section 10). Both were run by
+`run-probe{1,2}.mjs` through tbbroker (`tbpool-1` and `tbpool-2`) in a kill-on-close job, with a 15 s
+cap. No process was left behind. The logs are `r1-`, `r2-` and `r3-wvprobe.log`; the profiles and PNGs
+are under the git-ignored `out/`.
+
+| Measured | r1 | r2 | r3 (`--no-env`) |
+|---|---|---|---|
+| runner start to the probe's first line | 352 ms | 347 ms | 321 ms |
+| first line to `WebView.Ready` (fresh profile) | 227 ms | about 220 ms | 215 ms |
+| `NavigateToString` to `NavigationComplete` | 75 ms | about 75 ms | about 75 ms |
+| capture 1x, 1500x1050 (first; then steady) | 110; 59-73 ms | 63 ms steady | 95; similar |
+| capture 2x, 2560x1760 | 140-187 ms | similar | 189 ms first |
+| capture of a 400x300 clip at 2x | 36 ms | 40 ms | |
+| capture with the shell's flags | 125 ms | 104 ms | |
+| captures minimized, hidden, shown again | all real content | **fresh** (the minimized and hidden headings appear) | |
+| `EBWebView\DevToolsActivePort` | written | written | **absent** |
+| process life | 3.0 s | 2.9 s | 2.9 s |
+
+What the probes show:
+1. A tB WebView2 program works on a private desktop with no window on the user's desktop.
+2. In-process capture is cheap and needs no window in the foreground, nor even a visible window.
+3. The environment variable alone opens the DevTools port of a user program's WebView2. This settles
+   one of the C notes' unknowns.
+4. Consecutive captures of a still page were the same length every time (295,315 and 745,883
+   characters), so in-process capture looks byte-stable for a static page. Today's capture loop retries
+   up to 6 times because CDP captures were not byte-stable; that was not tested on the IDE page here.
+
+Not tested:
+- a console-subsystem exe hosting a form (the probe is a Standard EXE);
+- a form created and never shown;
+- the real IDE page;
+- the user's desktop (forbidden).
+
+## 5. Design options, ranked
+
+Sizes are in PLAN-launcher's terms (S, M, L) with rough line counts of new tB.
+
+**A. Host with pass-through (recommended first). L, about 2-3k lines.**
+- tblaunch opens a form with the WebView2 and `AddObject "hostAppObject"` (non-deferred) before
+  navigating, with the user agent `twinBASIC`.
+- It starts the shipped page server (`--ide=<own pid>`), reads its 42 bytes, and navigates to
+  `http://localhost:<port>/<key>/main.htm`.
+- `CreateCompilerInstance` reuses `Proc`: the stub choice, the job and the handshake. The host can start
+  the variant the project needs straight away, which removes the second compiler.
+- The page then connects to the compiler itself.
+- Members come in tiers a, b, c, d (facts-host.md). An unknown or unsupported member logs and returns a
+  neutral value, never throws.
+- Members that touch the control (`ForceFocus`, `OpenDevTools`, window changes, the web panel) post to
+  the message loop.
+- Gains:
+  - The host owns every registry and disk write, so the docs tools' tidy-up becomes an option of the
+    launcher (`--settings <app>`, already in PLAN-launcher).
+  - Focus theft ends: `ForceFocus` touches only the host's own window.
+  - The serial `settings` runs go: `Container` reads the settings.
+  - Every child is in the job.
+- Limit: tblaunch does not see the traffic. It sees the compilers' lifecycle and stdout, and can see the
+  page through in-process CDP calls (but not CDP events, section 3).
+
+**B. A plus the relay (Phase 5). M on top of A, about 1.2-1.8k lines.**
+- `CreateCompilerInstance` returns the relay's root port and key.
+- The relay accepts the page's connections, connects to the real compiler, passes frames through
+  unchanged, and rewrites the five ports in the Initialize reply to its own listeners.
+- It logs every message, timed, in headless mode's record format (Codec).
+- It can inject requests later, through Phase 6's control channel.
+- This makes tblaunch the intermediary between page and compiler, which the task asks for. It replaces
+  CDP's Network domain for watching compiles (the docs repo's `tb-wire.mjs`).
+- Risks:
+  - fragmented frames: package uploads are large, fragmented base64;
+  - the binary formImage and liveBackup channels, never decoded;
+  - latency on the message loop;
+  - Origin and cookie checks by the compiler (unknown, facts-host.md 7.4).
+
+**C. Serve the page in process. S-M, about 300-500 lines, after A.**
+- `WebResourceRequested` would answer `http://localhost:<fake>/<key>/*` from `ide\`, rewriting
+  `{PASSKEY}`. Virtual-host mapping changes the origin to `https`, with unknown mixed-content and
+  Private Network Access rules for `ws://localhost` (facts-host.md 7.1).
+- It saves one process (about 150 ms to its handshake) and nothing else of note.
+- The bodies are whole and in memory (main.js is 1.26 MB, plus Monaco), through deferred events, so
+  page loads may even get slower.
+- Do it only if a measurement says the page server matters.
+
+**E. Host the shipped shell and hook it (a cheap relay or oracle, not the product). S-M.**
+- tblaunch would replace `twinBASIC.exe`: load the shell DLL in process, set the WebView2 variables, and
+  hook `CreateProcessW` and the stdout pipe the way tbprobe does (REPORT.md "Feasibility"; Phase 1 proved
+  tB hooks faithful).
+- To relay, it would rewrite the 42 handshake bytes to the relay's port and key.
+- Fidelity is 100% with no host work. But it is not "tblaunch hosts the pane", it gets no in-process
+  CDP, and the hooks into a late-bound Declare table are fragile across betas.
+- Worth keeping as **A's oracle**: the same scenario under E and under A should give the same relay log.
+
+**D. No WebView2: a plain Chrome with a JS `hostAppObject` shim over a WebSocket to tblaunch. M-L.**
+- It gives true headless running and full CDP events.
+- Costs:
+  - The page's WebView2 path needs `chrome.webview.hostObjects`, so it would be faked. The page's dead
+    CEF path (`cefGetHostAppObject`) is an alternative to emulate.
+  - Rendering, fonts and the web panel differ from the shipped host, so the docs pictures would no
+    longer show the IDE as shipped.
+- Last.
+
+**Ranking**: A, then B, for the goal "the IDE through the launcher, working normally, with tblaunch as
+the intermediary". E only as an oracle. C only after measuring. D not.
+
+## 6. Risks
+
+- **Licence (the licence answer)**:
+  - The key is read, never written. The host's `GetIDESetting("LicenceKey")` reads `twinBASIC_IDE`, even
+    under `--settings <app>`.
+  - A `SaveIDESetting("LicenceKey", ...)` from the page is passed through only in the shared default
+    state. PLAN-launcher's rule stays: tblaunch never writes that key itself.
+  - Push 250 goes to the page untouched: directly in A, verbatim through the relay in B.
+  - Whether Wayne's blessing of the releases covers a host of the IDE page is a question for the user
+    (open question 5).
+- **IDE state and the registry**:
+  - Under A the host is the writer. With `--settings <app>` none of the shared keys are touched, and
+    the leftovers `tb-registry.mjs` undoes today (`ProjectState`, `Window`, `RemoveRecentsList`, the
+    association) become the host's choice.
+  - The compiler still reads `LicenceKey` itself, and uses `%APPDATA%\twinBASIC` through StartCompiler
+    (`--appdata`).
+  - PLAN-launcher's decision 2 (IDE mode's default state is shared with the shipped IDE) still holds;
+    the docs tools would pass `--settings`.
+- **Host fidelity**:
+  - **No member may throw.** In a session started with a project, one rejected call shows an alert and
+    closes the IDE (facts-host.md 1.1).
+  - A new beta can add members. A check verb that lists `hostAppObject.<name>` in the install's
+    `main.js` against the implemented ones should run with every BETA. 55 distinct names are used in
+    BETA 1010, of the 60 in facts-host.md.
+- **Re-entrancy**: value-returning members run on the non-deferred object and must not touch the
+  control; UI work posts to the loop. The same goes for host calls inside CDP replies (the probes
+  stepped through thread timers).
+- **Console subsystem and message loops**:
+  - tblaunch is a console exe. Whether a tB form and WebView2 run in one is unknown (open question 2).
+    If not, the pane is a second exe (`tbide.exe`) built from the same tree.
+  - `WebSocket.Run`'s `GetMessage` loop must give way to the form's loop in IDE mode.
+- **Native dialogs** (Open, Save As, Choose Folder): the host's own, invisible on a private desktop.
+  Under A they are tblaunch's to answer or refuse when nobody can see them. PLAN-launcher already plans
+  that for the Save dialog.
+- **Second WebViews**: the web panel (9 members, no-ops are enough at tier b) and the tool windows
+  (`toolWindow.htm`, dead in 995; recheck on 1010).
+- **The page's outbound calls**: `twinbasic.com/notify` and `everythingaccess.com`. These are unchanged;
+  C or a resource filter could block them in tests.
+- **The protocol across betas**: A is safe, because the shipped page speaks the protocol. B depends only
+  on the Initialize reply's port layout, which has been stable since BETA 995.
+
+## 7. What screenshotting would gain, and what not
+
+Today (WIP.Screenshots.md, `shoot_docs.mjs`):
+- one IDE per setup, a cold start of 6-8 s;
+- a CDP `Page.captureScreenshot` from Node over the DevTools port;
+- a fixed 1 s rest plus up to 6 more captures spaced 150-1500 ms until two agree;
+- about 17 minutes for about 370 pictures in both themes at `--jobs 6`.
+
+Gains, in the order they would arrive:
+1. **Drop-in first.** shoot_docs can attach to a tblaunch-hosted IDE exactly as it does now: the
+   variable opens the port (probe r3). The first step changes nothing in shoot_docs except how the IDE
+   is started.
+2. **A shorter cold start.**
+   - No second compiler: about 0.5 s.
+   - No serial `settings` runs: 0.47-0.9 s with three user packages; the lanes may have fewer.
+   - The WebView2 is ready in about 0.22 s on a fresh profile (probe). The rest is the page and the
+     licence answer (about 1 s after StartCompiler), which stay.
+3. **No registry tidy, no install copy for state, no focus problem.** The private desktop stays only for
+   the native dialogs and for the pictures of running programs.
+4. **In-process capture.**
+   - 60 ms at 1x and about 145 ms at 2x 1280x880 on a simple page.
+   - It works minimized or hidden.
+   - The DPI and the window size are set by the host instead of by `Emulation` overrides; overrides still
+     work, as the probe showed.
+   - For a static page the capture looked byte-stable, which may let the "two agree" loop go: measure
+     it on the IDE page.
+   - Waits for "the page is still" would need page-side signals: a second host object, `tbShot`, added
+     with `AddScriptToExecuteOnDocumentCreated`. The package gives no CDP events unless its copied source
+     is extended.
+5. **Reuse across projects.** Today a live IDE wedges on a second project, so every project costs a cold
+   start. With tblaunch owning the compiler and the page, it could end the compiler and `Reload` the
+   page in the same WebView2 environment, without restarting the process tree. Whether that avoids the
+   wedge is unknown and must be measured.
+6. **One process per lane, with the control channel (Phase 6).** tblaunch could take shot commands
+   (open, set theme, capture, clip) over a pipe instead of shoot_docs driving raw CDP. That is far later,
+   and shoot_docs is 12k lines of CDP choreography.
+
+Not gained:
+- The page-side work stays: real-mouse menus (about 500 ms hovers), theme switches, condition waits,
+  fonts and layout settling.
+- Pictures of running programs (`PrintWindow`, about 0.5 s each through a PowerShell start) are
+  unchanged, unless tblaunch itself does the `PrintWindow` on its desktop.
+- **Fidelity is a new risk**: the pictures would show the shipped page in tblaunch's host. Page captures
+  exclude the window frame, so they are safe. Whole-window pictures, native dialogs and the web panel
+  would show tblaunch's versions. Open question 3.
+- The docs repo's rule stands: only a built `tblaunch.exe` may go there, with its provenance unstated
+  (PLAN-launcher, Decisions 1).
+
+## 8. Open questions
+
+For the user:
+1. Is A then B the direction, and is the pane a `tblaunch ide [<project>]` verb or a second exe?
+2. Does a console-subsystem tB exe host a form and WebView2? (First step 1 answers it; if not, see 1.)
+3. Fidelity: may docs pictures come from a tblaunch-hosted IDE? Page captures should match pixel for
+   pixel. Window-frame pictures, native dialogs and the web panel would not.
+4. May tblaunch carry a modified copy of the MIT WebView2 package source, for CDP events, `CapturePreview`
+   and `WindowCloseRequested`?
+5. Does Wayne's blessing of the tblaunch releases extend to tblaunch hosting the IDE page? This matters
+   for releasing it, not for studying it.
+
+Technical, to probe:
+6. The facts-host.md section 7 list: the WebView2 settings the original applies, `CloseWindow`, the page
+   server's cookie, frameless resize, the `GetCmdLine` format, and whether the host must drain the
+   compiler's stdout.
+7. Why the shell loads `twinBASIC_win32.dll` in process.
+8. Does a page `Reload` with a fresh compiler avoid the second-project wedge?
+9. Are in-process captures of the IDE page byte-stable, and at what cost at 2x?
+
+## 9. First steps
+
+1. **Probe 3, the host skeleton** (experiments/webview-ide/probe3, Standard EXE then console subsystem;
+   private desktop only, 15 s cap):
+   - a form with the WebView2;
+   - a `hostAppObject` class whose 60 members take `Optional` arguments, log each call with its
+     arguments, and return neutral values;
+   - `GetIDESetting` read-only from a test app name, plus `LicenceKey` from `twinBASIC_IDE`; every
+     `Save*` ignored;
+   - the shipped page server started with the host's pid; navigation to its `main.htm` with the user
+     agent `twinBASIC`;
+   - in-process captures at fixed times.
+
+   Done when the log shows the page's startup calls in order on BETA 1010, the captures show the start
+   page, and the console-subsystem build answers open question 2.
+2. **Compile through the pane**: `CreateCompilerInstance` and `GetCompilerPassKey` from `Proc`, `Shell`'s
+   `taskkill` as `TerminateProcess` by pid, `GetPackagesList`, `GetPackageData` and the rest of tier a, and
+   `GetCmdLine` with a project.
+
+   Done when the page compiles HelloWorld and shows its diagnostics. The oracle is the shipped IDE on the
+   same project: page captures compared pixel for pixel.
+3. A CONTRACT.md section for IDE mode, drafted for the user's word: the verb, `--settings`, the exit and
+   close rules. Then tier b complete, and the docs repo's IDE lane on a private install copy as Phase 4's
+   "done when".
+4. Phase 5, the relay, with E as its oracle.
+5. Screenshots: shoot_docs attaches to the tblaunch-hosted IDE (a scratch copy, start-up only), and the
+   cold start is measured against the shipped one. Then in-process capture through the control channel.
+
+## 10. Notes for others (not acted on here)
+
+- CONTRACT.md's section 2.x option tables still say compile 30, build 15 and run 60 s. The code's
+  defaults are 10 s (`Harness.twin:51-75`) and section 5 agrees with the code. This is for the CONTRACT
+  editor.
+- **Withdrawn (2026-10-18).** Two earlier notes here came from the wrong tblaunch. The probes, and tbide
+  until the frameless-frame commit, were built with the main checkout's `.claude/launcher-re/out/launcher/tblaunch.exe`,
+  dated 10-14, which has no `--version` and predates contract 2. That build ignores `tBLaunch.json` and
+  lists BETA 995, 997 and 1005 as checked. The installed build is
+  `.claude/launcher-re-tbLaunch/out/launcher/tblaunch.exe` (contract 6, sha1 `e4f53eba`). It applies
+  tbide's includes (`tblaunch pack src/ide` packs Install, Base64, Win32 and DllVersion), prints no such
+  note on BETA 1010, and builds probe 1 and tbide (`node build.mjs ide --tblaunch <it>`). Nothing the
+  probes found depended on tblaunch's own behaviour; they measure the WebView2 form it built. Use the
+  installed build from now on, with `--liveness off` for a `[RunAfterBuild]` run until the R2 fix is
+  installed (launcher-re 21).
+
+## 11. Option A as built: tbide (2026-10-18)
+
+The user chose option A (2026-10-18). It is built as `src/ide`, a twinBASIC project of its own named
+`tbide`.
+- It is a console exe, like tblaunch.
+- It is built with `node build.mjs ide --tblaunch ../launcher-re-tbLaunch/out/launcher/tblaunch.exe` (the
+  installed build, section 10), a target that builds only when named, into `out/ide/tbide.exe`.
+- Through its `tBLaunch.json` it includes tblaunch's `Install` and `Base64` and the shared `Win32` and
+  `DllVersion`, unchanged. So it edits nothing the tblaunch sessions are changing.
+- Folding it into tblaunch as a verb comes later. Probe 1c showed that a console-subsystem exe can host a
+  WebView2 form (`r4-wvprobe.log`).
+
+The command line and exit codes are at the head of `src/ide/Sources/HostOpts.twin`:
+`tbide [<project>] [--ide] [--settings <app>] [--no-save] [--udf] [--log] [--answer-dialogs]
+[--exit-after <s>] [--shot <png>] [--size <w>x<h>]`.
+
+| Module | Does |
+|---|---|
+| `HostForm` | The window and the WebView2. Adds `hostAppObject` (non-deferred) before navigating, with the user agent `twinBASIC` and the browser accelerator keys off (F5 is Run). Sends ACTIVATE/DEACTIVATE, WINDOW-MAXIMIZED/NORMAL and WINDOW-CLOSE; closing the window asks the page, which calls Exit. Allows clipboard read, refuses new windows and downloads, and logs the page's alerts under `--answer-dialogs`. With `--exit-after` and `--shot` it captures in process |
+| `HostApp` | The 60 members. Each takes six Optional Variants and never fails. Each logs its call and its answer, except the licence key and the publisher entry. Anything that touches the control goes on the message loop (`HostFiles.Later`) |
+| `HostState` | The install, the page server (`bin\twinBASIC_win32.exe --ide=<pid>`) and the compilers. The variant comes from (arch, dep, laa) as the shell names it, with `--nocompile` and `--compiler=<the form's hwnd>`, behind the version gate. `Shell("taskkill /PID n /F")` ends that compiler's job, and only for a compiler tbide started; other commands are not run |
+| `Children` | Proc.Launch's start with arguments: a job with KILL_ON_JOB_CLOSE, suspended until it is in the job, an overlapped named pipe. Reads the 42-byte handshake, or the whole output (the `settings` verb) |
+| `IdeSettings` | The GetSetting store `twinBASIC_IDE`, shared by default (PLAN-launcher decision 2). `--settings <app>` reads that app first and then `twinBASIC_IDE`, and writes only to that app. `--no-save` writes nothing. `LicenceKey` is read from `twinBASIC_IDE` and never written |
+| `HostFrame` | The frame. Without RealTitlebar, WM_NCCALCSIZE removes the caption, the top border and the one-pixel visible borders on the left and right, so the client size equals the shipped window's |
+| `HostDialogs` | Open, Save As and the folder browser, with the shipped titles and filters. None is shown under `--answer-dialogs` |
+| `HostFiles`, `HostOpts` | Lists, files, environment expansion, timers and Later; the command line and the log |
+
+**Verified.** Each run was on a tbbroker desktop in a kill-on-close job, with a private APPDATA, TEMP and
+profile and `--settings tbide-test --no-save` (`experiments/webview-ide/run-tbide.mjs`).
+
+- **No project:** the page's whole startup chain ran through the host and showed the shipped start page
+  (t1).
+- **HelloWorld** followed the shipped sequence (t3, t6):
+  - The page asked for `noDEP_LAA` and got -5 on LoadProject.
+  - tbide ended that compiler on the page's `taskkill` and started `noDEP`. Each compiler took 121-158 ms
+    to its handshake.
+  - The page streamed the three packages, 4.7 MB of base64.
+  - The project was open about 1.5 s after the start.
+  - The page then showed "tB Services: OPERATIONAL" and "ULTIMATE EDITION", so the licence answer reached
+    it untouched.
+- **Closing:** a WM_CLOSE to the window made the host post WINDOW-CLOSE. The page called `Exit` 0.4 s later,
+  and tbide exited 0 with its children (t5).
+- **External CDP:** `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` opens the port, and a client attaches through the
+  profile's `DevToolsActivePort` the way the docs tools do (t8).
+- **Dialogs:** calling `hostAppObject.OpenProject` over CDP showed the real "Open Project..." dialog
+  (`#32770`, closed by the desktop launcher's dialog closer) (t8).
+- **Against the shipped IDE** (`compare-start.mjs`; HelloWorld from a copy under %TEMP%; the same window size,
+  from the Window key; alternating rounds; the docs repo's registry tidy around the run; results in
+  `c1-results.json` and `c4-results.json`):
+  - From launch to `licenceIsSet`: shipped 2.73-3.29 s, tbide 2.71-2.82 s.
+  - A CDP page capture took 63-80 ms in both.
+  - **The page captures are pixel-identical:** 2103x1538, 0 pixels differ (c4, after the frame fix). Before
+    the fix the client was 1 px narrower and the right half was shifted.
+  - The registry tidy restored nothing (c2-c4), and tbide wrote no `tbide-test` key under `--no-save`.
+
+**What this means for screenshots** (section 7): option A alone saves little start time, 0.2-0.5 s of about
+3 s. That time goes to the page, the package upload and the compiler's licence answer, which arrives about
+1 s after StartCompiler. The gains are fidelity and control:
+- the pictures are the shipped IDE's, pixel for pixel;
+- the host owns the state, the focus, the window size and the compiler;
+- capture works in process.
+
+Faster screenshots need the next steps: reusing one tbide across projects (open question 8), a compiler
+started ahead of time, and readiness signals from the page instead of fixed rests.
+
+**Not done yet:**
+- the web panel's second WebView2 (its nine members are logged no-ops, enough at tier b);
+- resizing a frameless window from its top edge (the WebView2 covers it);
+- `Window` persistence is written but was not exercised outside `--size` runs;
+- Safe Mode (`noCompile`) was not exercised;
+- starting the variant the project needs straight away (the page's -5 restart costs about 0.15 s);
+- the debugger and Run (F5) path, and `AllowCompilerProcessToSetForegroundWIndow`;
+- add-ins;
+- a contract page for tbide;
+- use on the user's desktop. It was never run there in this work. The user can try
+  `out\ide\tbide.exe <project>`; without `--settings` it shares the shipped IDE's state, as decided;
+- the relay (option B).
+
+## 12. The long-term goal: `tblaunch ide` as a stand-alone UI test machine (2026-10-18)
+
+### 12.1 Decisions (the user, 2026-10-18)
+
+1. **The verb is `tblaunch ide [<project>]`.** `--ide` stays what it is today: the install's
+   `twinBASIC.exe`, for every verb. tbide moves into tblaunch once the refactor has landed, with a
+   CONTRACT.md section. CONTRACT.md is launcher-re 21's to edit, and the split is agreed with it first.
+2. **The script runner lives inside tblaunch.** Node is only a stand-in while it is built. The aim is that
+   anyone, Wayne included, can use `tblaunch` as a UI test machine for the IDE with nothing installed but
+   twinBASIC itself. The WebView2 runtime the IDE already needs counts as part of that.
+3. **The WebView2 package is vendored**, from the MIT source an install ships. tblaunch carries a modified
+   copy, to get CDP event receivers, `CapturePreview` and `WindowCloseRequested`, and any interface the
+   control keeps private.
+
+### 12.2 What it is for
+
+- **Screenshot scripts for the docs**, run efficiently: the docs repo's `shoot_docs.mjs` today, about 370
+  pictures in 17 minutes at `--jobs 6`.
+- **Scripted tests of the IDE in general**: open, edit, compile, build, run, debug, dialogs, themes, add-ins.
+- tblaunch stays the intermediary between the page and the compiler. It uses what it sees on the wire to
+  know exactly when something has happened, instead of waiting a fixed time and polling the page.
+
+### 12.3 Architecture
+
+**One thread, one message loop.**
+- tblaunch's sockets already run on window messages (`WSAAsyncSelect` to a hidden window) and its timers on
+  thread timers. The form's message loop dispatches both, so IDE mode needs no loop of its own.
+- In IDE mode nothing may wait by running a loop. `WebSocket.Run` and Session's "run until done" style
+  would nest inside WebView2 callbacks and host calls, which deadlocks, and they would hold the thread the
+  page and the script need. IDE-mode code is therefore event-driven: state machines and callbacks.
+- Headless `compile`, `build` and `run` keep their present style.
+
+**The relay** (option B, PLAN-launcher Phase 5) is the centre.
+- `CreateCompilerInstance` returns the relay's port and key. The relay forwards every frame unchanged and
+  rewrites only the five ports in the Initialize reply.
+- A copy of the traffic is decoded (`Codec`) into a live model, in IDE terms:
+  - the project loaded;
+  - compile started and finished, by Session's rule;
+  - diagnostics per file;
+  - build lines and the build's outcome;
+  - the licence answer;
+  - the compiler's pid, restarts and Safe Mode;
+  - debugger stops and console output.
+- Large frames (package uploads, several MB of base64) are forwarded raw and decoded only for the channels
+  something listens to. The relay moves to a thread of its own only if latency on the UI thread shows.
+
+**Page-side signals.**
+- A script added at document creation (`AddScriptToExecuteOnDocumentCreated`) watches the DOM and
+  `requestAnimationFrame`. It reports "quiet for N frames" through a second host object.
+- That replaces fixed rests and the capture-until-two-agree loop. It is to be measured on the IDE page;
+  probe 1 suggests in-process captures of a still page are byte-stable.
+
+**Driving the page.**
+- Input goes through CDP `Input.dispatchMouseEvent`, `dispatchKeyEvent` and `insertText`, which work on a
+  private desktop without the foreground.
+- `Runtime.evaluate` is used where a script must read the page.
+- Both run in process through the vendored package, with its events.
+
+**Capture.**
+- `Page.captureScreenshot` in process (60-190 ms in probe 1), with clips, device-scale overrides and
+  transparent backgrounds for cut-outs, as shoot_docs takes them.
+- `PrintWindow` with `PW_RENDERFULLCONTENT` for whole windows and for running programs, on tblaunch's own
+  desktop.
+
+**The runner.** It runs a test or shot script against one IDE session, or more: open and switch projects,
+act, wait for named events, assert, capture, report. Results go to stdout and `--json`, as tblaunch's other
+verbs report. The script language is open (12.5).
+
+**The testing extras** come from owning the wire:
+- assertions on what the compiler said, not only on what the page drew;
+- fault injection: delay or drop frames, end the compiler at a chosen moment, to test the page's restart
+  and Safe Mode paths;
+- record and replay: run a script against recorded compiler replies with no compiler, for fast,
+  deterministic UI tests and pictures.
+
+### 12.4 What makes screenshot runs fast, in order of expected payoff
+
+1. **One tblaunch across many shots and projects.** Today each project is a cold IDE of 6-8 s, because a
+   live IDE wedges on a second project. Switching would mean ending the compiler, starting one from a pool
+   and reloading the page in the same WebView2 environment. Whether that avoids the wedge is the first
+   measurement (open question 8).
+2. **Waits on events** (12.3) instead of fixed rests.
+3. **A compiler started ahead of time** for the variant the project needs. That removes the -5 restart and
+   the handshake from the critical path.
+4. **Deterministic state**: a settings app per lane, a fixed size and DPI, no registry tidy, no focus theft. A
+   settings app (or `--no-save`) is required, not optional, for any automated run (section 14).
+5. **Captures in process**, possibly byte-stable.
+6. **Lighter parallel lanes**: one tblaunch per broker desktop.
+
+### 12.5 The script language: JavaScript (the user, 2026-10-18)
+
+**Decided: A.** Scripts are JavaScript, run by tblaunch in a second, hidden WebView2. B and C may come later
+or never, as need decides. The options as they were weighed follow; each had to need nothing but twinBASIC
+and the WebView2 runtime.
+
+- **A. JavaScript, run by tblaunch in a second, hidden WebView2** (chosen). The runner page gets a host
+  object (`tb.open`, `tb.waitFor`, `tb.click`, `tb.capture`, ...).
+  - For: a full language with async and await, which suits waiting on events.
+  - For: the engine is already present; no interpreter to write or maintain.
+  - For: the docs repo's existing JS choreography (selectors, CSS, CDP parameters) ports over almost
+    unchanged.
+- **B. twinBASIC test scripts, compiled by the install's own compiler** and run against tblaunch over a
+  pipe, as `tblaunch run` runs probes.
+  - For: the natural language for tB users and for Wayne.
+  - Against: each script is a compile; it needs a client library in tB; the debugger and the IDE under
+    test share one compiler install.
+  - May come later, on the same command set as A.
+- **C. A line-based command format** interpreted by tblaunch (open, click, wait, capture, assert).
+  - For: simplest to read.
+  - Against: a language would grow inside it, with variables, loops and conditions.
+  - Useful only as a recording format.
+
+The command set underneath (12.3) is the same for all three, so a later B or C is a second front end, not a
+rewrite.
+
+### 12.6 Stages
+
+1. **`tblaunch ide`** (built, section 14; not merged): tbide moved in. Add the WebView2 and WinNativeForms references and check the stripped
+   packs. Show the form from `Sub Main` and let the form's loop run. Fold `Children` into `Proc`. Build and
+   check tblaunch64 too.
+2. **The vendored package** (probe proven, section 13): the exported source modified for CDP events and `CapturePreview`. Prove it
+   with a probe first.
+3. **The event-driven core** for IDE mode: the socket and timer machinery usable from the form's loop, with
+   no blocking waits.
+4. **The relay and the event model**, with a log in headless mode's record format. Its oracle is tbide on
+   the shipped page, so the same scenario gives the same decoded messages as a tbprobe capture.
+5. **The runner and its command set**, with a few docs pictures as the first scripts. Each must be
+   pixel-identical to shoot_docs's picture of the same state.
+6. **Screenshot efficiency**: project switching in one session (measure the wedge first), the compiler
+   pool, settle detection. Then move shoot_docs's IDE setups onto the runner, one setup at a time.
+7. **The testing extras**: assertions on the wire, fault injection, record and replay.
+
+## 13. Stage 2: the vendored WebView2 package, probe 3 (2026-10-18)
+
+**Where it is.** `experiments/webview-ide/probe3/Packages/WebView2Package/`, exported unchanged from BETA
+1010 (the commit "the WebView2 package of BETA 1010 (MIT), exported unchanged") and then modified. Stage 1 moves it under `src/launcher/Packages/`.
+- **A new project id**, `{0861ADB7-0D42-4EDE-BC1E-2D4456673825}`. So a project that references it never
+  resolves to the install's compiler package of the same name.
+- **The class ids are unchanged**, so a `.tbform` that holds a `WebView2` needs no edit.
+- **The reference** is `[IMPORTED] WebView2Package`, path `/Packages/WebView2Package`, as the docs repo's
+  bug projects reference an embedded package. tblaunch's `Pack` already packs a `Packages` folder.
+- **The changes**, about 90 lines and listed in its `CHANGELOG.md`:
+  - The two placeholder slots in `ICoreWebView2` are filled: `CapturePreview` and
+    `GetDevToolsProtocolEventReceiver`.
+  - The stub `ICoreWebView2WindowCloseRequestedEventHandler` gets its `Invoke`.
+  - There are four new interfaces, with their GUIDs checked against `WebView2.h` (SDK 1.0.2651.64).
+  - There are two helper classes.
+  - The control gains `SubscribeDevToolsProtocolEvent`, `UnsubscribeDevToolsProtocolEvent` and
+    `CapturePreview`, and the events `DevToolsProtocolEvent`, `CapturePreviewCompleted` and
+    `WindowCloseRequested`.
+  - CDP events and capture results are raised at once, as the shipped `DevToolsProtocolResponse` is, so
+    they keep their order with the replies. `WindowCloseRequested` follows `UseDeferredEvents`.
+
+**Probe 3** (`probe3`, `run-probe3.mjs`):
+- It built at the first attempt with the installed tblaunch, win32 and win64. That build is itself proof
+  that the vendored copy was compiled, since the shipped package has none of the new events.
+- It ran on a tbbroker desktop, three runs (`p3-run1`, `p3-run2`, and `p3-run3-win64`), all with the
+  same results:
+  - **CDP events.**
+    - `Page.enable` and `Runtime.enable` replied.
+    - After `NavigateToString`, `Runtime.consoleAPICalled` arrived 13 ms later, then
+      `Page.loadEventFired` (22-25 ms).
+    - An `ExecuteScript("console.log(...)")` gave its event in 0.7-1.5 ms.
+    - A second subscription to the same name did nothing.
+    - After `UnsubscribeDevToolsProtocolEvent`, no event came in 500 ms.
+  - **`CapturePreview`.**
+    - PNG at 1500x1050: 55-59 ms warm and 70-85 ms for the first. That is about what CDP
+      `Page.captureScreenshot` costs (57-67 ms), without the base64 and the JSON.
+    - JPEG: 34-36 ms.
+    - **Five captures in a row were byte-identical to each other, to the CDP capture of the same page,
+      and across runs and architectures.**
+  - **`WindowCloseRequested`** fired 0.8-0.9 ms after `window.close()`.
+- Each whole run lasted 1.9 s.
+
+**What this settles for the later stages.**
+- Stage 3 can wait on CDP events in process, with no polling and no external port.
+- Stage 5 can capture with `CapturePreview` when it needs the visible page. It needs
+  `Page.captureScreenshot` for clips and device-scale overrides.
+- `WindowCloseRequested` gives the host a page-initiated close.
+
+## 14. Stage 1: `tblaunch ide` (2026-10-18)
+
+**The split, agreed with launcher-re 21.**
+- `src/launcher/Sources/Ide/` and `src/launcher/Packages/WebView2Package/` are webview-ide's.
+- The three edits in launcher-re 21's files are for its review before any merge:
+  - the `ide` case and usage in `Launcher.twin`;
+  - `Proc`;
+  - the two references in `Settings`.
+- CONTRACT.md stays launcher-re 21's. The draft section 2.8 and the Version 9 entry are in
+  [CONTRACT-ide-draft.md](CONTRACT-ide-draft.md). `contractVersion` is still 8 in the code.
+- **Reviewed by launcher-re 21 (2026-10-18): approved for merge after R7 lands and this branch is rebased.**
+  - The `Proc` split was read and found right.
+  - The +6 ms start-up was accepted: no lazy loading, no separate exe.
+  - Contract 9 is to be edited in, built and installed by launcher-re 21, at the user's word.
+
+**The IDE state rule (launcher-re 21's point (c)).**
+- `tblaunch ide` reads and writes the shipped IDE's own state by default. That is by design, for a person using it.
+- **Every automated use must pass `--no-save` or `--settings <app>`**, so that the user's IDE options are never
+  written. That covers tests, the screenshot runner of stages 5 and 6, and any tool. It is the docs repo's IDE_FLAGS
+  rule.
+- `run-tbide.mjs` and `compare-start.mjs` pass `--settings tbide-test --no-save` on every run.
+- The runner of stage 5 must do the same, or refuse to start without one of them.
+
+**A launch on the user's desktop (2026-10-18), and the hardening.**
+- launcher-re 21's contract-9 check ran `tblaunch ide --bogus-only-check` from a shell, expecting a refusal.
+- `ide` handed unknown options on to the page, as `twinBASIC.exe` does, so the IDE opened on the user's desktop,
+  with the default state. It was ended by pid, so `Quit` never saved the `Window` key.
+- Since then:
+  - only `--buildAndExit32` and `--buildAndExit64` go to the page;
+  - any other argument starting with `-` is exit 2;
+  - `IdeCmd.Start` checks the command line before `HostForm` is touched, so a refusal starts nothing;
+  - when standard output is not a console (a tool) and neither --no-save nor --settings is given, `ide` is exit 2
+    (HostOpts.StateGuard; launcher-re 21's suggestion);
+  - `ide-refusals.mjs` checks eight cases, on private desktops all the same.
+- Rule: `tblaunch ide` runs only on a private desktop when a tool or test starts it (CONTRACT draft 2.8).
+- Nothing is installed.
+
+**What moved.**
+- tbide's modules went to `Sources/Ide/` unchanged, apart from these edits:
+  - the option parser skips the verb;
+  - "tbide" became "tblaunch ide";
+  - the default profile is `%LOCALAPPDATA%\tblaunch\ide`;
+  - two public globals were renamed (`IdeBinDir` and `IdeInstallDir`). `HostState.BinDir` and the function
+    `Install.BinDir` were two globals of one name. tB reported that as TB5134 at a parameter named `BinDir` in
+    `CacheServer`. A parameter or local that shadows a single global is fine: `HostOpts.PassOn` against the
+    broker's `passOn` compiles.
+- `IdeCmd.Start` shows `HostForm`.
+- `Launcher.Main` returns without `ExitProcess` for `ide`, so the runtime's loop runs the form. `HostForm.Quit`
+  ends the process.
+- `src/ide` and the `ide` build target are gone. The vendored package moved out of probe 3, which now needs a copy
+  of it to rebuild.
+
+**`Proc`.**
+- `Launch` is split into the compiler's own steps and a shared `StartProcess`:
+  - the compiler's own steps are the version gate, `--stub` and the handshake;
+  - `StartProcess` does the job, the completion port, the pipes and the suspended start.
+- `StartChild`, `RunCapture` and `EndChild` serve tblaunch ide's children, with stderr on NUL. ChildErr is used,
+  and `lastCmd` recorded, only for a compiler.
+- Every message of a compiler start keeps its text: the child's name is passed in, "the compiler" for a compiler.
+- `StartCompiler`'s signature and behaviour are unchanged. `src/ide/Sources/Children.twin` is deleted.
+
+**Checked** with the new build in `experiments/webview-ide/out/s1-build2/launcher/`:
+- **`tblaunch ide` with HelloWorld on a private desktop:**
+  - win32: the -5 restart, OPERATIONAL and ULTIMATE EDITION, the shot, exit 0;
+  - win64: the same, and a `WM_CLOSE` went through the page to `Exit` and exit 0.
+- **Start-up (`echo` and `--version --json`, 30 each, alternating):** 6 ms more.
+  - win32: 29 to 35 ms;
+  - win64: 25 to 31 ms.
+- **Modules:** a held `spawn` loads `advapi32.dll` and `comctl32.dll` besides the old build's, and no WebView2
+  DLL. The exe stays console subsystem.
+- **Size:**
+  - `tblaunch.exe`: 1.53 to 2.48 MB;
+  - `tblaunch64.exe`: 2.34 to 3.69 MB;
+  - the stripped packs: 677 to 944 KB. They compile clean, with the installed pack's 5 warnings on win32 and 1
+    more on win64 (TB0012 on `HostForm`'s `HKEY_CURRENT_USER`, the same as `PageInputs`').
+- **The package's `LICENCE.md` is kept now.** At the user's word, `pack-stripped --drop-md` keeps licence files
+  (`LICENCE.md`, `LICENSE.md`, any folder), and `--keep-md <pattern>` keeps other `.md` files. The pack then
+  holds `Packages/WebView2Package/LICENCE.md`, and it is 945 KB.
+- **Tests** (logs in `experiments/webview-ide/s1-tests/`):
+  - `smoke` passed, on win32 and win64;
+  - `compile-check` agreed 10/10. Its medians were no slower than r42a's: `tbStartToDone` 605 against 848 ms, and
+    `tbWall` 1196 against 1564 ms;
+  - `harness-defaults-check` was equal;
+  - `--self-test` passed 20/20;
+  - `json-same` against the installed contract 8 found 22 of 22 cases the same;
+  - `3-run-check` plain win32 matched 1137/1137, with 0 findings.
+- **Re-run after the rebase onto `33cf581`** (R7 and R8) **and the hardening.** The build was in `out/s1-build5/`;
+  the logs are in `experiments/webview-ide/s1-tests-rebased/`.
+  - `smoke` passed, on win32 and win64.
+  - `compile-check` agreed 10/10 (`tbStartToDone` 505 ms, `tbWall` 1051 ms).
+  - `harness-defaults-check` was equal, and `--self-test` passed 20/20.
+  - `3-run-check` plain win32 matched 1137/1137, with 0 findings.
+  - `ide-refusals` refused 8 of 8. `tblaunch ide` with HelloWorld gave the shot and exit 0.
+  - `json-same` against the installed `32d450f3` found 21 of 22 the same. The one difference was `buildPush` in
+    `run probe no-wrap json`, a race between push 236 and the run's end (`Session.BuildCheck`), in code both builds
+    share. Alone, 5 of 5 runs were the same.
+  - In the earlier re-run on the rebased tip, `FileSystemTools.md#17` failed once with "Permission denied" under
+    %TEMP%, while launcher-re 21's checks ran at the same time. Alone, it was clean in 10 of 10 runs (installed and
+    new builds, alternating).

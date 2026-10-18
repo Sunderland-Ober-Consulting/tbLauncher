@@ -14,7 +14,7 @@ const docsRoot = path.resolve(process.env.PACK_STRIPPED_DOCS ?? path.join(here, 
 const docs = (name) => import(pathToFileURL(path.join(docsRoot, "scripts", "lib", name)).href);
 const { stripComments, logicalLines } = await docs("twin-api.mjs");
 const { unpackProject, packTree } = await docs("tb-project.mjs");
-const { stripTree, headerLength, firstDifference } = await import("./pack-stripped.mjs");
+const { stripTree, headerLength, firstDifference, keepsMarkdown } = await import("./pack-stripped.mjs");
 const script = path.join(here, "pack-stripped.mjs");
 
 const BOM = "\u{FEFF}";
@@ -201,6 +201,51 @@ test("CLI: --drop-md leaves every .md file out, from a tree and from a .twinproj
     const inputAfter = snapshot(tree);
     assert.deepEqual([...inputAfter.keys()].sort(), [...inputBefore.keys()].sort());
     for (const [rel, buf] of inputBefore) assert.ok(buf.equals(inputAfter.get(rel)), rel);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("keepsMarkdown: licence files always, --keep-md by name in any folder or by path from the root", () => {
+  const p = (...xs) => path.join(...xs);
+  assert.equal(keepsMarkdown(p("LICENCE.md")), true);
+  assert.equal(keepsMarkdown(p("Packages", "W", "licence.MD")), true);
+  assert.equal(keepsMarkdown(p("Packages", "W", "LICENSE.md")), true);
+  assert.equal(keepsMarkdown(p("Packages", "W", "CHANGELOG.md")), false);
+  assert.equal(keepsMarkdown(p("NOTES.md")), false);
+  assert.equal(keepsMarkdown(p("Packages", "W", "README.md"), ["readme.md"]), true);
+  assert.equal(keepsMarkdown(p("Packages", "W", "CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), true);
+  assert.equal(keepsMarkdown(p("CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), false);
+  assert.equal(keepsMarkdown(p("Packages", "W", "X", "CHANGELOG.md"), ["Packages/*/CHANGELOG.md"]), false, "* stays within a name");
+  assert.equal(keepsMarkdown(p("CONTRACT.md"), ["C*.md"]), true);
+  assert.equal(keepsMarkdown(p("NOTES.md"), ["C*.md", "N.md"]), false);
+  assert.equal(keepsMarkdown(p("a+b.md"), ["a+b.md"]), true, "regex characters in a pattern are literal");
+});
+
+test("CLI: --drop-md keeps licence files and what --keep-md names; --keep-md alone is refused", () => {
+  const { dir, tree } = makeTree();
+  try {
+    writeFileSync(path.join(tree, "NOTES.md"), "# notes\n");
+    writeFileSync(path.join(tree, "Packages", "P", "LICENCE.md"), "MIT\n");
+    writeFileSync(path.join(tree, "Packages", "P", "CHANGELOG.md"), "# changes\n");
+    const out = path.join(dir, "out.twinproj");
+    let r = run(tree, out, "--drop-md");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /; 2 \.md file\(s\) left out \(.*\); 1 kept \(Packages[\\/]P[\\/]LICENCE\.md\)/);
+    const d = path.join(dir, "d");
+    unpackProject(out, d);
+    assert.equal(readFileSync(path.join(d, "Packages", "P", "LICENCE.md"), "utf8"), "MIT\n");
+    assert.ok(!existsSync(path.join(d, "NOTES.md")) && !existsSync(path.join(d, "Packages", "P", "CHANGELOG.md")));
+    r = run(tree, out, "--drop-md", "--keep-md", "Packages/*/CHANGELOG.md", "--keep-md", "notes.md");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /; 0 \.md file\(s\) left out; 3 kept \(/);
+    const e = path.join(dir, "e");
+    unpackProject(out, e);
+    assert.ok(existsSync(path.join(e, "NOTES.md")) && existsSync(path.join(e, "Packages", "P", "CHANGELOG.md")));
+    r = run(tree, path.join(dir, "refused.twinproj"), "--keep-md", "NOTES.md");
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--keep-md needs --drop-md/);
+    assert.ok(!existsSync(path.join(dir, "refused.twinproj")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

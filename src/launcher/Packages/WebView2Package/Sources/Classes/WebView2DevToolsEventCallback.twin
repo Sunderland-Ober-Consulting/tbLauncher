@@ -1,0 +1,40 @@
+' Vendored (tblaunch): one subscription to a DevTools protocol event (GetDevToolsProtocolEventReceiver).
+' Each event received raises the control's DevToolsProtocolEvent at once (not deferred), so it keeps its
+' order with DevToolsProtocolResponse. The event's domain must still be enabled (e.g. Page.enable).
+[COMCreatable(False)]
+[ClassId("94808DD4-4572-471F-8E35-CBB9FDAAC85E")]
+[InterfaceId("489D3E62-DC7B-4C1E-9325-F5C3520FF547")]
+Private Class WebView2DevToolsEventCallback
+	Implements ICoreWebView2DevToolsProtocolEventReceivedEventHandler
+
+    Private Control As WebView2
+    Public EventName As String
+    Private Receiver As ICoreWebView2DevToolsProtocolEventReceiver
+    Private Token As LongLong
+
+    Public Sub New(ByVal Control As WebView2, ByVal CoreWebView As ICoreWebView2, ByVal EventName As String)
+    	Set Me.Control = Control
+        Me.EventName = EventName
+        Set Me.Receiver = CoreWebView.GetDevToolsProtocolEventReceiver(EventName)
+        Me.Receiver.add_DevToolsProtocolEventReceived(Me, Me.Token)
+    End Sub
+
+    Public Sub Unsubscribe()
+        On Error Resume Next
+        If Me.Receiver IsNot Nothing Then
+            If Me.Token <> 0 Then Me.Receiver.remove_DevToolsProtocolEventReceived(Me.Token)
+        End If
+        Me.Token = 0
+        Set Me.Receiver = Nothing
+        Set Me.Control = Nothing
+    End Sub
+
+    Private Sub Callback(ByVal sender As ICoreWebView2, ByVal args As ICoreWebView2DevToolsProtocolEventReceivedEventArgs) _
+        Implements ICoreWebView2DevToolsProtocolEventReceivedEventHandler.Invoke
+
+        If Me.Control Is Nothing Then Exit Sub
+        Dim json As String = WStringToBSTRAndFree(args.ParameterObjectAsJson)
+        RaiseEventByName(Me.Control, "DevToolsProtocolEvent", Array(Me.EventName, json))
+    End Sub
+
+End Class

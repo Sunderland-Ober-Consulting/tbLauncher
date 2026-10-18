@@ -1,0 +1,10 @@
+
+[InterfaceId("9f760f8a-fb79-42be-9990-7b56900fa9c7")]
+Private Interface ICoreWebView2AcceleratorKeyPressedEventArgs Extends stdole.IUnknown
+    Property Get KeyEventKind() As wv2KeyEventKind 
+    Property Get VirtualKey() As Long
+    Property Get KeyEventLParam() As Long
+    Property Get PhysicalKeyStatus() As COREWEBVIEW2_PHYSICAL_KEY_STATUS
+    Property Get Handled() As Long
+    Property Let Handled(ByVal Value As Long)
+End Interface

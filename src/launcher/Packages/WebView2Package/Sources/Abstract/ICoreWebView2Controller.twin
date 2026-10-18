@@ -1,0 +1,34 @@
+[InterfaceId("4d00c0d1-9434-4eb6-8078-8697a560334f")]
+Private Interface ICoreWebView2Controller Extends stdole.IUnknown
+    Property Get IsVisible() As Long
+    Property Let IsVisible(ByVal Value As Long)
+    Property Get Bounds() As VB.tbRECT
+    #If WIN64 Then      ' rect As RECT is technically BYVAL here, but that is unsupported in VBx
+        Sub put_Bounds(ByRef rect As VB.tbRECT)  ' Structs always passed BYREF on X64
+    #Else
+        Sub put_Bounds(ByVal left As Long, ByVal top As Long, ByVal right As Long, ByVal bottom As Long)
+    #End If
+    Property Get ZoomFactor() As Double
+    Property Let ZoomFactor(ByVal Value As Double)
+    Sub add_ZoomFactorChanged(ByVal eventHandler As ICoreWebView2ZoomFactorChangedEventHandler, ByRef token As LongLong)
+    Sub remove_ZoomFactorChanged(ByVal token As LongLong)
+    #If WIN64 Then      ' bounds As RECT is technically BYVAL here, but that is unsupported in VBx
+        Sub SetBoundsAndZoomFactor(ByRef bounds As VB.tbRECT, ByVal zoomFactor As Double)   ' Structs always passed BYREF on X64
+    #Else
+        Sub SetBoundsAndZoomFactor(ByVal boundsLeft As Long, ByVal boundsTop As Long, ByVal boundsRight As Long, ByVal boundsBottom As Long, ByVal zoomFactor As Double)
+    #End If
+    Sub MoveFocus(ByVal reason As Long)
+    Sub add_MoveFocusRequested(ByVal eventHandler As ICoreWebView2MoveFocusRequestedEventHandler, ByRef token As LongLong)
+    Sub remove_MoveFocusRequested(ByVal token As LongLong)
+    Sub add_GotFocus(ByVal eventHandler As ICoreWebView2FocusChangedEventHandler, ByRef token As LongLong)
+    Sub remove_GotFocus(ByVal token As LongLong)
+    Sub add_LostFocus(ByVal eventHandler As ICoreWebView2FocusChangedEventHandler, ByRef token As LongLong)
+    Sub remove_LostFocus(ByVal token As LongLong)
+    Sub add_AcceleratorKeyPressed(ByVal eventHandler As ICoreWebView2AcceleratorKeyPressedEventHandler, ByRef token As LongLong)
+    Sub remove_AcceleratorKeyPressed(ByVal token As LongLong)
+    Property Get ParentWindow() As Long
+    Property Let ParentWindow(ByVal Value As Long)
+    Sub NotifyParentWindowPositionChanged()
+    Sub Close()
+    Property Get CoreWebView2() As ICoreWebView2
+End Interface

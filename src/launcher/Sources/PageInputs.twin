@@ -1,0 +1,219 @@
+' PageInputs.twin: what the IDE page computes before it talks to the compiler (Session.PrepareInputs): the licence
+' key (read from the registry, never written, never printed), the install's package names for Initialize, and the
+' language JSON from the install's en-gb.lang. Every procedure is a function of its arguments and the files it
+' reads: no state.
+Module PageInputs
+
+    Private Const HKEY_CURRENT_USER_VALUE As LongPtr = &H80000001
+    Private Const RRF_RT_REG_SZ As Long = 2
+    Private Const FILE_ATTRIBUTE_DIR As Long = &H10
+
+    Private Declare PtrSafe Function SsRegGetValue Lib "advapi32" Alias "RegGetValueW" (ByVal hKey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByVal pdwType As LongPtr, ByVal pvData As LongPtr, ByRef pcbData As Long) As Long
+
+    ' IDESettings\LicenceKey, read only. "" when there is none.
+    Public Function ReadLicence() As String
+        Dim subKey As String = "Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings"
+        Dim valueName As String = "LicenceKey"
+        Dim cb As Long = 0
+        Dim rc As Long = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, 0, cb)
+        If rc <> 0 Or cb < 2 Then Return ""
+        Dim buf As String = String$(cb \ 2 + 1, vbNullChar)
+        rc = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, StrPtr(buf), cb)
+        If rc <> 0 Then Return ""
+        Dim z As Long = InStr(buf, vbNullChar)
+        If z > 0 Then Return Left$(buf, z - 1)
+        Return buf
+    End Function
+
+    ' The names of the built-in package folders, sorted by UTF-16 code unit as the page lists them,
+    ' each followed by "?", as Initialize's packages string: UTF-8 in FolderBytes.
+    Public Function BuildFolderList(ByVal InstallRoot As String, ByRef FolderBytes() As Byte, ByRef Why As String) As Boolean
+        Dim pattern As String = installRoot & "\packages\*"
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(pattern), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "cannot list the packages of the install: " & installRoot & "\packages (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim names() As String
+        Dim n As Long = 0
+        Dim found As String
+        Do
+            found = WStr(VarPtr(data(44)))
+            If (CLng(data(0)) And FILE_ATTRIBUTE_DIR) <> 0 And found <> "." And found <> ".." Then
+                If n = 0 Then
+                    ReDim names(31)
+                ElseIf n > UBound(names) Then
+                    ReDim Preserve names(n * 2 - 1)
+                End If
+                names(n) = found
+                n += 1
+            End If
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        If n = 0 Then
+            Why = "the install has no packages folder content: " & installRoot & "\packages"
+            Return False
+        End If
+        Dim i As Long
+        Dim j As Long
+        Dim tmp As String
+        For i = 1 To n - 1
+            tmp = names(i)
+            j = i - 1
+            Do While j >= 0
+                If Json.CompareUnits(names(j), tmp) <= 0 Then Exit Do
+                names(j + 1) = names(j)
+                j -= 1
+            Loop
+            names(j + 1) = tmp
+        Next
+        Dim b As New JsonBuf
+        For i = 0 To n - 1
+            b.Append names(i)
+            b.Append "?"
+        Next
+        FolderBytes = Codec.StringToUtf8(b.Value())
+        Return True
+    End Function
+
+    ' The page's applyLanguagePack for en-gb (no inheritance) and JSON.stringify of its result: the
+    ' .lang text to one JSON object of keys and values, UTF-8 in LangBytes, with its member count,
+    ' length in characters, byte count and FNV-1a for the --json. An empty one opens a modal
+    ' box in the compiler that nobody can answer.
+    Public Function BuildLanguage(ByVal LangPath As String, ByRef LangBytes() As Byte, ByRef Keys As Long, ByRef Chars As Long, ByRef ByteCount As Long, ByRef Fnv As String, ByRef Why As String) As Boolean
+        Dim raw() As Byte
+        Dim size As Long
+        If Not ReadFileBytes(LangPath, raw, size, Why) Then Return False
+        Dim text As String = Codec.Utf8ToString(raw)
+        If Len(text) > 0 Then
+            If (AscW(Left$(text, 1)) And &HFFFF&) = &HFEFF& Then text = Mid$(text, 2)
+        End If
+        text = StripBlockComments(text & vbCrLf)
+        text = Replace(text, "; ", "%;%", 1, -1, vbBinaryCompare)
+        text = Replace(text, ";" & vbTab, "%;%", 1, -1, vbBinaryCompare)
+        text = Replace(text, ";" & vbLf, "%;%", 1, -1, vbBinaryCompare)
+        text = Replace(text, ";" & vbCrLf, "%;%", 1, -1, vbBinaryCompare)
+        Dim parts() As String = Split(text, "%;%")
+        Dim obj As JsonValue = Json.NewObject()
+        Dim i As Long
+        Dim colon As Long
+        Dim key As String
+        For i = 0 To UBound(parts)
+            colon = InStr(parts(i), ":")
+            If colon > 0 Then
+                key = ConsoleText.JsTrim(Left$(parts(i), colon - 1))
+                obj.SetMember key, Json.NewString(ParseQuoted(Mid$(parts(i), colon + 1)))
+            End If
+        Next
+        Dim langText As String = Json.Serialize(obj)
+        LangBytes = Codec.StringToUtf8(langText)
+        Keys = obj.Count
+        Chars = Len(langText)
+        ByteCount = Codec.ByteCount(LangBytes)
+        Fnv = Fnv1a(LangBytes)
+        Return True
+    End Function
+
+    ' The page's parseQuotedString2: what is inside the double quotes, a doubled quote being one
+    ' quote; outside the quotes only a carriage return is kept.
+    Public Function ParseQuoted(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim inQuote As Boolean = False
+        Dim justClosed As Boolean = False
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To Len(Text)
+            c = AscW(Mid$(Text, i, 1)) And &HFFFF&
+            If Not inQuote Then
+                If c = 34 Then
+                    inQuote = True
+                    If justClosed Then b.AppendUnit 34
+                ElseIf c = 13 Then
+                    b.AppendUnit 13
+                End If
+                justClosed = False
+            ElseIf c = 34 Then
+                inQuote = False
+                justClosed = True
+            Else
+                b.AppendUnit c
+            End If
+        Next
+        Return b.Value()
+    End Function
+
+    ' The text with every /* ... */ removed (an unterminated one stays).
+    Public Function StripBlockComments(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim pos As Long = 1
+        Dim a As Long
+        Dim z As Long
+        Do
+            a = InStr(pos, Text, "/*", vbBinaryCompare)
+            If a = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            z = InStr(a + 2, Text, "*/", vbBinaryCompare)
+            If z = 0 Then
+                b.Append Mid$(Text, pos)
+                Exit Do
+            End If
+            b.Append Mid$(Text, pos, a - pos)
+            pos = z + 2
+        Loop
+        Return b.Value()
+    End Function
+
+    ' FNV-1a (32 bits) of the bytes, as 8 hex digits.
+    Public Function Fnv1a(ByRef Data() As Byte) As String
+        Dim m32 As LongLong = 4294967296
+        Dim h As LongLong = 2166136261
+        Dim i As Long
+        For i = 0 To UBound(Data)
+            h = h Xor CLngLng(Data(i))
+            h = h * 16777619
+            h = h - (h \ m32) * m32
+        Next
+        Return Right$("00000000" & LCase$(Hex$(h)), 8)
+    End Function
+
+    ' The whole file. Data holds exactly its Size bytes.
+    Public Function ReadFileBytes(ByVal Path As String, ByRef Data() As Byte, ByRef Size As Long, ByRef Why As String) As Boolean
+        Dim h As LongPtr = CreateFileW(StrPtr(Path), GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            Why = "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Then
+            Why = "cannot read the size of " & Path & " (error " & CStr(Err.LastDllError) & ")"
+            CloseHandle h
+            Return False
+        End If
+        If total = 0 Or total > 1073741824 Then
+            Why = Path & " is empty or too large"
+            CloseHandle h
+            Return False
+        End If
+        Size = CLng(total)
+        ReDim Data(Size - 1)
+        Dim done As Long = 0
+        Dim got As Long
+        Dim ok As Long
+        Do While done < Size
+            got = 0
+            ok = ReadFile(h, VarPtr(Data(0)) + done, Size - done, got, 0)
+            If ok = 0 Or got = 0 Then
+                Why = "cannot read " & Path & " (error " & CStr(Err.LastDllError) & ")"
+                CloseHandle h
+                Return False
+            End If
+            done += got
+        Loop
+        CloseHandle h
+        Return True
+    End Function
+
+End Module

@@ -1,0 +1,22 @@
+' tblaunch ide: the shipped IDE page in a window of tblaunch's own (plan/PLAN-webview-ide.md, option A). The command
+' line and the exit codes are at the head of HostOpts.twin.
+'
+' Start checks the command line first (and that a tool, whose standard output is not a console, passes --no-save or
+' --settings: HostOpts.StateGuard): a mistake in it is exit 2 with the message on standard error, before any
+' window, page server or WebView2 exists. Otherwise it shows HostForm and returns. Sub Main then ends without
+' ExitProcess, so the runtime's message loop runs the form, the WebView2 and the timers until HostForm.Quit ends the
+' process with its exit code (the page called Exit, --exit-after, or a start that failed).
+Module IdeCmd
+
+    Public Sub Start()
+        Dim why As String = HostOpts.Parse()
+        If Len(why) = 0 Then why = HostOpts.StateGuard()
+        If Len(why) > 0 Then
+            ErrOut "tblaunch ide: " & why
+            ErrOut "usage: tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--buildAndExit32 | --buildAndExit64]"
+            ExitProcess 2
+        End If
+        HostForm.Show
+    End Sub
+
+End Module

@@ -1,0 +1,8 @@
+[InterfaceId("00020404-0000-0000-C000-000000000046")]
+Private Interface IEnumVARIANT Extends stdole.IUnknown
+    Sub Next(ByVal celt As Long, ByRef rgVar As Variant, ByRef pCeltFetched As Long)    ' Technically rgVar is an array, but we only need to support celt==1, so it doesn't matter for our use case
+    Sub Skip(ByVal celt As Long)
+    Sub Reset()
+    Function Clone() As IEnumVARIANT
+End Interface
+ 

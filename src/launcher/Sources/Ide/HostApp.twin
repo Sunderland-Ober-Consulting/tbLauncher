@@ -1,0 +1,531 @@
+' hostAppObject: the one object the IDE page talks to the host through
+' (chrome.webview.hostObjects.hostAppObject, async proxy). Its 60 members, their
+' arguments, results and tiers are plan/facts-host.md section 1.2 and section 6.
+'
+' Rules every member keeps:
+' - It takes six Optional Variant arguments, whatever it uses: a tB class's
+'   IDispatch is strict about arity, and the page passes dummy arguments.
+' - It never fails. A rejected call shows "IDE startup failure" and closes the IDE in
+'   a session started with a project, so a member that errs logs it and answers a
+'   neutral value.
+' - It never touches the WebView2 control: this object is added non-deferred (so
+'   that values can come back), and re-entering the control from it deadlocks.
+'   Such work goes through HostFiles.Later.
+' - It logs the call and what it answered.
+'
+' The native dialogs are HostDialogs'; under --answer-dialogs they answer "" (cancelled).
+Class HostApp
+
+    Private Sub Note(ByVal Name As String, ByVal a As Variant, ByVal b As Variant, ByVal c As Variant, ByVal d As Variant, ByVal e As Variant)
+        Dim s As String = Name & "("
+        Dim parts As String
+        If Not IsMissing(a) Then parts = HostOpts.Brief(a, 120)
+        If Not IsMissing(b) Then parts = parts & ", " & HostOpts.Brief(b, 120)
+        If Not IsMissing(c) Then parts = parts & ", " & HostOpts.Brief(c, 120)
+        If Not IsMissing(d) Then parts = parts & ", " & HostOpts.Brief(d, 120)
+        If Not IsMissing(e) Then parts = parts & ", " & HostOpts.Brief(e, 120)
+        HostOpts.LogLine "call " & s & parts & ")"
+    End Sub
+
+    Private Function Answer(ByVal V As Variant) As Variant
+        HostOpts.LogLine "  -> " & HostOpts.Brief(V)
+        Return V
+    End Function
+
+    Private Function Oops(ByVal Name As String, ByVal Neutral As Variant) As Variant
+        HostOpts.LogLine "  !! " & Name & " failed: " & Err.Description & " (answered " & HostOpts.Brief(Neutral) & ")"
+        Return Neutral
+    End Function
+
+    Private Function Flag(ByVal V As Variant) As Boolean
+        On Error Resume Next
+        If IsMissing(V) Then Return False
+        Flag = CBool(V)
+    End Function
+
+    Private Function Text(ByVal V As Variant) As String
+        On Error Resume Next
+        If IsMissing(V) Or IsNull(V) Then Return ""
+        Text = CStr(V)
+    End Function
+
+    ' A root as the page passes it: "" is the install folder, else a path with
+    ' environment variables (%APPDATA%\twinBASIC).
+    Private Function RootOf(ByVal V As Variant) As String
+        Dim r As String = Text(V)
+        If Len(r) = 0 Then Return HostState.IdeInstallDir
+        Return HostFiles.ExpandEnv(r)
+    End Function
+
+    ' ---- A. compiler and process --------------------------------------------------------
+
+    Public Function CreateCompilerInstance(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "CreateCompilerInstance", a, b, c, d, e
+        Return Answer(HostState.StartCompiler(Text(b), Flag(c), Flag(d), Flag(e), HostForm.hWnd))
+    Failed:
+        Return Oops("CreateCompilerInstance", 0)
+    End Function
+
+    Public Function GetCompilerPassKey(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "GetCompilerPassKey", a, b, c, d, e
+        HostOpts.LogLine "  -> (the latest compiler's key)"
+        Return HostState.LatestKey
+    End Function
+
+    ' The page ends a compiler with `taskkill /PID <pid> /F`; that is done here by the
+    ' compiler's job, and only for a compiler this host started. Other commands (Help
+    ' links: cmd /c start "link" "<url>") are not run.
+    Public Function Shell(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "Shell", a, b, c, d, e
+        Dim cmd As String = Trim$(Text(a))
+        Dim parts() As String = Split(cmd, " ")
+        If UBound(parts) >= 2 Then
+            If LCase$(parts(0)) = "taskkill" And UCase$(parts(1)) = "/PID" And IsNumeric(parts(2)) Then
+                If HostState.EndCompiler(CLng(parts(2))) Then
+                    HostOpts.LogLine "  ended compiler " & parts(2)
+                Else
+                    HostOpts.LogLine "  not ours: nothing ended"
+                End If
+                Return Empty
+            End If
+        End If
+        HostOpts.LogLine "  not run"
+        Return Empty
+    Failed:
+        Return Oops("Shell", Empty)
+    End Function
+
+    Public Function AllowCompilerProcessToSetForegroundWIndow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "AllowCompilerProcessToSetForegroundWIndow", a, b, c, d, e
+        Return Answer(True)
+    End Function
+
+    Public Function [Exit](Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "Exit", a, b, c, d, e
+        HostFiles.Later "exit"
+        Return Empty
+    End Function
+
+    ' ---- B. paths, lists, files ---------------------------------------------------------
+
+    Public Function CreateCommonFolders(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "CreateCommonFolders", a, b, c, d, e
+        Dim root As String = HostFiles.WithSlash(HostFiles.ExpandEnv(Text(b)))
+        Dim subs() As String = Split(Text(a), "|")
+        Dim i As Long
+        For i = 0 To UBound(subs)
+            If Len(subs(i)) > 0 Then HostFiles.EnsureFolder root & subs(i)
+        Next
+        Return Answer(root)
+    Failed:
+        Return Oops("CreateCommonFolders", "")
+    End Function
+
+    Public Function ExpandCommonPath(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "ExpandCommonPath", a, b, c, d, e
+        Return Answer(HostFiles.WithSlash(HostFiles.WithSlash(HostFiles.ExpandEnv(Text(b))) & Text(a)))
+    Failed:
+        Return Oops("ExpandCommonPath", "")
+    End Function
+
+    Public Function GetPackagesList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetPackagesList", a, b, c, d, e
+        Return Answer(HostFiles.ListNames(HostState.IdeInstallDir & "\packages", True))
+    Failed:
+        Return Oops("GetPackagesList", "")
+    End Function
+
+    Public Function GetProjectsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetProjectsList", a, b, c, d, e
+        Return Answer(HostFiles.ListNames(HostState.IdeInstallDir & "\projects", True, "_"))
+    Failed:
+        Return Oops("GetProjectsList", "")
+    End Function
+
+    Public Function GetSamplesList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetSamplesList", a, b, c, d, e
+        Return Answer(HostFiles.ListNames(HostState.IdeInstallDir & "\projects", True, "Sample"))
+    Failed:
+        Return Oops("GetSamplesList", "")
+    End Function
+
+    Public Function GetFolderList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetFolderList", a, b, c, d, e
+        Return Answer(HostFiles.ListNames(HostFiles.WithSlash(RootOf(b)) & Text(a), False))
+    Failed:
+        Return Oops("GetFolderList", "")
+    End Function
+
+    Public Function GetFileText(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetFileText", a, b, c, d, e
+        Return Answer(HostFiles.ReadText(HostFiles.WithSlash(RootOf(b)) & Text(a) & "\" & Text(c)))
+    Failed:
+        Return Oops("GetFileText", "")
+    End Function
+
+    ' The shell runs the compiler's `settings` verb on the package and hands on what it prints.
+    Public Function ReadProjectSettings(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "ReadProjectSettings", a, b, c, d, e
+        Dim out As String
+        Dim why As String
+        If Not Proc.RunCapture("the settings verb", HostState.IdeBinDir & "\twinBASIC_win32_LAA.exe", "settings """ & Text(a) & """", HostState.IdeBinDir, 10000, out, why) Then
+            HostOpts.LogLine "  settings verb failed: " & why
+        End If
+        Return Answer(out)
+    Failed:
+        Return Oops("ReadProjectSettings", "")
+    End Function
+
+    Public Function GetPackageData(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetPackageData", a, b, c, d, e
+        Return Answer(HostFiles.ReadBase64(HostState.IdeInstallDir & "\packages\" & Text(a) & "\package.twinproj"))
+    Failed:
+        Return Oops("GetPackageData", "")
+    End Function
+
+    Public Function ReadFileDataBase64(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "ReadFileDataBase64", a, b, c, d, e
+        Return Answer(HostFiles.ReadBase64(Text(a)))
+    Failed:
+        Return Oops("ReadFileDataBase64", "")
+    End Function
+
+    Public Function ReadFileData(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "ReadFileData", a, b, c, d, e
+        Dim bytes() As Byte
+        If HostFiles.ReadBytes(Text(a), bytes) <= 0 Then Return Answer("")
+        HostOpts.LogLine "  -> (" & CStr(UBound(bytes) + 1) & " bytes)"
+        Return bytes
+    Failed:
+        Return Oops("ReadFileData", "")
+    End Function
+
+    Public Function GetProjectData(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetProjectData", a, b, c, d, e
+        Return Answer(HostFiles.ReadBase64(HostState.IdeInstallDir & "\projects\" & Text(a) & "\projectName.twinproj"))
+    Failed:
+        Return Oops("GetProjectData", "")
+    End Function
+
+    ' ---- C. settings, state, command line -----------------------------------------------
+
+    Public Function GetIDESetting(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetIDESetting", a, b, c, d, e
+        Dim v As String = IdeSettings.GetS("IDESettings", Text(a))
+        ' The licence key and the package publisher's name and password stay out of the log.
+        If Text(a) = "LicenceKey" Or Text(a) = "PUBLISHER" Then
+            HostOpts.LogLine "  -> (not logged, " & CStr(Len(v)) & " chars)"
+            Return v
+        End If
+        Return Answer(v)
+    Failed:
+        Return Oops("GetIDESetting", "")
+    End Function
+
+    Public Function SaveIDESetting(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        If Text(a) = "LicenceKey" Or Text(a) = "PUBLISHER" Then Note "SaveIDESetting", a, "(not logged)", c, d, e Else Note "SaveIDESetting", a, b, c, d, e
+        If Not IdeSettings.SaveS("IDESettings", Text(a), Text(b)) Then HostOpts.LogLine "  (not written)"
+        Return Empty
+    Failed:
+        Return Oops("SaveIDESetting", Empty)
+    End Function
+
+    Public Function LoadProjectMetaState(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "LoadProjectMetaState", a, b, c, d, e
+        Return Answer(IdeSettings.GetS("ProjectState", Text(a)))
+    Failed:
+        Return Oops("LoadProjectMetaState", "")
+    End Function
+
+    ' Every 5 s once a project has a path; logged only when it is written.
+    Public Function SaveProjectMetaState(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        If IdeSettings.SaveS("ProjectState", Text(a), Text(b)) Then Note "SaveProjectMetaState", a, Len(Text(b)) & " chars", c, d, e
+        Return Empty
+    Failed:
+        Return Oops("SaveProjectMetaState", Empty)
+    End Function
+
+    Public Function GetRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetRecentsList", a, b, c, d, e
+        Dim r() As String = IdeSettings.Recents()
+        Dim s As String
+        Dim i As Long
+        For i = 0 To UBound(r)
+            If Len(r(i)) > 0 Then
+                If Len(s) > 0 Then s = s & "?"
+                s = s & r(i)
+            End If
+        Next
+        Return Answer(s)
+    Failed:
+        Return Oops("GetRecentsList", "")
+    End Function
+
+    Public Function AddRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "AddRecentsList", a, b, c, d, e
+        IdeSettings.EditRecents Text(a), True
+        Return Empty
+    Failed:
+        Return Oops("AddRecentsList", Empty)
+    End Function
+
+    Public Function RemoveRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "RemoveRecentsList", a, b, c, d, e
+        IdeSettings.EditRecents Text(a), False
+        Return Empty
+    Failed:
+        Return Oops("RemoveRecentsList", Empty)
+    End Function
+
+    Public Function GetVB6RecentProjects(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "GetVB6RecentProjects", a, b, c, d, e
+        Return Answer("")
+    End Function
+
+    Public Function GetOSTextScaleFactor(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "GetOSTextScaleFactor", a, b, c, d, e
+        Return Answer(HostForm.TextScaleFactor())
+    End Function
+
+    Public Function GetCmdLine(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "GetCmdLine", a, b, c, d, e
+        Return Answer(HostOpts.PageCmdLine())
+    End Function
+
+    ' ---- D. native dialogs (HostDialogs) ---------------------------------------------
+
+    Public Function OpenProject(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenProject", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT))
+    Failed:
+        Return Oops("OpenProject", "")
+    End Function
+
+    Public Function OpenProjectVBP(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenProjectVBP", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_VBP))
+    Failed:
+        Return Oops("OpenProjectVBP", "")
+    End Function
+
+    Public Function SaveProjectAs(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "SaveProjectAs", a, b, c, d, e
+        Return Answer(HostDialogs.SaveFile("Save Project As...", HostDialogs.FILTER_TWINPROJ, Text(a), "twinproj"))
+    Failed:
+        Return Oops("SaveProjectAs", "")
+    End Function
+
+    Public Function ChooseFolder(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "ChooseFolder", a, b, c, d, e
+        Return Answer(HostDialogs.ChooseFolder(Text(a)))
+    Failed:
+        Return Oops("ChooseFolder", "")
+    End Function
+
+    Public Function OpenFiles(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenFiles", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile(IIf(Len(Text(a)) > 0, Text(a), "Import File(s)..."), IIf(Len(Text(b)) > 0, Text(b), "All Files (*.*)|*.*"), True))
+    Failed:
+        Return Oops("OpenFiles", "")
+    End Function
+
+    Public Function OpenImage(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenImage", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile("Load Picture...", HostDialogs.FILTER_IMAGE))
+    Failed:
+        Return Oops("OpenImage", "")
+    End Function
+
+    Public Function OpenIconCursor(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenIconCursor", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile("Load Icon...", HostDialogs.FILTER_ICON))
+    Failed:
+        Return Oops("OpenIconCursor", "")
+    End Function
+
+    Public Function OpenTypeLibrary(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenTypeLibrary", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile("Select COM Type Library File...", HostDialogs.FILTER_TYPELIB))
+    Failed:
+        Return Oops("OpenTypeLibrary", "")
+    End Function
+
+    Public Function OpenPackage(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "OpenPackage", a, b, c, d, e
+        Return Answer(HostDialogs.OpenFile("Select TWINPACK Package File...", HostDialogs.FILTER_PACKAGE))
+    Failed:
+        Return Oops("OpenPackage", "")
+    End Function
+
+    ' ---- E. window and focus ------------------------------------------------------------
+
+    Public Function GetWindowState(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "GetWindowState", a, b, c, d, e
+        If HostForm.WindowState = vbMaximized Then Return Answer("WINDOW-MAXIMIZED")
+        Return Answer("WINDOW-NORMAL")
+    Failed:
+        Return Oops("GetWindowState", "WINDOW-NORMAL")
+    End Function
+
+    Public Function IsAdmin(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "IsAdmin", a, b, c, d, e
+        Return Answer(HostForm.Elevated())
+    End Function
+
+    Public Function SetWindowTitle(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "SetWindowTitle", a, b, c, d, e
+        HostFiles.Later "title", Text(a)
+        Return Empty
+    End Function
+
+    Public Function ChangeWindowSetting(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "ChangeWindowSetting", a, b, c, d, e
+        If Text(a) = "RealTitlebar" Then HostFiles.Later "titlebar", Flag(b)
+        Return Empty
+    End Function
+
+    Public Function MinimizeWindow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "MinimizeWindow", a, b, c, d, e
+        HostFiles.Later "minimize"
+        Return Empty
+    End Function
+
+    Public Function MaximizeWindow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "MaximizeWindow", a, b, c, d, e
+        HostFiles.Later "maximize"
+        Return Empty
+    End Function
+
+    Public Function RestoreWindow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "RestoreWindow", a, b, c, d, e
+        HostFiles.Later "restore"
+        Return Empty
+    End Function
+
+    ' The page's X: the host asks the page to close (WINDOW-CLOSE), and the page calls Exit.
+    Public Function CloseWindow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "CloseWindow", a, b, c, d, e
+        HostFiles.Later "post", "WINDOW-CLOSE"
+        Return Empty
+    End Function
+
+    Public Function DragFormStart(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "DragFormStart", a, b, c, d, e
+        HostFiles.Later "drag"
+        Return Empty
+    End Function
+
+    ' Keyboard focus into the page, inside this window only: never the foreground.
+    Public Function ForceFocus(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "ForceFocus", a, b, c, d, e
+        HostFiles.Later "focus"
+        Return Empty
+    End Function
+
+    Public Function OpenDevTools(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "OpenDevTools", a, b, c, d, e
+        HostFiles.Later "devtools"
+        Return Empty
+    End Function
+
+    Public Function ShowIDE(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "ShowIDE", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function HideIDE(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "HideIDE", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function ideToForeground(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "ideToForeground", a, b, c, d, e
+        Return Empty
+    End Function
+
+    ' ---- F. the WEBPAGE panel's second WebView2: not hosted yet --------------------------
+
+    Public Function SetAdditionalWebview2UserAgent(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "SetAdditionalWebview2UserAgent", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function SetAdditionalWebview2Url(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "SetAdditionalWebview2Url", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function SetAdditionalWebview2Zoom(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "SetAdditionalWebview2Zoom", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function SetAdditionalWebview2Pos(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "SetAdditionalWebview2Pos", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function SetAdditionalWebview2Visibility(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "SetAdditionalWebview2Visibility", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function AdditionalWebview2Back(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "AdditionalWebview2Back", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function AdditionalWebview2Forward(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "AdditionalWebview2Forward", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function AdditionalWebview2Reload(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "AdditionalWebview2Reload", a, b, c, d, e
+        Return Empty
+    End Function
+
+    Public Function AskForAdditionalWebview2Screenshot(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "AskForAdditionalWebview2Screenshot", a, b, c, d, e
+        Return Empty
+    End Function
+
+    ' ---- G. dead in the page ------------------------------------------------------------
+
+    Public Function PostMessageToToolWindow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        Note "PostMessageToToolWindow", a, b, c, d, e
+        Return Empty
+    End Function
+
+End Class

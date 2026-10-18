@@ -1,0 +1,5 @@
+[InterfaceId("5c4889f0-5ef6-4c5a-952c-d8f1b92d0574")]
+Private Interface ICoreWebView2CallDevToolsProtocolMethodCompletedHandler Extends stdole.IUnknown
+    Sub Invoke(ByVal errorCode As Long, ByVal returnObjectAsJson As LongPtr)
+End Interface
+ 

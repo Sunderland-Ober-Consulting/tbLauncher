@@ -1,0 +1,35 @@
+[InterfaceId("CBE70E33-3146-4EE5-8659-B3696A1EFCF2")]
+' This is not a WebView2 defined interface, this is just for our own purposes
+Private Interface IExecuteScriptCompleteCallback Extends stdole.IUnknown
+    Sub ExecuteScriptComplete(ByVal Result As Variant, ByVal Token As LongLong, ByVal errorCode As Long)
+End Interface
+ 
+[COMCreatable(False)]
+Private Class WebView2ExecuteScriptCompleteHandler
+    Implements ICoreWebView2ExecuteScriptCompletedHandler
+    Private Handler As IExecuteScriptCompleteCallback
+    Private Token As LongLong
+    
+    Sub New(ByVal Handler As IExecuteScriptCompleteCallback, ByVal Token As LongLong)
+        Set Me.Handler = Handler
+        Me.Token = Token
+    End Sub
+    
+    Private Sub Invoke(ByVal errorCode As Long, ByVal returnObjectAsJson As LongPtr) Implements WebView2Package.ICoreWebView2ExecuteScriptCompletedHandler.Invoke
+    	Handler.ExecuteScriptComplete(JSONValueToVariant(WStringToBSTR(returnObjectAsJson)), Token, errorCode)
+    End Sub
+End Class
+
+[COMCreatable(False)]
+Private Class WebView2ExecuteScriptCompleteHandler2
+    Implements ICoreWebView2ExecuteScriptCompletedHandler
+    Public IsComplete As Boolean
+    Public Result As Variant
+    Public ResultErrorCode As Long
+    
+    Private Sub Invoke(ByVal errorCode As Long, ByVal returnObjectAsJson As LongPtr) Implements WebView2Package.ICoreWebView2ExecuteScriptCompletedHandler.Invoke
+        Result = JSONValueToVariant(WStringToBSTR(returnObjectAsJson))
+        ResultErrorCode = errorCode
+    	IsComplete = True
+    End Sub
+End Class

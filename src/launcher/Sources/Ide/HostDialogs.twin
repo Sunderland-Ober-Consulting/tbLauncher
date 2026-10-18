@@ -1,0 +1,137 @@
+' The native dialogs the page asks the host for (plan/facts-host.md 1.2 D): the
+' common Open and Save As dialogs over comdlg32 and the folder browser, with the
+' titles and filters the shipped shell uses. Each answers the chosen path, or ""
+' when cancelled. A multiple choice in Open answers "<folder>?<name1>?<name2>..."
+' (the page adds the backslash). With --answer-dialogs no dialog is shown and the
+' answer is "": on a private desktop nobody could answer one.
+Module HostDialogs
+
+    Private Type OPENFILENAMEW
+        lStructSize As Long
+        hwndOwner As LongPtr
+        hInstance As LongPtr
+        lpstrFilter As LongPtr
+        lpstrCustomFilter As LongPtr
+        nMaxCustFilter As Long
+        nFilterIndex As Long
+        lpstrFile As LongPtr
+        nMaxFile As Long
+        lpstrFileTitle As LongPtr
+        nMaxFileTitle As Long
+        lpstrInitialDir As LongPtr
+        lpstrTitle As LongPtr
+        Flags As Long
+        nFileOffset As Integer
+        nFileExtension As Integer
+        lpstrDefExt As LongPtr
+        lCustData As LongPtr
+        lpfnHook As LongPtr
+        lpTemplateName As LongPtr
+        pvReserved As LongPtr
+        dwReserved As Long
+        FlagsEx As Long
+    End Type
+
+    Private Type BROWSEINFOW
+        hwndOwner As LongPtr
+        pidlRoot As LongPtr
+        pszDisplayName As LongPtr
+        lpszTitle As LongPtr
+        ulFlags As Long
+        lpfn As LongPtr
+        lParam As LongPtr
+        iImage As Long
+    End Type
+
+    Private Declare PtrSafe Function GetOpenFileNameW Lib "comdlg32" (ByRef ofn As OPENFILENAMEW) As Long
+    Private Declare PtrSafe Function GetSaveFileNameW Lib "comdlg32" (ByRef ofn As OPENFILENAMEW) As Long
+    Private Declare PtrSafe Function SHBrowseForFolderW Lib "shell32" (ByRef bi As BROWSEINFOW) As LongPtr
+    Private Declare PtrSafe Function SHGetPathFromIDListW Lib "shell32" (ByVal pidl As LongPtr, ByVal pszPath As LongPtr) As Long
+    Private Declare PtrSafe Sub CoTaskMemFree Lib "ole32" (ByVal pv As LongPtr)
+
+    Private Const OFN_OVERWRITEPROMPT As Long = &H2
+    Private Const OFN_HIDEREADONLY As Long = &H4
+    Private Const OFN_ALLOWMULTISELECT As Long = &H200
+    Private Const OFN_PATHMUSTEXIST As Long = &H800
+    Private Const OFN_FILEMUSTEXIST As Long = &H1000
+    Private Const OFN_EXPLORER As Long = &H80000
+    Private Const BIF_RETURNONLYFSDIRS As Long = &H1
+    Private Const BIF_NEWDIALOGSTYLE As Long = &H40
+    Private Const FILE_BUFFER As Long = 32768
+
+    Public Const FILTER_PROJECT As String = "TWINPROJ or VBP|*.twinproj;*.vbp|All Files (*.*)|*.*"
+    Public Const FILTER_VBP As String = "Visual Basic Project (*.VBP)|*.VBP|All Files (*.*)|*.*"
+    Public Const FILTER_TWINPROJ As String = "TWINPROJ (*.twinproj)|*.twinproj|All Files (*.*)|*.*"
+    Public Const FILTER_IMAGE As String = "Pictures|*.bmp;*.dib;*.gif;*.jpg;*.jpeg;*.wmf;*.emf;*.png;*.cur;*.ico;*.svg|All Files (*.*)|*.*"
+    Public Const FILTER_ICON As String = "Icons and cursors|*.ico;*.cur|All Files (*.*)|*.*"
+    Public Const FILTER_TYPELIB As String = "COM type libraries|*.tlb;*.ocx;*.dll;*.olb|All Files (*.*)|*.*"
+    Public Const FILTER_PACKAGE As String = "TWINPACK (*.twinpack)|*.twinpack|All Files (*.*)|*.*"
+
+    ' Open: one file, or several with Multi.
+    Public Function OpenFile(ByVal Title As String, ByVal Filter As String, Optional ByVal Multi As Boolean = False) As String
+        If HostOpts.AnswerDialogs Then Return Refused(Title)
+        Dim ofn As OPENFILENAMEW
+        Dim fileBuf As String = String$(FILE_BUFFER, vbNullChar)
+        Dim f As String = FilterText(Filter)
+        ofn.lStructSize = LenB(ofn)
+        ofn.hwndOwner = HostForm.hWnd
+        ofn.lpstrFilter = StrPtr(f)
+        ofn.nFilterIndex = 1
+        ofn.lpstrFile = StrPtr(fileBuf)
+        ofn.nMaxFile = FILE_BUFFER
+        ofn.lpstrTitle = StrPtr(Title)
+        ofn.Flags = OFN_EXPLORER Or OFN_FILEMUSTEXIST Or OFN_PATHMUSTEXIST Or OFN_HIDEREADONLY
+        If Multi Then ofn.Flags = ofn.Flags Or OFN_ALLOWMULTISELECT
+        If GetOpenFileNameW(ofn) = 0 Then Return ""
+        ' One file: the path, then two NULs. Several: the folder, NUL, each name, NUL, then a second NUL.
+        Dim parts() As String = Split(Left$(fileBuf, InStr(fileBuf, vbNullChar & vbNullChar) - 1), vbNullChar)
+        If UBound(parts) = 0 Then Return parts(0)
+        Return Join(parts, "?")
+    End Function
+
+    Public Function SaveFile(ByVal Title As String, ByVal Filter As String, ByVal DefaultName As String, ByVal DefaultExt As String) As String
+        If HostOpts.AnswerDialogs Then Return Refused(Title)
+        Dim ofn As OPENFILENAMEW
+        Dim fileBuf As String = Left$(DefaultName & String$(FILE_BUFFER, vbNullChar), FILE_BUFFER)
+        Dim f As String = FilterText(Filter)
+        ofn.lStructSize = LenB(ofn)
+        ofn.hwndOwner = HostForm.hWnd
+        ofn.lpstrFilter = StrPtr(f)
+        ofn.nFilterIndex = 1
+        ofn.lpstrFile = StrPtr(fileBuf)
+        ofn.nMaxFile = FILE_BUFFER
+        ofn.lpstrTitle = StrPtr(Title)
+        ofn.lpstrDefExt = StrPtr(DefaultExt)
+        ofn.Flags = OFN_EXPLORER Or OFN_PATHMUSTEXIST Or OFN_HIDEREADONLY Or OFN_OVERWRITEPROMPT
+        If GetSaveFileNameW(ofn) = 0 Then Return ""
+        Return Left$(fileBuf, InStr(fileBuf, vbNullChar) - 1)
+    End Function
+
+    Public Function ChooseFolder(ByVal Title As String) As String
+        If HostOpts.AnswerDialogs Then Return Refused(Title)
+        Dim bi As BROWSEINFOW
+        Dim display As String = String$(260, vbNullChar)
+        bi.hwndOwner = HostForm.hWnd
+        bi.pszDisplayName = StrPtr(display)
+        bi.lpszTitle = StrPtr(Title)
+        bi.ulFlags = BIF_RETURNONLYFSDIRS Or BIF_NEWDIALOGSTYLE
+        Dim pidl As LongPtr = SHBrowseForFolderW(bi)
+        If pidl = 0 Then Return ""
+        Dim path As String = String$(MAX_PATH_W, vbNullChar)
+        Dim ok As Long = SHGetPathFromIDListW(pidl, StrPtr(path))
+        CoTaskMemFree pidl
+        If ok = 0 Then Return ""
+        Return Left$(path, InStr(path, vbNullChar) - 1)
+    End Function
+
+    Private Function Refused(ByVal Title As String) As String
+        HostOpts.LogLine "  (no dialog under --answer-dialogs: """ & Title & """ answered as cancelled)"
+        Return ""
+    End Function
+
+    ' "a|b|c|d" as comdlg32 wants it: NUL between the parts, and two at the end.
+    Private Function FilterText(ByVal Filter As String) As String
+        Return Replace(Filter, "|", vbNullChar) & vbNullChar & vbNullChar
+    End Function
+
+End Module
