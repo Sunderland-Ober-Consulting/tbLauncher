@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 11.0 (contract 11), 2026-10-18
+
+### Added
+
+- `tblaunch ide` puts a relay of its own between the page and each compiler. The page talks to the relay, which
+  passes every message on unchanged; only the ports in the compiler's first reply are changed, so that the page's
+  other connections come through the relay too. The IDE works as before. `--no-relay` turns the relay off.
+- `tblaunch ide --wire <file>` writes every byte between the page and its compilers to the file, as tbprobe captures
+  them. The passkey and the licence key are masked in it.
+- `tblaunch decode <capture>` prints such a file one message per line, decoded: the time, the connection, the
+  direction, the channel and the message. It reads tbprobe's captures too. `--channel <name>` shows one channel,
+  `--full` does not cut long values. Neither key is printed.
+
 ## 10.0 (contract 10), 2026-10-18
 
 ### Added

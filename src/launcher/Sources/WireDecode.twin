@@ -1,0 +1,561 @@
+' tblaunch decode <capture> [--channel <name>] [--full]: a capture of the IDE's compiler traffic, one line per message.
+'
+' The capture is tbprobe's format, which tblaunch ide --wire writes too: lines "<us> <pid> <sock> <kind> ...", where
+' kind A opens a connection ("A <local port>:<remote port>"), R and S carry bytes the server received and sent
+' ("R <length> <hex>"), and C closes it; lines that start with # are comments. Each connection's two byte streams
+' are read as HTTP and then WebSocket frames (unmasked, fragments joined), and every message of root, fs, language
+' and debugger is decoded by Codec. formImage messages are given by size. A connection whose first request is not a
+' WebSocket upgrade (the page server's files, in a tbprobe capture) is counted and not shown.
+'
+' Output: "<ms> #<conn> <C->S|S->C> <channel> <message>", ms from the capture's first line, in the capture's order,
+' then a count per channel. Neither key is printed: the upgrade's path is not shown, and the licence key of
+' PreInitialize and push 250 is written as asterisks. Long values are cut to a head unless --full is given;
+' --channel shows one channel only. probe/decode-app.mjs is the fuller reference decoder of the same format.
+'
+' Exit codes: 0 decoded (unparsed messages are counted, not errors), 1 the file could not be read, 2 a mistake in the
+' command line.
+Module WireDecode
+
+    Private Const DECODE_USAGE As String = "usage: tblaunch decode <capture> [--channel root|fs|language|debugger|formImage] [--full]"
+    Private Const CH_FORMIMAGE As Long = 4
+    Private Const CH_UNKNOWN As Long = -1
+    Private Const CH_NONE As Long = -2          ' not a WebSocket connection: ignored
+
+    Private Type WdDir
+        Http As Boolean
+        Buf() As Byte
+        N As Long
+        Cap As Long
+        Msg() As Byte                           ' a fragmented message being joined
+        MsgN As Long
+        MsgCap As Long
+        MsgOp As Long                           ' its first frame's opcode, -1 when none is open
+    End Type
+
+    Private Type WdConn
+        Pid As String
+        Sock As String
+        Port As String
+        Live As Boolean
+        Number As Long
+        Channel As Long
+        DirR As WdDir
+        DirS As WdDir
+    End Type
+
+    Private conns() As WdConn
+    Private decs() As CodecDecoder
+    Private connCount As Long
+    Private nib(0 To 255) As Long
+    Private t0 As Double
+    Private atMs As Double
+    Private full As Boolean
+    Private only As Long
+    Private shown(0 To 4) As Long
+    Private unparsed(0 To 4) As Long
+    Private ignored As Long
+
+    Public Function CmdDecode(ByRef args() As String) As Long
+        Dim path As String
+        Dim i As Long
+        only = CH_UNKNOWN
+        full = False
+        i = 2
+        Do While i <= UBound(args)
+            Select Case LCase$(args(i))
+                Case "--full"
+                    full = True
+                    i += 1
+                Case "--channel"
+                    If i + 1 > UBound(args) Then Return DecodeUsage("--channel needs a name")
+                    only = ChannelOf(LCase$(args(i + 1)))
+                    If only = CH_UNKNOWN Then Return DecodeUsage("unknown channel " & args(i + 1))
+                    i += 2
+                Case Else
+                    If Left$(args(i), 1) = "-" Then Return DecodeUsage("unknown option " & args(i))
+                    If Len(path) > 0 Then Return DecodeUsage("more than one capture: " & args(i))
+                    path = args(i)
+                    i += 1
+            End Select
+        Loop
+        If Len(path) = 0 Then Return DecodeUsage("no capture given")
+        Dim data() As Byte
+        Dim size As Long
+        Dim why As String
+        If Not Container.ReadAll(Install.FullPath(path), data, size, why) Then
+            ErrOut "tblaunch decode: " & why
+            Return 1
+        End If
+        For i = 0 To 255
+            nib(i) = -1
+        Next
+        For i = 0 To 9
+            nib(48 + i) = i
+        Next
+        For i = 0 To 5
+            nib(97 + i) = 10 + i
+            nib(65 + i) = 10 + i
+        Next
+        connCount = 0
+        t0 = FirstTime(data, size)
+        Dim p As Long
+        Dim e As Long
+        Do While p < size
+            e = p
+            Do While e < size
+                If data(e) = 10 Then Exit Do
+                e += 1
+            Loop
+            DoLine data, p, e
+            p = e + 1
+        Loop
+        Summary
+        Return 0
+    End Function
+
+    Private Function DecodeUsage(ByVal Why As String) As Long
+        ErrOut "tblaunch decode: " & Why
+        ErrOut DECODE_USAGE
+        Return 2
+    End Function
+
+    Private Function ChannelOf(ByVal Name As String) As Long
+        Select Case Name
+            Case "root": Return ccRoot
+            Case "fs": Return ccFs
+            Case "language": Return ccLanguage
+            Case "debugger": Return ccDebugger
+            Case "formimage": Return CH_FORMIMAGE
+        End Select
+        Return CH_UNKNOWN
+    End Function
+
+    Private Function ChannelText(ByVal Ch As Long) As String
+        If Ch = CH_FORMIMAGE Then Return "formImage"
+        Return Codec.ChannelName(Ch)
+    End Function
+
+    ' The smallest time in the capture, as decode-app.mjs takes it.
+    Private Function FirstTime(ByRef Data() As Byte, ByVal Size As Long) As Double
+        Dim best As Double = -1
+        Dim p As Long
+        Dim v As Double
+        Dim any As Boolean
+        Do While p < Size
+            v = 0
+            any = False
+            Do While p < Size
+                If Data(p) < 48 Or Data(p) > 57 Then Exit Do
+                v = v * 10 + (Data(p) - 48)
+                any = True
+                p += 1
+            Loop
+            If any And (best < 0 Or v < best) Then best = v
+            Do While p < Size
+                If Data(p) = 10 Then Exit Do
+                p += 1
+            Loop
+            p += 1
+        Loop
+        If best < 0 Then best = 0
+        Return best
+    End Function
+
+    ' The next space-delimited token of a line, from P (moved past it and its space).
+    Private Function Token(ByRef Data() As Byte, ByRef P As Long, ByVal E As Long) As String
+        Dim s As Long = P
+        Do While P < E
+            If Data(P) = 32 Or Data(P) = 13 Then Exit Do
+            P += 1
+        Loop
+        Dim t As String
+        Dim i As Long
+        For i = s To P - 1
+            t = t & ChrW$(Data(i))
+        Next
+        If P < E Then P += 1
+        Return t
+    End Function
+
+    Private Sub DoLine(ByRef Data() As Byte, ByVal P As Long, ByVal E As Long)
+        If P >= E Then Exit Sub
+        If Data(P) = 35 Or Data(P) = 13 Then Exit Sub
+        Dim tText As String = Token(Data, P, E)
+        Dim pid As String = Token(Data, P, E)
+        Dim sock As String = Token(Data, P, E)
+        Dim kind As String = Token(Data, P, E)
+        If Len(kind) = 0 Then Exit Sub
+        atMs = (Val(tText) - t0) / 1000#
+        Dim k As Long = Find(pid, sock)
+        Select Case kind
+            Case "A"
+                Dim ports As String = Token(Data, P, E)
+                k = connCount
+                ReDim Preserve conns(0 To k)
+                ReDim Preserve decs(0 To k)
+                connCount += 1
+                Dim blank As WdConn
+                conns(k) = blank
+                conns(k).Pid = pid
+                conns(k).Sock = sock
+                conns(k).Live = True
+                conns(k).Number = k + 1
+                conns(k).Channel = CH_UNKNOWN
+                conns(k).DirR.Http = True
+                conns(k).DirR.MsgOp = -1
+                conns(k).DirS.Http = True
+                conns(k).DirS.MsgOp = -1
+                Set decs(k) = Nothing
+                ' the server's port, for the open line once the channel is known
+                If InStr(ports, ":") > 0 Then ports = Left$(ports, InStr(ports, ":") - 1)
+                conns(k).Port = ports
+            Case "C"
+                If k < 0 Then Exit Sub
+                If conns(k).Channel >= 0 And Shows(conns(k).Channel) Then Emit k, "", "closed"
+                conns(k).Live = False
+            Case "R", "S"
+                If k < 0 Then Exit Sub
+                If conns(k).Channel = CH_NONE Then Exit Sub
+                Token Data, P, E      ' the length; the hex says it again
+                If kind = "R" Then
+                    AppendHex conns(k).DirR, Data, P, E
+                    Pump k, True
+                Else
+                    AppendHex conns(k).DirS, Data, P, E
+                    Pump k, False
+                End If
+        End Select
+    End Sub
+
+    Private Function Find(ByVal Pid As String, ByVal Sock As String) As Long
+        Dim k As Long
+        For k = connCount - 1 To 0 Step -1
+            If conns(k).Live And conns(k).Sock = Sock And conns(k).Pid = Pid Then Return k
+        Next
+        Return -1
+    End Function
+
+    Private Function Shows(ByVal Ch As Long) As Boolean
+        Return only = CH_UNKNOWN Or only = Ch
+    End Function
+
+    Private Sub AppendHex(ByRef D As WdDir, ByRef Data() As Byte, ByVal P As Long, ByVal E As Long)
+        Dim n As Long = (E - P) \ 2
+        If n <= 0 Then Exit Sub
+        Grow D.Buf, D.Cap, D.N + n
+        Dim i As Long
+        Dim hi As Long
+        Dim lo As Long
+        Dim q As Long = D.N
+        For i = 0 To n - 1
+            hi = nib(Data(P + 2 * i))
+            lo = nib(Data(P + 2 * i + 1))
+            If hi < 0 Or lo < 0 Then Exit For
+            D.Buf(q) = hi * 16 + lo
+            q += 1
+        Next
+        D.N = q
+    End Sub
+
+    Private Sub Grow(ByRef Buf() As Byte, ByRef Cap As Long, ByVal Need As Long)
+        If Need <= Cap Then Exit Sub
+        Dim c As Long = Cap * 2
+        If c < 4096 Then c = 4096
+        If c < Need Then c = Need
+        If Cap = 0 Then
+            ReDim Buf(0 To c - 1)
+        Else
+            ReDim Preserve Buf(0 To c - 1)
+        End If
+        Cap = c
+    End Sub
+
+    ' Reads what it can of one direction's bytes: the HTTP head, then whole frames.
+    Private Sub Pump(ByVal k As Long, ByVal FromClient As Boolean)
+        If FromClient Then
+            PumpDir k, conns(k).DirR, True
+        Else
+            PumpDir k, conns(k).DirS, False
+        End If
+    End Sub
+
+    Private Sub PumpDir(ByVal k As Long, ByRef D As WdDir, ByVal FromClient As Boolean)
+        Dim p As Long
+        Dim i As Long
+        Dim e As Long
+        If D.Http Then
+            e = -1
+            For i = 3 To D.N - 1
+                If D.Buf(i) = 10 And D.Buf(i - 1) = 13 And D.Buf(i - 2) = 10 And D.Buf(i - 3) = 13 Then
+                    e = i + 1
+                    Exit For
+                End If
+            Next
+            If e < 0 Then Exit Sub
+            Dim head As String
+            For i = 0 To e - 1
+                head = head & ChrW$(D.Buf(i))
+            Next
+            If FromClient Then
+                If InStr(1, head, "upgrade: websocket", vbTextCompare) = 0 Then
+                    conns(k).Channel = CH_NONE
+                    ignored += 1
+                    D.N = 0
+                    Exit Sub
+                End If
+                conns(k).Channel = PathChannel(head)
+                If conns(k).Channel <> CH_FORMIMAGE Then
+                    Set decs(k) = New CodecDecoder
+                    decs(k).Init conns(k).Channel
+                End If
+                If Shows(conns(k).Channel) Then Emit k, "", "open, pid " & conns(k).Pid & " port " & conns(k).Port
+            End If
+            D.Http = False
+            p = e
+        End If
+        Dim b1 As Long
+        Dim h As Long
+        Dim plen As LongLong
+        Dim masked As Boolean
+        Dim opcode As Long
+        Dim fin As Boolean
+        Dim payload() As Byte
+        Dim j As Long
+        Do While D.N - p >= 2
+            b1 = D.Buf(p + 1)
+            h = 2
+            plen = b1 And 127
+            If plen = 126 Then
+                If D.N - p < 4 Then Exit Do
+                plen = CLngLng(D.Buf(p + 2)) * 256 + D.Buf(p + 3)
+                h = 4
+            ElseIf plen = 127 Then
+                If D.N - p < 10 Then Exit Do
+                plen = 0
+                For j = 2 To 9
+                    plen = plen * 256 + D.Buf(p + j)
+                Next
+                h = 10
+            End If
+            masked = (b1 And 128) <> 0
+            If masked Then h += 4
+            If D.N - p < h + plen Then Exit Do
+            opcode = D.Buf(p) And 15
+            fin = (D.Buf(p) And 128) <> 0
+            If plen > 0 Then
+                ReDim payload(0 To CLng(plen) - 1)
+                RtlMoveMemory VarPtr(payload(0)), VarPtr(D.Buf(p + h)), CLng(plen)
+                If masked Then
+                    For j = 0 To CLng(plen) - 1
+                        payload(j) = payload(j) Xor D.Buf(p + h - 4 + (j Mod 4))
+                    Next
+                End If
+            Else
+                Erase payload
+            End If
+            p += h + CLng(plen)
+            Select Case opcode
+                Case 1, 2
+                    If fin Then
+                        Message k, payload, FromClient, opcode
+                    Else
+                        D.MsgOp = opcode
+                        D.MsgN = 0
+                        AppendBytes D, payload, CLng(plen)
+                    End If
+                Case 0
+                    If D.MsgOp >= 0 Then
+                        AppendBytes D, payload, CLng(plen)
+                        If fin Then
+                            Dim whole() As Byte
+                            If D.MsgN > 0 Then
+                                ReDim whole(0 To D.MsgN - 1)
+                                RtlMoveMemory VarPtr(whole(0)), VarPtr(D.Msg(0)), D.MsgN
+                            End If
+                            Message k, whole, FromClient, D.MsgOp
+                            D.MsgOp = -1
+                            D.MsgN = 0
+                            Erase whole
+                        End If
+                    End If
+                Case 8
+                    If Shows(conns(k).Channel) Then
+                        If plen >= 2 Then
+                            Emit k, Arrow(FromClient), "CLOSE code=" & (CLng(payload(0)) * 256 + payload(1))
+                        Else
+                            Emit k, Arrow(FromClient), "CLOSE"
+                        End If
+                    End If
+            End Select
+        Loop
+        If p > 0 Then
+            If p < D.N Then RtlMoveMemory VarPtr(D.Buf(0)), VarPtr(D.Buf(p)), D.N - p
+            D.N -= p
+        End If
+    End Sub
+
+    Private Sub AppendBytes(ByRef D As WdDir, ByRef B() As Byte, ByVal N As Long)
+        If N <= 0 Then Exit Sub
+        Grow D.Msg, D.MsgCap, D.MsgN + N
+        RtlMoveMemory VarPtr(D.Msg(D.MsgN)), VarPtr(B(0)), N
+        D.MsgN += N
+    End Sub
+
+    ' The channel from the upgrade request's path: its last segment, else formImage (whose path is the serverID).
+    Private Function PathChannel(ByVal Head As String) As Long
+        Dim first As String = Head
+        If InStr(first, vbCr) > 0 Then first = Left$(first, InStr(first, vbCr) - 1)
+        Dim parts() As String = Split(first, " ")
+        If UBound(parts) < 1 Then Return CH_FORMIMAGE
+        Dim segs() As String = Split(parts(1), "/")
+        Dim i As Long
+        For i = UBound(segs) To 0 Step -1
+            If Len(segs(i)) > 0 Then
+                Select Case LCase$(segs(i))
+                    Case "root": Return ccRoot
+                    Case "fs": Return ccFs
+                    Case "language": Return ccLanguage
+                    Case "debugger": Return ccDebugger
+                End Select
+                Return CH_FORMIMAGE
+            End If
+        Next
+        Return CH_FORMIMAGE
+    End Function
+
+    Private Function Arrow(ByVal FromClient As Boolean) As String
+        If FromClient Then Return "C->S"
+        Return "S->C"
+    End Function
+
+    Private Sub Emit(ByVal k As Long, ByVal Dir As String, ByVal Text As String)
+        Dim ms As String = Format$(atMs, "0.000")
+        If Len(ms) < 10 Then ms = Space$(10 - Len(ms)) & ms
+        Dim d As String = Dir
+        If Len(d) = 0 Then d = "    "
+        Dim ch As String = ChannelText(conns(k).Channel)
+        Out ms & "  #" & conns(k).Number & "  " & d & "  " & ch & Space$(10 - Len(ch)) & Text
+    End Sub
+
+    Private Sub Message(ByVal k As Long, ByRef Frame() As Byte, ByVal FromClient As Boolean, ByVal Opcode As Long)
+        Dim ch As Long = conns(k).Channel
+        If ch < 0 Then Exit Sub
+        Dim n As Long = Codec.ByteCount(Frame)
+        If ch = CH_FORMIMAGE Then
+            shown(ch) += 1
+            If Not Shows(ch) Then Exit Sub
+            If Opcode = 1 Then
+                Emit k, Arrow(FromClient), "text " & n & " bytes " & Quote(Codec.Utf8ToString(Frame))
+            Else
+                Emit k, Arrow(FromClient), "binary " & n & " bytes " & HexHead(Frame)
+            End If
+            Exit Sub
+        End If
+        Dim count As Long = decs(k).Decode(Frame, FromClient)
+        Dim i As Long
+        Dim item As CodecItem
+        For i = 0 To count - 1
+            Set item = decs(k).ItemAt(i)
+            shown(ch) += 1
+            If item.Kind = ckUnparsed Then unparsed(ch) += 1
+            If Shows(ch) Then Emit k, Arrow(FromClient), ItemText(item, n)
+        Next
+    End Sub
+
+    Private Function ItemText(ByVal item As CodecItem, ByVal FrameBytes As Long) As String
+        Dim s As String
+        Select Case item.Kind
+            Case ckRequest
+                s = "REQUEST " & item.Name & "(" & item.Op & ") id=" & item.RequestId
+            Case ckReply
+                If Len(item.Name) > 0 Then
+                    s = "REPLY id=" & item.RequestId & " (" & item.Name & ") code=" & item.Code
+                Else
+                    s = "REPLY id=" & item.RequestId & " code=" & item.Code & " (no request seen)"
+                End If
+            Case ckPush
+                If Len(item.Name) > 0 Then s = "PUSH " & item.Name & "(" & item.Code & ")" Else s = "PUSH " & item.Code
+            Case ckJson
+                s = UCase$(item.JsonKindName)
+                If Len(item.Name) > 0 Then s = s & " " & item.Name
+                If item.IdText <> "-" Then s = s & " id=" & item.IdText
+                s = s & " " & Cut(Json.Serialize(item.JsonDoc), 240)
+                If item.HasAppended Then s = s & " +text " & Len(item.Appended) & " chars " & Quote(item.Appended)
+                Return s
+            Case Else
+                Return "UNPARSED " & FrameBytes & " bytes: " & item.ErrorText
+        End Select
+        Dim i As Long
+        For i = 0 To item.FieldCount - 1
+            s = s & " " & FieldText(item, item.FieldAt(i))
+        Next
+        If item.Kind <> ckRequest And item.FieldCount = 0 And Codec.ByteCount(item.Payload) > 0 Then s = s & " payload " & Codec.ByteCount(item.Payload) & " bytes " & HexHead(item.Payload)
+        Return s
+    End Function
+
+    Private Function FieldText(ByVal item As CodecItem, ByVal f As CodecField) As String
+        Dim n As Long
+        Select Case f.Kind
+            Case fkInt
+                Return f.Name & "=" & f.IntValue
+            Case fkText
+                ' the licence key: PreInitialize's body after its fourth comma, and push 250's key
+                If item.Channel = ccRoot And item.Kind = ckRequest And item.Op = 22 And f.Name = "body" Then Return f.Name & "=" & Quote(MaskAfter(f.TextValue, 4))
+                If item.Channel = ccRoot And item.Kind = ckPush And item.Code = 250 And f.Name = "key" Then Return f.Name & "=(" & Len(f.TextValue) & " chars, not shown)"
+                Return f.Name & "=" & Quote(f.TextValue)
+            Case fkJson, fkJsonOpt
+                If f.JsonDoc Is Nothing Then Return f.Name & "=(empty)"
+                Return f.Name & "=" & Cut(Json.Serialize(f.JsonDoc), 240)
+            Case fkB64
+                n = Codec.ByteCount(f.Bytes)
+                Return f.Name & "=base64 " & n & " chars " & Quote(Codec.Utf8ToString(Codec.Slice(f.Bytes, 0, IIf(n > 16, 16, n))))
+            Case Else
+                Return f.Name & "=" & Codec.ByteCount(f.Bytes) & " bytes " & HexHead(f.Bytes)
+        End Select
+    End Function
+
+    ' Text with everything after the Nth comma written as asterisks.
+    Private Function MaskAfter(ByVal S As String, ByVal Commas As Long) As String
+        Dim p As Long
+        Dim i As Long
+        For i = 1 To Commas
+            p = InStr(p + 1, S, ",")
+            If p = 0 Then Return S
+        Next
+        Return Left$(S, p) & String$(Len(S) - p, "*")
+    End Function
+
+    Private Function Cut(ByVal S As String, ByVal Max As Long) As String
+        If full Or Len(S) <= Max Then Return S
+        Return Left$(S, Max) & "...(" & Len(S) & " chars)"
+    End Function
+
+    Private Function Quote(ByVal S As String) As String
+        Return """" & Cut(Replace(Replace(Replace(S, "\", "\\"), vbCr, "\r"), vbLf, "\n"), 160) & """"
+    End Function
+
+    Private Function HexHead(ByRef B() As Byte) As String
+        Dim n As Long = Codec.ByteCount(B)
+        Dim m As Long = n
+        If Not full And m > 16 Then m = 16
+        Dim s As String
+        Dim i As Long
+        For i = 0 To m - 1
+            s = s & Right$("0" & LCase$(Hex$(B(LBound(B) + i))), 2)
+        Next
+        If m < n Then s = s & "..."
+        Return s
+    End Function
+
+    Private Sub Summary()
+        Out ""
+        Dim ch As Long
+        Dim s As String = "messages:"
+        For ch = 0 To 4
+            s = s & " " & ChannelText(ch) & " " & shown(ch)
+            If unparsed(ch) > 0 Then s = s & " (" & unparsed(ch) & " unparsed)"
+        Next
+        Out s & "; connections " & connCount & " (" & ignored & " not WebSocket, not shown)"
+    End Sub
+
+End Module

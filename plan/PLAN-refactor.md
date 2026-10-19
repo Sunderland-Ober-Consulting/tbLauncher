@@ -258,6 +258,32 @@ smoke, container-check (50 of 50, 23 of 23), harness-defaults-check, compile-che
   before this change), 3-run-check plain win32 1136 of 1137 (FileSystemTools.md:846 raised error 70 on its temp file;
   the page again: 28 of 28). Faster: folder-check timing, pack of the VB package median 53.8 ms (installed) to 44.2 ms,
   launch to diagnostics of a folder 475 to 463 ms.
+- **R9a, the compile-done rule in a module of its own** (asked by webview-ide for its relay, stage 4, agreed by
+  launcher-re 21; PLAN-webview-ide.md section 15): `CompileDone.twin` holds the rule's state and decisions, which were
+  Session's: the fs tree's sources and files (`ReadTree`, from `WalkTree`), the compilationStarted ids
+  (`NoteStarted`, the flake's "a start after done does not undo it"), the latest diagnostics of each file
+  (`NotePublished`, the late publishes), `CheckDone` (true once, when every source has published), the settle window
+  (`SETTLE_MS`, `SETTLE_MAX_ROUNDS`, `SettleQuietMs`) and `PendingText` (the never-settled message's details), with
+  read-only accessors for BuildRows and the JSON. It waits, traces and marks nothing: Session keeps its trace lines
+  (the same text), its marks, its waits and `settling`, and calls it from `TrkStarted`, `TrkPublished` and `TrkCheck`.
+  Its private variables carry a `cd` prefix, because a name differing only in case from a public accessor is the
+  same name. `tools/reset-check.mjs` checks both modules (CompileDone's `ClearRule`, which ResetState must call):
+  168 variables, as before. Shown unchanged against P1's build (`out-p1b`; experiments/refactor/r9-*.log): json-same
+  22/22, compile-check 10/10, the liveness demo's 12 outcomes the same, folder-check compile 144 of 145 (the known
+  liveness pair), 3-run-check plain win32 1137 of 1137. After the rebase onto main a4f0c88 (tblaunch 9.0, which carries
+  P1): json-same 22/22 against the installed 9.0 (e229b045).
+- **R9b, the build-log rule in a module of its own** (the rest of R9: the relay's live model wants "build lines and the
+  build's outcome"): `BuildLogRule.twin` is tbbuild's rule on a build's console, fed one trimmed line at a time
+  (`FeedLine`), so that a client with no console store can use it: `LogStarted`, `LogBuiltFile` (the linker's
+  SUCCESS line, or a TWINPACK line then "[BUILD] successful."), `LogFailure` (the first failure line, the lines
+  before a bare "[BUILD] failed", or the first crash line when the log never started; "" once a file is built),
+  `LogCrashLine`, `LogRefusals` (contract 2.2), `IsCrashLine`, and the constants `START_TEXT`, `OK_PREFIX`,
+  `PKG_PREFIX`. FinishBuild feeds it every stored line in one pass (it read the console three times), keeping the log
+  from the first start line on; a run's own output lines are fed with `CanStart` False, because Session found the
+  start in `bLines`, where those lines are blank. The lines before a failure are kept only until a file is built, so
+  a run's output is not copied. Gone from Session: LinesBeforeFailure, RefusalLines, OK_PREFIX, PKG_PREFIX; RunFinish
+  keeps CrashLineInBuild (FinishBuild does not run on every path to it), through `IsCrashLine`. reset-check: 178
+  variables. Shown unchanged against R9a (`out-r9m`; experiments/refactor/r9b-*.log): json-same 22/22, and its new cases: Sample 23 (no Sub Main, the bare "[BUILD] failed" path) 2/2 and --llvm 12/12 (a link, a run, and four docs reproducers whose LLVM build is refused, each giving its refusal line as the message, experiments/refactor/llvm-messages.mjs; json-same now masks the console clock in crash lines); the liveness demo 12 the same; phase3/1c-a-endbuild every run as expected; folder-check build, build-out, build-import 203 of 203; 3-run-check plain win32 1137 of 1137. phase3/2a-llvm-check.mjs no longer runs: the docs repo retired the three bugs/filed projects it builds (r9b-llvm.log).
 - **Modules other programs compile** (launcher-re 21, 2026-10-18): tbide, the IDE host on branch `webview-ide`
   (`src/ide/`), compiles `Install`, `Base64`, `Win32` and `DllVersion` unchanged through its `tBLaunch.json`. No
   step here renames, splits or changes the public members of those four; one that has to says so here first, so

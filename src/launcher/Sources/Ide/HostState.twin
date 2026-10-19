@@ -38,8 +38,8 @@ Module HostState
     End Function
 
     ' A compiler for the page: the variant from Arch, Dep and Laa, as the shipped shell
-    ' names them. Its root port, or 0 when it could not start (the page then hides its
-    ' progress box and stops; nothing retries).
+    ' names them. The root port for the page (the relay's, else the compiler's own), or 0
+    ' when it could not start (the page then hides its progress box and stops; nothing retries).
     Public Function StartCompiler(ByVal Arch As String, ByVal NoCompile As Boolean, ByVal Dep As Boolean, ByVal Laa As Boolean, ByVal OwnerHwnd As LongPtr) As Long
         Dim stub As String
         If LCase$(Arch) = "win64" Then
@@ -71,6 +71,10 @@ Module HostState
         LatestKey = c.Key
         LatestPid = c.Pid
         HostOpts.LogLine "  compiler " & stub & " pid " & c.Pid & " port " & c.Port & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
+        If Not HostOpts.NoRelay Then
+            Dim relayPort As Long = Relay.RelayStart(c.Port, c.Pid, c.Key)
+            If relayPort <> 0 Then Return relayPort
+        End If
         Return c.Port
     End Function
 
@@ -79,6 +83,7 @@ Module HostState
         Dim i As Long
         For i = 0 To compilerCount - 1
             If compilers(i).Pid = Pid And compilers(i).hJob <> 0 Then
+                Relay.RelayEnd Pid
                 Proc.EndChild compilers(i)
                 Return True
             End If

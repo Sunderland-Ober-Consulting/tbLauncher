@@ -1,0 +1,820 @@
+' The relay between the IDE page and its compilers (plan/PLAN-webview-ide.md sections 15 and 17).
+'
+' Each compiler started for the page gets a relay, and CreateCompilerInstance hands the page the relay's root port
+' in place of the compiler's. The key stays the compiler's own. Every connection the page makes to a relay listener
+' gets a connection of its own to the compiler, and the bytes pass both ways unchanged, the HTTP upgrade included.
+' The one change: in the reply to root RequestInitialize, the five ports (fs, debugger, language, formImage,
+' liveBackup) are rewritten in place to relay listeners of the same channels. The frame's length does not change,
+' and server frames are not masked.
+'
+' Page to compiler, bytes stream through as they come. On root a frame reader notes each message's opcode and id,
+' to know Initialize's. Compiler to page, bytes are held until a frame is whole and then sent on, so that a frame
+' can be changed: the ports now, later a script's reply taken out. A frame longer than HOLD_MAX streams through
+' unheld.
+'
+' The compiler takes more than one client on a channel, but then sends root, fs and debugger pushes to the newest
+' connection only, and each language push once per connection (section 17). So the relay opens no connection of
+' its own.
+'
+' --wire <file> writes every byte both ways in tbprobe's capture format (lines "<us> <pid> <sock> A|R|S|C ...").
+' probe/decode-app.mjs decodes it as it decodes a tbprobe capture. Neither key is in it: the passkey in the upgrade
+' requests is written as zeros, and the licence key (PreInitialize, push 250) as asterisks. Only the file's copy is
+' changed, never the bytes sent. An upgrade request is written as one line once it is whole, and compiler-to-page
+' bytes one line per batch of whole frames, so lines need not match the socket reads. Like a tbprobe capture, it is
+' the compiler's side: the Initialize reply has the compiler's ports, as the compiler sent it.
+'
+' The relay listens on 127.0.0.1 only, on ports the system picks. If it cannot listen for root, the page gets the
+' compiler's own port; if a channel's listener fails, that channel's port is left as the compiler sent it, and the
+' page talks to it directly (both are logged). The process has Tcp.TCP_MAX_SOCK sockets at most: a relay takes six
+' listeners and two sockets per page connection. Only the Initialize reply on the connection that sent the Initialize
+' is changed, once. Nothing goes to the page after its end has closed. An error in a handler closes both ends of
+' that connection. A server stream with no upgrade reply in its first 64 KB passes through unread.
+'
+' All of it runs on the form's loop through Tcp.twin, and nothing here waits. Every public name starts with Relay
+' (TB5134).
+Module Relay
+
+    Private Const HOLD_MAX As Long = 16777216
+    Private Const YIELD_MS As Long = 50         ' TcpSetYield: timers still tick while a package upload streams
+    Private Const CH_ROOT As Long = 0
+    Private Const CH_COUNT As Long = 6          ' root, then the Initialize reply's order: fs, debugger, language, formImage, liveBackup
+    Private Const ZERO_KEY As String = "00000000-0000-0000-0000-000000000000"
+    Private Const RL_CREATE_ALWAYS As Long = 2
+    Private Const RL_FILE_ATTRIBUTE_NORMAL As Long = &H80
+
+    Private Type RlRelay
+        Pid As Long
+        KeyInner As String          ' the passkey without its braces, which the wire log writes as zeros
+        Target(0 To 5) As Long      ' the compiler's port of each channel: root's at the start, the rest from Initialize
+        Listener(0 To 5) As Long    ' the relay's listener of each channel (a Tcp Id), 0 until made
+        Port(0 To 5) As Long        ' and its port
+        InitId As Long              ' the id of the latest root RequestInitialize not yet answered, -1 when none
+        InitConn As Long            ' the conn it was sent on: ids are per connection, and a channel takes several
+        Ended As Boolean
+    End Type
+
+    Private Type RlConn
+        InUse As Boolean
+        RelayIx As Long
+        Channel As Long
+        PageId As Long
+        UpId As Long
+        UpLive As Boolean           ' the compiler's end is open
+        PageGone As Boolean
+        UpGone As Boolean
+        WireSock As Long
+        BytesIn As LongLong         ' page to compiler
+        BytesOut As LongLong        ' compiler to page
+        Frames As Long              ' compiler-to-page frames held and sent whole
+        ' page to compiler: what came before the compiler's end opened
+        Pb() As Byte
+        Pn As Long
+        PCap As Long
+        ' page to compiler: the reader
+        CHttp As Boolean            ' still in the upgrade request
+        CHead() As Byte
+        CHn As Long
+        CHCap As Long
+        Hb(0 To 13) As Byte         ' a frame header being read
+        Hn As Long
+        HNeed As Long
+        InPayload As Boolean
+        Togo As LongLong            ' payload bytes left in the frame
+        Pos As LongLong             ' payload bytes of the frame read so far (for its mask)
+        Mk(0 To 3) As Byte
+        Ctl As Boolean              ' a control frame (close, ping, pong): it may come between a message's fragments
+        ' the message the frames belong to, kept across its continuation frames
+        MPos As LongLong            ' payload bytes of the message read so far
+        Inspect As Boolean          ' a message on root: its opcode and id (its first 5 bytes) are read
+        Op As Long
+        IdAcc As LongLong
+        Redact As Boolean           ' PreInitialize: the wire log writes the licence key as asterisks, to the message's end
+        Commas As Long
+        ' compiler to page: the held bytes
+        SHttp As Boolean            ' still in the upgrade reply
+        SRaw As Boolean             ' no upgrade reply came: the bytes pass through unread
+        Sb() As Byte
+        Sn As Long
+        SCap As Long
+        SRem As LongLong            ' a frame longer than HOLD_MAX: its bytes still to stream through unheld
+    End Type
+
+    Private relays() As RlRelay
+    Private relayCount As Long
+    Private conns() As RlConn
+    Private connCount As Long
+    ' Per Tcp socket, at TcpIndexOf(Id): the Id itself (so that a later socket at the same index is told apart), and
+    ' a connection's conn index + 1, or a listener's relay index + 1 and channel.
+    Private tcpId(0 To TCP_MAX_SOCK - 1) As Long
+    Private connOf(0 To TCP_MAX_SOCK - 1) As Long
+    Private lisRelay(0 To TCP_MAX_SOCK - 1) As Long
+    Private lisChan(0 To TCP_MAX_SOCK - 1) As Long
+    Private started As Boolean
+    Private wireH As LongPtr
+    Private wireSocks As Long
+    Private qpcFreq As LongLong
+    Private hexDigit(0 To 15) As Byte
+    ' compiler-to-page ranges of one batch that the wire log writes as asterisks (push 250's key)
+    Private redFrom(0 To 15) As Long
+    Private redLen(0 To 15) As Long
+    Private redCount As Long
+    ' Initialize replies of one batch whose ports are changed once the wire log has them
+    Private patchAt(0 To 3) As Long
+    Private patchCount As Long
+
+    ' ================================================================================
+    ' The public surface
+    ' ================================================================================
+
+    ' A relay in front of a compiler the page asked for: the port to hand the page, or 0 when the relay could not
+    ' listen (the caller then hands the compiler's own port, and the page talks to the compiler directly).
+    Public Function RelayStart(ByVal CompilerPort As Long, ByVal Pid As Long, ByVal Key As String) As Long
+        If Not started Then
+            started = True
+            TcpSetFaultHandler AddressOf RelayFault
+            TcpSetYield YIELD_MS
+            If Len(HostOpts.WireFile) > 0 Then OpenWire
+        End If
+        Dim r As Long = relayCount
+        ReDim Preserve relays(0 To r)
+        relayCount += 1
+        relays(r).Pid = Pid
+        relays(r).KeyInner = Replace(Replace(Key, "{", ""), "}", "")
+        relays(r).InitId = -1
+        relays(r).InitConn = -1
+        relays(r).Target(CH_ROOT) = CompilerPort
+        Dim why As String
+        If Not Listen(r, CH_ROOT, why) Then
+            relays(r).Ended = True
+            HostOpts.LogLine "  relay not started (" & why & "): the page gets the compiler's own port"
+            Return 0
+        End If
+        HostOpts.LogLine "  relay root port " & relays(r).Port(CH_ROOT) & " for compiler pid " & Pid & " (port " & CompilerPort & ")"
+        Return relays(r).Port(CH_ROOT)
+    End Function
+
+    ' The compiler with that pid is being ended: its relay's listeners close. Connections still open end when the
+    ' compiler's ends close.
+    Public Sub RelayEnd(ByVal Pid As Long)
+        Dim r As Long
+        Dim c As Long
+        Dim x As Long
+        For r = 0 To relayCount - 1
+            If relays(r).Pid = Pid And Not relays(r).Ended Then
+                relays(r).Ended = True
+                For c = 0 To CH_COUNT - 1
+                    If relays(r).Listener(c) <> 0 Then
+                        x = TcpIndexOf(relays(r).Listener(c))
+                        If x >= 0 Then
+                            lisRelay(x) = 0
+                            tcpId(x) = 0
+                        End If
+                        TcpClose relays(r).Listener(c)
+                        relays(r).Listener(c) = 0
+                    End If
+                Next
+            End If
+        Next
+    End Sub
+
+    ' ================================================================================
+    ' Listeners and connections
+    ' ================================================================================
+
+    Private Function Listen(ByVal r As Long, ByVal ch As Long, ByRef why As String) As Boolean
+        Dim bound As Long
+        Dim id As Long = TcpListen(0, AddressOf PageAccept, AddressOf PageData, AddressOf PageClose, bound, why)
+        If id = 0 Then Return False
+        Dim x As Long = TcpIndexOf(id)
+        relays(r).Listener(ch) = id
+        relays(r).Port(ch) = bound
+        tcpId(x) = id
+        connOf(x) = 0
+        lisRelay(x) = r + 1
+        lisChan(x) = ch
+        Return True
+    End Function
+
+    Private Function ChanName(ByVal ch As Long) As String
+        Select Case ch
+            Case 0: Return "root"
+            Case 1: Return "fs"
+            Case 2: Return "debugger"
+            Case 3: Return "language"
+            Case 4: Return "formImage"
+            Case Else: Return "liveBackup"
+        End Select
+    End Function
+
+    ' The conn index of a connection's Tcp Id, or -1.
+    Private Function ConnOfId(ByVal Id As Long) As Long
+        Dim x As Long = TcpIndexOf(Id)
+        If x < 0 Then Return -1
+        If tcpId(x) <> Id Then Return -1
+        Return connOf(x) - 1
+    End Function
+
+    Private Sub MapConn(ByVal Id As Long, ByVal k As Long)
+        Dim x As Long = TcpIndexOf(Id)
+        If x < 0 Then Exit Sub
+        tcpId(x) = Id
+        connOf(x) = k + 1
+        lisRelay(x) = 0
+    End Sub
+
+    Private Sub UnmapConn(ByVal Id As Long)
+        Dim x As Long = TcpIndexOf(Id)
+        If x < 0 Then Exit Sub
+        If tcpId(x) <> Id Then Exit Sub
+        tcpId(x) = 0
+        connOf(x) = 0
+    End Sub
+
+    Private Function NewConn() As Long
+        Dim k As Long
+        For k = 0 To connCount - 1
+            If Not conns(k).InUse Then Exit For
+        Next
+        If k = connCount Then
+            ReDim Preserve conns(0 To k)
+            connCount += 1
+        End If
+        Dim blank As RlConn
+        conns(k) = blank
+        conns(k).InUse = True
+        conns(k).CHttp = True
+        conns(k).SHttp = True
+        Return k
+    End Function
+
+    Private Sub PageAccept(ByVal ListenerId As Long, ByVal Id As Long)
+        Dim k As Long = -1
+        On Error GoTo Failed
+        Dim r As Long = -1
+        Dim x As Long = TcpIndexOf(ListenerId)
+        If x >= 0 Then
+            If tcpId(x) = ListenerId Then r = lisRelay(x) - 1
+        End If
+        If r < 0 Then
+            TcpClose Id
+            Exit Sub
+        End If
+        Dim ch As Long = lisChan(x)
+        k = NewConn()
+        conns(k).RelayIx = r
+        conns(k).Channel = ch
+        conns(k).PageId = Id
+        MapConn Id, k
+        wireSocks += 1
+        conns(k).WireSock = wireSocks
+        WireText k, "A " & relays(r).Target(ch) & ":0"
+        Dim why As String
+        Dim up As Long = TcpConnect("127.0.0.1", relays(r).Target(ch), AddressOf UpOpen, AddressOf UpData, AddressOf UpClose, why)
+        If up = 0 Then
+            HostOpts.LogLine "  relay: " & ChanName(ch) & " connection " & k & " could not reach the compiler (" & why & ")"
+            conns(k).UpGone = True
+            TcpClose Id
+            Exit Sub
+        End If
+        conns(k).UpId = up
+        MapConn up, k
+        HostOpts.LogLine "  relay: " & ChanName(ch) & " connection " & k & " (compiler pid " & relays(r).Pid & " port " & relays(r).Target(ch) & ")"
+        Exit Sub
+    Failed:
+        If k >= 0 Then
+            Abort k, "accepting"
+        Else
+            HostOpts.LogLine "  relay: accepting a connection failed (" & Err.Description & ")"
+            TcpClose Id
+        End If
+    End Sub
+
+    Private Sub PageData(ByVal Id As Long, ByRef Data() As Byte, ByVal Length As Long)
+        Dim k As Long = ConnOfId(Id)
+        If k < 0 Then Exit Sub
+        If conns(k).PageGone Then Exit Sub
+        On Error GoTo Failed
+        conns(k).BytesIn += Length
+        ReadClient k, Data, Length
+        If conns(k).UpLive Then
+            TcpSend conns(k).UpId, Data, 0, Length
+        ElseIf Not conns(k).UpGone Then
+            Append conns(k).Pb, conns(k).Pn, conns(k).PCap, Data, 0, Length
+        End If
+        Exit Sub
+    Failed:
+        Abort k, "page to compiler"
+    End Sub
+
+    Private Sub UpOpen(ByVal Id As Long)
+        Dim k As Long = ConnOfId(Id)
+        If k < 0 Then Exit Sub
+        On Error GoTo Failed
+        conns(k).UpLive = True
+        If conns(k).Pn > 0 Then
+            TcpSend Id, conns(k).Pb, 0, conns(k).Pn
+            conns(k).Pn = 0
+            conns(k).PCap = 0
+            Erase conns(k).Pb
+        End If
+        Exit Sub
+    Failed:
+        Abort k, "opening the compiler's end"
+    End Sub
+
+    Private Sub UpData(ByVal Id As Long, ByRef Data() As Byte, ByVal Length As Long)
+        Dim k As Long = ConnOfId(Id)
+        If k < 0 Then Exit Sub
+        ' once the page's end is gone, nothing more goes to it
+        If conns(k).PageGone Then Exit Sub
+        On Error GoTo Failed
+        Append conns(k).Sb, conns(k).Sn, conns(k).SCap, Data, 0, Length
+        ForwardServer k
+        Exit Sub
+    Failed:
+        Abort k, "compiler to page"
+    End Sub
+
+    Private Sub PageClose(ByVal Id As Long, ByVal Why As String)
+        Dim k As Long = ConnOfId(Id)
+        If k < 0 Then Exit Sub
+        On Error GoTo Failed
+        UnmapConn Id
+        conns(k).PageGone = True
+        If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the page's end failed (" & Why & ")"
+        If Not conns(k).UpGone Then TcpClose conns(k).UpId
+        Finish k
+        Exit Sub
+    Failed:
+        Abort k, "the page's close"
+    End Sub
+
+    Private Sub UpClose(ByVal Id As Long, ByVal Why As String)
+        Dim k As Long = ConnOfId(Id)
+        If k < 0 Then Exit Sub
+        On Error GoTo Failed
+        UnmapConn Id
+        conns(k).UpGone = True
+        conns(k).UpLive = False
+        If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the compiler's end failed (" & Why & ")"
+        If Not conns(k).PageGone Then
+            ' a frame the compiler left unfinished goes on as it is, and the page sees the close after it
+            If conns(k).Sn > 0 Then
+                TcpSend conns(k).PageId, conns(k).Sb, 0, conns(k).Sn
+                WireData k, "S", conns(k).Sb, 0, conns(k).Sn
+                conns(k).BytesOut += conns(k).Sn
+                conns(k).Sn = 0
+            End If
+            TcpClose conns(k).PageId
+        End If
+        Finish k
+        Exit Sub
+    Failed:
+        Abort k, "the compiler's close"
+    End Sub
+
+    ' An error in a handler of connection K: it is logged and both ends are closed, so that the page sees a closed
+    ' connection rather than one the relay has stopped following. Their OnClose events finish it.
+    Private Sub Abort(ByVal k As Long, ByVal Where As String)
+        Dim msg As String = Err.Description
+        On Error Resume Next
+        HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & " failed in " & Where & " (" & msg & "): both ends closed"
+        conns(k).UpLive = False
+        If Not conns(k).PageGone Then TcpClose conns(k).PageId
+        If Not conns(k).UpGone Then TcpClose conns(k).UpId
+    End Sub
+
+    Private Sub Finish(ByVal k As Long)
+        If Not (conns(k).PageGone And conns(k).UpGone) Then Exit Sub
+        WireText k, "C"
+        HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & " closed: " & conns(k).BytesIn & " bytes to the compiler, " & conns(k).BytesOut & " to the page in " & conns(k).Frames & " frames"
+        If relays(conns(k).RelayIx).InitConn = k Then
+            relays(conns(k).RelayIx).InitConn = -1
+            relays(conns(k).RelayIx).InitId = -1
+        End If
+        Dim blank As RlConn
+        conns(k) = blank
+    End Sub
+
+    ' An error Tcp caught in a handler (each handler here closes its connection on an error first) or in its dispatch.
+    Private Sub RelayFault(ByVal Why As String)
+        HostOpts.LogLine "  relay fault: " & Why
+    End Sub
+
+    ' Appends Length bytes of Data from Offset to a growing buffer (Buf holds N bytes in Cap).
+    Private Sub Append(ByRef Buf() As Byte, ByRef N As Long, ByRef Cap As Long, ByRef Data() As Byte, ByVal Offset As Long, ByVal Length As Long)
+        If Length <= 0 Then Exit Sub
+        Dim need As Long = N + Length
+        If need > Cap Then
+            Dim c As Long = Cap * 2
+            If c < 4096 Then c = 4096
+            If c < need Then c = need
+            If Cap = 0 Then
+                ReDim Buf(0 To c - 1)
+            Else
+                ReDim Preserve Buf(0 To c - 1)
+            End If
+            Cap = c
+        End If
+        RtlMoveMemory VarPtr(Buf(N)), VarPtr(Data(Offset)), Length
+        N = need
+    End Sub
+
+    ' ================================================================================
+    ' Page to compiler: the reader (the bytes themselves are already on their way)
+    ' ================================================================================
+
+    Private Sub ReadClient(ByVal k As Long, ByRef Data() As Byte, ByVal Length As Long)
+        Dim p As Long
+        Dim p0 As Long
+        Dim copy() As Byte
+        Dim copied As Boolean
+        Dim need As Long
+        Dim n As LongLong
+        Dim j As Long
+        Dim q As Long
+        Dim plain As Byte
+        If conns(k).CHttp Then
+            ' the upgrade request, gathered whole for the wire log, which writes it once with the key zeroed
+            Do While p < Length
+                Append conns(k).CHead, conns(k).CHn, conns(k).CHCap, Data, p, 1
+                p += 1
+                If conns(k).CHn >= 4 Then
+                    If conns(k).CHead(conns(k).CHn - 4) = 13 And conns(k).CHead(conns(k).CHn - 3) = 10 And conns(k).CHead(conns(k).CHn - 2) = 13 And conns(k).CHead(conns(k).CHn - 1) = 10 Then
+                        conns(k).CHttp = False
+                        WireHead k
+                        Exit Do
+                    End If
+                End If
+            Loop
+            If p >= Length Then Exit Sub
+        End If
+        p0 = p
+        Do While p < Length
+            If Not conns(k).InPayload Then
+                conns(k).Hb(conns(k).Hn) = Data(p)
+                conns(k).Hn += 1
+                p += 1
+                If conns(k).Hn = 2 Then
+                    need = 2
+                    Select Case conns(k).Hb(1) And 127
+                        Case 126: need += 2
+                        Case 127: need += 8
+                    End Select
+                    If (conns(k).Hb(1) And 128) <> 0 Then need += 4
+                    conns(k).HNeed = need
+                End If
+                If conns(k).Hn >= 2 And conns(k).Hn = conns(k).HNeed Then StartFrame k
+            Else
+                n = Length - p
+                If n > conns(k).Togo Then n = conns(k).Togo
+                If (conns(k).Inspect Or conns(k).Redact) And Not conns(k).Ctl Then
+                    ' q counts in the message (its fragments joined); the mask counts in the frame
+                    For j = 0 To CLng(n) - 1
+                        q = CLng(conns(k).MPos)
+                        plain = Data(p + j) Xor conns(k).Mk(CLng(conns(k).Pos Mod 4))
+                        If conns(k).Inspect Then
+                            Select Case q
+                                Case 0: conns(k).Op = plain
+                                Case 1: conns(k).IdAcc = plain
+                                Case 2: conns(k).IdAcc += CLngLng(plain) * 256
+                                Case 3: conns(k).IdAcc += CLngLng(plain) * 65536
+                                Case 4
+                                    conns(k).IdAcc += CLngLng(plain) * 16777216
+                                    NoteRequest k
+                            End Select
+                        End If
+                        If conns(k).Redact And q >= 9 Then
+                            If conns(k).Commas >= 4 Then
+                                If Not copied Then
+                                    ReDim copy(0 To Length - 1)
+                                    RtlMoveMemory VarPtr(copy(0)), VarPtr(Data(0)), Length
+                                    copied = True
+                                End If
+                                copy(p + j) = CByte(42 Xor conns(k).Mk(CLng(conns(k).Pos Mod 4)))
+                            ElseIf plain = 44 Then
+                                conns(k).Commas += 1
+                            End If
+                        End If
+                        conns(k).Pos += 1
+                        conns(k).MPos += 1
+                    Next
+                Else
+                    conns(k).Pos += n
+                    If Not conns(k).Ctl Then conns(k).MPos += n
+                End If
+                conns(k).Togo -= n
+                p += CLng(n)
+                If conns(k).Togo = 0 Then conns(k).InPayload = False
+            End If
+        Loop
+        If copied Then
+            WireData k, "R", copy, p0, Length - p0
+        Else
+            WireData k, "R", Data, p0, Length - p0
+        End If
+    End Sub
+
+    Private Sub StartFrame(ByVal k As Long)
+        Dim len7 As Long = conns(k).Hb(1) And 127
+        Dim plen As LongLong = len7
+        Dim h As Long = 2
+        Dim i As Long
+        If len7 = 126 Then
+            plen = CLngLng(conns(k).Hb(2)) * 256 + conns(k).Hb(3)
+            h = 4
+        ElseIf len7 = 127 Then
+            plen = 0
+            For i = 2 To 9
+                plen = plen * 256 + conns(k).Hb(i)
+            Next
+            h = 10
+        End If
+        If (conns(k).Hb(1) And 128) <> 0 Then
+            For i = 0 To 3
+                conns(k).Mk(i) = conns(k).Hb(h + i)
+            Next
+        Else
+            For i = 0 To 3
+                conns(k).Mk(i) = 0
+            Next
+        End If
+        Dim opcode As Long = conns(k).Hb(0) And 15
+        conns(k).Hn = 0
+        conns(k).HNeed = 0
+        conns(k).Pos = 0
+        conns(k).Togo = plen
+        conns(k).Ctl = (opcode >= 8)
+        If opcode = 1 Or opcode = 2 Then
+            ' a message starts: its state is new. A continuation frame (0) keeps it, so that a PreInitialize sent in
+            ' fragments still has its licence key masked to the end, and a control frame leaves it alone.
+            conns(k).MPos = 0
+            conns(k).Inspect = (conns(k).Channel = CH_ROOT)
+            conns(k).Op = -1
+            conns(k).IdAcc = 0
+            conns(k).Redact = False
+            conns(k).Commas = 0
+        End If
+        conns(k).InPayload = (plen > 0)
+    End Sub
+
+    ' A root request's opcode and id are known (the message's first 5 bytes).
+    Private Sub NoteRequest(ByVal k As Long)
+        conns(k).Inspect = False
+        Dim id As LongLong = conns(k).IdAcc
+        If id >= 2147483648^ Then id -= 4294967296^
+        Select Case conns(k).Op
+            Case 0
+                relays(conns(k).RelayIx).InitId = CLng(id)
+                relays(conns(k).RelayIx).InitConn = k
+            Case 22
+                ' PreInitialize: "<dpi i32><trace>,<threads>,<slowMs>,<keepCache>,<licence key>"
+                conns(k).Redact = True
+        End Select
+    End Sub
+
+    ' ================================================================================
+    ' Compiler to page: whole frames, changed where needed, then sent on
+    ' ================================================================================
+
+    Private Sub ForwardServer(ByVal k As Long)
+        Dim p As Long
+        Dim n As Long
+        Dim e As Long
+        Dim i As Long
+        Dim s As LongLong
+        Dim b1 As Long
+        Dim h As Long
+        Dim plen As LongLong
+        Dim j As Long
+        Dim masked As Boolean
+        Dim take As LongLong
+        Dim copy() As Byte
+        Dim r As Long
+        Dim x As Long
+        n = conns(k).Sn
+        redCount = 0
+        patchCount = 0
+        If conns(k).SRaw Then
+            ' not WebSocket: everything passes through as it is, unread
+            TcpSend conns(k).PageId, conns(k).Sb, 0, n
+            WireData k, "S", conns(k).Sb, 0, n
+            conns(k).BytesOut += n
+            conns(k).Sn = 0
+            Exit Sub
+        End If
+        If conns(k).SHttp Then
+            e = -1
+            For i = 3 To n - 1
+                If conns(k).Sb(i) = 10 And conns(k).Sb(i - 1) = 13 And conns(k).Sb(i - 2) = 10 And conns(k).Sb(i - 3) = 13 Then
+                    e = i + 1
+                    Exit For
+                End If
+            Next
+            If e < 0 Then
+                If n < 65536 Then Exit Sub
+                ' 64 KB and no upgrade reply: whatever this is, it is not frames, and from now on it passes through
+                conns(k).SHttp = False
+                conns(k).SRaw = True
+                HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": no WebSocket upgrade reply in 64 KB; passing it through unread"
+                ForwardServer k
+                Exit Sub
+            End If
+            conns(k).SHttp = False
+            p = e
+        End If
+        If conns(k).SRem > 0 Then
+            s = n - p
+            If s > conns(k).SRem Then s = conns(k).SRem
+            conns(k).SRem -= s
+            p += CLng(s)
+        End If
+        Do While conns(k).SRem = 0 And n - p >= 2
+            b1 = conns(k).Sb(p + 1)
+            h = 2
+            plen = b1 And 127
+            If plen = 126 Then
+                If n - p < 4 Then Exit Do
+                plen = CLngLng(conns(k).Sb(p + 2)) * 256 + conns(k).Sb(p + 3)
+                h = 4
+            ElseIf plen = 127 Then
+                If n - p < 10 Then Exit Do
+                plen = 0
+                For j = 2 To 9
+                    plen = plen * 256 + conns(k).Sb(p + j)
+                Next
+                h = 10
+            End If
+            masked = (b1 And 128) <> 0
+            If masked Then h += 4
+            If n - p < h Then Exit Do
+            If plen > HOLD_MAX Then
+                ' too long to hold: it streams through from here, unread
+                take = n - p
+                If take > h + plen Then take = h + plen
+                conns(k).SRem = h + plen - take
+                p += CLng(take)
+            Else
+                If n - p < h + plen Then Exit Do
+                If Not masked Then InspectServer k, conns(k).Sb(p) And 15, p + h, CLng(plen)
+                conns(k).Frames += 1
+                p += h + CLng(plen)
+            End If
+        Loop
+        If p = 0 Then Exit Sub
+        If redCount > 0 Then
+            ReDim copy(0 To p - 1)
+            RtlMoveMemory VarPtr(copy(0)), VarPtr(conns(k).Sb(0)), p
+            For r = 0 To redCount - 1
+                For x = redFrom(r) To redFrom(r) + redLen(r) - 1
+                    copy(x) = 42
+                Next
+            Next
+            WireData k, "S", copy, 0, p
+        Else
+            WireData k, "S", conns(k).Sb, 0, p
+        End If
+        If patchCount > 0 Then ApplyPatches k
+        TcpSend conns(k).PageId, conns(k).Sb, 0, p
+        conns(k).BytesOut += p
+        If p < n Then RtlMoveMemory VarPtr(conns(k).Sb(0)), VarPtr(conns(k).Sb(p)), n - p
+        conns(k).Sn = n - p
+    End Sub
+
+    ' A whole compiler-to-page frame at At (its payload), on the held bytes.
+    Private Sub InspectServer(ByVal k As Long, ByVal Opcode As Long, ByVal At As Long, ByVal Length As Long)
+        If conns(k).Channel <> CH_ROOT Or Opcode <> 2 Or Length < 8 Then Exit Sub
+        Dim id As Long = RdLong(conns(k).Sb, At)
+        Dim code As Long = RdLong(conns(k).Sb, At + 4)
+        Dim r As Long = conns(k).RelayIx
+        If id = -1 Then
+            ' push 250: "<result i32><licence key>"
+            If code = 250 And Length > 12 And redCount <= UBound(redFrom) Then
+                redFrom(redCount) = At + 12
+                redLen(redCount) = Length - 12
+                redCount += 1
+            End If
+        ElseIf relays(r).InitConn = k And id = relays(r).InitId And code = 0 And Length >= 28 Then
+            ' the reply to the Initialize this connection sent: once only, so that a later reply with the same id is
+            ' not touched
+            PatchPorts k, At + 8
+            relays(r).InitId = -1
+            relays(r).InitConn = -1
+        End If
+    End Sub
+
+    ' The Initialize reply's five ports, at At: each gets the relay's listener of that channel. The bytes are changed
+    ' later, by ApplyPatches, once the wire log has the reply as the compiler sent it.
+    Private Sub PatchPorts(ByVal k As Long, ByVal At As Long)
+        Dim r As Long = conns(k).RelayIx
+        Dim c As Long
+        Dim why As String
+        Dim told As String
+        Dim target As Long
+        For c = 1 To CH_COUNT - 1
+            target = RdLong(conns(k).Sb, At + (c - 1) * 4)
+            relays(r).Target(c) = target
+            If target > 0 And relays(r).Listener(c) = 0 And Not relays(r).Ended Then
+                If Not Listen(r, c, why) Then HostOpts.LogLine "  relay: no " & ChanName(c) & " listener (" & why & "): the page talks to that channel directly"
+            End If
+            If relays(r).Listener(c) <> 0 Then told = told & " " & ChanName(c) & " " & target & "->" & relays(r).Port(c)
+        Next
+        HostOpts.LogLine "  relay: Initialize reply's ports:" & told
+        If patchCount <= UBound(patchAt) Then
+            patchAt(patchCount) = At
+            patchCount += 1
+        End If
+    End Sub
+
+    Private Sub ApplyPatches(ByVal k As Long)
+        Dim r As Long = conns(k).RelayIx
+        Dim i As Long
+        Dim c As Long
+        For i = 0 To patchCount - 1
+            For c = 1 To CH_COUNT - 1
+                If relays(r).Listener(c) <> 0 Then WrLong conns(k).Sb, patchAt(i) + (c - 1) * 4, relays(r).Port(c)
+            Next
+        Next
+        patchCount = 0
+    End Sub
+
+    Private Function RdLong(ByRef B() As Byte, ByVal At As Long) As Long
+        Dim v As Long
+        RtlMoveMemory VarPtr(v), VarPtr(B(At)), 4
+        Return v
+    End Function
+
+    Private Sub WrLong(ByRef B() As Byte, ByVal At As Long, ByVal V As Long)
+        RtlMoveMemory VarPtr(B(At)), VarPtr(V), 4
+    End Sub
+
+    ' ================================================================================
+    ' The wire log (--wire): tbprobe's capture format
+    ' ================================================================================
+
+    Private Sub OpenWire()
+        wireH = CreateFileW(StrPtr(HostOpts.WireFile), GENERIC_WRITE, FILE_SHARE_READ, 0, RL_CREATE_ALWAYS, RL_FILE_ATTRIBUTE_NORMAL, 0)
+        If wireH = INVALID_HANDLE_VALUE Then
+            wireH = 0
+            HostOpts.LogLine "  relay: the wire log " & HostOpts.WireFile & " could not be made (error " & Err.LastDllError & ")"
+            Exit Sub
+        End If
+        QueryPerformanceFrequency qpcFreq
+        Dim i As Long
+        For i = 0 To 15
+            hexDigit(i) = Asc(Mid$("0123456789abcdef", i + 1, 1))
+        Next
+        Dim head() As Byte = StrConv("# tblaunch ide relay: tbprobe's capture format, the compiler's side, both keys masked" & vbCrLf, vbFromUnicode)
+        Dim written As Long
+        WriteFile wireH, VarPtr(head(0)), UBound(head) + 1, written, 0
+    End Sub
+
+    Private Function WirePrefix(ByVal k As Long) As String
+        Dim c As LongLong
+        QueryPerformanceCounter c
+        Return Format$(CDbl(c) * 1000000# / CDbl(qpcFreq), "0") & " " & relays(conns(k).RelayIx).Pid & " " & conns(k).WireSock & " "
+    End Function
+
+    Private Sub WireText(ByVal k As Long, ByVal Text As String)
+        If wireH = 0 Then Exit Sub
+        Dim b() As Byte = StrConv(WirePrefix(k) & Text & vbCrLf, vbFromUnicode)
+        Dim written As Long
+        WriteFile wireH, VarPtr(b(0)), UBound(b) + 1, written, 0
+    End Sub
+
+    ' The upgrade request, with the passkey written as zeros.
+    Private Sub WireHead(ByVal k As Long)
+        If wireH = 0 Then Exit Sub
+        Dim raw() As Byte
+        ReDim raw(0 To conns(k).CHn - 1)
+        RtlMoveMemory VarPtr(raw(0)), VarPtr(conns(k).CHead(0)), conns(k).CHn
+        Dim s As String = StrConv(raw, vbUnicode)
+        Dim key As String = relays(conns(k).RelayIx).KeyInner
+        If Len(key) > 0 Then s = Replace(s, key, ZERO_KEY, Compare:=vbTextCompare)
+        Dim b() As Byte = StrConv(s, vbFromUnicode)
+        WireData k, "R", b, 0, UBound(b) + 1
+    End Sub
+
+    ' One line "<us> <pid> <sock> <Kind> <length> <hex>".
+    Private Sub WireData(ByVal k As Long, ByVal Kind As String, ByRef B() As Byte, ByVal Offset As Long, ByVal Length As Long)
+        If wireH = 0 Or Length <= 0 Then Exit Sub
+        Dim pre() As Byte = StrConv(WirePrefix(k) & Kind & " " & Length & " ", vbFromUnicode)
+        Dim np As Long = UBound(pre) + 1
+        Dim total As Long = np + Length * 2 + 2
+        Dim o() As Byte
+        ReDim o(0 To total - 1)
+        RtlMoveMemory VarPtr(o(0)), VarPtr(pre(0)), np
+        Dim q As Long = np
+        Dim i As Long
+        For i = Offset To Offset + Length - 1
+            o(q) = hexDigit(B(i) \ 16)
+            o(q + 1) = hexDigit(B(i) And 15)
+            q += 2
+        Next
+        o(q) = 13
+        o(q + 1) = 10
+        Dim written As Long
+        WriteFile wireH, VarPtr(o(0)), total, written, 0
+    End Sub
+
+End Module

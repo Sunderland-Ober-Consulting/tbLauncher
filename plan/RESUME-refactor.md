@@ -9,42 +9,46 @@ belong to the tblaunch session (launcher-re 21); propose changes to it by messag
 
 ## State
 
-- **On `main` (33cf581): R1-R8.** The user fast-forwarded main to refactor's R8 and had it installed: tblaunch
-  32d450f3, tblaunch64 2cb88915, stripped ab67bc7f, in both `out/launcher/` (main's checkout `.claude/launcher-re`
-  and tbLaunch's); post-install checks `experiments/refactor/install-*.log` (commit a8bb851 here, cherry-picked onto
-  tbLaunch as 7a212c7 by launcher-re 21). The tbbroker in `%LOCALAPPDATA%\tbbroker\` is reinstalled from docs
-  f453d1ec and restarted (broker.test 14/14).
-- **Branch `refactor`** = main 33cf581 + a8bb851 (the install logs) + **P1** (the tblaunch half of the shared packer,
-  the commit after a8bb851). P1 is NOT on main and does NOT build until its docs half is on docs staging, because
-  `tBLaunch.json` includes `scripts/impexp/src/Sources/ImpexpSource.twin` from the docs checkout (which is on
-  staging). PLAN-refactor.md section 5, "P1", has what it is and every check (all pass against the installed
-  32d450f3; faster: VB package pack 53.8 to 44.2 ms).
-- **Docs half of P1: commit 79320105 on docs branch `impexp-source`** (worktree
-  `D:\OCP\wc\twinBASIC-documentation\.claude\worktrees\impexp-source`, with a `node_modules` junction), on staging
-  247813ca. tbdocs-10 has read it and is content. Parity 23/23 with `IMPEXP_EXE`, `--self-test` 20/20.
-- **tbLaunch (launcher-re 21) is ahead of main**: Stage 1 of webview-ide, contract 9, r43a (a tblaunch version
-  `<contract>.<n>` and `src/launcher/CHANGELOG.md`; build.mjs refuses an install without a version bump and a
-  changelog section). It will likely reach main before P1: expect one rebase of refactor (no shared files).
+- **P1 is on main and installed**: docs staging 79320105 (the docs half) and launcher-re main 16a201b, both at the
+  user's word; launcher-re 21 installed it in tblaunch 9.0 (e229b045, its CHANGELOG has P1), since followed by 9.1
+  (main db121d1, webview-ide's `ide --help` fix).
+- **R9 is done on branch `refactor`, not on main**: R9a 556aab3 (`CompileDone.twin`, the compile-done rule) and R9b
+  8c6bb58 (`BuildLogRule.twin`, tbbuild's build-console rule), on main a4f0c88 (9.0). PLAN-refactor.md section 5 has
+  what each is and its checks (all pass; logs experiments/refactor/r9-*.log, r9m-*, r9b-*). Builds: out-r9 (R9a on
+  P1), out-r9m (R9a on 9.0), out-r9b (R9b). webview-ide was told of R9a (its stage 4 calls both modules).
+- **launcher-re 21's contract 10 lands on main first** (its word, 2026-10-18): `run --raw` in Session's run capture
+  (DebuggerItem, the output lines), and a run whose compile never settles exits 2, in RunStages' compile wait, which
+  R9a also changed (every `isDone` there is `CompileDone.IsDone()`; NeverSettledMessage calls `PendingText`). It
+  sends the commit when it lands.
+
+## R9 over contract 10: checked, waiting for main (2026-10-19)
+
+`refactor` is rebased over contract 10 (main 01271f7); the code's tip is 1319510 (the only conflict was reset-check's
+counted list; Session merged by itself: the never-settled branch reads `CompileDone.IsDone()` with contract 10's exit
+2 for a run). Built into `experiments/refactor/out-r9c`. Every check against the installed 10.0
+(`../launcher-re/out/launcher`; logs `experiments/refactor/r9c-*.log`): json-same --llvm 36/36, compile-check 10/10,
+--self-test 20/20 on both exes, the liveness demo's 12 outcomes the same, 1c-a-endbuild exit 0, folder-check
+compile,build,build-out,build-import 346/347 (compile 143 of 144 pairs, the known liveness pair), 3-run-check plain
+win32 1137/1137 and `--raw` 1137/1137 (46 runs, run.raw is run.output with the stamps stripped in all). Reported to
+launcher-re 21, which fast-forwards main to refactor (the user's order: refactor first, then webview-ide rebases), with
+no version bump and no install: the next install carries R9.
 
 ## Next, in this order
 
-1. **Land P1, back to back** (a build from launcher-re main breaks between the two):
-   a. ask the user's leave to fast-forward docs staging to `impexp-source` (79320105; rebase it first if staging
-      moved, then check the parity with `IMPEXP_EXE` again); fast-forward in the docs main checkout
-      (`git merge --ff-only impexp-source`), remove the worktree's junction alone (`cmd /c rmdir`), the worktree and
-      the branch; tell tbdocs-10;
-   b. rebase refactor onto main (onto tbLaunch's work if it has landed), build into `experiments/refactor/out-<n>`,
-      and check that the packed project equals the tested `out-p1` one but for what the rebase brought; then the user
-      fast-forwards main. A drop of a8bb851 when main already has its cherry-pick 7a212c7.
-2. **Install P1** only after launcher-re 21 says r43a has landed, and only at the user's word: version bump (9.1 if
-   9.0 is the last), a `CHANGELOG.md` section ("internal: tblaunch's project packer is impexp's; packing a folder
-   is about 20% faster (the VB package 54 to 44 ms)"), then the post-install checks as in a8bb851.
-3. **R9** (asked by webview-ide, agreed by launcher-re 21, owner: this session): move Session's compile-done rule
-   (TrkStarted, TrkPublished, TrkCheck, the settle window SETTLE_MS / SETTLE_MAX_ROUNDS, the build-line parsing
-   Session still holds; ConsoleText.twin has part) into a module of its own that Session calls, so tblaunch ide's
-   relay (webview-ide stage 4) uses the same rule. Shown unchanged with json-same, compile-check, folder-check,
-   3-run-check plain win32. Record: plan/PLAN-webview-ide.md section 15 (branch webview-ide).
-4. Later: WebSocket.twin onto webview-ide's shared `Sources/Tcp.twin`, once that is on main.
+1. Done (see above): **Rebase `refactor` over contract 10** once launcher-re 21 sends its commit: the conflict expected at
+   `sFail 3, NeverSettledMessage()` keeps contract 10's code with `isDone` spelled `CompileDone.IsDone()`; `--raw`
+   may touch BuildOutput, where R9b uses `BuildLogRule.IsCrashLine` and `BuildLogRule.OK_PREFIX`. Then build
+   (`node build.mjs launcher --out experiments/refactor/out-<n> --tblaunch <installed>`), `node tools/reset-check.mjs`,
+   and rerun against the installed contract-10 build: json-same (with `--llvm`; nothing else may build with LLVM
+   meanwhile), compile-check, the liveness demo on both, phase3/1c-a-endbuild (LR_TBLAUNCH), folder-check
+   compile,build,build-out,build-import, 3-run-check plain win32. Set `LR_PREFIX=lr-rf` for every check run (launcher-re
+   21, 2026-10-18): without it 3-run-check's install copy is `%TEMP%\lr-3b-run-ide` for every session, and two runs
+   at once break each other, until launcher-re makes the names unique per run.
+2. **Land at the user's word**: the user (or this session at their word) fast-forwards main to `refactor`. Installing
+   is `node build.mjs launcher` with a version bump and a CHANGELOG section ("internal: the compile-done rule and the
+   build-log rule are modules of their own; no change in behaviour"), refused otherwise (`--check-install`); ask
+   launcher-re 21's successor first, which owns installs.
+3. Later: WebSocket.twin onto webview-ide's shared `Sources/Tcp.twin`, once that is on main.
 - The three goals the user set are done:
   1. **Factoring** (each step its own commit, shown unchanged against the build before it): R1 `LaunchCmd.twin`, one
      driver for compile/build/run (replaced CompileCmd, BuildCmd, RunCmd; `Session.ResultJson(project, extra)`

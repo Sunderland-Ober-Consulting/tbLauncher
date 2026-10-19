@@ -1,0 +1,287 @@
+' CompileDone.twin: the compile-done rule, as the IDE page applies it. The compile is done when every source file
+' (the fs channel's folder tree, ReadTree) has published its diagnostics (the language channel's
+' textDocument/publishDiagnostics, NotePublished) since the latest compilationStarted (the debugger channel's event,
+' NoteStarted); after that, the settle window (SETTLE_MS, SettleQuietMs) waits for a late publish. The state is the
+' latest diagnostics of each file, which are the problems panel's rows (Session.BuildRows).
+'
+' Session feeds it the events as they arrive and asks CheckDone after each; so can any other client of the compiler's
+' sockets (webview-ide's relay, plan/PLAN-webview-ide.md section 15), so that both use one rule. Nothing here waits,
+' traces or sends: the caller does, and the rule is a function of the events and the clock (Proc.NowTicks).
+Module CompileDone
+
+    ' After every source has published, the compile gets this long with no further publish before it counts as done:
+    ' the compiler publishes a file again when it instantiates a generic (NOTES.md, "generic-body-error false clean").
+    ' The late publish comes 0.07 to 1.5 ms after the others (r13a); the window only has to outlast the compiler being
+    ' descheduled between two publishes, so 150 ms (the owner's choice, 2026-10-16) is half of tbbuild's EARLY_QUIET_MS
+    ' (the docs repo's scripts/lib/tb-ide.mjs, waitForCompile), the same rule with a page to agree with.
+    Public Const SETTLE_MS As Long = 150
+    Public Const SETTLE_MAX_ROUNDS As Long = 20
+
+    Private cdSrcUri() As String
+    Private cdSrcCount As Long
+    Private cdFileUri() As String
+    Private cdFileCount As Long
+    Private cdPubUri() As String
+    Private cdPubDoc() As JsonValue
+    Private cdPubCount As Long
+    Private cdStartIds() As String
+    Private cdStartCount As Long
+    Private cdHaveTree As Boolean
+    Private cdHaveCompile As Boolean
+    Private cdIsDone As Boolean
+    Private cdPubEvents As Long
+    Private cdDoneTicks As LongLong        ' when the compile was first done (every source published)
+    Private cdLateTicks As LongLong        ' when the latest publish after that was read
+    Private cdLateCount As Long            ' publishes read after the compile was done
+
+    ' Forgets every event: the state a compile starts from.
+    Public Sub ClearRule()
+        cdSrcCount = 0
+        cdFileCount = 0
+        cdPubCount = 0
+        cdStartCount = 0
+        cdHaveTree = False
+        cdHaveCompile = False
+        cdIsDone = False
+        cdPubEvents = 0
+        cdDoneTicks = 0
+        cdLateTicks = 0
+        cdLateCount = 0
+    End Sub
+
+    ' ================================================================================
+    ' The events
+    ' ================================================================================
+
+    ' fs 0's tree (its "entries"): the sources are the .twin files outside References (special item 1) and Packages
+    ' (7), which the rule waits for; every file is a node the page's problems panel can show rows for.
+    Public Sub ReadTree(ByVal Entries As JsonValue)
+        Dim i As Long
+        If Not Entries Is Nothing Then
+            If Entries.Kind = jkArray Then
+                For i = 0 To Entries.Count - 1
+                    WalkTree Entries.ItemAt(i), "", False
+                Next
+            End If
+        End If
+        cdHaveTree = True
+    End Sub
+
+    Private Sub WalkTree(ByVal E As JsonValue, ByVal ParentPath As String, ByVal Excluded As Boolean)
+        If E.Kind <> jkObject Then Exit Sub
+        Dim nm As String = ""
+        Dim v As JsonValue = E.Find("name")
+        If Not v Is Nothing Then
+            If v.Kind = jkString Then nm = v.StrValue
+        End If
+        Dim q As String = ParentPath & "/" & nm
+        Dim excl As Boolean = Excluded
+        Dim sp As JsonValue = E.Find("specialItemId")
+        If Not sp Is Nothing Then
+            If sp.Kind = jkNumber And sp.IsInteger Then
+                If sp.IntValue = 1 Or sp.IntValue = 7 Then excl = True
+            End If
+        End If
+        Dim kids As JsonValue = E.Find("entries")
+        Dim isFolder As Boolean = False
+        If Not kids Is Nothing Then
+            If kids.Kind = jkArray Or kids.Kind = jkObject Then isFolder = True
+        End If
+        If isFolder Then
+            Dim i As Long
+            If kids.Kind = jkArray Then
+                For i = 0 To kids.Count - 1
+                    WalkTree kids.ItemAt(i), q, excl
+                Next
+            End If
+        Else
+            AddUnique cdFileUri, cdFileCount, "twinbasic:" & q
+            If Not excl And LCase$(Right$(nm, 5)) = ".twin" Then AddUnique cdSrcUri, cdSrcCount, "twinbasic:" & q
+        End If
+    End Sub
+
+    ' A compilationStarted event; IdText is its compileId as JSON ("null" when it has none).
+    Public Sub NoteStarted(ByVal IdText As String)
+        AddTo cdStartIds, cdStartCount, IdText
+        ' The compile is already done when every source has published since a start, and a start read after
+        ' that does not undo it: the events travel on different sockets (language, debugger, root), and the
+        ' compile's own start can be read after its publishes. That was the flake: the compile that StartCompiler
+        ' starts (id 1; id 0 is sent when the debugger socket attaches) had its three publishes read before its
+        ' compilationStarted, the start then emptied them, and nothing more came (NOTES.md, "The flake").
+        If cdIsDone Then Exit Sub
+        ' A later compile starts afresh. What was published before the first compilationStarted belongs
+        ' to that first compile: the two events travel on different sockets (language, debugger), and a
+        ' compile of a few milliseconds can have its publishes read first.
+        If cdHaveCompile Then cdPubCount = 0
+        cdHaveCompile = True
+        cdIsDone = False
+    End Sub
+
+    ' A textDocument/publishDiagnostics notification: Parms is its params object, kept as the file's latest.
+    Public Sub NotePublished(ByVal Uri As String, ByVal Parms As JsonValue)
+        cdPubEvents += 1
+        If cdIsDone Then
+            cdLateTicks = Proc.NowTicks()
+            cdLateCount += 1
+        End If
+        Dim at As Long = FindPub(Uri)
+        If at < 0 Then
+            If cdPubCount = 0 Then
+                ReDim cdPubUri(15)
+                ReDim cdPubDoc(15)
+            ElseIf cdPubCount > UBound(cdPubUri) Then
+                ReDim Preserve cdPubUri(cdPubCount * 2 - 1)
+                ReDim Preserve cdPubDoc(cdPubCount * 2 - 1)
+            End If
+            cdPubUri(cdPubCount) = Uri
+            Set cdPubDoc(cdPubCount) = Parms
+            cdPubCount += 1
+        Else
+            Set cdPubDoc(at) = Parms
+        End If
+    End Sub
+
+    ' True once, when the compile has just become done: there is a compile and a tree, and every source has published.
+    Public Function CheckDone() As Boolean
+        If Not cdHaveCompile Or cdIsDone Or Not cdHaveTree Or cdSrcCount = 0 Then Return False
+        Dim i As Long
+        For i = 0 To cdSrcCount - 1
+            If FindPub(cdSrcUri(i)) < 0 Then Return False
+        Next
+        cdIsDone = True
+        cdDoneTicks = Proc.NowTicks()
+        Return True
+    End Function
+
+    ' How long no publish has come since the compile was done or since the latest publish after it, whichever is
+    ' later. The compile is settled once this reaches SETTLE_MS.
+    Public Function SettleQuietMs() As Long
+        Dim lastEvent As LongLong = cdDoneTicks
+        If cdLateTicks > lastEvent Then lastEvent = cdLateTicks
+        Return CLng(Proc.TicksToUs(Proc.NowTicks() - lastEvent) \ 1000)
+    End Function
+
+    ' What a compile that never finished was waiting for: the latest compilationStarted, the number of sources and the
+    ' ones not yet published.
+    Public Function PendingText() As String
+        Dim m As String = "latest compilationStarted "
+        If cdStartCount > 0 Then m = m & cdStartIds(cdStartCount - 1) Else m = m & "none"
+        If cdHaveTree Then
+            m = m & ", " & CStr(cdSrcCount) & " source file(s)"
+            If cdHaveCompile Then
+                Dim i As Long
+                Dim missing As String
+                For i = 0 To cdSrcCount - 1
+                    If FindPub(cdSrcUri(i)) < 0 Then missing = missing & " " & cdSrcUri(i)
+                Next
+                If Len(missing) > 0 Then m = m & ", unpublished:" & missing
+            End If
+        Else
+            m = m & ", fs tree not read"
+        End If
+        Return m
+    End Function
+
+    ' ================================================================================
+    ' What the rule holds
+    ' ================================================================================
+
+    Public Function IsDone() As Boolean
+        Return cdIsDone
+    End Function
+
+    Public Function HaveTree() As Boolean
+        Return cdHaveTree
+    End Function
+
+    Public Function HaveCompile() As Boolean
+        Return cdHaveCompile
+    End Function
+
+    Public Function DoneTicks() As LongLong
+        Return cdDoneTicks
+    End Function
+
+    Public Function LateTicks() As LongLong
+        Return cdLateTicks
+    End Function
+
+    Public Function LateCount() As Long
+        Return cdLateCount
+    End Function
+
+    Public Function PublishEvents() As Long
+        Return cdPubEvents
+    End Function
+
+    Public Function SourceCount() As Long
+        Return cdSrcCount
+    End Function
+
+    Public Function SourceUri(ByVal I As Long) As String
+        Return cdSrcUri(I)
+    End Function
+
+    Public Function TreeFileCount() As Long
+        Return cdFileCount
+    End Function
+
+    Public Function StartCount() As Long
+        Return cdStartCount
+    End Function
+
+    Public Function StartId(ByVal I As Long) As String
+        Return cdStartIds(I)
+    End Function
+
+    ' The files that published, in the order of their first publish, each with its latest params.
+    Public Function PubCount() As Long
+        Return cdPubCount
+    End Function
+
+    Public Function PubUri(ByVal I As Long) As String
+        Return cdPubUri(I)
+    End Function
+
+    Public Function PubDoc(ByVal I As Long) As JsonValue
+        Return cdPubDoc(I)
+    End Function
+
+    Public Function FindPub(ByVal Uri As String) As Long
+        Dim i As Long
+        For i = 0 To cdPubCount - 1
+            If StrComp(cdPubUri(i), Uri, vbBinaryCompare) = 0 Then Return i
+        Next
+        Return -1
+    End Function
+
+    ' Whether the page has a node for this file: the fs tree knows it.
+    Public Function IsKnownFile(ByVal Uri As String) As Boolean
+        Dim i As Long
+        If Not cdHaveTree Then Return True
+        For i = 0 To cdFileCount - 1
+            If StrComp(cdFileUri(i), Uri, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    ' The page keeps the files and the sources in Sets: a URI that is in the tree twice counts once.
+    Private Sub AddUnique(ByRef List() As String, ByRef Count As Long, ByVal Item As String)
+        Dim i As Long
+        For i = 0 To Count - 1
+            If StrComp(List(i), Item, vbBinaryCompare) = 0 Then Exit Sub
+        Next
+        AddTo List, Count, Item
+    End Sub
+
+    Private Sub AddTo(ByRef List() As String, ByRef Count As Long, ByVal Item As String)
+        If Count = 0 Then
+            ReDim List(15)
+        ElseIf Count > UBound(List) Then
+            ReDim Preserve List(Count * 2 - 1)
+        End If
+        List(Count) = Item
+        Count += 1
+    End Sub
+
+End Module

@@ -63,6 +63,10 @@ the top level of every `--json` object (section 3.1), so a caller written agains
 which it is talking to and refuse, or take the older behaviour, when it differs. A version 1 build
 prints no version (`--version` is an unknown verb there: exit 2). Source: `Harness.twin`.
 
+**The verbs:** `compile`, `build` and `run` (2.1 to 2.3), `broker` (2.4), the test and diagnostic verbs (2.5),
+impexp's commands (2.7), `ide` (2.8, from version 9) and `decode` (2.9, from version 11). `ide` and `decode` parse
+their own command lines: an option of theirs takes its value from the next argument only.
+
 **tblaunch's version** (from version 9) is `<contract>.<n>`, a string: the contract version, a dot, and the number
 of the install within that contract (9.0 the first install of contract 9). It is for people: a caller decides by
 `contractVersion`, never by `version`. It is `TBLAUNCH_VERSION` in `Harness.twin`, the first line of `--help`
@@ -372,10 +376,11 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>]
-[--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--buildAndExit32 | --buildAndExit64]`
+[--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
+[--buildAndExit32 | --buildAndExit64]`
 
 **It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
 and tools start it only on a private desktop (the docs repo's `launchOnDesktop`, or a broker lease), and pass
@@ -388,14 +393,32 @@ shows it.
 - The page is served by the install's page server, `bin\twinBASIC_win32.exe --ide=<tblaunch's pid>`.
 - The compilers the page asks for are `bin\<variant>.exe [--nocompile] --compiler=<the window's handle>`, the variant
   as the page names it.
-- The page talks to its compilers directly: tblaunch only starts them, and ends one when the page asks
-  (`Shell("taskkill /PID n /F")`, honoured for a compiler of tblaunch's only).
+- **The page talks to its compilers through tblaunch's relay** (from version 11; version 10 and before: directly).
+  `CreateCompilerInstance` answers the relay's root port, and the key is the compiler's own. Each connection the
+  page makes gets one of its own to the compiler, and every byte passes both ways unchanged, the WebSocket upgrade
+  included. The one change: in the reply to root `RequestInitialize`, on the connection that sent it and once, the
+  five ports (fs, debugger, language, formImage, liveBackup) are rewritten to relay listeners of the same channels,
+  so that every connection the page makes goes through the relay. The relay opens no connection of its own: a
+  compiler sends root, fs and debugger pushes to its newest connection only, and each language push once per
+  connection (`plan/PLAN-webview-ide.md` section 17). Source: `Sources/Ide/Relay.twin` on `Sources/Tcp.twin`.
+  - The relay listens on `127.0.0.1` only, on ports the system picks.
+  - If it cannot listen for a compiler's root channel, the page gets the compiler's own port and talks to it
+    directly. If a channel's listener fails, that channel's port is left as the compiler sent it, and the page talks
+    to that channel directly. Both are logged.
+  - tblaunch has at most 256 sockets open (`Tcp.TCP_MAX_SOCK`): each relay takes six listeners, and each page
+    connection two sockets. A connection over the limit is refused, and logged.
+  - Nothing goes to the page after its end of a connection has closed; an error in the relay's handling of a
+    connection closes both of its ends (logged); a server stream with no WebSocket upgrade reply in its first 64 KB
+    passes through unread.
+- tblaunch ends a compiler when the page asks (`Shell("taskkill /PID n /F")`, honoured for a compiler of tblaunch's
+  only), and closes its relay's listeners then.
 - `--ide` is the install's `twinBASIC.exe`, as for every verb.
 - `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
   So are `--buildAndExit32` and `--buildAndExit64`, the page's own options.
 - **Any other argument that starts with `-` is refused**: exit 2, the message and the usage on standard error,
   nothing on standard output. The command line is checked before any window, page server or WebView2 exists
-  (`IdeCmd.Start`), so a refusal shows nothing. `experiments/webview-ide/ide-refusals.mjs` checks eight cases.
+  (`IdeCmd.Start`), so a refusal shows nothing. `experiments/webview-ide/ide-refusals.mjs` checks 13 cases (from
+  version 11; eight in version 9) and three `--help` lines.
 
 **The IDE state.**
 - By default `tblaunch ide` reads and writes the shipped IDE's own state (`twinBASIC_IDE`), by design, for a person
@@ -419,6 +442,8 @@ shows it.
 | `--exit-after <s>` | Ends the run after that many seconds, exit 0 |
 | `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process) |
 | `--size <w>x<h>` | The window's outer size in logical pixels. Without it, the window takes the rectangle and state the IDE saved (the `Window` key), else 1280x880, and saves them at the end unless `--no-save` is given |
+| `--no-relay` | No relay (version 11): `CreateCompilerInstance` answers the compiler's own port, and the page talks to the compiler directly, as in version 10 |
+| `--wire <file>` | Every byte between the page and its compilers is written to the file (version 11), in tbprobe's capture format (2.9), from the compiler's side: the `RequestInitialize` reply has the compiler's ports. The passkey is written as zeros and the licence key (`PreInitialize`, push 250) as asterisks, a fragmented `PreInitialize` included; only the file's copy is changed. The file is resolved against the current directory, and made, or overwritten, when the first compiler starts; with no compiler it is not made. A value that is empty or starts with `-`, and `--wire` with `--no-relay`, are refused (exit 2) |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
@@ -435,12 +460,46 @@ shell's page does. Every child ends with tblaunch, however tblaunch ends. Source
 tblaunch ends with its children.
 
 **Streams.** The log goes to standard output, a line per event with milliseconds since the start. Nothing is promised
-about its lines. There is no `--json`.
+about its lines. There is no `--json`. The `--wire` file is read with `tblaunch decode` (2.9).
 
 **Exit codes:** 0 the page called `Exit`, or `--exit-after` ran out; 1 it could not start (no install, the page
 server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts.
 
 **Needs** the WebView2 runtime (Evergreen), which the IDE itself needs.
+
+### 2.9 `decode <capture>` (version 11)
+
+`tblaunch decode <capture> [--channel root|fs|language|debugger|formImage] [--full]`
+
+Prints a capture of the IDE's compiler traffic one message per line. Asked for by the owner, 2026-10-18. Source:
+`Sources/WireDecode.twin`, decoding with `Codec`.
+
+**The capture** is tbprobe's format, which `ide --wire` (2.8) writes too: lines `<microseconds> <pid> <socket> <kind>
+...`, where kind `A <local port>:<remote port>` opens a connection, `R <length> <hex>` and `S <length> <hex>` are bytes
+the server received and sent, and `C` closes it. A line that starts with `#` is a comment.
+
+**What it does.**
+- Each connection's two streams are read as HTTP, then WebSocket frames (unmasked, fragments joined).
+- The messages of root, fs, language and debugger are decoded as `compile` decodes them; formImage messages are given
+  by size. A connection whose first request is not a WebSocket upgrade (the page server's files, in a tbprobe
+  capture) is counted and not shown.
+- **Neither key is printed:** the upgrade's path is not shown, the body of `PreInitialize` has its licence key as
+  asterisks, and push 250's key is given by its length only.
+- Long values are cut to a head with their length; `--full` prints them whole. `--channel` shows one channel; the
+  counts are of all.
+- Not done: tbprobe's damaged server frames (an overwritten header, which `probe/decode-app.mjs` repairs) are not
+  repaired.
+
+**Streams.** Standard output: a line per message, `<ms> #<connection> <C->S|S->C> <channel> <message>`, ms from the
+capture's first line, in the capture's order; an open and a close line per connection; then an empty line and
+`messages: root <n> fs <n> language <n> debugger <n> formImage <n>; connections <n> (<n> not WebSocket, not shown)`,
+with `(<n> unparsed)` after a channel that had any. The message text is not a contract; the last line is. Standard
+error: the refusal or the failure, `tblaunch decode: <message>`, and for a mistake the usage line. There is no
+`--json`.
+
+**Exit codes:** 0 decoded (unparsed messages are counted, not errors); 1 the file could not be read; 2 a mistake in
+the command line (nothing on standard output). Checked by `experiments/webview-ide/decode-check.mjs`: per-channel
+counts equal to `probe/decode-app.mjs`'s on relay logs and tbprobe captures, no key in the output, and the refusals.
 
 ## 3. The `--json` object
 
@@ -542,8 +601,9 @@ prints the `--exe` note there.
 
 | Stream | Content |
 |---|---|
-| standard output | the result: text (2.1 to 2.3) or the one JSON line |
-| standard error | `tblaunch: <message>` for a refusal or a failure; `tblaunch: note: <note>` for notes (text mode); the `--exe` note; a truncation notice; no-broker notice |
+| standard output | the result: text (2.1 to 2.3) or the one JSON line; `ide`'s log (2.8); `decode`'s lines and its count (2.9) |
+| standard error | `tblaunch: <message>` for a refusal or a failure; `tblaunch: note: <note>` for notes (text mode); the `--exe` note; a truncation notice; no-broker notice; `tblaunch ide: <message>` and `tblaunch decode: <message>` with the usage for their refusals (2.8, 2.9) |
+| the `--wire` file of `ide` | every byte between the page and its compilers, keys masked (2.8, version 11) |
 | the compiler's own standard error | read to its end by a thread of tblaunch's (section 6.1, step 4): its last 4 KB in `compiler.stderrTail` (3.2), all of it in the `--child-stderr` file. Never copied to tblaunch's own streams. Version 6 made it the NUL device |
 
 ## 5. Phases and timeouts
@@ -801,7 +861,25 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 10.
+A build that reports none is version 1. The newest is 11.
+
+### Version 11 (2026-10-18)
+
+`tblaunch ide`'s relay and `tblaunch decode`, built by the webview-ide session (`plan/PLAN-webview-ide.md` sections 15
+to 18) and reviewed by the tblaunch session. Changes from version 10:
+
+- **`tblaunch ide` relays the page's compiler traffic** (section 2.8), asked for by the owner (`plan/PLAN-webview-ide.md`
+  section 12: tblaunch as the intermediary between the page and the compiler). In version 10 the page connects to the
+  compiler directly; `--no-relay` gives that back.
+- **`ide --no-relay` and `ide --wire <file>`** (section 2.8). In version 10 both are unknown options (exit 2).
+  `--wire` was asked for with the relay, as its log in tbprobe's format.
+- **`tblaunch decode <capture>`** (section 2.9), asked for by the owner (2026-10-18: "It would be useful to have log
+  decoding command provided by `tblaunch` too"). In version 10, `decode` is an unknown command (exit 2).
+- **The usage text** (`--help`, and after every refusal's message) gains `[--no-relay] [--wire <file>]` on the `ide`
+  line, a `decode` line, and a paragraph on each. A caller that compares the usage text whole sees it change.
+- **tblaunch is 11.0** (`--version --json` has `"version":"11.0"`, the exe's file version is 11.0.0.0), and
+  `contractVersion` is 11. Nothing else changes: `compile`, `build`, `run`, `broker`, impexp's commands and their
+  output are version 10's.
 
 ### Version 10 (2026-10-18)
 

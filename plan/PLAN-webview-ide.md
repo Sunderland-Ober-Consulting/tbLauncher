@@ -649,7 +649,7 @@ rewrite.
 2. **The vendored package** (probe proven, section 13): the exported source modified for CDP events and `CapturePreview`. Prove it
    with a probe first.
 3. **The event-driven core** for IDE mode: the socket and timer machinery usable from the form's loop, with
-   no blocking waits (proposed, section 15: a raw TCP layer of its own, `Sources/Ide/Tcp.twin`).
+   no blocking waits (section 15: a shared raw TCP layer, `Sources/Tcp.twin`, used first by `Ide`).
 4. **The relay and the event model**, with a log in headless mode's record format. Its oracle is tbide on
    the shipped page, so the same scenario gives the same decoded messages as a tbprobe capture.
 5. **The runner and its command set**, with a few docs pictures as the first scripts. Each must be
@@ -808,8 +808,23 @@ rewrite.
 
 ## 15. Stage 3: the event-driven core, a proposal for launcher-re 21 (2026-10-18)
 
-A proposal, not built. Its study: a read of `WebSocket`, `Session`, `Proc` and `Sources/Ide` for every wait and
-every message loop.
+Its study: a read of `WebSocket`, `Session`, `Proc` and `Sources/Ide` for every wait and every message loop.
+
+**launcher-re 21's answer (2026-10-18), which overrides the proposal below where they differ.**
+- **`Tcp.twin` is a shared module from the start: `src/launcher/Sources/Tcp.twin`**, not a copy in `Ide/`. The
+  user asked for duplication to be removed.
+  - It is webview-ide's to write: non-blocking, with its own message-only window, and errors go to the caller.
+  - `Ide` is its first user.
+- **A later refactor step, so it is not lost: move `WebSocket.twin` onto `Tcp.twin`.** It is checked with the full
+  set (json-same, ws-check, handshake-check, 3-run-check) and is not part of stage 3.
+- **The compile-done rule is extracted, not copied.** That covers `TrkStarted`, `TrkPublished`, `TrkCheck`, the
+  settle window and the build-line parsing (part of it is already in `ConsoleText.twin`).
+  - It goes into a shared module that `Session` calls.
+  - The refactor session owns it, after its `Pack` change lands. It is shown unchanged with json-same,
+    compile-check, folder-check and 3-run-check plain win32.
+  - Stage 4 calls it.
+- **The checks for stage 3:** probe 4, plus smoke, compile-check, json-same against the installed build, and
+  `--self-test`. `ide` runs only on a private desktop, with `--no-save`.
 
 **What IDE mode needs from the core, found by the study.**
 - The host never speaks the protocol; the page does, on its own sockets. So IDE mode does not use `Session` or
@@ -910,3 +925,183 @@ with one patch. It is a **frame-aware pass-through** that can add and remove who
    - The relay would hold the page's upgrade until the compiler's handshake arrives, then rewrite the
      upgrade's path to the compiler's key.
    - This is to be measured before it is built.
+
+## 16. Stage 3 built: `Sources/Tcp.twin` and probe 4 (2026-10-18)
+
+**`Tcp.twin`** (`src/launcher/Sources/Tcp.twin`, about 600 lines). Nothing in tblaunch calls it yet.
+- **What it offers:** `TcpListen` on `127.0.0.1` (port 0 gives a free one), `TcpConnect` to localhost or an IPv4
+  literal, `TcpSend` with an offset, `TcpClose`, `TcpState`, `TcpQueued` and `TcpListenerOf`.
+- **The events** are `OnAccept`, `OnOpen`, `OnData` and `OnClose`. An accepted connection takes its listener's
+  `OnData` and `OnClose`.
+- **Every public name starts with `Tcp`.** WebSocket already has `Connect` and `State`, and two module-level
+  public names that are the same clash (TB5134).
+- **It has its own message-only window**, `TblaunchTcpWindow`, with messages from `WM_APP` + 1024. Sockets use
+  `WSAAsyncSelect`, and there is one `recv` per `FD_READ`, as in WebSocket.
+- **`TcpSend` sends straight from the caller's buffer** while the queue is empty. The rest goes into the queue,
+  which is compacted before it grows.
+- **No handler runs inside a call to the module.**
+  - `OnClose` is always posted (`WM_TCP_FINISH`) and runs from the loop, after `TcpClose` and after a `TcpSend`
+    that failed.
+  - Until then the Id is `TCP_CLOSED` and names nothing else.
+  - Probe 4's first run found why: a synchronous `OnClose` inside `TcpClose` was missed by a caller that began
+    waiting only after the call. For the relay, closing one side from the other side's `OnClose` would also nest
+    handlers.
+- **Errors.** A handler's error is caught and kept for `TcpCallbackError`, then passed to the fault handler
+  (`TcpSetFaultHandler`). An error in the dispatch goes to the fault handler too. With no fault handler set, it
+  goes to `Guard.Die`, as WebSocket's does.
+- **`TcpSetYield <ms>`, off by default.**
+  - Windows makes `WM_TIMER` and `WM_PAINT` only when no posted message waits, and a socket that keeps
+    receiving keeps one waiting.
+  - With yielding on, a beat timer of the module's window runs every 15 ms. When the beat has not come for
+    `<ms>`, `FD_READ`s are held back without a `recv`, so the queue empties and the low-priority messages go
+    first. The beat then posts the held `FD_READ`s again.
+  - `TcpYieldCount` counts the yields.
+
+**Probe 4** (`experiments/webview-ide/probe4`, `run-probe4.mjs`).
+- It is a form with a WebView2. `Tcp.twin` and `Win32.twin` come straight from `src/` through its
+  `tBLaunch.json`, with stubs for `Trace` and `Guard`.
+- It builds clean on win32 and win64.
+- All on the form's loop, beside the WebView2 (runs `p4-run4` win32 and `p4-run5-win64`), it has an echo server,
+  a pass-through in front of it as the relay will be, and a client. **20 of 20 checks passed on both.**
+  - **1000 small sends** came back whole and in order. They took 5 ms to send.
+  - **16 MB in one `TcpSend`** came back through 4 hops in 49-51 ms. The send returned in 2-3 ms; loopback took
+    it all.
+  - **A flood of 128 MB**, sent 1 MB at a time with at most 4 MB in flight and checked as it came, ran at 62-72
+    MB/s through 4 hops, byte-exact. The probe's own byte-by-byte check takes most of that time.
+  - **A 50 ms timer during the flood ticked once in 1.8 s without yielding.** With `TcpSetYield 50` it ticked 20
+    (win32) and 25 (win64) times, the longest gap was 151 and 107 ms, and the throughput was the same. In that
+    run the beat timer was the newer of the two.
+  - Every `ExecuteScript` sent during the flood gave its console event, 21 of 21 and 26 of 26.
+  - Closing the client ended all four connections, each `OnClose` once and clean, with no slot left in use.
+  - A handler that raised went to the fault handler, not to `Guard.Die`, and its connection stayed open.
+  - A connect to a closed port ended in `OnClose` with Winsock error 10061, after about 2 s. Windows retries a
+    refused SYN.
+- **For stage 4:** the relay sets `TcpSetYield` in `ide` mode. The runner's waits and watchdogs are timers, and
+  a package upload is a burst of traffic.
+
+**tblaunch with `Tcp.twin`** (the tip, built as `out/s3-build2`; logs in `experiments/webview-ide/s3-tests/`):
+- it builds on win32 and win64, so no name in it clashes with tblaunch's globals;
+- `--self-test` passed 20/20 on both, and `smoke` passed on both;
+- `compile-check` agreed 10/10;
+- `json-same` against the installed 9.0 found 22 of 22 cases the same.
+
+**`tblaunch ide --help` (9.1, its own commit before stage 3).**
+- CONTRACT section 2 says that `--help` or `-h` after a verb prints the whole usage, exit 0. The 9.0 changelog
+  even points to `tblaunch ide --help`. But `ide` refused both as unknown options (exit 2).
+- Now `HostOpts` notes `--help`/`-h` token by token, as `Opts.Parse` does, so a mistake before it is still
+  refused. `IdeCmd.Start` prints `Launcher.Usage()` and exits 0.
+- The version is 9.1 (`TBLAUNCH_VERSION`, Settings 9.1.0.0), with a CHANGELOG 9.1 "Fixed" entry. CONTRACT is
+  unchanged.
+- **Checked on that commit alone** (`out/fix91-build`; logs in `experiments/webview-ide/fix91-tests/`):
+  - `ide-refusals`: 9 of 9 refused (one new: `--bogus --help`), and 3 of 3 help lines printed the usage, on
+    win32 and win64;
+  - `smoke` passed on both;
+  - `--self-test` passed 20/20 on both;
+  - `harness-defaults` was equal;
+  - `compile-check` agreed 10/10;
+  - `json-same` against the installed 9.0 found 22 of 22 the same;
+  - `3-run-check` plain win32 matched 1137/1137, with 0 findings;
+  - `tblaunch ide` with HelloWorld gave OPERATIONAL, ULTIMATE EDITION and exit 0.
+- It is for launcher-re 21 (or its successor) to install, at the user's word.
+
+## 17. Stage 4, first measurement: a second client on a channel (2026-10-18)
+
+**The question** (section 15): can the relay open connections of its own to the compiler, and so need no frame
+surgery? It works only if the compiler takes a second client on a channel and the page still gets its pushes.
+
+**How.** `experiments/webview-ide/second-client.mjs` starts `spike/headless.mjs --keep-open` on HelloWorld (BETA
+1010, win32). headless plays the page and is the first client. The script then connects more clients on every
+channel of the same compiler and acts through them. headless's transcript shows what the first client got. Runs
+`sc1`-`sc3`; the evidence of `sc2` and `sc3` is in `experiments/webview-ide/s4-second-client/`.
+
+**Results (the same in all three runs).**
+- **Every channel accepts a second connection, and a third.** None is refused, and none closes an earlier one.
+- **Request ids are only echoed.** Root, fs and language answered ids from `0x7FFF0000` up, given out of order
+  (root `0x7FFF0000`, then 7, then `0x7FFF0001`). The language channel answered `didChangeV2` with
+  `id 0x7FFF0003`, so `didChangeV2` does get a reply on a first project.
+- **Root, fs and debugger send their pushes to the newest connection only.**
+  - Root: push 250 (the licence) came about 1 s after StartCompiler. It went to the second root connection, and
+    the first client never got it.
+  - Debugger: `compilationStarted` of the edit's compile went to the second debugger connection only.
+  - fs: with fs2 and then fs3 connected, fs2 created and deleted a folder. Pushes 254 and 253 went to fs3, the
+    newest. They did not go to fs2, which asked, or to the first client.
+  - **When the newest connection closes, the pushes do not go back to an earlier one.** After dbg2 closed, the
+    next edit's `compilationStarted` reached no debugger connection at all.
+- **Language sends each push N times to each of N connections.**
+  - With 2 language connections, each got `publishDiagnostics` twice per compile. With 3, each got it 3 times.
+  - With one connection it comes once.
+  - The reply to a request goes only to the connection that asked.
+
+**What follows for stage 4.**
+- **The relay opens no connections of its own.** On root, fs and debugger, an extra connection would take the
+  page's pushes (the licence, `compilationStarted`, fs changes) for good. On language it would multiply every
+  push the page gets.
+- **So scripts' requests are injected into the page's connections**, with ids from `0x7FFF0000` and their
+  replies removed, as section 15 proposed. The compiler echoes such ids without complaint.
+- **Still to check:** DAP `seq` on the debugger channel, before a script injects there.
+- A compiler server is a single-client design: one current connection per channel for pushes. The language
+  channel's N-times loop looks like a broadcast loop that sends to every connection once per connection.
+
+## 18. Stage 4a built: the relay, `--wire` and `tblaunch decode` (2026-10-18)
+
+Stage 4 in two parts. **4a** (this section) is the relay, its log and a decoder. **4b** is the live event model
+(Codec on the relay's frames, compile done by `CompileDone`, refactor R9a), and later the injection of scripts'
+requests.
+
+**`Sources/Ide/Relay.twin`** (about 700 lines), on `Tcp.twin`, all on the form's loop.
+- One relay per compiler the page asks for. `HostState.StartCompiler` hands the page the relay's root port, and the
+  key stays the compiler's. `--no-relay` hands it the compiler's port, as before.
+- Each connection the page makes gets one of its own to the compiler. Page-to-compiler bytes stream through as they
+  come (held only until the compiler's end is open). On root, a frame reader notes each message's opcode and id, for
+  `RequestInitialize`'s id.
+- Compiler-to-page bytes are held until a frame is whole, then sent on. A frame longer than 16 MB streams through
+  unheld.
+- The one change: the reply to `RequestInitialize` gets the relay's ports for fs, debugger, language, formImage and
+  liveBackup. The listeners are made when that reply passes, and the 20 bytes are patched in place.
+- When the page ends a compiler (`taskkill`), its relay's listeners close. `TcpSetYield 50` is on in `ide`.
+- Every public name starts with `Relay` (TB5134). Nothing in a loop has a `Dim` with an initializer.
+
+**`--wire <file>`.** The relay writes every byte in tbprobe's capture format (`<us> <pid> <sock> A|R|S|C ...`), so
+`probe/decode-app.mjs` reads it as it reads a tbprobe capture.
+- It is the compiler's side: the `RequestInitialize` reply is written as the compiler sent it, and the patch is made
+  after the line is written. So decode-app matches each channel's connection to its port ("matches").
+- Neither key is in it: the upgrade request is written once whole, with the passkey as zeros. The licence key of
+  PreInitialize (masked frame: re-masked asterisks) and of push 250 is written as asterisks. Only the file's copy
+  changes.
+- HelloWorld's open is about 10 MB of log, mostly the three packages in base64 written as hex.
+
+**`tblaunch decode <capture> [--channel <name>] [--full]`** (`Sources/WireDecode.twin`), asked for by the user. A
+tbprobe capture or a `--wire` log, one message per line, through `Codec`.
+- It joins fragments, unmasks, and skips connections that are not WebSocket (the page server's files in a tbprobe
+  capture).
+- Neither key is printed. Exit 0, 1 for an unreadable file, 2 for a command-line mistake.
+- It does not repair tbprobe's damaged server headers (decode-app does).
+- It takes 0.4 s for the 10 MB relay log and 0.6 s for `probe/run10.sock` (23 MB).
+
+**Tests** (build `out/s4-build3`; logs in `experiments/webview-ide/s4-tests/`):
+- `tblaunch ide` with HelloWorld through the relay: OPERATIONAL, ULTIMATE EDITION, the compiler in the call stack, exit
+  0 (runs `s4-r1`, `s4-r2`). The first compiler is the wrong variant (-5), and the page ends it and starts another;
+  both go through relays.
+- `--buildAndExit32` through the relay built `HelloWorldProject_win32.exe`. The log has `doBuild success=true`, the
+  `[LINKER] SUCCESS` output, push 236 and exit 0 (`s4-r3`).
+- `--no-relay`: no relay lines, and the shot is byte-identical to the relayed run's.
+- decode-app on the relay logs: every message decoded, 0 unparsed, 0 repaired.
+- `decode-check.mjs` on 2 relay logs and 3 tbprobe captures (`run10`-`run12`): per-channel counts equal to
+  decode-app's. None of the captures' keys (3 in each tbprobe capture) is in the output. 6 of 6 refusals.
+- `ide-refusals`: 11 of 11 refused (two new: `--wire` with no value, `--wire` with `--no-relay`), 3 of 3 help.
+- The headless set: smoke win32 and win64, `--self-test` 20/20 on both, harness-defaults equal, compile-check 10/10,
+  json-same against the installed 9.0 22/22, 3-run-check plain win32 1137/1137 with 0 findings.
+
+**Not exercised yet:** F5 (run and debug), a form designer (formImage), Safe Mode, a compiler crash while relayed.
+
+**For the tblaunch session:** `plan/CONTRACT-relay-draft.md` (2.8 changes, a new 2.9 `decode`, and a Version entry). The
+draft proposes contract 11, version 11.0, since contract 10 is the tblaunch session's (`run --raw`). After the rebase
+onto main `01271f7` (10.0), the version places are main's and CHANGELOG has the 11.0 section; the CONTRACT edit sets
+the rest. The checks were run again on the rebased build (`experiments/webview-ide/s4-tests-rebased/`):
+- smoke and `--self-test` 20/20 on win32 and win64, harness-defaults equal (contract 10);
+- ide-refusals 11 of 11 and 3 of 3 help, on both exes; decode-check all agreed;
+- 3-run-check plain win32 1137/1137, 0 findings;
+- compile-check 9/10 on the first run: the reference (`spike/headless.mjs`) exited 4 on MDI Forms win32 while
+  tblaunch compiled it; 10/10 on the second run;
+- json-same against the installed 10.0 21/22 on the first run: the known `buildPush` race in "run probe no-wrap
+  json"; 22/22 on the second run.

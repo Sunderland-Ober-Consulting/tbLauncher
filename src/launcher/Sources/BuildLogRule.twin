@@ -1,0 +1,139 @@
+' BuildLogRule.twin: tbbuild's rule on a build's console (the docs repo's scripts/tbbuild.mjs), fed one line at a time.
+' The log starts at the first "[BUILD] Starting..."; a binary has succeeded at its linker's SUCCESS line, a package at
+' "[BUILD] successful." after its TWINPACK line; otherwise the first failure line (ConsoleText.IsFailureLine) is the
+' message, except the bare "[BUILD] failed" line, which says nothing: the message is then the lines between the last
+' "[BUILD] Starting..." and it ("[BUILD] error binding to subroutine Main()", "[BUILD] licence restriction - ..."),
+' joined with " | ", and "[BUILD] failed" itself only when there are none. A success line wins over a failure line, as
+' in tbbuild, since a build goes on after "[BUILD] failed to use project.iconForm setting". A console with no
+' "[BUILD] Starting..." line has its first crash line as the message. Every LLVM refusal line of the console, before
+' the log or in it, fails the build whatever else it wrote (contract 2.2).
+'
+' Session feeds it the console lines it stored (FinishBuild); a client that sees the console go by (webview-ide's relay,
+' plan/PLAN-webview-ide.md section 15) feeds each line as it comes, and needs no store. Nothing here waits or traces.
+Module BuildLogRule
+
+    Public Const START_TEXT As String = "[BUILD] Starting..."
+    Public Const OK_PREFIX As String = "[LINKER] SUCCESS created output file '"
+    Public Const PKG_PREFIX As String = "[BUILD] Creating TWINPACK file '"
+    Private Const PKG_DONE_TEXT As String = "[BUILD] successful."
+    Private Const BARE_FAILED_TEXT As String = "[BUILD] failed"
+
+    Private blStarted As Boolean         ' a "[BUILD] Starting..." line has been fed: the log has begun
+    Private blBuilt As String            ' the file the build wrote, from its success line
+    Private blHavePkg As Boolean
+    Private blPkgFile As String          ' the TWINPACK line's file, built at "[BUILD] successful."
+    Private blFailing As String          ' the log's first failure line
+    Private blFailLead As String         ' the lines before it since the last "[BUILD] Starting...", joined
+    Private blLead() As String           ' those lines, kept until a failure line or the file is found
+    Private blLeadCount As Long
+    Private blCrash As String            ' the console's first crash line
+    Private blRefused As String          ' each distinct LLVM refusal line, joined with " | "
+
+    ' Forgets every line: the state a build starts from.
+    Public Sub ClearLog()
+        blStarted = False
+        blBuilt = ""
+        blHavePkg = False
+        blPkgFile = ""
+        blFailing = ""
+        blFailLead = ""
+        blLeadCount = 0
+        blCrash = ""
+        blRefused = ""
+    End Sub
+
+    ' The next console line, trimmed (ConsoleText.JsTrim). CanStart False: the line cannot begin the log, because it is
+    ' a [RunAfterBuild] procedure's own output (after the "[BUILD] Executing" line), which Session keeps apart.
+    Public Sub FeedLine(ByVal Line As String, Optional ByVal CanStart As Boolean = True)
+        If Len(blCrash) = 0 Then
+            If IsCrashLine(Line) Then blCrash = Line
+        End If
+        If ConsoleText.IsLlvmRefusalLine(Line) Then
+            If InStr(" | " & blRefused & " | ", " | " & Line & " | ") = 0 Then
+                If Len(blRefused) > 0 Then blRefused = blRefused & " | "
+                blRefused = blRefused & Line
+            End If
+        End If
+        If Not blStarted Then
+            If Not CanStart Then Exit Sub
+            If Not ConsoleText.SameText(Line, START_TEXT) Then Exit Sub
+            blStarted = True
+        End If
+        If Len(blBuilt) = 0 Then
+            If ConsoleText.StartsWith(Line, OK_PREFIX) And Right$(Line, 1) = "'" And Len(Line) > Len(OK_PREFIX) + 1 Then
+                blBuilt = Mid$(Line, Len(OK_PREFIX) + 1, Len(Line) - Len(OK_PREFIX) - 1)
+            ElseIf Not blHavePkg And ConsoleText.StartsWith(Line, PKG_PREFIX) And Right$(Line, 1) = "'" And Len(Line) > Len(PKG_PREFIX) + 1 Then
+                blHavePkg = True
+                blPkgFile = Mid$(Line, Len(PKG_PREFIX) + 1, Len(Line) - Len(PKG_PREFIX) - 1)
+            ElseIf blHavePkg And ConsoleText.SameText(Line, PKG_DONE_TEXT) Then
+                blBuilt = blPkgFile
+            End If
+        End If
+        If Len(blFailing) = 0 Then
+            If ConsoleText.IsFailureLine(Line) Then
+                blFailing = Line
+                blFailLead = JoinLead()
+                blLeadCount = 0
+            ElseIf ConsoleText.SameText(Line, START_TEXT) Then
+                blLeadCount = 0
+            ElseIf Len(blBuilt) = 0 And Len(Line) > 0 Then
+                ' a build that wrote its file needs no message, so a run's output is not kept here
+                AddLead Line
+            End If
+        End If
+    End Sub
+
+    ' A line the compiler writes when it crashes (it runs user code in its own process).
+    Public Function IsCrashLine(ByVal Line As String) As Boolean
+        Return InStr(Line, "NATIVE EXCEPTION:") > 0
+    End Function
+
+    ' A "[BUILD] Starting..." line has been fed.
+    Public Function LogStarted() As Boolean
+        Return blStarted
+    End Function
+
+    ' The file the build wrote; "" when it wrote none (yet).
+    Public Function LogBuiltFile() As String
+        Return blBuilt
+    End Function
+
+    ' Why the build failed, by the rule above: "" when it wrote its file, or when its log names no reason.
+    Public Function LogFailure() As String
+        If Len(blBuilt) > 0 Then Return ""
+        If Not blStarted Then Return blCrash
+        If ConsoleText.SameText(blFailing, BARE_FAILED_TEXT) And Len(blFailLead) > 0 Then Return blFailLead
+        Return blFailing
+    End Function
+
+    ' The console's first crash line, in the log or before it; "" when there is none.
+    Public Function LogCrashLine() As String
+        Return blCrash
+    End Function
+
+    ' Each distinct LLVM refusal line, once, in the order of its first occurrence, joined with " | "; "" when none.
+    Public Function LogRefusals() As String
+        Return blRefused
+    End Function
+
+    Private Function JoinLead() As String
+        Dim text As String
+        Dim i As Long
+        For i = 0 To blLeadCount - 1
+            If i > 0 Then text = text & " | "
+            text = text & blLead(i)
+        Next
+        Return text
+    End Function
+
+    Private Sub AddLead(ByVal Line As String)
+        If blLeadCount = 0 Then
+            ReDim blLead(15)
+        ElseIf blLeadCount > UBound(blLead) Then
+            ReDim Preserve blLead(blLeadCount * 2 - 1)
+        End If
+        blLead(blLeadCount) = Line
+        blLeadCount += 1
+    End Sub
+
+End Module

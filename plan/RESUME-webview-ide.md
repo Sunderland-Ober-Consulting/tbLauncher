@@ -26,6 +26,56 @@ vendored WebView2 package) and stage 1 (`tblaunch ide`). Start a new session fro
 
 ## State (2026-10-18, end of session)
 
+- **Paused here (2026-10-18, at the user's word), at `e1361c2` plus this note; the tree is clean, no check running.**
+  launcher-re 21 reviewed stage 3 and 4a and sent ten fixes before landing (its message of 2026-10-18; no redesign).
+  None is started. In order:
+  1. `Relay.UpData`: return when `PageGone`. `Tcp` ids get a generation per slot (bumped in `ReleaseSlot`), so that a
+     stale id names nothing; a `TcpIndexOf(Id)` gives callers an array index.
+  2. The Initialize patch: record the connection that sent the Initialize, patch only on it, and set `InitId` to -1
+     after the patch.
+  3. Versions: `CONTRACT_VERSION` 11, `TBLAUNCH_VERSION` "11.0", `Settings` 11.0. CONTRACT.md (launcher-re 21 asked
+     for this edit): "The newest is 11", a `### Version 11` entry saying who asked for each change, 2.8's edits, a
+     new 2.9, `decode` in section 2's verb overview and in section 4 (streams), and 2.8's "eight cases" count. Fix
+     the draft's numbers. Check the experiments and the docs repo's check_cli for contractVersion 10 or tblaunch's
+     usage text (the usage change alters every refusal's stderr).
+  4. `Tcp.EndClosing`: after `shutdown(SD_SEND)`, keep the socket until recv gives 0 or FD_CLOSE comes (reads
+     discarded), at most about 2 s, then close it, so that no RST drops the last frames.
+  5. `MAX_SOCK` 64 -> 256, one exported constant (`TCP_MAX_SOCK`), used by Relay in place of `MAX_TCP`.
+  6. `Relay.ForwardServer`: with no upgrade reply after 64 KB, pass the bytes through raw, with no frame parsing.
+  7. The licence key in a fragmented PreInitialize: keep `Redact`, `Commas` and the message's position across
+     continuation frames (message state apart from frame state), so the key is never written.
+  8. `On Error` in every Relay handler: an error closes both ends of that connection.
+  9. `HostOpts`: `--wire` with a value that is empty or starts with `-` is exit 2. The contract says the wire file
+     is overwritten, resolved against the current directory, and made when the first compiler starts.
+  10. Contract text: the relay listens on 127.0.0.1 on ephemeral ports; if it cannot listen, the page gets the
+      compiler's own port (logged); a channel whose listener fails bypasses the relay; the socket limit.
+  - Probe 4's `ProbeNet` indexes arrays by Tcp id: change it for fix 1 and rerun probe 4.
+  - Then: wait for launcher-re 21's word that refactor (R9a, R9b) has landed, rebase onto that main, rerun the checks,
+    ide-refusals and probe 4, and send launcher-re 21 the tip. It reviews the fix commits and installs 11.0 at the
+    user's word.
+
+- **Update, fourth session (2026-10-18, late):** stage 4a is built and checked (plan 17 and 18).
+  - Plan 17: a compiler takes more clients on a channel, but root, fs and debugger pushes go to the newest
+    connection only, and language pushes are sent N times. So the relay opens no connection of its own.
+  - Plan 18: `Sources/Ide/Relay.twin` (the relay, on by default, `--no-relay`, `--wire <file>`) and, asked for by the
+    user, `tblaunch decode <capture>` (`Sources/WireDecode.twin`). CHANGELOG has an `11.0 (contract 11)` section.
+  - `plan/CONTRACT-relay-draft.md` is for the tblaunch session: 2.8 changes, a new 2.9 `decode`, and a proposed
+    contract 11 (version 11.0).
+  - **Rebased onto main `01271f7`** (tblaunch 10.0, contract 10 `run --raw`, installed). The branch adds stage 3 and
+    stage 4a; nothing of them is pushed or installed. `TBLAUNCH_VERSION`, `Settings` and `CONTRACT_VERSION` are main's
+    (10.0, 10): the CONTRACT edit sets 11.0 and 11. Checks on the rebased build: `s4-tests-rebased/`.
+  - **R9 is done on `refactor`** (R9a 556aab3 `CompileDone.twin`, R9b 8c6bb58 `BuildLogRule.twin`), not on main yet.
+    The refactor session's API for 4b: `CompileDone`: `ClearRule`, then `ReadTree <fs 0 tree's "entries">`,
+    `NoteStarted <compileId JSON>`, `NotePublished <uri>, <params>`; `CheckDone()` is True once, when the compile is
+    done; settle with `SettleQuietMs()` against `SETTLE_MS` (at most `SETTLE_MAX_ROUNDS` waits); accessors `IsDone`,
+    `PubCount/PubUri/PubDoc/FindPub`, `IsKnownFile`, `SourceCount/SourceUri`, `StartCount/StartId`, `PendingText`.
+    `BuildLogRule`: `ClearLog`, then `FeedLine <trimmed console line>` per line; results `LogStarted`,
+    `LogBuiltFile`, `LogFailure` ("" once a file is built), `LogCrashLine`, `LogRefusals`, `IsCrashLine`, and
+    `START_TEXT`, `OK_PREFIX`, `PKG_PREFIX`. Neither waits, traces nor sends.
+
+- **Update, third session (2026-10-18, later):** the branch is rebased onto main `a4f0c88` (stage 1, contract 9,
+  9.0 installed). On top of it are the 9.1 `ide --help` fix and stage 3 (`Sources/Tcp.twin`, probe 4). See "Next"
+  and plan 15 and 16. The notes below are from the second session.
 - **Branch `webview-ide`**, worktree `.claude/launcher-re-webview` (its tip is this note's own commit).
   - It is rebased onto main `33cf581` (refactor R7 and R8).
   - Nothing is pushed or installed.
@@ -94,7 +144,11 @@ vendored WebView2 package) and stage 1 (`tblaunch ide`). Start a new session fro
     git-ignored.
   - It passes `--settings tbide-test --no-save` and writes `tbide.log`, `shot.png`, `stdout.txt` and `stderr.txt`.
   - Give the project as an absolute path. HelloWorld is at `experiments/webview-ide/out/hello/HelloWorld.twinproj`.
-- **Refusals:** `node experiments/webview-ide/ide-refusals.mjs <tblaunch.exe>`, 8 cases.
+- **Refusals:** `node experiments/webview-ide/ide-refusals.mjs <tblaunch.exe>`, 11 cases and 3 help lines.
+- **The relay's log:** add `--wire <abs file>` after `--` in run-tbide; read it with `tblaunch decode <file>` or
+  `node probe/decode-app.mjs <file>`. `node experiments/webview-ide/decode-check.mjs <tblaunch.exe> <capture>...`
+  compares the two.
+- **Second clients:** `node experiments/webview-ide/second-client.mjs <run>` (plan 17).
 - **Compare with the shipped IDE:** `node experiments/webview-ide/compare-start.mjs <run> <project> [--rounds N]
   [--tblaunch <exe>]`.
 - **The checks** launcher-re 21 asks for before a merge, one at a time:
@@ -133,6 +187,11 @@ vendored WebView2 package) and stage 1 (`tblaunch ide`). Start a new session fro
   end them by pid, top-down. Better: run long suites as separate steps.
 - **MAX_PATH:** `tblaunch export` of the package fails under the long scratchpad path. Its longest file is
   `ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler.twin`. Export into a short folder.
+- **3-run-check and 23a-run-check use per-run temp names** since main `c9d7c29` (`lr-3b-<pid>`), so two runs no
+  longer share an install copy and `LR_PREFIX` is not needed. Before that:
+- **Never run two 3-run-checks at once on this machine, from any session.** Every 3-run-check uses one fixed install
+  copy, `%TEMP%\lr-3b-run-ide` (`phase2/lib.mjs` makeCopy). Mine at 22:21 broke the refactor session's run with
+  EPERM. Ask the other sessions, or wait, before starting one.
 - **Known races, not regressions:**
   - json-same's `buildPush` in "run probe no-wrap json";
   - 3-run-check's `FileSystemTools.md#17` "Permission denied" under %TEMP%, when another tblaunch run shares the
@@ -141,23 +200,46 @@ vendored WebView2 package) and stage 1 (`tblaunch ide`). Start a new session fro
 
 ## Next (plan section 12.6)
 
-1. **See stage 1 land.** When launcher-re 21 reports contract 9 on tbLaunch and the user fast-forwards main, rebase
-   if needed, and check that `src/launcher/CHANGELOG.md` 9.0 describes `tblaunch ide` correctly.
-2. **Stage 3: the event-driven core.** tblaunch's sockets and timers must be usable from the form's loop in
-   `ide` mode, with no blocking waits: no `WebSocket.Run` or Session-style loops inside WebView2 callbacks.
-   - This touches `WebSocket`, `Session` and the timers, which are launcher-re 21's files.
-   - Agree a split with launcher-re 21 first, as for stage 1: propose the files, the edits and the tests.
-   - **Proposed (plan section 15), sent to launcher-re 21 for its answer.** IDE mode needs neither `Session` nor
-     `WebSocket`: the page speaks the protocol. Stage 3 is a new `Sources/Ide/Tcp.twin`, with no edits to
-     launcher-re 21's files, checked by probe 4.
-   - The relay forwards the page's and the compiler's frames byte for byte. It patches the Initialize reply's ports
-     in place.
-   - At the user's word, the relay can also inject requests that scripts send to the compiler, using ids of its
-     own, and drop their replies.
-   - For stage 4, two open asks: extract Session's compile-done rule into a shared module, and remove the handshake
-     wait.
-3. **Stage 4: the relay and its event model**, with headless mode's record format. Its oracle is a tbprobe capture
-   of the same scenario.
+1. **Stage 1 landed** (main `a4f0c88`, 9.0 installed). The 9.0 changelog was right except for one thing: it
+   pointed to `tblaunch ide --help`, which `ide` refused.
+   - Fixed as 9.1 in commit "tblaunch 9.1: tblaunch ide --help ...", which comes before stage 3 on this branch so
+     that it can be installed alone. All checks were green on that commit alone (plan 16).
+   - **Waiting:** launcher-re 21's successor installs it, at the user's word.
+2. **Stage 3 is built** (plan 15 and 16): `src/launcher/Sources/Tcp.twin`, a shared module, as launcher-re 21 asked.
+   - Probe 4 passed 20/20 on win32 and win64. tblaunch's checks were green with `Tcp.twin` in.
+   - `TcpSetYield` answers the `WM_TIMER` starvation that probe 4 measured.
+   - It lands with stage 4, not alone.
+   - Still owed to others, named in plan 15:
+     - moving `WebSocket.twin` onto `Tcp.twin` (a later refactor step);
+     - extracting Session's compile-done rule into a shared module. **Agreed as refactor step R9**, after the Pack
+       change lands on main.
+       - Scope: `TrkStarted`, `TrkPublished` and `TrkCheck`, the settle window, and Session's build-line parsing.
+       - They go into a module of their own (`CompileDone.twin` or similar), which Session calls. `ConsoleText`
+         keeps what it has.
+       - It is shown unchanged with json-same, compile-check, folder-check and 3-run-check plain win32.
+       - The next refactor session does it, from `plan/RESUME-refactor.md`. Stage 4 calls that module.
+       - The WebSocket-onto-`Tcp.twin` step is noted there too, to take up once `Tcp.twin` is on main.
+       - **Later the same evening, R9a is built:** `src/launcher/Sources/CompileDone.twin`.
+         - It has `ReadTree`, `NoteStarted`, `NotePublished`, `CheckDone`, `SettleQuietMs` (with `SETTLE_MS` and
+           `SETTLE_MAX_ROUNDS`), `PendingText` and read-only accessors.
+         - It passed json-same 22/22, compile-check 10/10, the liveness demo and folder-check.
+         - It goes on `refactor`, then onto main at the user's word.
+         - R9b, `BuildLogRule.twin`, comes next: tbbuild's build-console verdict, fed one line at a time.
+         - Stage 4 uses both.
+3. **Stage 4: the relay and its event model.** **4a is built** (plan 18): the relay, `--wire` in tbprobe's capture
+   format, and `tblaunch decode`. The measurement is done (plan 17: inject into the page's connections, never a
+   connection of the relay's own).
+   - **Next, 4b:** the live event model. Feed the relay's whole frames to `Codec` (a `CodecDecoder` per connection),
+     and track compile done with `CompileDone` (R9a, on `refactor`; wait for it on main). Log the events. The oracle
+     is a tbprobe capture of the same scenario, compared with `tblaunch decode`.
+   - Then injection (ids from `0x7FFF0000`, replies removed from held server frames); check DAP `seq` first.
+   - Not exercised through the relay yet: F5, a form designer (formImage), Safe Mode, a compiler crash.
+   - Waiting on the tblaunch session (or the user): `plan/CONTRACT-relay-draft.md` (contract 11, after its 10).
+   - The earlier plan, for reference:
+   - It is a frame-aware pass-through on `Tcp.twin`, with `TcpSetYield` on.
+   - It patches the Initialize reply's ports in place.
+   - It injects scripts' requests with ids of its own, and drops their replies (plan 15).
+   - Measure first: whether a compiler takes a second client on a channel.
 4. **Stage 5: the JS runner** in a hidden second WebView2 with a `tb` host object.
    - The first scripts are docs pictures, each pixel-identical to shoot_docs's.
    - The runner must pass `--no-save`/`--settings` or refuse to start.

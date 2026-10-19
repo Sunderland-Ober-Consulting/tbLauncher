@@ -31,13 +31,7 @@ Module Session
 
     ' The limits of the load, setup, compile, licence, build, compilerRun, compilerRunQuiet and exeRun phases are
     ' Harness.twin's (contract 5): the built-in defaults, the --harness file, TB_*_TIMEOUT and the options.
-    ' After every source has published, the compile gets this long with no further publish before it counts as done:
-    ' the compiler publishes a file again when it instantiates a generic (NOTES.md, "generic-body-error false clean").
-    ' The late publish comes 0.07 to 1.5 ms after the others (r13a); the window only has to outlast the compiler being
-    ' descheduled between two publishes, so 150 ms (the owner's choice, 2026-10-16) is half of tbbuild's EARLY_QUIET_MS
-    ' (the docs repo's scripts/lib/tb-ide.mjs, waitForCompile), the same rule with a page to agree with.
-    Private Const SETTLE_MS As Long = 150
-    Private Const SETTLE_MAX_ROUNDS As Long = 20
+    ' The compile-done rule and its settle window are CompileDone.twin's.
     Private Const CRASH_GRACE_MS As Long = 2000
     Private Const EXIT_WAIT_MS As Long = 5000
     Private Const MAX_MARKS As Long = 31
@@ -54,8 +48,6 @@ Module Session
     Private Const LICENCE_MIN_LEN As Long = 84     ' a shorter key is Community without asking the compiler, as on the page
     ' push 236's wait after a successful doBuild reply, at most this long and inside the build limit (Harness.BuildMs)
     Private Const PUSH_WAIT_MS As Long = 3000
-    Private Const OK_PREFIX As String = "[LINKER] SUCCESS created output file '"
-    Private Const PKG_PREFIX As String = "[BUILD] Creating TWINPACK file '"
     Private Const SS_ERROR_ALREADY_EXISTS As Long = 183
 
     Private oBuild As Boolean            ' set by SetBuild: build after a clean compile
@@ -90,7 +82,7 @@ Module Session
     Private bCloseText As String         ' a connection closed during the build: the message FinishBuild gives when the log has no failure line
     Private bT0 As LongLong              ' Proc.NowTicks when doBuild was sent: the one clock of the build limit (Harness.BuildMs)
     Private bExecWaitMs As Long          ' how long RunWait waited for the Executing line (EXEC_START_MS, less what the build limit left)
-    Private rLlvmRefused As Boolean      ' the console holds an LLVM refusal line (RefusalLines): exit 5, whatever else the build wrote
+    Private rLlvmRefused As Boolean      ' the console holds an LLVM refusal line (BuildLogRule.LogRefusals): exit 5, whatever else the build wrote
 
     ' tblaunch run (Step 3, NOTES.md): the console of a [RunAfterBuild] procedure, as tbrun captures it.
     ' bRaw() is bLines() untrimmed (a printed line keeps its leading and trailing blanks, as tbrun's capture does).
@@ -298,25 +290,9 @@ Module Session
     Private langBytes() As Byte
     Private folderBytes() As Byte
 
-    ' ---- the compile-done rule ------------------------------------------------------------
+    ' ---- the compile-done rule (CompileDone.twin holds its state) -------------------------
 
-    Private srcUri() As String
-    Private srcCount As Long
-    Private fileUri() As String
-    Private fileCount As Long
-    Private pubUri() As String
-    Private pubDoc() As JsonValue
-    Private pubCount As Long
-    Private startIds() As String
-    Private startCount As Long
-    Private haveTree As Boolean
-    Private haveCompile As Boolean
-    Private isDone As Boolean
-    Private settling As Boolean
-    Private pubEvents As Long
-    Private doneTicks As LongLong        ' when the compile was first done (every source published)
-    Private lateTicks As LongLong        ' when the latest publish after that was read
-    Private lateCount As Long            ' publishes read after the compile was done
+    Private settling As Boolean          ' the settle window is being waited for: StageCheck does not end the loop
     Private crashText As String
     Private crashTimer As LongPtr
 
@@ -464,18 +440,8 @@ Module Session
         waitingFor = ""
         allLoaded = False
         startReplied = False
-        srcCount = 0
-        fileCount = 0
-        pubCount = 0
-        startCount = 0
-        haveTree = False
-        haveCompile = False
-        isDone = False
+        CompileDone.ClearRule
         settling = False
-        pubEvents = 0
-        doneTicks = 0
-        lateTicks = 0
-        lateCount = 0
         crashText = ""
         crashTimer = 0
         lvOn = Harness.LivenessOn()
@@ -603,7 +569,7 @@ Module Session
         Next
         If Trace.IsOn() Then Trace.Log "run setup begin (fs, language, debugger connecting)"
         ok = Wait(Harness.SetupMs())
-        If Trace.IsOn() Then Trace.Log "run setup end ok=" & CStr(ok) & " startReplied=" & CStr(startReplied) & " isDone=" & CStr(isDone)
+        If Trace.IsOn() Then Trace.Log "run setup end ok=" & CStr(ok) & " startReplied=" & CStr(startReplied) & " isDone=" & CStr(CompileDone.IsDone())
         If rFailed Then Exit Sub
         If Not ok Then
             sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.SetupMs()) & " s (waiting for " & waitingFor & ")"
@@ -619,12 +585,12 @@ Module Session
         PhaseBegin "compile", MarkTicks("StartCompiler reply")
         phase = PH_COMPILE
         waitingFor = "the compile"
-        If Not isDone Then
+        If Not CompileDone.IsDone() Then
             If Trace.IsOn() Then Trace.Log "run compile begin"
             ok = Wait(oTimeoutMs)
-            If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(isDone)
+            If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(CompileDone.IsDone())
             If rFailed Then Exit Sub
-            If Not ok And Not isDone Then
+            If Not ok And Not CompileDone.IsDone() Then
                 If Len(crashText) > 0 Then
                     sFail 4, "the compiler crashed: " & crashText
                 ElseIf oRun Then
@@ -636,28 +602,26 @@ Module Session
                 Exit Sub
             End If
         End If
-        If Not isDone Then
+        If Not CompileDone.IsDone() Then
             sFail 2, "the message loop stopped before the compile was done"
             Exit Sub
         End If
         ' Settle: the compiler publishes a file again when it instantiates a generic, after every source has published
-        ' once. Keep reading until SETTLE_MS pass since the compile was done or since the latest publish after it,
-        ' whichever is later; the diagnostics are the latest of each file.
+        ' once. Keep reading until CompileDone.SETTLE_MS pass since the compile was done or since the latest publish
+        ' after it, whichever is later; the diagnostics are the latest of each file.
         settling = True
         Dim settleRound As Long
-        For settleRound = 1 To SETTLE_MAX_ROUNDS
-            Dim lastEvent As LongLong = doneTicks
-            If lateTicks > lastEvent Then lastEvent = lateTicks
-            Dim quietMs As Long = CLng(Proc.TicksToUs(Proc.NowTicks() - lastEvent) \ 1000)
-            If quietMs >= SETTLE_MS Then Exit For
-            If Trace.IsOn() Then Trace.Log "run settle settleRound " & CStr(settleRound) & " begin (" & CStr(pubEvents) & " publishes so far, quiet " & CStr(quietMs) & " ms)"
-            Wait SETTLE_MS - quietMs
+        For settleRound = 1 To CompileDone.SETTLE_MAX_ROUNDS
+            Dim quietMs As Long = CompileDone.SettleQuietMs()
+            If quietMs >= CompileDone.SETTLE_MS Then Exit For
+            If Trace.IsOn() Then Trace.Log "run settle settleRound " & CStr(settleRound) & " begin (" & CStr(CompileDone.PublishEvents()) & " publishes so far, quiet " & CStr(quietMs) & " ms)"
+            Wait CompileDone.SETTLE_MS - quietMs
             If rFailed Then Exit Sub
         Next
         If Trace.IsOn() Then
-            Trace.Log "run settle end (" & CStr(pubEvents) & " publishes, " & CStr(settleRound) & " settleRound(s))"
-            If lateCount > 0 Then
-                Trace.Log "settle late " & CStr(lateCount) & " publish(es) after done, the last " & MsBetween(doneTicks, lateTicks) & " ms after"
+            Trace.Log "run settle end (" & CStr(CompileDone.PublishEvents()) & " publishes, " & CStr(settleRound) & " settleRound(s))"
+            If CompileDone.LateCount() > 0 Then
+                Trace.Log "settle late " & CStr(CompileDone.LateCount()) & " publish(es) after done, the last " & MsBetween(CompileDone.DoneTicks(), CompileDone.LateTicks()) & " ms after"
             Else
                 Trace.Log "settle late 0 publishes after done"
             End If
@@ -683,22 +647,7 @@ Module Session
     End Sub
 
     Private Function NeverSettledMessage() As String
-        Dim m As String = "no finished compile within " & CStr(oTimeoutMs) & " ms (latest compilationStarted "
-        If startCount > 0 Then m = m & startIds(startCount - 1) Else m = m & "none"
-        If haveTree Then
-            m = m & ", " & CStr(srcCount) & " source file(s)"
-            If haveCompile Then
-                Dim i As Long
-                Dim missing As String
-                For i = 0 To srcCount - 1
-                    If FindPub(srcUri(i)) < 0 Then missing = missing & " " & srcUri(i)
-                Next
-                If Len(missing) > 0 Then m = m & ", unpublished:" & missing
-            End If
-        Else
-            m = m & ", fs tree not read"
-        End If
-        Return m & ")"
+        Return "no finished compile within " & CStr(oTimeoutMs) & " ms (" & CompileDone.PendingText() & ")"
     End Function
 
     Private Function PortOf(ByVal Ch As Long) As Long
@@ -1006,7 +955,7 @@ Module Session
             Case PH_SETUP
                 If startReplied Then WebSocket.StopLoop
             Case PH_COMPILE
-                If isDone And Not settling Then WebSocket.StopLoop
+                If CompileDone.IsDone() And Not settling Then WebSocket.StopLoop
         End Select
     End Sub
 
@@ -1054,7 +1003,7 @@ Oops:
         chOpen(ch) = False
         chId(ch) = 0
         If phase = PH_END Then Exit Sub
-        If phase = PH_COMPILE And isDone Then Exit Sub
+        If phase = PH_COMPILE And CompileDone.IsDone() Then Exit Sub
         If Not wasOpen Then
             sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")"
             Exit Sub
@@ -1319,16 +1268,7 @@ Oops:
             sFail 2, "the file tree did not parse (" & msg & ")"
             Exit Sub
         End If
-        Dim entries As JsonValue = tree.Find("entries")
-        Dim i As Long
-        If Not entries Is Nothing Then
-            If entries.Kind = jkArray Then
-                For i = 0 To entries.Count - 1
-                    WalkTree entries.ItemAt(i), "", False
-                Next
-            End If
-        End If
-        haveTree = True
+        CompileDone.ReadTree tree.Find("entries")
         Mark "fs tree read"
         TrkCheck
         ' StartCompiler, with the private common folder
@@ -1346,51 +1286,6 @@ Oops:
     Private Sub SendThreads()
         threadsSent = WebSocket.SendText(chId(ccDebugger), "{""seq"":0,""type"":""request"",""command"":""threads"",""arguments"":{}}")
         If Trace.IsOn() Then Trace.Log "tx debugger threads seq=0 sent=" & CStr(threadsSent)
-    End Sub
-
-    ' fs 0's tree: the sources are the .twin files outside References (special item 1) and Packages
-    ' (7), which the compile-done rule waits for; every file is a node the page's problems panel can
-    ' show rows for.
-    Private Sub WalkTree(ByVal E As JsonValue, ByVal ParentPath As String, ByVal Excluded As Boolean)
-        If E.Kind <> jkObject Then Exit Sub
-        Dim nm As String = ""
-        Dim v As JsonValue = E.Find("name")
-        If Not v Is Nothing Then
-            If v.Kind = jkString Then nm = v.StrValue
-        End If
-        Dim q As String = ParentPath & "/" & nm
-        Dim excl As Boolean = Excluded
-        Dim sp As JsonValue = E.Find("specialItemId")
-        If Not sp Is Nothing Then
-            If sp.Kind = jkNumber And sp.IsInteger Then
-                If sp.IntValue = 1 Or sp.IntValue = 7 Then excl = True
-            End If
-        End If
-        Dim kids As JsonValue = E.Find("entries")
-        Dim isFolder As Boolean = False
-        If Not kids Is Nothing Then
-            If kids.Kind = jkArray Or kids.Kind = jkObject Then isFolder = True
-        End If
-        If isFolder Then
-            Dim i As Long
-            If kids.Kind = jkArray Then
-                For i = 0 To kids.Count - 1
-                    WalkTree kids.ItemAt(i), q, excl
-                Next
-            End If
-        Else
-            AddUnique fileUri, fileCount, "twinbasic:" & q
-            If Not excl And LCase$(Right$(nm, 5)) = ".twin" Then AddUnique srcUri, srcCount, "twinbasic:" & q
-        End If
-    End Sub
-
-    ' The page keeps the files and the sources in Sets: a URI that is in the tree twice counts once.
-    Private Sub AddUnique(ByRef List() As String, ByRef Count As Long, ByVal Item As String)
-        Dim i As Long
-        For i = 0 To Count - 1
-            If StrComp(List(i), Item, vbBinaryCompare) = 0 Then Exit Sub
-        Next
-        AddTo List, Count, Item
     End Sub
 
     ' A frame of the language or debugger channel: one JSON object, or a batch of them.
@@ -1644,86 +1539,34 @@ Oops:
     End Sub
 
     ' ================================================================================
-    ' The compile-done rule: every source file has published since the latest compilationStarted
+    ' The compile-done rule (CompileDone.twin): every source file has published since the latest compilationStarted
     ' ================================================================================
 
     Private Sub TrkStarted(ByVal IdText As String)
-        If Trace.IsOn() Then Trace.Log "track compilationStarted id=" & IdText & " phase=" & CStr(phase) & " haveTree=" & CStr(haveTree)
-        AddTo startIds, startCount, IdText
-        ' The compile is already done when every source has published since a start, and a start read after
-        ' that does not undo it: the events travel on different sockets (language, debugger, root), and the
-        ' compile's own start can be read after its publishes. That was the flake: the compile that StartCompiler
-        ' starts (id 1; id 0 is sent when the debugger socket attaches) had its three publishes read before its
-        ' compilationStarted, the start then emptied them, and nothing more came (NOTES.md, "The flake").
-        If isDone Then
+        If Trace.IsOn() Then Trace.Log "track compilationStarted id=" & IdText & " phase=" & CStr(phase) & " haveTree=" & CStr(CompileDone.HaveTree())
+        ' a start read after the compile was done does not undo it (CompileDone.NoteStarted says why)
+        Dim wasDone As Boolean = CompileDone.IsDone()
+        CompileDone.NoteStarted IdText
+        If wasDone Then
             If Trace.IsOn() Then Trace.Log "track compilationStarted read after done: kept"
             Exit Sub
         End If
-        ' A later compile starts afresh. What was published before the first compilationStarted belongs
-        ' to that first compile: the two events travel on different sockets (language, debugger), and a
-        ' compile of a few milliseconds can have its publishes read first.
-        If haveCompile Then pubCount = 0
-        haveCompile = True
-        isDone = False
         TrkCheck
     End Sub
 
     Private Sub TrkPublished(ByVal Uri As String, ByVal Parms As JsonValue)
-        If Trace.IsOn() Then Trace.Log "track publishDiagnostics " & Uri & " phase=" & CStr(phase) & " haveCompile=" & CStr(haveCompile)
-        If Not haveCompile Then sNote "publishDiagnostics for " & Uri & " arrived before compilationStarted (kept for the first compile)"
-        pubEvents += 1
-        If isDone Then
-            lateTicks = Proc.NowTicks()
-            lateCount += 1
-        End If
-        Dim at As Long = FindPub(Uri)
-        If at < 0 Then
-            If pubCount = 0 Then
-                ReDim pubUri(15)
-                ReDim pubDoc(15)
-            ElseIf pubCount > UBound(pubUri) Then
-                ReDim Preserve pubUri(pubCount * 2 - 1)
-                ReDim Preserve pubDoc(pubCount * 2 - 1)
-            End If
-            pubUri(pubCount) = Uri
-            Set pubDoc(pubCount) = Parms
-            pubCount += 1
-        Else
-            Set pubDoc(at) = Parms
-        End If
+        If Trace.IsOn() Then Trace.Log "track publishDiagnostics " & Uri & " phase=" & CStr(phase) & " haveCompile=" & CStr(CompileDone.HaveCompile())
+        If Not CompileDone.HaveCompile() Then sNote "publishDiagnostics for " & Uri & " arrived before compilationStarted (kept for the first compile)"
+        CompileDone.NotePublished Uri, Parms
         TrkCheck
     End Sub
 
-    Private Function FindPub(ByVal Uri As String) As Long
-        Dim i As Long
-        For i = 0 To pubCount - 1
-            If StrComp(pubUri(i), Uri, vbBinaryCompare) = 0 Then Return i
-        Next
-        Return -1
-    End Function
-
     Private Sub TrkCheck()
-        If Not haveCompile Or isDone Or Not haveTree Or srcCount = 0 Then Exit Sub
-        Dim i As Long
-        For i = 0 To srcCount - 1
-            If FindPub(srcUri(i)) < 0 Then Exit Sub
-        Next
-        isDone = True
-        doneTicks = Proc.NowTicks()
+        If Not CompileDone.CheckDone() Then Exit Sub
         Mark "compile done"
-        If Trace.IsOn() Then Trace.Log "track compile done (" & CStr(srcCount) & " sources published since compilationStarted)"
+        If Trace.IsOn() Then Trace.Log "track compile done (" & CStr(CompileDone.SourceCount()) & " sources published since compilationStarted)"
         StageCheck
     End Sub
-
-    ' Whether the page has a node for this file: the fs tree knows it.
-    Private Function IsKnownFile(ByVal Uri As String) As Boolean
-        Dim i As Long
-        If Not haveTree Then Return True
-        For i = 0 To fileCount - 1
-            If StrComp(fileUri(i), Uri, vbBinaryCompare) = 0 Then Return True
-        Next
-        Return False
-    End Function
 
     ' tbbuild's rows: {SEVERITY} <path> [line,col]: <TBnnnn message>, as the problems panel shows them.
     ' The panel keeps a file's diagnostics in the order the compiler published them and sorts the files
@@ -1739,11 +1582,13 @@ Oops:
         Dim diags As JsonValue
         Dim cv As JsonValue
         Dim key As String
-        For i = 0 To pubCount - 1
-            u = pubUri(i)
-            rPublished = pubCount
-            If IsKnownFile(u) Then
-                Set diags = pubDoc(i).Find("diagnostics")
+        Dim pd As JsonValue
+        For i = 0 To CompileDone.PubCount() - 1
+            u = CompileDone.PubUri(i)
+            rPublished = CompileDone.PubCount()
+            If CompileDone.IsKnownFile(u) Then
+                Set pd = CompileDone.PubDoc(i)
+                Set diags = pd.Find("diagnostics")
                 If Not diags Is Nothing Then
                     If diags.Kind = jkArray And diags.Count > 0 Then
                         key = LCase$(ConsoleText.UriBaseName(u))
@@ -1764,10 +1609,10 @@ Oops:
                         nOrdered += 1
                     End If
                 End If
-                rCounts(0) += ConsoleText.CountOf(pubDoc(i), "errorCount")
-                rCounts(1) += ConsoleText.CountOf(pubDoc(i), "warningCount")
-                rCounts(2) += ConsoleText.CountOf(pubDoc(i), "hintCount")
-                rCounts(3) += ConsoleText.CountOf(pubDoc(i), "infoCount")
+                rCounts(0) += ConsoleText.CountOf(pd, "errorCount")
+                rCounts(1) += ConsoleText.CountOf(pd, "warningCount")
+                rCounts(2) += ConsoleText.CountOf(pd, "hintCount")
+                rCounts(3) += ConsoleText.CountOf(pd, "infoCount")
             End If
         Next
         Dim seen(0 To 3) As Long
@@ -1781,7 +1626,7 @@ Oops:
         Dim msg As String
         Dim sev As JsonValue
         For i = 0 To nOrdered - 1
-            Set doc = pubDoc(FindPub(ordered(i)))
+            Set doc = CompileDone.PubDoc(CompileDone.FindPub(ordered(i)))
             Set diags = doc.Find("diagnostics")
             For j = 0 To diags.Count - 1
                 Set d = diags.ItemAt(j)
@@ -1831,8 +1676,8 @@ Oops:
             End If
         Next
         Dim unknown As String
-        For i = 0 To pubCount - 1
-            If Not IsKnownFile(pubUri(i)) Then unknown = unknown & " " & pubUri(i)
+        For i = 0 To CompileDone.PubCount() - 1
+            If Not CompileDone.IsKnownFile(CompileDone.PubUri(i)) Then unknown = unknown & " " & CompileDone.PubUri(i)
         Next
         If Len(unknown) > 0 Then sNote "published for files that are not in the fs tree, left out:" & unknown
     End Sub
@@ -1895,21 +1740,21 @@ Oops:
         If rHaveInit Then b.Append ",""ports"":{""fs"":" & CStr(rPorts(0)) & ",""debugger"":" & CStr(rPorts(1)) & ",""language"":" & CStr(rPorts(2)) & ",""formImage"":" & CStr(rPorts(3)) & ",""liveBackup"":" & CStr(rPorts(4)) & "}"
         If rHaveLoad Then b.Append ",""projectInfo"":{""name"":" & Json.Quote(rProjName) & ",""version"":" & Json.Quote(rProjVersion) & ",""visibility"":" & Json.Quote(rProjVisibility) & "}"
         If rHaveBuildPath Then b.Append ",""buildPath"":" & Json.Quote(rBuildPath)
-        If haveTree Then
+        If CompileDone.HaveTree() Then
             b.Append ",""sources"":["
-            For i = 0 To srcCount - 1
+            For i = 0 To CompileDone.SourceCount() - 1
                 If i > 0 Then b.Append ","
-                b.Append Json.Quote(Mid$(srcUri(i), Len("twinbasic:") + 1))
+                b.Append Json.Quote(Mid$(CompileDone.SourceUri(i), Len("twinbasic:") + 1))
             Next
-            b.Append "],""fileCount"":" & CStr(fileCount)
+            b.Append "],""fileCount"":" & CStr(CompileDone.TreeFileCount())
         End If
         b.Append ",""compilationStarts"":["
-        For i = 0 To startCount - 1
+        For i = 0 To CompileDone.StartCount() - 1
             If i > 0 Then b.Append ","
-            b.Append startIds(i)
+            b.Append CompileDone.StartId(i)
         Next
         b.Append "]"
-        If isDone Then
+        If CompileDone.IsDone() Then
             b.Append ",""sourcesPublished"":" & CStr(rPublished)
             b.Append ",""rows"":["
             For i = 0 To rRowCount - 1
@@ -2272,7 +2117,7 @@ Oops:
     Private Function HasSuccessLine() As Boolean
         Dim i As Long
         For i = 0 To bLineCount - 1
-            If ConsoleText.StartsWith(bLines(i), OK_PREFIX) Then Return True
+            If ConsoleText.StartsWith(bLines(i), BuildLogRule.OK_PREFIX) Then Return True
         Next
         Return False
     End Function
@@ -2694,9 +2539,9 @@ Oops:
                 Exit Do
             End If
             ln = LineAt(bLineCount - 1)
-            If InStr(ln, "NATIVE EXCEPTION:") > 0 Then StartBuildCrashTimer
+            If BuildLogRule.IsCrashLine(ln) Then StartBuildCrashTimer
             If bOkTicks = 0 And Not bExecSeen Then
-                If ConsoleText.StartsWith(ln, OK_PREFIX) Then bOkTicks = Proc.NowTicks()
+                If ConsoleText.StartsWith(ln, BuildLogRule.OK_PREFIX) Then bOkTicks = Proc.NowTicks()
             End If
             If ConsoleText.StartsWith(ln, EXECUTING_PREFIX) Then
                 If Not bExecSeen Then
@@ -2717,7 +2562,7 @@ Oops:
             End If
         Loop
         bPartial = Mid$(bPartial, start)
-        If InStr(bPartial, "NATIVE EXCEPTION:") > 0 Then StartBuildCrashTimer
+        If BuildLogRule.IsCrashLine(bPartial) Then StartBuildCrashTimer
         If bSentinel Then BuildCheck
     End Sub
 
@@ -2753,21 +2598,11 @@ Oops:
         BuildCheck
     End Sub
 
-    ' tbbuild's rule on the log: it starts at "[BUILD] Starting..."; a binary has succeeded at its linker's
-    ' SUCCESS line, a package at "[BUILD] successful." after its TWINPACK line; otherwise the first failure line
-    ' is the message, except the bare "[BUILD] failed" line, which says nothing: the message is then the lines
-    ' between the last "[BUILD] Starting..." and it ("[BUILD] error binding to subroutine Main()", "[BUILD] licence
-    ' restriction - ..."), joined with " | ", and "[BUILD] failed" itself only when there are none. A success line wins over a
-    ' failure line, as in tbbuild, since a build goes on after "[BUILD] failed to use project.iconForm setting". The console
-    ' lines, not the reply's success flag, decide.
+    ' The build's result from its console, by tbbuild's rule (BuildLogRule.twin): the console lines, not the reply's
+    ' success flag, decide. The log kept for the result is the lines from the first "[BUILD] Starting..." on.
     Private Sub FinishBuild()
         Dim i As Long
         Dim line As String
-        Dim start As Long = -1
-        Dim failing As String
-        Dim failAt As Long = -1
-        Dim pkgFile As String
-        Dim havePkg As Boolean = False
         LvStopTimer
         If Len(ConsoleText.JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
         bPartial = ""
@@ -2775,40 +2610,18 @@ Oops:
             bTruncNoted = True
             StdIo.ErrOut "tblaunch: " & TruncatedText()
         End If
+        BuildLogRule.ClearLog
         For i = 0 To bLineCount - 1
-            If ConsoleText.SameText(bLines(i), "[BUILD] Starting...") Then
-                start = i
-                Exit For
-            End If
+            line = LineAt(i)
+            ' a run keeps the debuggee's lines in its capture only: they never start the log, and the log kept stops at
+            ' the Executing line
+            BuildLogRule.FeedLine line, bDebFrom < 0 Or i < bDebFrom
+            If BuildLogRule.LogStarted() And (bDebFrom < 0 Or i < bDebFrom) Then AddTo rBuildLog, rBuildLogCount, line
         Next
-        If start >= 0 Then
-            For i = start To bLineCount - 1
-                line = LineAt(i)
-                ' a run keeps the debuggee's lines in its capture only; the log stops at the Executing line
-                If bDebFrom < 0 Or i < bDebFrom Then AddTo rBuildLog, rBuildLogCount, line
-                If Len(rBuilt) = 0 Then
-                    If ConsoleText.StartsWith(line, OK_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(OK_PREFIX) + 1 Then
-                        rBuilt = Mid$(line, Len(OK_PREFIX) + 1, Len(line) - Len(OK_PREFIX) - 1)
-                    ElseIf Not havePkg And ConsoleText.StartsWith(line, PKG_PREFIX) And Right$(line, 1) = "'" And Len(line) > Len(PKG_PREFIX) + 1 Then
-                        havePkg = True
-                        pkgFile = Mid$(line, Len(PKG_PREFIX) + 1, Len(line) - Len(PKG_PREFIX) - 1)
-                    ElseIf havePkg And ConsoleText.SameText(line, "[BUILD] successful.") Then
-                        rBuilt = pkgFile
-                    End If
-                End If
-                If Len(failing) = 0 Then
-                    If ConsoleText.IsFailureLine(line) Then
-                        failing = line
-                        failAt = i
-                    End If
-                End If
-            Next
-        End If
-        ' a crash line before "[BUILD] Starting..." (tbbuild would wait for the start): reported all the same
-        If start < 0 And Len(failing) = 0 Then failing = CrashLineInBuild()
+        If Len(rBuilt) = 0 Then rBuilt = BuildLogRule.LogBuiltFile()
         ' An LLVM refusal anywhere in the console fails the build (contract 2.2), whether the exe was linked or not,
         ' and before or after the Executing line: the message is its lines (a crash keeps its own code in RunFinish).
-        Dim refused As String = RefusalLines()
+        Dim refused As String = BuildLogRule.LogRefusals()
         If Len(refused) > 0 Then
             rLlvmRefused = True
             rExit = 5
@@ -2817,21 +2630,19 @@ Oops:
         End If
         If Len(rBuilt) > 0 Then Exit Sub
         rExit = 5
+        ' a crash line before "[BUILD] Starting..." (tbbuild would wait for the start) is the failure all the same
+        Dim failing As String = BuildLogRule.LogFailure()
         If Len(failing) > 0 Then
             rMessage = failing
-            If failAt >= 0 And ConsoleText.SameText(failing, "[BUILD] failed") Then
-                Dim lead As String = LinesBeforeFailure(failAt)
-                If Len(lead) > 0 Then rMessage = lead
-            End If
         ElseIf Len(bCloseText) > 0 Then
             rMessage = bCloseText
         ElseIf Not bReplied Then
-            If start >= 0 Then
+            If BuildLogRule.LogStarted() Then
                 rMessage = "the build started and reported nothing for " & Harness.SecText(Harness.BuildMs()) & " s"
             Else
                 rMessage = "the build did not start in " & Harness.SecText(Harness.BuildMs()) & " s"
             End If
-        ElseIf start < 0 Then
+        ElseIf Not BuildLogRule.LogStarted() Then
             rMessage = "the compiler answered doBuild but wrote no build log (no [BUILD] Starting... line)"
         Else
             rMessage = "the build ended with neither a success line nor a failure line; its last line was: " & rBuildLog(rBuildLogCount - 1)
@@ -2839,52 +2650,16 @@ Oops:
         rMessage = rMessage & LvSuffix("R1")
     End Sub
 
-    ' The non-empty console lines from the last "[BUILD] Starting..." before line FailAt up to it, joined with " | "; "" when none.
-    Private Function LinesBeforeFailure(ByVal FailAt As Long) As String
-        Dim j As Long = FailAt - 1
-        Do While j >= 0
-            If ConsoleText.SameText(LineAt(j), "[BUILD] Starting...") Then Exit Do
-            j -= 1
-        Loop
-        Dim text As String
-        Dim line As String
-        For j = j + 1 To FailAt - 1
-            line = ConsoleText.JsTrim(LineAt(j))
-            If Len(line) > 0 Then
-                If Len(text) > 0 Then text = text & " | "
-                text = text & line
-            End If
-        Next
-        Return text
-    End Function
-
-    ' Each distinct LLVM refusal line of the console (the build's and, for a run, the procedure's, erased ones included),
-    ' once, in the order of its first occurrence, joined with " | "; "" when there is none.
-    Private Function RefusalLines() As String
-        Dim i As Long
-        Dim ln As String
-        Dim text As String
-        For i = 0 To bLineCount - 1
-            ln = LineAt(i)
-            If ConsoleText.IsLlvmRefusalLine(ln) Then
-                If InStr(" | " & text & " | ", " | " & ln & " | ") = 0 Then
-                    If Len(text) > 0 Then text = text & " | "
-                    text = text & ln
-                End If
-            End If
-        Next
-        Return text
-    End Function
-
     ' True when the console held an LLVM refusal line: the build failed (exit 5) although it may have written its exe.
     Public Function LlvmRefused() As Boolean
         Return rLlvmRefused
     End Function
 
+    ' The console's first crash line, for a run that ended in a crash (FinishBuild may not have run).
     Private Function CrashLineInBuild() As String
         Dim i As Long
         For i = 0 To bLineCount - 1
-            If InStr(LineAt(i), "NATIVE EXCEPTION:") > 0 Then Return LineAt(i)
+            If BuildLogRule.IsCrashLine(LineAt(i)) Then Return LineAt(i)
         Next
         Return ""
     End Function
@@ -2928,7 +2703,7 @@ Oops:
     Public Function ResultText() As String
         Dim b As New JsonBuf
         Dim i As Long
-        If isDone Then
+        If CompileDone.IsDone() Then
             For i = 0 To rRowCount - 1
                 b.Append rRows(i) & vbCrLf
             Next
