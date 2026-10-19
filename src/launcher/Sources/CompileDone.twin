@@ -6,7 +6,7 @@
 '
 ' Session feeds it the events as they arrive and asks CheckDone after each; so can any other client of the compiler's
 ' sockets (webview-ide's relay, plan/PLAN-webview-ide.md section 15), so that both use one rule. Nothing here waits,
-' traces or sends: the caller does, and the rule is a function of the events and the clock (Proc.NowTicks).
+' traces or sends: the caller does, and the rule is a function of the events and the clock (Clock.NowTicks).
 Module CompileDone
 
     ' After every source has published, the compile gets this long with no further publish before it counts as done:
@@ -121,7 +121,7 @@ Module CompileDone
     Public Sub NotePublished(ByVal Uri As String, ByVal Parms As JsonValue)
         cdPubEvents += 1
         If cdIsDone Then
-            cdLateTicks = Proc.NowTicks()
+            cdLateTicks = Clock.NowTicks()
             cdLateCount += 1
         End If
         Dim at As Long = FindPub(Uri)
@@ -149,7 +149,7 @@ Module CompileDone
             If FindPub(cdSrcUri(i)) < 0 Then Return False
         Next
         cdIsDone = True
-        cdDoneTicks = Proc.NowTicks()
+        cdDoneTicks = Clock.NowTicks()
         Return True
     End Function
 
@@ -158,7 +158,7 @@ Module CompileDone
     Public Function SettleQuietMs() As Long
         Dim lastEvent As LongLong = cdDoneTicks
         If cdLateTicks > lastEvent Then lastEvent = cdLateTicks
-        Return CLng(Proc.TicksToUs(Proc.NowTicks() - lastEvent) \ 1000)
+        Return CLng(Clock.TicksToUs(Clock.NowTicks() - lastEvent) \ 1000)
     End Function
 
     ' What a compile that never finished was waiting for: the latest compilationStarted, the number of sources and the

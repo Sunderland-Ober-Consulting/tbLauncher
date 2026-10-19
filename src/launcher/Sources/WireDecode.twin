@@ -63,6 +63,9 @@ Module WireDecode
         i = 2
         Do While i <= UBound(args)
             Select Case LCase$(args(i))
+                Case "--help", "-h"
+                    Out Launcher.Usage("decode")
+                    Return 0
                 Case "--full"
                     full = True
                     i += 1

@@ -198,7 +198,7 @@ smoke, container-check (50 of 50, 23 of 23), harness-defaults-check, compile-che
   renamed references. Shown unchanged: json-same 22 of 22 against the tip before it.
 - **R5 done in part**: the build's sub-stages are named (`BS_LICENCE`, `BS_REPLY`, `BS_PUSH`, `BS_RUN`,
   `BS_RAB_OUTPUT` in place of 0 to 4), the ten `inRun = True / WebSocket.Run / inRun = False` waits are one
-  `Wait(limitMs)`, and two comments that gave old limits are corrected. **Not done: one crash watcher.** The two timers
+  `Wait(limitMs)`, and two comments that gave old limits are corrected. **Not done here: one crash watcher** (done later, below). The two timers
   differ in what they do (the compile's fails the run with exit 4, the build's only ends the build's wait and the log
   decides), so merging them would rework crash paths for little gain. Shown unchanged against R2: json-same 22 of 22;
   `experiments/r39a/demo.mjs` (R1 in compile and build, R2 end and error, R6, each with liveness on and off) gives the
@@ -309,6 +309,22 @@ smoke, container-check (50 of 50, 23 of 23), harness-defaults-check, compile-che
   liveness demo 12 the same, 1c-a-endbuild 13 runs as expected, folder-check 347/347, 3-run-check plain win32
   1137/1137 and `--raw` (0 runs differ), `--self-test` 20/20 on both exes, smoke on both exes; and for Tcp's own
   users, webview-ide's probe 4 (built from this Tcp.twin) 21/21 win32 and win64 and ide-refusals 13+3 on both exes.
+- **R5's crash watcher, done after all** (the user, 2026-10-19; section 1 item 7): Session's two crash timers are one,
+  `crashTimer` with `StartCrashTimer`, `StopCrashTimer` and `CrashTimerProc`, which branches on the phase it fires in:
+  in the load, setup or compile it fails the run with exit 4 (the compile's `CrashTimerProc` before); in the build it
+  only sets `bCrashed` and ends the wait, and the log decides (`BuildCrashTimerProc` before, gone with `bCrashTimer`
+  and `StartBuildCrashTimer`; the build's console arms it through `BuildCrashLine`, which keeps the trace line). The
+  two never overlap: the compile's end stops the timer, and no message is read between that and `phase = PH_BUILD`
+  (an Opus review checked every path, 2026-10-19). With it: ResetState kills a running crash or liveness timer (a
+  second `Session.Compile` would otherwise see the first one's fire), FinishBuild stops the crash timer as it stops
+  liveness's, CrashTimerProc ignores a message of a timer already stopped, and Guard.twin's header names the
+  procedures the system calls. One text changed, on standard error after an internal error only: the build's
+  `Guard.Die` now says "the crash timer procedure". reset-check: 185 variables. Shown unchanged against the installed
+  11.0 (`out-ct`, `experiments/refactor/ct-*.log`): handshake 55/55, compile-check 10/10, json-same 24/24, the
+  liveness demo's 12 outcomes the same with numbers masked, 1c-a-endbuild as expected, folder-check 347/347,
+  3-run-check plain win32 1137/1137 and `--raw` 0 differ, `--self-test` 20/20 on all four exes; and after the
+  review's follow-ups (`out-ct2`, `ct2-*.log`) json-same 24/24, the demo the same, endbuild, folder-check and
+  `--self-test` again.
 - **Modules other programs compile** (launcher-re 21, 2026-10-18): tbide, the IDE host on branch `webview-ide`
   (`src/ide/`), compiles `Install`, `Base64`, `Win32` and `DllVersion` unchanged through its `tBLaunch.json`. No
   step here renames, splits or changes the public members of those four; one that has to says so here first, so

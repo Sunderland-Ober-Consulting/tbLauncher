@@ -1,0 +1,190 @@
+' UsageText.twin: tblaunch's usage text, read from the resource Resources/HELP/usage.md and laid out at WIDTH
+' characters. The file's own notes, before its first section, give the format: `## <name>` sections, paragraphs
+' wrapped when printed, `- <term>` list entries with their text indented by two spaces, fenced blocks printed as
+' they are, {version} and {contract}.
+'
+' ForName(name) is a section's text; Launcher.Usage puts the line naming tblaunch's version before it.
+Module UsageText
+
+    Private Const WIDTH As Long = 90
+    Private Const TERM_MAX As Long = 26     ' a longer term has its text on the line below
+    Private Const FENCE As String = "```"
+
+    Private uLoaded As Boolean
+    Private uLines() As String
+    Private uCount As Long
+
+    ' True when the resource has a section Name.
+    Public Function Known(ByVal Name As String) As Boolean
+        Return FindSection(Name) >= 0
+    End Function
+
+    ' The text of section Name ("tblaunch" for the overview), laid out, its lines joined by CRLF with none at the end;
+    ' "" when the resource has no such section (or is missing).
+    Public Function ForName(ByVal Name As String) As String
+        Dim first As Long = FindSection(Name)
+        If first < 0 Then Return ""
+        Dim last As Long = first + 1
+        Do While last < uCount
+            If Left$(uLines(last), 3) = "## " Then Exit Do
+            last += 1
+        Loop
+        Return Render(first + 1, last - 1)
+    End Function
+
+    ' The index of the line "## <Name>", or -1.
+    Private Function FindSection(ByVal Name As String) As Long
+        Load
+        Dim i As Long
+        For i = 0 To uCount - 1
+            If uLines(i) = "## " & Name Then Return i
+        Next
+        Return -1
+    End Function
+
+    Private Sub Load()
+        If uLoaded Then Exit Sub
+        uLoaded = True
+        uCount = 0
+        Dim text As String
+        On Error Resume Next
+        text = StrConv(LoadResDataInternal("usage.md", "HELP"), VbStrConv.vbFromUTF8)
+        On Error GoTo 0
+        If Len(text) = 0 Then Exit Sub
+        uLines = Split(Replace(text, vbCrLf, vbLf), vbLf)
+        uCount = UBound(uLines) + 1
+    End Sub
+
+    ' Lines First to Last of the resource, laid out: one blank line between blocks.
+    Private Function Render(ByVal First As Long, ByVal Last As Long) As String
+        Dim out As String
+        Dim block As String
+        Dim i As Long = First
+        Dim ln As String
+        Do While i <= Last
+            ln = uLines(i)
+            If Len(Trim$(ln)) = 0 Then
+                i += 1
+            Else
+                If Left$(ln, 3) = FENCE Then
+                    block = Verbatim(i, Last)
+                ElseIf Left$(ln, 2) = "- " Then
+                    block = List(i, Last)
+                Else
+                    block = Paragraph(i, Last)
+                End If
+                If Len(out) > 0 Then out = out & vbCrLf & vbCrLf
+                out = out & block
+            End If
+        Loop
+        Return out
+    End Function
+
+    ' The lines inside a fence, as they are; I is moved past the closing fence.
+    Private Function Verbatim(ByRef I As Long, ByVal Last As Long) As String
+        Dim out As String
+        Dim n As Long
+        I += 1
+        Do While I <= Last
+            If Left$(uLines(I), 3) = FENCE Then
+                I += 1
+                Exit Do
+            End If
+            If n > 0 Then out = out & vbCrLf
+            out = out & Subst(RTrim$(uLines(I)))
+            n += 1
+            I += 1
+        Loop
+        Return out
+    End Function
+
+    ' Lines up to a blank line, a fence or a list entry, joined and wrapped.
+    Private Function Paragraph(ByRef I As Long, ByVal Last As Long) As String
+        Dim text As String
+        Do While I <= Last
+            Dim ln As String = Trim$(uLines(I))
+            If Len(ln) = 0 Or Left$(ln, 3) = FENCE Or (Len(text) > 0 And Left$(uLines(I), 2) = "- ") Then Exit Do
+            If Len(text) > 0 Then text = text & " "
+            text = text & ln
+            I += 1
+        Loop
+        Return Wrap(Subst(text), 0, 0)
+    End Function
+
+    ' Consecutive list entries: "- <term>", then its text on the lines indented by two spaces. The texts start in
+    ' one column, two after the longest term of at most TERM_MAX characters.
+    Private Function List(ByRef I As Long, ByVal Last As Long) As String
+        Dim terms() As String
+        Dim texts() As String
+        Dim n As Long
+        Dim longest As Long
+        ReDim terms(7)
+        ReDim texts(7)
+        Do While I <= Last
+            Dim ln As String = uLines(I)
+            If Left$(ln, 2) = "- " Then
+                If n > UBound(terms) Then
+                    ReDim Preserve terms(n * 2 - 1)
+                    ReDim Preserve texts(n * 2 - 1)
+                End If
+                terms(n) = Subst(Trim$(Mid$(ln, 3)))
+                texts(n) = ""
+                If Len(terms(n)) <= TERM_MAX And Len(terms(n)) > longest Then longest = Len(terms(n))
+                n += 1
+            ElseIf Left$(ln, 2) = "  " And Len(Trim$(ln)) > 0 And n > 0 Then
+                If Len(texts(n - 1)) > 0 Then texts(n - 1) = texts(n - 1) & " "
+                texts(n - 1) = texts(n - 1) & Trim$(ln)
+            Else
+                Exit Do
+            End If
+            I += 1
+        Loop
+        Dim col As Long = 2 + longest + 2
+        Dim out As String
+        Dim k As Long
+        For k = 0 To n - 1
+            If k > 0 Then out = out & vbCrLf
+            Dim body As String = Subst(texts(k))
+            If Len(terms(k)) <= col - 4 Then
+                Dim lead As String = "  " & terms(k) & Space$(col - 2 - Len(terms(k)))
+                If Len(body) = 0 Then
+                    out = out & RTrim$(lead)
+                Else
+                    out = out & lead & Mid$(Wrap(body, col, col), col + 1)
+                End If
+            Else
+                out = out & "  " & terms(k)
+                If Len(body) > 0 Then out = out & vbCrLf & Wrap(body, col, col)
+            End If
+        Next
+        Return out
+    End Function
+
+    ' Text in lines of at most WIDTH characters, the first indented by FirstIndent spaces and the rest by Indent; a
+    ' word longer than a line has a line of its own.
+    Private Function Wrap(ByVal Text As String, ByVal FirstIndent As Long, ByVal Indent As Long) As String
+        Dim words() As String = Split(Text, " ")
+        Dim out As String
+        Dim ln As String = Space$(FirstIndent)
+        Dim lineStart As Long = FirstIndent
+        Dim k As Long
+        For k = 0 To UBound(words)
+            If Len(words(k)) > 0 Then
+                If Len(ln) > lineStart And Len(ln) + 1 + Len(words(k)) > WIDTH Then
+                    out = out & ln & vbCrLf
+                    ln = Space$(Indent)
+                    lineStart = Indent
+                End If
+                If Len(ln) > lineStart Then ln = ln & " "
+                ln = ln & words(k)
+            End If
+        Next
+        Return out & ln
+    End Function
+
+    Private Function Subst(ByVal Text As String) As String
+        Subst = Replace(Text, "{version}", Harness.TBLAUNCH_VERSION)
+        Subst = Replace(Subst, "{contract}", CStr(Harness.CONTRACT_VERSION))
+    End Function
+
+End Module

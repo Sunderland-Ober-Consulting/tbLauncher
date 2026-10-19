@@ -50,6 +50,8 @@ install path is written down in the program.
 ```
 tblaunch <verb> [arguments] [options]
 tblaunch --help | -h | help
+tblaunch help <verb>
+tblaunch <verb> --help
 tblaunch --version [--json] [--harness <file>] [--liveness on|off] [per-phase timeout options]
 ```
 
@@ -80,8 +82,17 @@ Rules for every verb:
   form. An empty value is refused. A repeated option: the last one is used.
 - An unknown option, a second project argument, or a missing project is exit 2 with a message on
   standard error starting `tblaunch: `. Nothing is printed on standard output then.
-- `--help` or `-h` anywhere after a verb prints the whole usage text to standard output, exit 0.
-- No verb: usage on standard error, exit 2. An unknown verb: exit 2.
+- **The usage text** is the resource `Resources/HELP/usage.md`, laid out by `UsageText.twin` in lines of at most
+  90 characters: one section per verb, and an overview. Every printing of a section or the overview starts with the
+  line naming tblaunch's version (below), then a `usage: tblaunch` line. `tools/usage-check.mjs <exe>` checks every
+  section. The text is for people: a caller must not parse it.
+- `--help` or `-h` anywhere after a verb prints **that verb's section** to standard output, exit 0. `echo` and
+  `versiontest` take `--help` as an argument of theirs. `tblaunch help <verb>` prints any verb's section (`help
+  --version` too); `help` with a name that has none is exit 2, `tblaunch: no help for <name>; tblaunch --help lists
+  the verbs` on standard error. `tblaunch --help`, `-h` and `help` alone print the overview.
+- No verb: exit 2, and on standard error `tblaunch: no command given`, then the overview, which starts with the
+  version line as on standard output. An unknown verb: exit 2, and on standard error `tblaunch: unknown command
+  <verb>` and `tblaunch --help lists the verbs`.
 - An error nothing handles ends the run with exit 2 and the message on standard error, never in a
   box (`Guard.twin`); the compiler and the work folder are put away first.
 - `<project>` is a packed `.twinproj` file, or an exported project folder (the folder that holds
@@ -481,10 +492,13 @@ shows it.
 - `--ide` is the install's `twinBASIC.exe`, as for every verb.
 - `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
   So are `--buildAndExit32` and `--buildAndExit64`, the page's own options.
-- **Any other argument that starts with `-` is refused**: exit 2, the message and the usage on standard error,
-  nothing on standard output. The command line is checked before any window, page server or WebView2 exists
-  (`IdeCmd.Start`), so a refusal shows nothing. `experiments/webview-ide/ide-refusals.mjs` checks 18 cases (from
-  version 13; 13 in version 11, eight in version 9) and three `--help` lines.
+- `--help` or `-h` prints `ide`'s section of the usage text (section 2) to standard output, exit 0, and starts
+  nothing (from version 9.1 to 13: the whole usage text).
+- **Any other argument that starts with `-` is refused**: exit 2, the message and `usage: tblaunch ide [<project>]
+  [<options>]; tblaunch ide --help lists them` on standard error, nothing on standard output. The command line is
+  checked before any window, page server or WebView2 exists (`IdeCmd.Start`), so a refusal shows nothing.
+  `experiments/webview-ide/ide-refusals.mjs` checks 18 cases (from version 13; 13 in version 11, eight in version 9) and three
+  `--help` lines, which must print `ide`'s section.
 
 **The IDE state.**
 - By default `tblaunch ide` reads and writes the shipped IDE's own state (`twinBASIC_IDE`), by design, for a person
@@ -624,8 +638,8 @@ the server received and sent, and `C` closes it. A line that starts with `#` is 
 capture's first line, in the capture's order; an open and a close line per connection; then an empty line and
 `messages: root <n> fs <n> language <n> debugger <n> formImage <n>; connections <n> (<n> not WebSocket, not shown)`,
 with `(<n> unparsed)` after a channel that had any. The message text is not a contract; the last line is. Standard
-error: the refusal or the failure, `tblaunch decode: <message>`, and for a mistake the usage line. There is no
-`--json`.
+error: the refusal or the failure, `tblaunch decode: <message>`, and for a mistake the usage line. `--help` or
+`-h` prints `decode`'s section of the usage text (section 2), exit 0. There is no `--json`.
 
 **Exit codes:** 0 decoded (unparsed messages are counted, not errors); 1 the file could not be read; 2 a mistake in
 the command line (nothing on standard output). Checked by `experiments/webview-ide/decode-check.mjs`: per-channel
@@ -654,7 +668,7 @@ prints the `--exe` note there.
 | Field | Type | Meaning |
 |---|---|---|
 | `run` | number | always 1 |
-| `exit` | number | the exit code |
+| `exit` | number | the exit code tblaunch's process ends with (before version 14, `run --exe` gave the code from before the exe ran, so `exit` could be 0 or 3 where the process gave 6 or 2) |
 | `message` | string \| null | the failure message; null when none |
 | `stub` | string \| null | the stub chosen, e.g. `twinBASIC_win32_noDEP` (with `--stub` too: `{stub}` and the version gate use it) |
 | `stubCommand` | string | with `--stub`, when a start was tried: the command line started, `{stub}` expanded (section 6.6). From version 7 |
@@ -681,7 +695,7 @@ prints the `--exe` note there.
 | `notes` | string[] | observations that are not failures (unchecked beta, `--community`, no key, no broker desktop, a project not wrapped, ...) |
 | `dialogs` | array | always `[]` (there is no IDE page to open a box) |
 | `leftover` | string[] | text received after the last expected message: zero or one string |
-| `failed` | true | when the run failed with exit 2 or more |
+| `failed` | true | exactly when `exit` is 2 or more. It does not mean that tblaunch failed: it is also true for 6 (the exe misbehaved, the run did not) and 7 (a test case failed). Before version 14 it was missing for some: `run --exe`'s 6, and a `run` that its run phase ended with 2, 3 or 4. |
 | `exited` | object | when the compiler exited after Shutdown: `{code}`, the raw exit code as a signed number (as in version 6; `compiler.exitCode` is the unsigned one, and also for an exit without Shutdown) |
 | `liveness` | object | when a liveness rule ended a stage (section 5.1; never with `--liveness off`): `{rule, ms, baseline}` and, for R2, `event` and, when the event has one, `text`. `rule` is `"R1"`, `"R2"` or `"R6"`; `ms` is whole milliseconds from `baseline` (`"crash line"`, `"Executing line"`, `"success line"`) to the verdict (R1, R6) or to the event (R2); e.g. `{"rule":"R2","ms":2,"baseline":"Executing line","event":"stopped_at_error","text":"Invalid procedure call or argument"}`. From version 6 |
 
@@ -696,7 +710,6 @@ prints the `--exe` note there.
 | `buildPush` | boolean | push 236 was received |
 | `cacheServer` | object | what was done about the LLVM cache server (3.5) |
 | `buildMs` | object | `{doBuildToDone, launchToDone, startToDone}` in ms |
-| `failed` | true | also for exit 5 |
 
 ### 3.4 Added by `run`
 
@@ -998,7 +1011,42 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 13.
+A build that reports none is version 1. The newest is 14.
+
+### Version 14 (2026-10-20)
+
+The help rewrite and the exit code in `--json`, from the refactor session (`plan/PLAN-refactor.md`; the
+tblaunch session reviewed both). Changes from version 13:
+
+- **The usage text is one section per verb** (section 2). `tblaunch <verb> --help` and `tblaunch help <verb>` print that
+  verb's section to standard output, exit 0; `tblaunch --help`, `-h` and `help` alone print an overview. In version 13
+  each of them printed the whole text. `echo` and `versiontest` take `--help` as an argument of theirs. The text is the
+  resource `Resources/HELP/usage.md`, laid out at 90 columns by `UsageText.twin`, and `tools/usage-check.mjs <exe>` checks
+  every section. A caller that compares the usage text whole sees it change; the text is not a contract.
+- **`help <name>` for a name with no section is exit 2**, `tblaunch: no help for <name>; tblaunch --help lists the verbs`
+  on standard error. In version 13 `help` ignored what followed it and printed the whole text, exit 0.
+- **No verb is exit 2, `tblaunch: no command given` and then the overview, on standard error. An unknown verb is exit 2,
+  `tblaunch: unknown command <verb>` and then `tblaunch --help lists the verbs`, on standard error.** In version 13 both
+  messages were followed by the whole usage text. Standard output is empty in both.
+- **`ide`'s refusal of an unknown option** (2.8) names `usage: tblaunch ide [<project>] [<options>]; tblaunch ide --help
+  lists them` on standard error, where version 13 printed the whole `ide` line. The exit code (2) and the empty
+  standard output are as before; `ide --help` and `decode --help` print their own sections (2.8, 2.9).
+- **`--json`'s `exit` is the exit code of tblaunch's process** (section 3.2), found by the refactor session's design
+  review and settled by the tblaunch session. In version 13 it was the code from before `run --exe` ran the exe, so
+  a `run --exe --json` that the process ended with 6 (the exe misbehaved) or 2 (no exe) had `exit` 0 or 3.
+- **`failed` is true exactly when `exit` is 2 or more** (3.2). In version 13 it was missing for `run --exe`'s 6 and for a
+  `run` that its run phase ended with 2, 3 or 4, and for a build's exit 5 it was written in the build's fields (3.3),
+  after the run object's `exited`. It is now written once, in the run object, so **for a build's exit 5 `failed` comes
+  before `exited` in the object** (the keys and values are the same; a caller that reads the JSON by key sees no
+  change). `failed` does not mean that tblaunch failed: it is also true for 6 and 7.
+- **Internal, no change in behaviour:** the debug-console store moved out of `Session.twin` into `ConsoleStore.twin`; the
+  compile-done and build-log rules have offline tests (`tests/rules`) and read one clock (`Clock.twin`); Session's two
+  crash timers are one; `tools/pack-stripped.mjs` keeps a project's `Resources` folder. Only one timing differs: the
+  run timeout's start and the build and `compilerRun` phase times are taken after a whole console message has been
+  stored, not as each of its lines is, so with one very large message they move by the time it takes to store the rest
+  of that message.
+- **tblaunch is 14.0** (`--version --json` has `"version":"14.0"`, the exe's file version is 14.0.0.0), and
+  `contractVersion` is 14. Nothing else changes.
 
 ### Version 13 (2026-10-20)
 

@@ -1,0 +1,24 @@
+{
+  "include": [
+    [
+      "../../src/launcher/Sources/Clock.twin",
+      "Sources/Rules/Clock.twin"
+    ],
+    [
+      "../../src/launcher/Sources/Json.twin",
+      "Sources/Rules/Json.twin"
+    ],
+    [
+      "../../src/launcher/Sources/ConsoleText.twin",
+      "Sources/Rules/ConsoleText.twin"
+    ],
+    [
+      "../../src/launcher/Sources/BuildLogRule.twin",
+      "Sources/Rules/BuildLogRule.twin"
+    ],
+    [
+      "../../src/launcher/Sources/CompileDone.twin",
+      "Sources/Rules/CompileDone.twin"
+    ]
+  ]
+}

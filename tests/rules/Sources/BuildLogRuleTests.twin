@@ -1,0 +1,110 @@
+' BuildLogRule.twin's rule, fed recorded console lines: tbbuild's reading of a build's log (the docs repo's
+' scripts/tbbuild.mjs) and contract 2.2's LLVM refusals. Each case starts from ClearLog.
+[TestFixture]
+Module BuildLogRuleTests
+
+    Private Sub Feed(ParamArray Lines() As Variant)
+        BuildLogRule.ClearLog
+        Dim i As Long
+        For i = 0 To UBound(Lines)
+            BuildLogRule.FeedLine CStr(Lines(i))
+        Next
+    End Sub
+
+    [TestCase]
+    Public Sub LinkerSuccess_GivesTheFile()
+        Feed "[BUILD] Starting...", "[LINKER] linking", "[LINKER] SUCCESS created output file 'C:\out\A_win32.exe'"
+        Assert.Strict.IsTrue BuildLogRule.LogStarted()
+        Assert.Strict.AreEqual "C:\out\A_win32.exe", BuildLogRule.LogBuiltFile()
+        Assert.Strict.AreEqual "", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub Package_IsBuiltAtSuccessful()
+        Feed "[BUILD] Starting...", "[BUILD] Creating TWINPACK file 'C:\out\P.twinpack'"
+        Assert.Strict.AreEqual "", BuildLogRule.LogBuiltFile()
+        BuildLogRule.FeedLine "[BUILD] successful."
+        Assert.Strict.AreEqual "C:\out\P.twinpack", BuildLogRule.LogBuiltFile()
+    End Sub
+
+    [TestCase]
+    Public Sub BareFailed_TheLinesBeforeItAreTheMessage()
+        ' Sample 23: no Sub Main
+        Feed "[BUILD] Starting...", "[BUILD] error binding to subroutine Main()", "[BUILD] licence restriction - x", "[BUILD] failed"
+        Assert.Strict.AreEqual "[BUILD] error binding to subroutine Main() | [BUILD] licence restriction - x", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub BareFailed_AloneIsItsOwnMessage()
+        Feed "[BUILD] Starting...", "[BUILD] failed"
+        Assert.Strict.AreEqual "[BUILD] failed", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub BareFailed_OnlyTheLinesSinceTheLastStart()
+        Feed "[BUILD] Starting...", "first try", "[BUILD] Starting...", "second try", "[BUILD] failed"
+        Assert.Strict.AreEqual "second try", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub FailureLine_IsTheMessage()
+        Feed "[BUILD] Starting...", "[LINKER] FAILED to write the file", "[BUILD] failed"
+        Assert.Strict.AreEqual "[LINKER] FAILED to write the file", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub SuccessLine_WinsOverAFailureLine()
+        Feed "[BUILD] Starting...", "[BUILD] failed to use project.iconForm setting", "[LINKER] SUCCESS created output file 'x.exe'"
+        Assert.Strict.AreEqual "x.exe", BuildLogRule.LogBuiltFile()
+        Assert.Strict.AreEqual "", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub CrashBeforeTheStart_IsTheMessage()
+        Feed "0001 12:00:00.000 NATIVE EXCEPTION: ACCESS_VIOLATION {unknown} [$00000000]"
+        Assert.Strict.IsFalse BuildLogRule.LogStarted()
+        Assert.Strict.AreEqual "0001 12:00:00.000 NATIVE EXCEPTION: ACCESS_VIOLATION {unknown} [$00000000]", BuildLogRule.LogFailure()
+        Assert.Strict.AreEqual BuildLogRule.LogFailure(), BuildLogRule.LogCrashLine()
+    End Sub
+
+    [TestCase]
+    Public Sub CrashInTheLog_IsAFailureLine()
+        Feed "[BUILD] Starting...", "0001 12:00:00.000 NATIVE EXCEPTION: ACCESS_VIOLATION", "[BUILD] failed"
+        Assert.Strict.AreEqual "0001 12:00:00.000 NATIVE EXCEPTION: ACCESS_VIOLATION", BuildLogRule.LogFailure()
+    End Sub
+
+    [TestCase]
+    Public Sub LlvmRefusals_EachOnceInOrder_BeforeTheLogToo()
+        Feed "LLVM compilation error in 'M.P': x", "[BUILD] Starting...", "[LLVM] codegen error occurred when compiling 'M.Q': y", _
+            "LLVM compilation error in 'M.P': x", "[LINKER] SUCCESS created output file 'x.exe'"
+        Assert.Strict.AreEqual "LLVM compilation error in 'M.P': x | [LLVM] codegen error occurred when compiling 'M.Q': y", BuildLogRule.LogRefusals()
+        Assert.Strict.AreEqual "x.exe", BuildLogRule.LogBuiltFile()
+    End Sub
+
+    [TestCase]
+    Public Sub NoRefusal_IsEmpty()
+        Feed "[BUILD] Starting...", "[LINKER] SUCCESS created output file 'x.exe'"
+        Assert.Strict.AreEqual "", BuildLogRule.LogRefusals()
+    End Sub
+
+    [TestCase]
+    Public Sub RunOutput_CannotStartTheLog()
+        BuildLogRule.ClearLog
+        BuildLogRule.FeedLine "[BUILD] Starting...", False
+        Assert.Strict.IsFalse BuildLogRule.LogStarted()
+        BuildLogRule.FeedLine "[BUILD] Starting..."
+        Assert.Strict.IsTrue BuildLogRule.LogStarted()
+    End Sub
+
+    [TestCase]
+    Public Sub ClearLog_ForgetsEveryLine()
+        Feed "LLVM compilation error in 'M.P': x", "NATIVE EXCEPTION: X", "[BUILD] Starting...", "[LINKER] SUCCESS created output file 'x.exe'"
+        BuildLogRule.ClearLog
+        Assert.Strict.IsFalse BuildLogRule.LogStarted()
+        Assert.Strict.AreEqual "", BuildLogRule.LogBuiltFile()
+        Assert.Strict.AreEqual "", BuildLogRule.LogCrashLine()
+        Assert.Strict.AreEqual "", BuildLogRule.LogRefusals()
+        Assert.Strict.AreEqual "", BuildLogRule.LogFailure()
+    End Sub
+
+End Module

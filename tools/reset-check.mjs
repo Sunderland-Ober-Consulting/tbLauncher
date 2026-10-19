@@ -1,7 +1,8 @@
 // Checks the rule Session.twin states above ResetBuildRun, for Session.twin and for the modules that hold the state of
-// its compile-done rule and its build-log rule (CompileDone.twin, BuildLogRule.twin): every module-level variable is
-// assigned in the module's reset procedures (Session's ResetState and ResetBuildRun; CompileDone's ClearRule, which
-// ResetState calls; BuildLogRule's ClearLog, which FinishBuild calls before each use), so that a second
+// its compile-done rule, its build-log rule and its console (CompileDone.twin, BuildLogRule.twin, ConsoleStore.twin):
+// every module-level variable is assigned in the module's reset procedures (Session's ResetState and ResetBuildRun;
+// CompileDone's ClearRule, which ResetState calls; BuildLogRule's ClearLog, which FinishBuild calls before each use;
+// ConsoleStore's ResetConsole, which ResetBuildRun calls), so that a second
 // Session.Compile in one process starts from what the first did not leave, or is one of the kinds that need no reset,
 // named here: an option (o*, set by the Set* subs before Compile), an array whose count is reset, an input Compile
 // assigns before any use, or a constant buffer.
@@ -22,15 +23,11 @@ const MODULES = [
     file: "Session.twin",
     resets: ["ResetState", "ResetBuildRun"],
     // a call each reset text must hold
-    calls: ["CompileDone.ClearRule"],
+    calls: ["CompileDone.ClearRule", "ConsoleStore.ResetConsole"],
     // Arrays whose count is reset (the count, then the array).
     counted: {
-      bLineCount: "bLines",
       rBuildLogCount: "rBuildLog",
-      bRawCount: "bRaw",
-      rErasedCount: "rErased",
       rRunOutCount: ["rRunOut", "rRunStamp"],
-      bStampCount: "bStamp",
       rRowCount: "rRows",
       mkCount: ["mkNames", "mkTicks"],
       phCount: ["phNames", "phFrom", "phTo"],
@@ -58,6 +55,15 @@ const MODULES = [
       cdPubCount: ["cdPubUri", "cdPubDoc"],
       cdStartCount: "cdStartIds",
     },
+    inputs: [],
+    constant: [],
+  },
+  {
+    // emptied by Session.ResetBuildRun before each build
+    file: "ConsoleStore.twin",
+    resets: ["ResetConsole"],
+    calls: [],
+    counted: { csLineCount: "csLines", csRawCount: "csRaw", csStampCount: "csStamp", csErasedCount: "csErased" },
     inputs: [],
     constant: [],
   },
@@ -116,7 +122,7 @@ for (const mod of MODULES) {
   const resetText = bodies.join("\n");
   const where = mod.resets.join(" or ");
   for (const c of mod.calls) {
-    if (!new RegExp(`(^|\\n)\\s*${c.replace(".", "\\.")}\\s*(\\n|$)`).test(resetText)) {
+    if (!new RegExp(`(^|\\n)\\s*${c.replace(".", "\\.")}(\\s[^\\n]*)?(\\n|$)`).test(resetText)) {
       problems.push(`${mod.file}: ${where} does not call ${c}`);
     }
   }

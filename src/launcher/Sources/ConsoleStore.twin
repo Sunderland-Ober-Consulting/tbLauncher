@@ -1,0 +1,310 @@
+' ConsoleStore.twin: the debug console of a build and a run, as the IDE page keeps it and tbrun captures it. The page's
+' output events (TakeOutput) and Debug.Cls's clearDebugConsole events (TakeClear) come in; the console's lines come out,
+' trimmed as tbbuild's console reader trims them (LineTrimmed) and as written (LineRaw), with the page's timestamp of
+' each (LineStamp, --raw), what each clear erased (ErasedLine), the Executing line, and the output cap.
+'
+' Session feeds it and reacts to the lines it adds (the crash line, the success line, the Executing line, the sentinel):
+' TakeOutput returns the index of the first line it added. Nothing here waits, traces or stops a loop; the caller does.
+' Session's ResetBuildRun calls ResetConsole before each build.
+'
+' The output cap (run --max-output): the debuggee's lines kept are at most MaxLines and MAX_OUTPUT_CHARS characters;
+' past either, IsTruncated is True, no line is stored and DroppedLines counts the line feeds that went by. A run's
+' debuggee lines (from DebuggeeFrom on) are kept raw only: LineTrimmed trims them on demand, so each line costs one
+' copy, not two.
+'
+' The timestamp column (run --raw, contract 10), kept beside the lines and never in them, so that the capture and every
+' check on it are the same with and without --raw. The page's console is a list of entries, each a stamp and a text
+' (debugOutputPartial): an entry stays open until a text ends with CR LF, and text that arrives while one is open is
+' appended to it and gets no stamp. The page tells its open entry by the entry's index, so the console's first entry
+' (index 0) is never open: Debug.Cls (clearDebugConsole) adds an empty stamped entry, which is that first one and takes
+' no text (r45a, read from the page), so the first line after a Debug.Cls has a stamp of its own. A stamp is the output
+' event's `time`, else the local time at arrival. LineStamp(i) belongs to LineRaw(i): the stamp of the entry that line
+' starts, "" for a line inside an entry (a line after a line feed in its text, or text appended to it).
+Module ConsoleStore
+
+    Public Const EXECUTING_PREFIX As String = "[BUILD] Executing '"
+    Public Const MAX_OUTPUT_CHARS As Long = 16000000       ' the debuggee's text kept: 16 million characters, 32 MB in memory
+
+    Private Declare PtrSafe Sub CsGetLocalTime Lib "kernel32" Alias "GetLocalTime" (ByRef lpSystemTime As CsSystemTime)
+
+    Private Type CsSystemTime
+        wYear As Integer
+        wMonth As Integer
+        wDayOfWeek As Integer
+        wDay As Integer
+        wHour As Integer
+        wMinute As Integer
+        wSecond As Integer
+        wMilliseconds As Integer
+    End Type
+
+    Private csRawOn As Boolean           ' --raw: keep the stamps
+    Private csRun As Boolean             ' a run: the debuggee's lines are kept raw only
+    Private csMaxLines As Long = 200000  ' --max-output
+    Private csLines() As String          ' every line, trimmed; vbNullString for a run's debuggee lines
+    Private csLineCount As Long
+    Private csRaw() As String            ' every line as written (a printed line keeps its leading and trailing blanks)
+    Private csRawCount As Long
+    Private csStamp() As String          ' with --raw: the stamp of each line of csRaw
+    Private csStampCount As Long
+    Private csPartial As String          ' the text after the last line feed
+    Private csItemCount As Long = 1      ' the entries the page's console holds (counted from the last Debug.Cls; it starts with one: the IDE's own lines)
+    Private csItemOpen As Boolean        ' the page's partial entry is open
+    Private csPendStamp As String        ' the stamp of the entry whose first line has not begun, "" when none waits
+    Private csLineStamp As String        ' the stamp of the line being built in csPartial
+    Private csStart As Long              ' index of the first line since the last clear
+    Private csErased() As String         ' every line a clearDebugConsole event removed, oldest first
+    Private csErasedCount As Long
+    Private csExecIdx As Long = -1       ' index in csErased of the last Executing line there, -1 for none
+    Private csClears As Long
+    Private csExecSeen As Boolean
+    Private csExecLine As String         ' the last Executing line
+    Private csTruncated As Boolean
+    Private csDropped As Long
+    Private csStoredChars As Double
+    Private csFirstDeb As Long = -1      ' index of the first line after the Executing line
+    Private csDebFrom As Long = -1       ' the same, for a run: csLines is not filled from there on
+
+    ' An empty console, for a build (ForRun False) or a run, with or without the stamps (--raw).
+    Public Sub ResetConsole(ByVal Stamps As Boolean, ByVal ForRun As Boolean, ByVal MaxLines As Long)
+        csRawOn = Stamps
+        csRun = ForRun
+        csMaxLines = MaxLines
+        csLineCount = 0
+        csRawCount = 0
+        csStampCount = 0
+        csPartial = ""
+        csItemCount = 1
+        csItemOpen = False
+        csPendStamp = ""
+        csLineStamp = ""
+        csStart = 0
+        csErasedCount = 0
+        csExecIdx = -1
+        csClears = 0
+        csExecSeen = False
+        csExecLine = ""
+        csTruncated = False
+        csDropped = 0
+        csStoredChars = 0
+        csFirstDeb = -1
+        csDebFrom = -1
+    End Sub
+
+    ' ================================================================================
+    ' The events
+    ' ================================================================================
+
+    ' An output event's text. The page escapes the output's text and shows it as written, except output of the colour
+    ' Session.HTML_OUTPUT_COLOR, whose text is HTML (the linker's link line, AsHtml), so only that text has its tags
+    ' dropped and its character references decoded. The debuggee's lines after the Executing line are taken raw, because
+    ' the debugger channel carries a Debug.Print as written (the pages state "<r/>", not "" or "&lt;r/&gt;"). Split into
+    ' lines at the line feeds. Returns the index of the first line added; the lines added are from there to
+    ' ConsoleLineCount() - 1 (none past the cap: IsTruncated, and the line feeds are counted in DroppedLines).
+    Public Function TakeOutput(ByVal Html As String, ByVal EvTime As String, ByVal AsHtml As Boolean) As Long
+        Dim first As Long = csLineCount
+        Dim text As String = Html
+        If AsHtml And Not csExecSeen Then text = ConsoleText.PlainText(Html)
+        Dim p As Long
+        If csTruncated Then
+            ' past the cap: the lines are only counted (a flood's frames are large, so nothing else is done with them)
+            csDropped += ConsoleText.CountLf(text, 1)
+            Return first
+        End If
+        If csRawOn Then
+            ' debugOutputPartial: an entry is new, with a stamp, only when none is open; it stays open unless the text ends with CR LF
+            If csItemOpen Then
+                csItemOpen = Right$(Html, 2) <> vbCrLf
+            Else
+                If Len(EvTime) > 0 Then csPendStamp = EvTime Else csPendStamp = LocalStamp()
+                ' the page tests the open entry's index for truth, so an entry at index 0 is never open
+                csItemOpen = (Right$(Html, 2) <> vbCrLf) And csItemCount > 0
+                csItemCount += 1
+            End If
+            If Len(csPartial) = 0 And Len(text) > 0 Then
+                csLineStamp = csPendStamp
+                csPendStamp = ""
+            End If
+        End If
+        csPartial = csPartial & text
+        Dim start As Long = 1
+        Do
+            p = InStr(start, csPartial, vbLf)
+            If p = 0 Then Exit Do
+            AddLine Mid$(csPartial, start, p - start)
+            start = p + 1
+            If csTruncated Then
+                csDropped += ConsoleText.CountLf(csPartial, start)
+                start = Len(csPartial) + 1
+                Exit Do
+            End If
+            Dim ln As String = LineTrimmed(csLineCount - 1)
+            If ConsoleText.StartsWith(ln, EXECUTING_PREFIX) Then
+                If Not csExecSeen Then
+                    csFirstDeb = csLineCount
+                    If csRun Then csDebFrom = csLineCount
+                End If
+                csExecSeen = True
+                csExecLine = ln
+            End If
+        Loop
+        csPartial = Mid$(csPartial, start)
+        Return first
+    End Function
+
+    ' A clearDebugConsole event (Debug.Cls sends one between the outputs around it): the console's lines so far move to
+    ' the erased lines, as tbrun's keepClears keeps what each clear erases.
+    Public Sub TakeClear()
+        Dim i As Long
+        csClears += 1
+        If Len(ConsoleText.JsTrim(csPartial)) > 0 Then AddLine csPartial
+        csPartial = ""
+        ' the page clears, then adds an empty entry (event_clearDebugConsole): the first of the cleared console, so it takes no
+        ' text. An entry left open by the text before the clear stays "open" in the page, which then appends to nothing: the
+        ' text up to its CR LF is lost there (a page defect, not modelled: the lines are kept), and the console holds no entry.
+        csLineStamp = ""
+        csPendStamp = ""
+        If csItemOpen Then csItemCount = 0 Else csItemCount = 1
+        For i = csStart To csLineCount - 1
+            If ConsoleText.StartsWith(LineTrimmed(i), EXECUTING_PREFIX) Then csExecIdx = csErasedCount
+            AddTo csErased, csErasedCount, csRaw(i)
+        Next
+        csStart = csLineCount
+    End Sub
+
+    ' The text after the last line feed becomes a line of its own when it is not blank (the build's end).
+    Public Sub FlushPartial()
+        If Len(ConsoleText.JsTrim(csPartial)) > 0 Then AddLine csPartial
+        csPartial = ""
+    End Sub
+
+    ' The capture ends here, as when the cap is reached (the debugger channel sent a message too long to take).
+    Public Sub MarkTruncated()
+        csTruncated = True
+    End Sub
+
+    ' ================================================================================
+    ' The console
+    ' ================================================================================
+
+    Public Function ConsoleLineCount() As Long
+        Return csLineCount
+    End Function
+
+    ' Line I, trimmed (JsTrim, as tbbuild's console reader trims it).
+    Public Function LineTrimmed(ByVal I As Long) As String
+        If csDebFrom >= 0 And I >= csDebFrom Then Return ConsoleText.JsTrim(csRaw(I))
+        Return csLines(I)
+    End Function
+
+    ' Line I as written.
+    Public Function LineRaw(ByVal I As Long) As String
+        Return csRaw(I)
+    End Function
+
+    ' With --raw: the page's stamp of line I, "" for a line inside an entry.
+    Public Function LineStamp(ByVal I As Long) As String
+        Return csStamp(I)
+    End Function
+
+    ' The text after the last line feed.
+    Public Function PartialText() As String
+        Return csPartial
+    End Function
+
+    ' The index of the first line since the last clear.
+    Public Function ClearStart() As Long
+        Return csStart
+    End Function
+
+    Public Function ClearCount() As Long
+        Return csClears
+    End Function
+
+    Public Function ErasedCount() As Long
+        Return csErasedCount
+    End Function
+
+    ' Line I of those the clears erased, as written, oldest first.
+    Public Function ErasedLine(ByVal I As Long) As String
+        Return csErased(I)
+    End Function
+
+    ' The index among the erased lines of the last Executing line there, -1 for none.
+    Public Function ErasedExecIdx() As Long
+        Return csExecIdx
+    End Function
+
+    Public Function ExecSeen() As Boolean
+        Return csExecSeen
+    End Function
+
+    ' The last Executing line, "" for none.
+    Public Function ExecLine() As String
+        Return csExecLine
+    End Function
+
+    ' The index of the first line after the first Executing line, -1 for none.
+    Public Function FirstDebuggee() As Long
+        Return csFirstDeb
+    End Function
+
+    ' The same for a run, whose lines from there on are kept raw only; -1 for none or for a build.
+    Public Function DebuggeeFrom() As Long
+        Return csDebFrom
+    End Function
+
+    Public Function IsTruncated() As Boolean
+        Return csTruncated
+    End Function
+
+    Public Function DroppedLines() As Long
+        Return csDropped
+    End Function
+
+    ' ================================================================================
+    ' Helpers
+    ' ================================================================================
+
+    Private Sub AddLine(ByVal Raw As String)
+        Dim s As String = Raw
+        If Right$(s, 1) = vbCr Then s = Left$(s, Len(s) - 1)
+        If csExecSeen Then
+            ' the debuggee's lines: the cap
+            If csTruncated Then
+                csDropped += 1
+                Exit Sub
+            End If
+            If csLineCount - csFirstDeb >= csMaxLines Or csStoredChars + Len(s) > MAX_OUTPUT_CHARS Then
+                csTruncated = True
+                csDropped = 1
+                Exit Sub
+            End If
+            csStoredChars += Len(s)
+        End If
+        AddTo csRaw, csRawCount, s
+        If csRawOn Then
+            AddTo csStamp, csStampCount, csLineStamp
+            csLineStamp = ""
+        End If
+        If csDebFrom >= 0 Then AddTo csLines, csLineCount, vbNullString Else AddTo csLines, csLineCount, ConsoleText.JsTrim(Raw)
+    End Sub
+
+    ' The page's own stamp for an entry that has no `time`: the local time at arrival, HH:MM:SS.mmm (GetJsTimeStamp).
+    Private Function LocalStamp() As String
+        Dim st As CsSystemTime
+        CsGetLocalTime st
+        Return Right$("0" & CStr(st.wHour), 2) & ":" & Right$("0" & CStr(st.wMinute), 2) & ":" & Right$("0" & CStr(st.wSecond), 2) & "." & Right$("00" & CStr(st.wMilliseconds), 3)
+    End Function
+
+    Private Sub AddTo(ByRef List() As String, ByRef Count As Long, ByVal Item As String)
+        If Count = 0 Then
+            ReDim List(15)
+        ElseIf Count > UBound(List) Then
+            ReDim Preserve List(Count * 2 - 1)
+        End If
+        List(Count) = Item
+        Count += 1
+    End Sub
+
+End Module

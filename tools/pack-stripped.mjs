@@ -32,6 +32,10 @@
 // the match ignores case: --keep-md README.md, --keep-md Packages/*/CHANGELOG.md. --dry-run strips and checks and
 // writes nothing.
 //
+// A project's Resources folder, and an embedded package's (Packages/<name>/Resources), any case, is left untouched
+// (the user, 2026-10-19): its files are the program's data, read at run time (tblaunch's usage text is
+// Resources/HELP/usage.md), so none is stripped and --drop-md drops none.
+//
 // What a comment is, and how it is removed, is stripComments in the docs repo's scripts/lib/twin-api.mjs (the
 // one twinBASIC scanner): `'`, `Rem` as a statement (after a `:` too), `/* ... */` across lines, and a `'` or
 // `Rem` comment ending in ` _` going on to the next line, which BETA 1007 does (probed with a compile).
@@ -182,7 +186,7 @@ export function stripTree(tree, { keepLines = false, strip = stripComments } = {
   const r = { changed, failures, sources: 0, files: 0, comments: 0, linesRemoved: 0, before: 0, after: 0 };
   for (const { abs, rel } of walk(tree, tree, [])) {
     const ext = path.extname(rel).toLowerCase();
-    if (!SOURCE.has(ext)) continue;
+    if (!SOURCE.has(ext) || inResources(rel)) continue;
     r.sources++;
     const buf = readFileSync(abs);
     const { text, enc } = decode(buf);
@@ -208,6 +212,12 @@ export function stripTree(tree, { keepLines = false, strip = stripComments } = {
 
 const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md [--keep-md <pattern>]...] [--dry-run]";
 
+/** Whether Rel (a path relative to the tree) is in the project's Resources folder or an embedded package's
+ * (Packages/<name>/Resources), any case: such a file is the program's data and is packed as it is. */
+export function inResources(rel) {
+  return /^(packages\/[^/]+\/)?resources\//i.test(rel.split(path.sep).join("/"));
+}
+
 /** The .md files of a tree, as paths relative to it (any folder, any case of the extension). */
 export function markdownFiles(tree) {
   return walk(tree, tree, []).filter((f) => path.extname(f.rel).toLowerCase() === ".md").map((f) => f.rel);
@@ -216,6 +226,7 @@ export function markdownFiles(tree) {
 /** Whether --drop-md keeps the .md file at Rel (a path relative to the tree): a licence file and the root's
  * CHANGELOG.md always, else one that a --keep-md pattern matches (see the header). */
 export function keepsMarkdown(rel, patterns = []) {
+  if (inResources(rel)) return true;
   const p = rel.split(path.sep).join("/");
   const name = p.slice(p.lastIndexOf("/") + 1);
   if (/^licen[cs]e\.md$/i.test(name)) return true;

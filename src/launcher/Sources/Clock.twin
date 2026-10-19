@@ -1,0 +1,41 @@
+' Clock.twin: the performance counter, the one clock of the rules that time events (CompileDone.twin) and of Proc's
+' NowTicks and TicksToUs. It depends on nothing, so that a rule module and its test project need no more than it. A
+' test sets the time itself (UseTestClock, SetTestTicks), so that a rule's waits can be checked without waiting.
+Module Clock
+
+    Private Declare PtrSafe Function CkQueryPerformanceCounter Lib "kernel32" Alias "QueryPerformanceCounter" (ByRef lpCount As LongLong) As Long
+    Private Declare PtrSafe Function CkQueryPerformanceFrequency Lib "kernel32" Alias "QueryPerformanceFrequency" (ByRef lpFrequency As LongLong) As Long
+
+    Private ckFreq As LongLong
+    Private ckTest As Boolean
+    Private ckTestTicks As LongLong
+
+    Public Function NowTicks() As LongLong
+        If ckTest Then Return ckTestTicks
+        Dim t As LongLong
+        CkQueryPerformanceCounter t
+        Return t
+    End Function
+
+    ' A span of ticks in microseconds.
+    Public Function TicksToUs(ByVal Ticks As LongLong) As LongLong
+        If ckFreq = 0 Then
+            CkQueryPerformanceFrequency ckFreq
+            If ckFreq = 0 Then ckFreq = 1
+        End If
+        Return (Ticks * 1000000) \ ckFreq
+    End Function
+
+    ' A test aid: from now on NowTicks is SetTestTicks' value, starting at Ticks, and a tick is a microsecond.
+    Public Sub UseTestClock(ByVal Ticks As LongLong)
+        ckTest = True
+        ckTestTicks = Ticks
+        ckFreq = 1000000
+    End Sub
+
+    ' A test aid: the test clock's time, in microseconds (UseTestClock).
+    Public Sub SetTestTicks(ByVal Ticks As LongLong)
+        ckTestTicks = Ticks
+    End Sub
+
+End Module

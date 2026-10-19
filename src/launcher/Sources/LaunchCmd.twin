@@ -11,7 +11,8 @@
 '      the project's cases instead, which Tests.Prepare found in step 1's order, after the install, before any compiler).
 '   4. run --exe: RunExe runs the exe the build wrote (ExeRun.twin).
 '   5. The result: --json is Session's object with the verb's fields added at the end of the run object (build's, then
-'      run's, then --exe's; with --tests run.tests alone), or the text each verb prints.
+'      run's, then --exe's; with --tests run.tests alone), or the text each verb prints. Its `exit` is the code this
+'      function returns, the process's own (contract 3.2), never Session's before RunExe changed it.
 '
 ' Exit codes are tbbuild's for compile and build (0 clean, 1 errors, 2 harness failure or refusal, 3 the compile never
 ' settled, 4 the compiler crashed, 5 the build failed) and tbrun's for run (contract 2.3; 6 from --exe, 7 from --tests).
@@ -80,7 +81,7 @@ Module LaunchCmd
                     If o.DoExe Then extra = extra & ExeRun.JsonField(exeRan)
                 End If
             End If
-            Out Session.ResultJson(Install.FullPath(o.Project), extra)
+            Out Session.ResultJson(Install.FullPath(o.Project), code, extra)
             If Len(exeNote) > 0 Then ErrOut "tblaunch: " & exeNote
         Else
             If o.DoTests Then

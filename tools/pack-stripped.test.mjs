@@ -223,6 +223,29 @@ test("keepsMarkdown: licence files and the root's CHANGELOG.md always, --keep-md
   assert.equal(keepsMarkdown(p("CONTRACT.md"), ["C*.md"]), true);
   assert.equal(keepsMarkdown(p("NOTES.md"), ["C*.md", "N.md"]), false);
   assert.equal(keepsMarkdown(p("a+b.md"), ["a+b.md"]), true, "regex characters in a pattern are literal");
+  assert.equal(keepsMarkdown(p("Resources", "HELP", "usage.md")), true, "the project's Resources");
+  assert.equal(keepsMarkdown(p("resources", "notes.MD")), true, "any case");
+  assert.equal(keepsMarkdown(p("Packages", "W", "Resources", "X", "a.md")), true, "a package's Resources");
+  assert.equal(keepsMarkdown(p("Sources", "Resources", "a.md")), false, "only a project's or a package's");
+  assert.equal(keepsMarkdown(p("Packages", "W", "X", "Resources", "a.md")), false);
+});
+
+test("stripTree: a Resources folder, the project's or a package's, is never stripped", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "lr-strip-test-"));
+  const tree = path.join(dir, "tree");
+  try {
+    for (const f of ["Resources/HELP", "Packages/P/resources/X", "Sources/Resources"]) mkdirSync(path.join(tree, ...f.split("/")), { recursive: true });
+    writeFileSync(path.join(tree, "Settings"), "{}\n");
+    writeFileSync(path.join(tree, "Resources", "HELP", "a.twin"), "x = 1 ' kept\n");
+    writeFileSync(path.join(tree, "Packages", "P", "resources", "X", "b.bas"), "y = 2 ' kept\n");
+    writeFileSync(path.join(tree, "Sources", "Resources", "c.twin"), "z = 3 ' gone\n");
+    const r = stripTree(tree);
+    assert.equal(r.failures.length, 0);
+    assert.equal(r.sources, 1, "only Sources/Resources/c.twin is a source to strip");
+    assert.deepEqual([...r.changed.keys()], [path.join("Sources", "Resources", "c.twin")]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI: --drop-md keeps the root's CHANGELOG.md, from a tree and from a .twinproj, and a package's goes", () => {

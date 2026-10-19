@@ -80,7 +80,7 @@ Module WsCheck
         Do While i <= UBound(args)
             a = args(i)
             If a = "--help" Or a = "-h" Then
-                Out Launcher.Usage()
+                Out Launcher.Usage(args(1))
                 Return 0
             End If
             If a = "--burst" Then
@@ -382,7 +382,7 @@ Module WsCheck
         Do While i <= UBound(args)
             a = args(i)
             If a = "--help" Or a = "-h" Then
-                Out Launcher.Usage()
+                Out Launcher.Usage(args(1))
                 Return 0
             End If
             r = Launcher.TakeOption(args, i, "--arch", arch)
@@ -542,6 +542,10 @@ Module WsCheck
         Dim a As String
         Do While i <= UBound(args)
             a = args(i)
+            If a = "--help" Or a = "-h" Then
+                Out Launcher.Usage(args(1))
+                Return 0
+            End If
             r = Launcher.TakeOption(args, i, "--ide", ideArg)
             If r = 0 Then r = Launcher.TakeOption(args, i, "--trace", traceArg)
             If r < 0 Then Return 2

@@ -70,9 +70,6 @@ Module Session
     Private bReplied As Boolean
     Private bPushed As Boolean
     Private bReply As String             ' the doBuild reply, as JSON
-    Private bLines() As String           ' every console line the build's output events made
-    Private bLineCount As Long
-    Private bPartial As String           ' the text after the last line feed
     Private rBuilt As String             ' the file the build wrote
     Private rCompRunFailed As Boolean    ' the build wrote an exe, and the compiler's own run of the procedure failed (RunFinish)
     Private rCompRunMsg As String        ' that failure's line
@@ -80,8 +77,7 @@ Module Session
     Private rBuildLog() As String        ' the log, from "[BUILD] Starting..." on
     Private rBuildLogCount As Long
     Private rBuildSeen As Boolean        ' doBuild was sent
-    Private bCrashTimer As LongPtr       ' running while a NATIVE EXCEPTION line has been in the build's console (CRASH_GRACE_MS)
-    Private bCrashed As Boolean          ' that timer ended the build's wait: FinishBuild reports the line
+    Private bCrashed As Boolean          ' the crash timer ended the build's wait (CrashTimerProc): FinishBuild reports the line
     Private bCloseText As String         ' a connection closed during the build: the message FinishBuild gives when the log has no failure line
     Private bT0 As LongLong              ' Proc.NowTicks when doBuild was sent: the one clock of the build limit (Harness.BuildMs)
     Private bExecWaitMs As Long          ' how long RunWait waited for the Executing line (EXEC_START_MS, less what the build limit left)
@@ -106,12 +102,10 @@ Module Session
     Private tErrLine As Long             ' body.lineNumber
     Private tStalled As Boolean          ' a case did not answer in time: the compiler is busy with it, so it is not asked to shut down
 
-    ' tblaunch run (Step 3, NOTES.md): the console of a [RunAfterBuild] procedure, as tbrun captures it.
-    ' bRaw() is bLines() untrimmed (a printed line keeps its leading and trailing blanks, as tbrun's capture does).
+    ' tblaunch run (Step 3, NOTES.md): the console of a [RunAfterBuild] procedure, as tbrun captures it. The console's
+    ' lines, its clears, its stamps and the output cap are ConsoleStore's.
     Private Const TBRUN_SENTINEL As String = "[tbrun] the probe returned"
     Private Const AFTER_RETURN_TEXT As String = "[DEBUGGER] Waiting for remaining forms to close..."
-    Private Const EXECUTING_PREFIX As String = "[BUILD] Executing '"
-    Private Const MAX_OUTPUT_CHARS As Long = 16000000       ' the debuggee's text kept: 16 million characters, 32 MB in memory
     Private Const MAX_DEBUGGER_MESSAGE As Long = 83886080   ' the longest message the debugger channel may send, 80 MB (a flood arrives as ever larger ones)
     Private Const EXEC_START_MS As Long = 5000      ' how long after the build the Executing line may take (UNKNOWN: NOTES.md)
     Private Const PUSH_SETTLE_MS As Long = 250     ' build: how long output is read after push 236 when no reply came
@@ -121,45 +115,14 @@ Module Session
     Private oWrap As Boolean             ' the wrapper is added to a project folder's packed copy (Pack.SetWrap)
     Private oExpectSentinel As Boolean  ' --expect-sentinel: the project was wrapped (tbrun's wrapper); no sentinel is exit 5
     Private oSentinel As String          ' --sentinel: the line that says the procedure returned (TBRUN_SENTINEL; check_examples' dispatcher prints "[tbx-run] done")
-    Private bRaw() As String
-    Private bRawCount As Long
-    ' run --raw (contract 10): the console's timestamp column, kept beside the lines and never in them, so that the capture and
-    ' every check on it are the same with and without --raw. The page's console is a list of entries, each a stamp and a text
-    ' (debugOutputPartial): an entry stays open until a text ends with CR LF, and text that arrives while one is open is appended
-    ' to it and gets no stamp. The page tells its open entry by the entry's index, so the console's first entry (index 0) is never
-    ' open: Debug.Cls (clearDebugConsole) adds an empty stamped entry, which is that first one and takes no text (r45a, read from
-    ' the page), so the first line after a Debug.Cls has a stamp of its own. A stamp is the output event's `time`, else the local
-    ' time at arrival. bStamp(i) belongs to bRaw(i): the stamp of the entry that line starts, "" for a line inside an entry (a line
-    ' after a line feed in its text, or text appended to it).
+    ' run --raw (contract 10): the console's timestamp column (ConsoleStore.LineStamp).
     Private oRaw As Boolean              ' set by SetRaw
-    Private bStamp() As String
-    Private bStampCount As Long
-    Private bItemCount As Long           ' the entries the page's console holds (counted from the last Debug.Cls; it starts with one: the IDE's own lines)
-    Private bItemOpen As Boolean         ' the page's partial entry is open
-    Private bPendStamp As String         ' the stamp of the entry whose first line has not begun, "" when none waits
-    Private bLineStamp As String         ' the stamp of the line being built in bPartial
-    Private rRunStamp() As String        ' bStamp, for the lines of rRunOut
-    Private cStart As Long               ' index in bLines of the first line since the last clear
-    Private rErased() As String          ' every line a clearDebugConsole event removed, oldest first
-    Private rErasedCount As Long
-    Private eExecIdx As Long             ' index in rErased of the last Executing line there, -1 for none
-    Private bExecSeen As Boolean
-    Private bExecLine As String          ' the last Executing line
+    Private rRunStamp() As String        ' ConsoleStore.LineStamp, for the lines of rRunOut
     Private bSentinel As Boolean
     Private bLastOut As LongLong         ' Proc.NowTicks of the last output or clear event
     Private bStopped As Long             ' stopped_execution events seen during the build and the run (counted, not used)
-    Private bClears As Long
     Private bRunTimedOut As Boolean
-    ' The output cap (--max-output): the debuggee's lines kept are at most oMaxLines and MAX_OUTPUT_CHARS characters;
-    ' past either, bTruncated is set, no line is stored and bDropped counts the line feeds that went by.
-    ' A run's debuggee lines (from bDebFrom on) are kept in bRaw only: bLines holds vbNullString there and
-    ' LineAt trims the raw line on demand, so each line costs one copy, not two.
-    Private oMaxLines As Long = 200000
-    Private bTruncated As Boolean
-    Private bDropped As Long
-    Private bStoredChars As Double
-    Private bFirstDeb As Long = -1       ' index of the first line after the Executing line
-    Private bDebFrom As Long = -1        ' the same, for a run: bLines is not filled from there on
+    Private oMaxLines As Long = 200000   ' --max-output: the output cap (ConsoleStore)
     Private bTruncNoted As Boolean
     Private bMsgTooBig As Boolean       ' the debugger channel sent a message longer than MAX_DEBUGGER_MESSAGE (close code 1009)
     Private bExecTicks As LongLong       ' Proc.NowTicks when the Executing line was seen
@@ -209,18 +172,6 @@ Module Session
     Private Declare PtrSafe Function SsDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
     Private Declare PtrSafe Function SsSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
     Private Declare PtrSafe Function SsKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
-    Private Declare PtrSafe Sub SsGetLocalTime Lib "kernel32" Alias "GetLocalTime" (ByRef lpSystemTime As SsSystemTime)
-
-    Private Type SsSystemTime
-        wYear As Integer
-        wMonth As Integer
-        wDayOfWeek As Integer
-        wDay As Integer
-        wHour As Integer
-        wMinute As Integer
-        wSecond As Integer
-        wMilliseconds As Integer
-    End Type
 
     ' ---- the options and the result ---------------------------------------------------
 
@@ -316,14 +267,34 @@ Module Session
     ' ---- the compile-done rule (CompileDone.twin holds its state) -------------------------
 
     Private settling As Boolean          ' the settle window is being waited for: StageCheck does not end the loop
-    Private crashText As String
-    Private crashTimer As LongPtr
+    Private crashText As String          ' the first NATIVE EXCEPTION line outside the build (the load or the compile)
+    Private crashTimer As LongPtr        ' running for CRASH_GRACE_MS after a NATIVE EXCEPTION line (StartCrashTimer)
 
     ' ================================================================================
     ' Compile
     ' ================================================================================
 
-    ' Compiles the project and keeps the result for ResultJson and ResultText. Returns the exit code.
+    ' Compiles the project and keeps the result for ResultJson and ResultText. Returns the exit code, rExit, decided in
+    ' this order, each step only over what the steps before it left:
+    '   1. The first failure wins and ends the run (sFail, which sets rFailed): 2 the harness or a refusal, 3 the compile
+    '      never settled (2 for run, whose 3 is tbrun's "no output"), 4 the compiler crashed. Only step 5's crash
+    '      changes it.
+    '   2. The compile done (the end of RunStages): 4 a crash line, 1 errors, 0 clean.
+    '   3. The version gate: a 0 or a 1 becomes 2 (a refusal); any other code keeps it, and the refusal is a note.
+    '   4. build and run, only after a 0 (RunBuild, FinishBuild): 5 the build failed, never started, or had an LLVM
+    '      refusal, whether the exe was written or not.
+    '   5. run (RunFinish, once a build was asked for): 4 a crash in the build or the run, over any code; a 5 that is
+    '      not an LLVM refusal becomes 2 (tbrun's code); then, only over a 0: 2 a failure line in the console, 3 no
+    '      [RunAfterBuild] procedure ran or it printed nothing, 5 the capture was truncated or the procedure ended
+    '      before it returned.
+    '   6. run --tests (RunTests, in place of steps 4 and 5), over a 0 or a 1 (compile errors are not the end): 0 every
+    '      case passed, 7 a case failed; before the cases, 2 when LLVM is in play and the licence result never came or
+    '      refuses LLVM (LicenceGate). A connection's failure is step 1's.
+    ' One step comes after this function, in LaunchCmd, and changes only the code it returns, not rExit:
+    '   7. run --exe (LaunchCmd.RunExe): over a 0, 3, 5 or an exe-writing 2: no exe 2; a 3 becomes 0, and a 0 becomes
+    '      the exe's verdict (6).
+    ' That code is the process's, and ResultJson writes it as `exit`; rExit is what text output and the build's fields
+    ' read.
     Public Function Compile(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutMs As Long) As Long
         ResetState
         oTimeoutMs = TimeoutMs
@@ -470,6 +441,8 @@ Module Session
         CompileDone.ClearRule
         settling = False
         crashText = ""
+        ' a timer the previous Compile left running would fire in this one's stages
+        If crashTimer <> 0 Then SsKillTimer 0, crashTimer
         crashTimer = 0
         lvOn = Harness.LivenessOn()
         lvRule = ""
@@ -480,6 +453,7 @@ Module Session
         lvCrashArmed = False
         lvCrashT0 = 0
         lvLastOut = 0
+        If lvTimer <> 0 Then SsKillTimer 0, lvTimer
         lvTimer = 0
         lvStopEvent = ""
         lvStopText = ""
@@ -488,7 +462,7 @@ Module Session
         ResetBuildRun
     End Sub
 
-    ' The build's and the run's state, to the values a process starts with (eExecIdx and rReturned to -1, as SetRun had
+    ' The build's and the run's state, to the values a process starts with (rReturned to -1, as SetRun had
     ' them). Every module variable is reset here or in ResetState, or is one of: an option (o*, set before Compile); an
     ' array whose count is reset (its items are never read past the count); or an input Compile assigns before any use
     ' (rStub, rDep, rLaa, projectPath, inFolder, inPacked, installRoot, licence, workDir, commonDir, langBytes,
@@ -499,15 +473,12 @@ Module Session
         bReplied = False
         bPushed = False
         bReply = ""
-        bLineCount = 0
-        bPartial = ""
         rBuilt = ""
         rCompRunFailed = False
         rCompRunMsg = ""
         rLogFailMsg = ""
         rBuildLogCount = 0
         rBuildSeen = False
-        bCrashTimer = 0
         bCrashed = False
         bCloseText = ""
         bT0 = 0
@@ -521,27 +492,11 @@ Module Session
         tError = ""
         tErrLine = 0
         tStalled = False
-        bRawCount = 0
-        bStampCount = 0
-        bItemCount = 1
-        bItemOpen = False
-        bPendStamp = ""
-        bLineStamp = ""
-        cStart = 0
-        rErasedCount = 0
-        eExecIdx = -1
-        bExecSeen = False
-        bExecLine = ""
+        ConsoleStore.ResetConsole oRaw, oRun, oMaxLines
         bSentinel = False
         bLastOut = 0
         bStopped = 0
-        bClears = 0
         bRunTimedOut = False
-        bTruncated = False
-        bDropped = 0
-        bStoredChars = 0
-        bFirstDeb = -1
-        bDebFrom = -1
         bTruncNoted = False
         bMsgTooBig = False
         bExecTicks = 0
@@ -664,10 +619,7 @@ Module Session
         settling = False
         phase = PH_END
         PhaseEnd "compile"
-        If crashTimer <> 0 Then
-            SsKillTimer 0, crashTimer
-            crashTimer = 0
-        End If
+        StopCrashTimer
         LvStopTimer
         BuildRows
         If Len(crashText) > 0 Then
@@ -1044,12 +996,12 @@ Oops:
             sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")"
             Exit Sub
         End If
-        If phase = PH_BUILD And ch = ccDebugger And bExecSeen And Code = WebSocket.WS_CLOSE_TOO_BIG Then
+        If phase = PH_BUILD And ch = ccDebugger And ConsoleStore.ExecSeen() And Code = WebSocket.WS_CLOSE_TOO_BIG Then
             ' the debugger channel sent a message longer than MAX_DEBUGGER_MESSAGE: a flood of the procedure's
             ' output (the compiler batches what it has not sent, so the messages grow). Not a crash: the capture
             ' ends here, as when the cap is reached.
             bMsgTooBig = True
-            bTruncated = True
+            ConsoleStore.MarkTruncated
             phase = PH_END
             FinishBuild
             rFailed = True
@@ -1443,7 +1395,7 @@ Oops:
                 ' console and the sockets close a moment later. The compile gets 2 s to finish anyway.
                 crashText = Left$(ConsoleText.CleanText(o.StrValue), 160)
                 If Len(crashText) = 0 Then crashText = "NATIVE EXCEPTION"
-                crashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf CrashTimerProc)
+                StartCrashTimer
             End If
         ElseIf It.Name = "clearDebugConsole" Then
             ' Debug.Cls (PROTOCOL-verified.md: a bodiless event between the outputs around it)
@@ -1462,10 +1414,10 @@ Oops:
                 If It.Name = "stopped_execution" Then bStopped += 1
                 Dim ownStop As Boolean = False
                 If Not body Is Nothing Then ownStop = Not body.Find("threadId") Is Nothing
-                If lvOn And oRun And bExecSeen And Len(lvStopEvent) = 0 And Not ownStop Then
+                If lvOn And oRun And ConsoleStore.ExecSeen() And Len(lvStopEvent) = 0 And Not ownStop Then
                     If Trace.IsOn() Then Trace.Log "liveness R2: " & It.Name & " with no threadId after the Executing line: not the procedure's end"
                 End If
-                If lvOn And oRun And bExecSeen And Len(lvStopEvent) = 0 And ownStop Then
+                If lvOn And oRun And ConsoleStore.ExecSeen() And Len(lvStopEvent) = 0 And ownStop Then
                     lvStopEvent = It.Name
                     lvStopTicks = Proc.NowTicks()
                     If Not body Is Nothing Then
@@ -1543,7 +1495,7 @@ Oops:
     End Function
 
     ' R1's drain. Windows calls this, so it handles its own errors (Guard.twin). In the compile (or setup) the stage
-    ' ends with exit 4; in the build it only ends the build's wait, as BuildCrashTimerProc does, and the log decides.
+    ' ends with exit 4; in the build it only ends the build's wait, as CrashTimerProc does, and the log decides.
     Private Sub LvTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
         On Error GoTo Oops
         If phase = PH_END Or rFailed Or Not lvCrashArmed Or (phase = PH_BUILD And bCrashed) Then
@@ -1577,13 +1529,40 @@ Oops:
         Return s & "}"
     End Function
 
+    ' ---- the crash timer -------------------------------------------------------------------
+    ' A NATIVE EXCEPTION line: the compiler crashed, and its connections may stay open a while (the crash writes the
+    ' line, then the compiler restarts). The stage gets CRASH_GRACE_MS to finish anyway: the load or the compile (a
+    ' line in an output event, crashText), or the build (a line in its console, as tbbuild waits two seconds for a
+    ' success line after it). One timer serves both, because they never overlap: the compile's end stops it, and no
+    ' message is read between that and the build's start.
+
+    Private Sub StartCrashTimer()
+        If crashTimer <> 0 Then Exit Sub
+        crashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf CrashTimerProc)
+    End Sub
+
+    Private Sub StopCrashTimer()
+        If crashTimer = 0 Then Exit Sub
+        SsKillTimer 0, crashTimer
+        crashTimer = 0
+    End Sub
+
     ' Windows calls this, so it handles its own errors (Guard.twin): an error raised here could not
-    ' reach a handler above it, only the runtime's box.
+    ' reach a handler above it, only the runtime's box. In the load or the compile the run fails with exit 4. In the
+    ' build it only ends the wait: FinishBuild reads the log, where a success line wins and otherwise the first failure
+    ' line (a NATIVE EXCEPTION one included) is the message, with exit 5.
     Private Sub CrashTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
         On Error GoTo Oops
         SsKillTimer 0, TimerId
+        ' a message KillTimer did not take back: the timer it was for has been stopped
+        If TimerId <> crashTimer Then Exit Sub
         crashTimer = 0
         If phase = PH_END Then Exit Sub
+        If phase = PH_BUILD Then
+            bCrashed = True
+            If inRun Then WebSocket.StopLoop
+            Exit Sub
+        End If
         sFail 4, "the compiler crashed: " & crashText
         Exit Sub
 Oops:
@@ -1776,13 +1755,14 @@ Oops:
     End Function
 
     ' The object of headless.mjs's --json, one run of it, for tblaunch's own run: the same keys where
-    ' there is the same thing to say, on one line. Extra is the verb's own fields (",""built"":...", LaunchCmd), added
-    ' at the end of the run object.
-    Public Function ResultJson(ByVal Project As String, Optional ByVal Extra As String = "") As String
+    ' there is the same thing to say, on one line. ExitCode is the process's final code (LaunchCmd's, after --exe):
+    ' it is `exit`, and `failed` is true exactly when it is 2 or more (contract 3.2). Extra is the verb's own fields
+    ' (",""built"":...", LaunchCmd), added at the end of the run object.
+    Public Function ResultJson(ByVal Project As String, ByVal ExitCode As Long, Optional ByVal Extra As String = "") As String
         Dim b As New JsonBuf
         Dim i As Long
         b.Append "{""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""timeouts"":" & Harness.TimeoutsJson()
-        b.Append ",""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(rExit)
+        b.Append ",""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(ExitCode)
         b.Append ",""message"":" & JsonOrNull(rMessage)
         b.Append ",""stub"":" & JsonOrNull(rStub)
         If Len(rStubCmd) > 0 Then b.Append ",""stubCommand"":" & Json.Quote(rStubCmd)
@@ -1831,7 +1811,7 @@ Oops:
             b.Append Json.Quote(noteList(i))
         Next
         b.Append "],""dialogs"":[],""leftover"":[" & IIf(Len(rLeftover) > 0, Json.Quote(rLeftover), "") & "]"
-        If rFailed And rExit >= 2 Then b.Append ",""failed"":true"
+        If ExitCode >= 2 Then b.Append ",""failed"":true"
         If rExited Then b.Append ",""exited"":{""code"":" & CStr(rExitCode) & "}"
         If cp.Pid <> 0 Then
             ' contract 7: the process started (the stub, or --stub's program), its own exit code (null when this program
@@ -2105,7 +2085,7 @@ Oops:
         End If
         ok = Wait(BuildLeftMs(Harness.BuildMs()))
         If rFailed Then Exit Sub
-        If oRun And bExecSeen Then
+        If oRun And ConsoleStore.ExecSeen() Then
             ' the procedure is running: RunWait below waits for it, not for the reply or push 236
             bStage = BS_RUN
         ElseIf bReplied Then
@@ -2408,8 +2388,11 @@ Oops:
     ' A binary's linker success line is in the console: the procedure can run. (A package does not run one.)
     Private Function HasSuccessLine() As Boolean
         Dim i As Long
-        For i = 0 To bLineCount - 1
-            If ConsoleText.StartsWith(bLines(i), BuildLogRule.OK_PREFIX) Then Return True
+        Dim n As Long = ConsoleStore.ConsoleLineCount()
+        ' a run's debuggee lines are not the build's
+        If ConsoleStore.DebuggeeFrom() >= 0 Then n = ConsoleStore.DebuggeeFrom()
+        For i = 0 To n - 1
+            If ConsoleText.StartsWith(ConsoleStore.LineTrimmed(i), BuildLogRule.OK_PREFIX) Then Return True
         Next
         Return False
     End Function
@@ -2442,13 +2425,13 @@ Oops:
             If BuildLeftMs(0) < bExecWaitMs Then bExecWaitMs = BuildLeftMs(0)
         End If
         bWaitT0 = t0
-        Do While Not bExecSeen
+        Do While Not ConsoleStore.ExecSeen()
             If ElapsedMs(t0) >= bExecWaitMs Then Exit Do
             If bCrashed Then Exit Do
             ok = Wait(100)
             If rFailed Then Exit Sub
         Loop
-        If Not bExecSeen Then
+        If Not ConsoleStore.ExecSeen() Then
             If lvR6 And Not bCrashed Then LvFire "R6", ElapsedMs(bOkTicks), "success line", "", ""
             Exit Sub
         End If
@@ -2458,7 +2441,7 @@ Oops:
         PhaseBegin "compilerRun", bExecTicks
         waitingFor = "the [RunAfterBuild] procedure's output"
         Do
-            If bSentinel Or bCrashed Or bTruncated Then Exit Do
+            If bSentinel Or bCrashed Or ConsoleStore.IsTruncated() Then Exit Do
             If Len(lvStopEvent) > 0 Then
                 ' R2: the procedure stopped; its output is all read
                 LvFire "R2", MsLong(bExecTicks, lvStopTicks), "Executing line", lvStopEvent, lvStopText
@@ -2487,7 +2470,7 @@ Oops:
     Private Sub RunClockCheck()
         If Not inRun Then Exit Sub
         If bStage <> BS_RUN Then Exit Sub
-        If Not bExecSeen Then
+        If Not ConsoleStore.ExecSeen() Then
             If ElapsedMs(bWaitT0) >= bExecWaitMs Then WebSocket.StopLoop
         ElseIf ElapsedMs(bExecTicks) >= oRunTimeoutMs Then
             WebSocket.StopLoop
@@ -2496,69 +2479,18 @@ Oops:
         End If
     End Sub
 
-    ' A clearDebugConsole event (Debug.Cls sends one between the outputs around it): the console's lines so far
-    ' move to rErased, as tbrun's keepClears keeps what each clear erases.
+    ' A clearDebugConsole event (Debug.Cls sends one between the outputs around it): the console's lines so far are
+    ' erased (ConsoleStore.TakeClear), as tbrun's keepClears keeps what each clear erases.
     Private Sub BuildClear()
-        Dim i As Long
-        bClears += 1
         bLastOut = Proc.NowTicks()
-        If Len(ConsoleText.JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
-        bPartial = ""
-        ' the page clears, then adds an empty entry (event_clearDebugConsole): the first of the cleared console, so it takes no
-        ' text. An entry left open by the text before the clear stays "open" in the page, which then appends to nothing: the
-        ' text up to its CR LF is lost there (a page defect, not modelled: the lines are kept), and the console holds no entry.
-        bLineStamp = ""
-        bPendStamp = ""
-        If bItemOpen Then bItemCount = 0 Else bItemCount = 1
-        For i = cStart To bLineCount - 1
-            If ConsoleText.StartsWith(LineAt(i), EXECUTING_PREFIX) Then eExecIdx = rErasedCount
-            AddTo rErased, rErasedCount, bRaw(i)
-        Next
-        cStart = bLineCount
-    End Sub
-
-    ' The page's own stamp for an entry that has no `time`: the local time at arrival, HH:MM:SS.mmm (GetJsTimeStamp).
-    Private Function LocalStamp() As String
-        Dim st As SsSystemTime
-        SsGetLocalTime st
-        Return Right$("0" & CStr(st.wHour), 2) & ":" & Right$("0" & CStr(st.wMinute), 2) & ":" & Right$("0" & CStr(st.wSecond), 2) & "." & Right$("00" & CStr(st.wMilliseconds), 3)
-    End Function
-
-    Private Sub AddBuildLine(ByVal Raw As String)
-        Dim s As String = Raw
-        If Right$(s, 1) = vbCr Then s = Left$(s, Len(s) - 1)
-        If bExecSeen Then
-            ' the debuggee's lines: the cap
-            If bTruncated Then
-                bDropped += 1
-                Exit Sub
-            End If
-            If bLineCount - bFirstDeb >= oMaxLines Or bStoredChars + Len(s) > MAX_OUTPUT_CHARS Then
-                bTruncated = True
-                bDropped = 1
-                Exit Sub
-            End If
-            bStoredChars += Len(s)
-        End If
-        AddTo bRaw, bRawCount, s
-        If oRaw Then
-            AddTo bStamp, bStampCount, bLineStamp
-            bLineStamp = ""
-        End If
-        If bDebFrom >= 0 Then AddTo bLines, bLineCount, vbNullString Else AddTo bLines, bLineCount, ConsoleText.JsTrim(Raw)
+        ConsoleStore.TakeClear
     End Sub
 
     ' What a truncated capture says about itself (the message of exit 5, and the one line on standard error).
     Private Function TruncatedText() As String
-        Dim t As String = "the procedure printed more than the capture keeps (" & CStr(oMaxLines) & " lines or " & CStr(MAX_OUTPUT_CHARS \ 1000000) & " million characters: --max-output)"
+        Dim t As String = "the procedure printed more than the capture keeps (" & CStr(oMaxLines) & " lines or " & CStr(ConsoleStore.MAX_OUTPUT_CHARS \ 1000000) & " million characters: --max-output)"
         If bMsgTooBig Then t = "the procedure printed faster than the capture can take it (the debugger sent a message of more than " & CStr(MAX_DEBUGGER_MESSAGE \ 1048576) & " MB)"
-        Return t & "; the capture ends there and the run was stopped as a run timeout stops it; " & CStr(bDropped) & " later line(s) were dropped"
-    End Function
-
-    ' The trimmed line I: bLines holds it, except for a run's debuggee lines, which only bRaw holds.
-    Private Function LineAt(ByVal I As Long) As String
-        If bDebFrom >= 0 And I >= bDebFrom Then Return ConsoleText.JsTrim(bRaw(I))
-        Return bLines(I)
+        Return t & "; the capture ends there and the run was stopped as a run timeout stops it; " & CStr(ConsoleStore.DroppedLines()) & " later line(s) were dropped"
     End Function
 
     ' tbrun's judgement of a capture (scripts/tbrun.mjs, checkCapture and the code after it), once the build
@@ -2566,27 +2498,27 @@ Oops:
     ' is kept in rRunOut whatever the exit code.
     Private Sub RunFinish()
         Dim i As Long
-        Dim lo As Long = cStart
-        Dim hi As Long = bLineCount - 1
+        Dim lo As Long = ConsoleStore.ClearStart()
+        Dim hi As Long = ConsoleStore.ConsoleLineCount() - 1
         Dim sentAt As Long = -1
         Dim afterOk As Boolean = True
         Dim bad As String
         Dim printed As Long
         ' the capture: lines since the last clear, blank ends trimmed (tbrun's strip)
         Do While lo <= hi
-            If Len(LineAt(lo)) > 0 Then Exit Do
+            If Len(ConsoleStore.LineTrimmed(lo)) > 0 Then Exit Do
             lo += 1
         Loop
         Do While hi >= lo
-            If Len(LineAt(hi)) > 0 Then Exit Do
+            If Len(ConsoleStore.LineTrimmed(hi)) > 0 Then Exit Do
             hi -= 1
         Loop
         For i = lo To hi
-            If ConsoleText.SameText(bRaw(i), oSentinel) Then sentAt = i
+            If ConsoleText.SameText(ConsoleStore.LineRaw(i), oSentinel) Then sentAt = i
         Next
         If sentAt >= 0 Then
             For i = sentAt + 1 To hi
-                If Not ConsoleText.SameText(bRaw(i), AFTER_RETURN_TEXT) Then afterOk = False
+                If Not ConsoleText.SameText(ConsoleStore.LineRaw(i), AFTER_RETURN_TEXT) Then afterOk = False
             Next
         End If
         If sentAt >= 0 And afterOk Then
@@ -2600,8 +2532,8 @@ Oops:
         Dim stampCount As Long = 0
         For i = lo To hi
             If Not (i = sentAt And rReturned = 1) Then
-                AddTo rRunOut, rRunOutCount, bRaw(i)
-                If oRaw Then AddTo rRunStamp, stampCount, bStamp(i)
+                AddTo rRunOut, rRunOutCount, ConsoleStore.LineRaw(i)
+                If oRaw Then AddTo rRunStamp, stampCount, ConsoleStore.LineStamp(i)
             End If
         Next
         If rReturned = 1 Then printed = sentAt - lo Else printed = rRunOutCount
@@ -2632,38 +2564,38 @@ Oops:
         ' the build log's (BuildLogFailure), and every line is read, so that a later one after Executing is found.
         Dim firstFail As Long = -1
         For i = lo To hi
-            If ConsoleText.IsFailureLine(LineAt(i)) Then
+            If ConsoleText.IsFailureLine(ConsoleStore.LineTrimmed(i)) Then
                 If firstFail < 0 Then firstFail = i
                 If Len(rBuilt) = 0 Then Exit For
                 If FailureIsCompilerRun(i, lo) Then
                     If Not rCompRunFailed Then
                         rCompRunFailed = True
-                        rCompRunMsg = LineAt(i)
+                        rCompRunMsg = ConsoleStore.LineTrimmed(i)
                     End If
                 ElseIf Len(rLogFailMsg) = 0 Then
-                    rLogFailMsg = LineAt(i)
+                    rLogFailMsg = ConsoleStore.LineTrimmed(i)
                 End If
             End If
         Next
         If firstFail >= 0 Then
             rExit = 2
-            rMessage = "the build or the procedure's code generation failed, so the procedure never ran; the console holds the IDE's build log, not its output: " & LineAt(firstFail)
+            rMessage = "the build or the procedure's code generation failed, so the procedure never ran; the console holds the IDE's build log, not its output: " & ConsoleStore.LineTrimmed(firstFail)
             Exit Sub
         End If
-        If eExecIdx >= 0 Then
-            For i = eExecIdx + 1 To rErasedCount - 1
-                If ConsoleText.IsFailureLine(ConsoleText.JsTrim(rErased(i))) Then
+        If ConsoleStore.ErasedExecIdx() >= 0 Then
+            For i = ConsoleStore.ErasedExecIdx() + 1 To ConsoleStore.ErasedCount() - 1
+                If ConsoleText.IsFailureLine(ConsoleText.JsTrim(ConsoleStore.ErasedLine(i))) Then
                     rExit = 2
-                    rMessage = "the procedure's Debug.Cls erased a failure the IDE reported as the procedure started: " & ConsoleText.JsTrim(rErased(i))
+                    rMessage = "the procedure's Debug.Cls erased a failure the IDE reported as the procedure started: " & ConsoleText.JsTrim(ConsoleStore.ErasedLine(i))
                     If Len(rBuilt) > 0 Then
                         rCompRunFailed = True
-                        rCompRunMsg = ConsoleText.JsTrim(rErased(i))
+                        rCompRunMsg = ConsoleText.JsTrim(ConsoleStore.ErasedLine(i))
                     End If
                     Exit Sub
                 End If
             Next
         End If
-        If Not bExecSeen Then
+        If Not ConsoleStore.ExecSeen() Then
             rExit = 3
             If lvRule = "R6" Then
                 rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build's success line" & LvSuffix("R6")
@@ -2672,12 +2604,12 @@ Oops:
             End If
             Exit Sub
         End If
-        If bTruncated Then
+        If ConsoleStore.IsTruncated() Then
             rExit = 5
             rMessage = TruncatedText()
             Exit Sub
         End If
-        If printed = 0 And eExecIdx >= 0 And rReturned <> 0 Then
+        If printed = 0 And ConsoleStore.ErasedExecIdx() >= 0 And rReturned <> 0 Then
             rExit = 3
             rMessage = "the procedure ran but printed nothing after its last Debug.Cls"
             Exit Sub
@@ -2716,10 +2648,10 @@ Oops:
     ' codegen line anywhere, or any failure line after the "[BUILD] Executing" line (in the capture, or erased by a clear).
     Private Function FailureIsCompilerRun(ByVal I As Long, ByVal Lo As Long) As Boolean
         Dim j As Long
-        If ConsoleText.StartsWith(LineAt(I), "[LLVM] codegen error occurred when compiling ") Then Return True
-        If eExecIdx >= 0 Then Return True
+        If ConsoleText.StartsWith(ConsoleStore.LineTrimmed(I), "[LLVM] codegen error occurred when compiling ") Then Return True
+        If ConsoleStore.ErasedExecIdx() >= 0 Then Return True
         For j = Lo To I - 1
-            If ConsoleText.StartsWith(LineAt(j), EXECUTING_PREFIX) Then Return True
+            If ConsoleText.StartsWith(ConsoleStore.LineTrimmed(j), ConsoleStore.EXECUTING_PREFIX) Then Return True
         Next
         Return False
     End Function
@@ -2769,15 +2701,15 @@ Oops:
             b.Append "]"
         End If
         b.Append ",""erased"":["
-        For i = 0 To rErasedCount - 1
+        For i = 0 To ConsoleStore.ErasedCount() - 1
             If i > 0 Then b.Append ","
-            b.Append Json.Quote(rErased(i))
+            b.Append Json.Quote(ConsoleStore.ErasedLine(i))
         Next
-        b.Append "],""executing"":" & JsonOrNull(bExecLine)
+        b.Append "],""executing"":" & JsonOrNull(ConsoleStore.ExecLine())
         b.Append ",""returned"":" & IIf(rReturned < 0, "null", IIf(rReturned = 1, "true", "false"))
         b.Append ",""timedOut"":" & BoolJson(bRunTimedOut)
-        b.Append ",""truncated"":" & BoolJson(bTruncated) & ",""droppedLines"":" & CStr(bDropped) & ",""maxOutputLines"":" & CStr(oMaxLines)
-        b.Append ",""clears"":" & CStr(bClears)
+        b.Append ",""truncated"":" & BoolJson(ConsoleStore.IsTruncated()) & ",""droppedLines"":" & CStr(ConsoleStore.DroppedLines()) & ",""maxOutputLines"":" & CStr(oMaxLines)
+        b.Append ",""clears"":" & CStr(ConsoleStore.ClearCount())
         b.Append ",""compilerRun"":{""failed"":" & BoolJson(rCompRunFailed) & ",""message"":" & JsonOrNull(rCompRunMsg) & "}"
         b.Append ",""buildLogFailure"":" & JsonOrNull(rLogFailMsg)
         b.Append ",""stoppedExecution"":" & CStr(bStopped)
@@ -2785,66 +2717,29 @@ Oops:
         Return b.Value()
     End Function
 
-    ' One output event of the build: the compiler's lines (up to the Executing line) as the console shows them. The
-    ' page takes an output's text as HTML only when its colour is HTML_OUTPUT_COLOR (the "Launch EXE / Open Folder"
-    ' link line, AsHtml), so only that text has its tags dropped and its character references decoded; any other
-    ' text is escaped by the page and shown as written, a "<" or "&" included. The debuggee's lines after the
-    ' Executing line are taken raw, because the
-    ' debugger channel carries a Debug.Print as written (the pages state "<r/>", not "" or "&lt;r/&gt;"). Split
-    ' into lines at the line feeds, each trimmed as tbbuild's console reader trims.
+    ' One output event of the build: ConsoleStore takes its text (TakeOutput), and each line it added is looked at here:
+    ' a crash line starts the crash timer, the success line starts R6's clock, an Executing line ends the wait for it,
+    ' and a run's sentinel line ends the run's wait (BuildCheck).
     Private Sub BuildOutput(ByVal Html As String, Optional ByVal EvTime As String = "", Optional ByVal AsHtml As Boolean = False)
-        Dim text As String = Html
-        If AsHtml And Not bExecSeen Then text = ConsoleText.PlainText(Html)
-        Dim p As Long
+        Dim i As Long
         Dim ln As String
-        If Trace.IsOn() Then Trace.Log "build output: " & Left$(Replace(text, vbCrLf, "|"), 200)
+        If Trace.IsOn() Then Trace.Log "build output: " & Left$(Replace(IIf(AsHtml And Not ConsoleStore.ExecSeen(), ConsoleText.PlainText(Html), Html), vbCrLf, "|"), 200)
         bLastOut = Proc.NowTicks()
-        If bTruncated Then
+        If ConsoleStore.IsTruncated() Then
             ' past the cap: the lines are only counted (a flood's frames are large, so nothing else is done with them)
-            bDropped += ConsoleText.CountLf(text, 1)
+            ConsoleStore.TakeOutput Html, EvTime, AsHtml
             If oRun And inRun Then WebSocket.StopLoop
             Exit Sub
         End If
-        If oRaw Then
-            ' debugOutputPartial: an entry is new, with a stamp, only when none is open; it stays open unless the text ends with CR LF
-            If bItemOpen Then
-                bItemOpen = Right$(Html, 2) <> vbCrLf
-            Else
-                If Len(EvTime) > 0 Then bPendStamp = EvTime Else bPendStamp = LocalStamp()
-                ' the page tests the open entry's index for truth, so an entry at index 0 is never open
-                bItemOpen = (Right$(Html, 2) <> vbCrLf) And bItemCount > 0
-                bItemCount += 1
-            End If
-            If Len(bPartial) = 0 And Len(text) > 0 Then
-                bLineStamp = bPendStamp
-                bPendStamp = ""
-            End If
-        End If
-        bPartial = bPartial & text
-        Dim start As Long = 1
-        Do
-            p = InStr(start, bPartial, vbLf)
-            If p = 0 Then Exit Do
-            AddBuildLine Mid$(bPartial, start, p - start)
-            start = p + 1
-            If bTruncated Then
-                bDropped += ConsoleText.CountLf(bPartial, start)
-                start = Len(bPartial) + 1
-                If oRun And inRun Then WebSocket.StopLoop
-                Exit Do
-            End If
-            ln = LineAt(bLineCount - 1)
-            If BuildLogRule.IsCrashLine(ln) Then StartBuildCrashTimer
-            If bOkTicks = 0 And Not bExecSeen Then
+        Dim first As Long = ConsoleStore.TakeOutput(Html, EvTime, AsHtml)
+        For i = first To ConsoleStore.ConsoleLineCount() - 1
+            ln = ConsoleStore.LineTrimmed(i)
+            If BuildLogRule.IsCrashLine(ln) Then BuildCrashLine
+            ' the success line before the Executing line (R6)
+            If bOkTicks = 0 And (ConsoleStore.FirstDebuggee() < 0 Or i < ConsoleStore.FirstDebuggee()) Then
                 If ConsoleText.StartsWith(ln, BuildLogRule.OK_PREFIX) Then bOkTicks = Proc.NowTicks()
             End If
-            If ConsoleText.StartsWith(ln, EXECUTING_PREFIX) Then
-                If Not bExecSeen Then
-                    bFirstDeb = bLineCount
-                    If oRun Then bDebFrom = bLineCount
-                End If
-                bExecSeen = True
-                bExecLine = ln
+            If ConsoleText.StartsWith(ln, ConsoleStore.EXECUTING_PREFIX) Then
                 bExecTicks = Proc.NowTicks()
                 ' end the wait for this line at once: under a flood the 100 ms slice's timer message never comes
                 ' (a run's build wait ends here too: push 236 and the doBuild reply come only after the procedure
@@ -2853,36 +2748,20 @@ Oops:
                 If inRun And (bStage = BS_RUN Or (bStage = BS_REPLY And oRun)) Then WebSocket.StopLoop
             End If
             If oRun Then
-                If ConsoleText.SameText(bRaw(bRawCount - 1), oSentinel) Then bSentinel = True
+                If ConsoleText.SameText(ConsoleStore.LineRaw(i), oSentinel) Then bSentinel = True
             End If
-        Loop
-        bPartial = Mid$(bPartial, start)
-        If BuildLogRule.IsCrashLine(bPartial) Then StartBuildCrashTimer
+        Next
+        ' this output reached the cap: a run's wait ends
+        If ConsoleStore.IsTruncated() And oRun And inRun Then WebSocket.StopLoop
+        If BuildLogRule.IsCrashLine(ConsoleStore.PartialText()) Then BuildCrashLine
         If bSentinel Then BuildCheck
     End Sub
 
-    ' A NATIVE EXCEPTION line in the build's console: the compiler crashed, and the connections may stay open
-    ' (the crash writes the line, then the compiler restarts). tbbuild decides after two seconds with no success
-    ' line after it; so does this, through BuildCrashTimerProc.
-    Private Sub StartBuildCrashTimer()
-        If bCrashTimer <> 0 Then Exit Sub
-        bCrashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf BuildCrashTimerProc)
+    ' A NATIVE EXCEPTION line in the build's console (the crash timer, CrashTimerProc).
+    Private Sub BuildCrashLine()
+        If crashTimer <> 0 Then Exit Sub
+        StartCrashTimer
         If Trace.IsOn() Then Trace.Log "build: a NATIVE EXCEPTION line; the build's wait ends in " & CStr(CRASH_GRACE_MS) & " ms unless it finishes first"
-    End Sub
-
-    ' Windows calls this, so it handles its own errors (Guard.twin). It only ends the wait: FinishBuild reads the
-    ' log, where a success line wins and otherwise the first failure line (a NATIVE EXCEPTION one included) is the
-    ' message, with exit 5.
-    Private Sub BuildCrashTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
-        On Error GoTo Oops
-        SsKillTimer 0, TimerId
-        bCrashTimer = 0
-        If phase <> PH_BUILD Then Exit Sub
-        bCrashed = True
-        If inRun Then WebSocket.StopLoop
-        Exit Sub
-Oops:
-        Guard.Die "the build's crash timer procedure (Session.twin)"
     End Sub
 
     Private Sub BuildReply(ByVal It As CodecItem)
@@ -2899,19 +2778,19 @@ Oops:
         Dim i As Long
         Dim line As String
         LvStopTimer
-        If Len(ConsoleText.JsTrim(bPartial)) > 0 Then AddBuildLine bPartial
-        bPartial = ""
-        If bTruncated And Not bTruncNoted Then
+        StopCrashTimer
+        ConsoleStore.FlushPartial
+        If ConsoleStore.IsTruncated() And Not bTruncNoted Then
             bTruncNoted = True
             StdIo.ErrOut "tblaunch: " & TruncatedText()
         End If
         BuildLogRule.ClearLog
-        For i = 0 To bLineCount - 1
-            line = LineAt(i)
+        For i = 0 To ConsoleStore.ConsoleLineCount() - 1
+            line = ConsoleStore.LineTrimmed(i)
             ' a run keeps the debuggee's lines in its capture only: they never start the log, and the log kept stops at
             ' the Executing line
-            BuildLogRule.FeedLine line, bDebFrom < 0 Or i < bDebFrom
-            If BuildLogRule.LogStarted() And (bDebFrom < 0 Or i < bDebFrom) Then AddTo rBuildLog, rBuildLogCount, line
+            BuildLogRule.FeedLine line, ConsoleStore.DebuggeeFrom() < 0 Or i < ConsoleStore.DebuggeeFrom()
+            If BuildLogRule.LogStarted() And (ConsoleStore.DebuggeeFrom() < 0 Or i < ConsoleStore.DebuggeeFrom()) Then AddTo rBuildLog, rBuildLogCount, line
         Next
         If Len(rBuilt) = 0 Then rBuilt = BuildLogRule.LogBuiltFile()
         ' An LLVM refusal anywhere in the console fails the build (contract 2.2), whether the exe was linked or not,
@@ -2953,8 +2832,8 @@ Oops:
     ' The console's first crash line, for a run that ended in a crash (FinishBuild may not have run).
     Private Function CrashLineInBuild() As String
         Dim i As Long
-        For i = 0 To bLineCount - 1
-            If BuildLogRule.IsCrashLine(LineAt(i)) Then Return LineAt(i)
+        For i = 0 To ConsoleStore.ConsoleLineCount() - 1
+            If BuildLogRule.IsCrashLine(ConsoleStore.LineTrimmed(i)) Then Return ConsoleStore.LineTrimmed(i)
         Next
         Return ""
     End Function
@@ -2990,7 +2869,6 @@ Oops:
         b.Append ",""buildPush"":" & BoolJson(bPushed)
         b.Append ",""cacheServer"":" & CacheServer.JsonObject()
         b.Append ",""buildMs"":{""doBuildToDone"":" & MsBetween(MarkTicks("doBuild sent"), tDone) & ",""launchToDone"":" & MsBetween(tLaunch, tDone) & ",""startToDone"":" & MsBetween(tStart, tDone) & "}"
-        If rExit = 5 And Not rFailed Then b.Append ",""failed"":true"
         Return b.Value()
     End Function
 

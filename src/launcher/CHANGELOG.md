@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 14.0 (contract 14), 2026-10-20
+
+### Changed
+
+- Each verb has its own help: `tblaunch <verb> --help` and `tblaunch help <verb>` print that verb's usage, and
+  `tblaunch --help` gives an overview of the verbs. The text is laid out in lines of at most 90 characters. An unknown
+  verb gives an error that points to `tblaunch --help`; `tblaunch help <name>` for a name with no help is an error too.
+- Internal: the debug-console store moved out of the session module, the compile-done and build-log rules have offline
+  tests, and the two crash timers are one; no change in behaviour.
+
+### Fixed
+
+- `--json`'s `exit` is the code tblaunch exits with, also after `run --exe`, and `failed` is true exactly when that
+  code is 2 or more. For a build's exit 5, `failed` now comes before `exited` in the object.
+
 ## 13.0 (contract 13), 2026-10-20
 
 ### Added

@@ -5,7 +5,8 @@
 //   a. src/launcher/, and the files of this repository its tBLaunch.json includes (src/shared/...), have no
 //      uncommitted changes, tracked or untracked, so that the installed build always matches a commit;
 //   b. the version differs from the last install's when the sources differ from that install's. The sources are
-//      every file of src/launcher/ but the .md files (notes and the changelog, which no exe is built from) and every
+//      every file of src/launcher/ but the .md files (notes and the changelog, which no exe is built from; an .md file in
+//      a Resources folder, the project's or an embedded package's, is a source: the usage text is one) and every
 //      file tBLaunch.json includes, the docs repository's among them, compared by content (sha1); installed.json
 //      records each. With no installed.json (the first install under the rule) b is skipped, and the check says so;
 //   c. CHANGELOG.md's newest heading is `## <TBLAUNCH_VERSION> (contract <CONTRACT_VERSION>), <yyyy-mm-dd>`, and
@@ -48,6 +49,12 @@ function walk(dir, base, out) {
   return out;
 }
 
+/** Whether Rel (relative to src/launcher, / between folders) is in the project's Resources folder or an embedded
+ * package's: the exe is built from those, so an .md file there is a source (the usage text, Resources/HELP/usage.md). */
+export function inResources(rel) {
+  return /^(packages\/[^/]+\/)?resources\//i.test(rel);
+}
+
 /** The value of a `Public Const <name> As <type> = <value>` in a .twin text, or null. */
 function constOf(text, name) {
   const m = new RegExp(`^\\s*Public\\s+Const\\s+${name}\\s+As\\s+\\w+\\s*=\\s*("([^"]*)"|\\d+)`, "mi").exec(text);
@@ -71,7 +78,7 @@ export function readState(root) {
   const includes = readIncludes(src);
   const sources = {};
   for (const rel of walk(src, src, []).sort()) {
-    if (/\.md$/i.test(rel)) continue;
+    if (/\.md$/i.test(rel) && !inResources(rel)) continue;
     sources[rel] = sourceHash(readFileSync(path.join(src, rel)));
   }
   const ownIncludes = [];

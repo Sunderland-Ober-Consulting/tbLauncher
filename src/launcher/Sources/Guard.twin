@@ -12,8 +12,11 @@
 '     procedure that has no handler of its own, goes up the call chain to Main's.
 '   * Every procedure that the operating system calls (a window procedure, a timer procedure, a
 '     thread procedure) handles its own errors, because the system's frames lie between it and any
-'     handler above it. WebSocket.WndProc and Session.CrashTimerProc are the two tblaunch has; it
-'     has no thread procedure. A new one starts with `On Error GoTo Oops` and ends with
+'     handler above it: the window procedures (WebSocket.WndProc, Tcp.TcpWndProc, the IDE host's),
+'     the timer procedures (Session.CrashTimerProc and LvTimerProc, among others) and the handlers
+'     Tcp and WebSocket call from their window procedures. (ChildErr's thread is the exception: it
+'     runs no twinBASIC runtime code, so it can raise nothing; see ChildErr.twin.)
+'     Each starts with `On Error GoTo Oops` and ends with
 '     `Oops: Guard.Die "<its name>"`.
 '
 ' Both end the run in Die: the message on standard error, what the run holds put away, exit code 2

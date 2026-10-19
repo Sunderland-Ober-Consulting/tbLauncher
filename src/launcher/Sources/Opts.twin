@@ -151,7 +151,7 @@ Module Opts
         Do While i <= UBound(Args)
             a = Args(i)
             If a = "--help" Or a = "-h" Then
-                Out Launcher.Usage()
+                Out Launcher.Usage(Args(1))
                 Return PARSE_HELP
             End If
             If TakeFlag(a, Verb, O) Then
@@ -228,7 +228,7 @@ Module Opts
         Do While i <= UBound(Args)
             a = Args(i)
             If a = "--help" Or a = "-h" Then
-                Out Launcher.Usage()
+                Out Launcher.Usage(Args(1))
                 Return PARSE_HELP
             End If
             r = 0

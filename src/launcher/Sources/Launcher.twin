@@ -28,8 +28,19 @@ Module Launcher
         End If
         Select Case args(1)
             Case "--help", "-h", "help"
-                Out Usage()
-                code = 0
+                If args(1) = "help" And UBound(args) >= 2 Then
+                    ' help <verb>: the verb's section, for every verb (echo and versiontest take --help as an argument)
+                    If UsageText.Known(args(2)) Then
+                        Out Usage(args(2))
+                        code = 0
+                    Else
+                        ErrOut "tblaunch: no help for " & args(2) & "; tblaunch --help lists the verbs"
+                        code = 2
+                    End If
+                Else
+                    Out Usage()
+                    code = 0
+                End If
             Case "--version"
                 code = Harness.CmdVersion(args)
             Case "spawn"
@@ -66,7 +77,7 @@ Module Launcher
                 Exit Sub
             Case Else
                 ErrOut "tblaunch: unknown command " & args(1)
-                ErrOut Usage()
+                ErrOut "tblaunch --help lists the verbs"
                 code = 2
         End Select
         ExitProcess code
@@ -75,256 +86,14 @@ Oops:
         Guard.Die "Main"
     End Sub
 
-    Public Function Usage() As String
-        Dim t As String
-        t = "tblaunch " & Harness.TBLAUNCH_VERSION & " (contract " & CStr(Harness.CONTRACT_VERSION) & "): compiles, builds and runs twinBASIC projects without the IDE" & vbCrLf
-        t = t & "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink] | --tests [--only <names>]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--raw] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
-        t = t & "       tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64]" & vbCrLf
-        t = t & "       tblaunch decode <capture> [--channel root|fs|language|debugger|formImage] [--full]" & vbCrLf
-        t = t & "       tblaunch export <project> <folder> [--overwrite]" & vbCrLf
-        t = t & "       tblaunch import <project> <folder> [--overwrite]" & vbCrLf
-        t = t & "       tblaunch settings|licence|changelog|readme <project>" & vbCrLf
-        t = t & "       tblaunch --self-test" & vbCrLf
-        t = t & "       tblaunch read-settings <project, package or project folder>..." & vbCrLf
-        t = t & "       tblaunch pack <project folder> <file>" & vbCrLf
-        t = t & "       tblaunch tests-list <project>" & vbCrLf
-        t = t & "       tblaunch echo [<argument>...] [--exit <n>]" & vbCrLf
-        t = t & "       tblaunch broker [start|status|stop] [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
-        t = t & "       tblaunch broker --serve [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
-        t = t & "       tblaunch wstest <ws-url> [--sizes a,b,..] [--kinds text,binary] [--burst]" & vbCrLf
-        t = t & "                       [--close client|server|none] [--timeout <ms>] [--listen] [--sndbuf <bytes>]" & vbCrLf
-        t = t & "       tblaunch wsexit <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--timeout <ms>]" & vbCrLf
-        t = t & "       tblaunch errtest <main|raise|wndproc|timer|timer-bare|compile> [<project>] [--ide <twinBASIC.exe>] [--trace <file>]" & vbCrLf
-        t = t & "       tblaunch versiontest <thread name>..." & vbCrLf
-        t = t & "       tblaunch --version [--json] [--harness <file>] [--liveness on|off] [per-phase timeout options]" & vbCrLf
-        t = t & "       tblaunch --help" & vbCrLf
-        t = t & vbCrLf
-        t = t & "<project>  Is a packed .twinproj file, or an exported project folder: the top folder of a" & vbCrLf
-        t = t & "           tree, the one that holds Settings, as the IDE's export or impexp export writes" & vbCrLf
-        t = t & "           it, or as it comes out of git. A folder is packed in memory, as impexp's import" & vbCrLf
-        t = t & "           packs it: the standard folders (ImportedTypeLibraries, Miscellaneous, Packages," & vbCrLf
-        t = t & "           Resources, Sources) are added where they are missing, at the root and in each" & vbCrLf
-        t = t & "           package under Packages; .git is left out; names are sorted by UTF-16 code unit;" & vbCrLf
-        t = t & "           .twin, .bas and .cls files get CRLF line ends. The compiler loads that from" & vbCrLf
-        t = t & "           memory (root request 2) as if it were <parent of the folder>\<folder name>.twinproj," & vbCrLf
-        t = t & "           a file that is never written (compile --import writes it): ${SourcePath} is its" & vbCrLf
-        t = t & "           folder, and a later build puts its output where building that file would. The" & vbCrLf
-        t = t & "           folder itself is never written to, nor anything beside it. A tBLaunch.json in the" & vbCrLf
-        t = t & "           folder, {""include"":[[""<input file>"",""<path in the project>""]]}, packs the files it" & vbCrLf
-        t = t & "           names too (an input is relative to the JSON) and is not packed itself." & vbCrLf
-        t = t & vbCrLf
-        t = t & "compile    Compiles the project with no IDE: starts the compiler stub the settings call" & vbCrLf
-        t = t & "           for and plays the IDE page's part over its WebSockets (the licence key is" & vbCrLf
-        t = t & "           read from the registry and sent to the compiler, never printed). Prints the" & vbCrLf
-        t = t & "           rows and the counts as tbbuild does, or with --json one line, the object of" & vbCrLf
-        t = t & "           spike/headless.mjs --json (it also holds contractVersion and timeouts). --compile-timeout (alias" & vbCrLf
-        t = t & "           --timeout; default 10 s) limits the wait for the" & vbCrLf
-        t = t & "           compile to finish. Every phase has a limit in seconds, decimals allowed: handshake 10, load 10, setup 10, compile 10," & vbCrLf
-        t = t & "           licence 10, build 10, compilerRun 10, compilerRunQuiet 8, exeRun 10 (the docs repo's test/harness.json). --harness <file>" & vbCrLf
-        t = t & "           reads that file instead (version 1; a missing or newer version, or an unknown key, is exit 2). The options" & vbCrLf
-        t = t & "           --compile-timeout, --build-timeout, --compiler-run-timeout, --compiler-run-quiet and --exe-run-timeout, or the" & vbCrLf
-        t = t & "           variables TB_COMPILE_TIMEOUT, TB_BUILD_TIMEOUT, TB_COMPILER_RUN_TIMEOUT, TB_COMPILER_RUN_QUIET and" & vbCrLf
-        t = t & "           TB_EXE_RUN_TIMEOUT, override a phase: the option wins over the variable, the variable over the file, the file over" & vbCrLf
-        t = t & "           the default. --run-timeout is both run timeouts. tblaunch --version prints the contract version (" & CStr(Harness.CONTRACT_VERSION) & "); with --json also the" & vbCrLf
-        t = t & "           version (" & Harness.TBLAUNCH_VERSION & "), the effective timeouts and liveness. --liveness on|off (compile, build, run; variable TB_LIVENESS; default on): events end" & vbCrLf
-        t = t & "           a stage before its limit: a crash line ends it 250 ms after the last output (R1), the procedure's stop event ends" & vbCrLf
-        t = t & "           a run's wait (R2), the Executing line must follow the build's success line within 2 s (R6); --json's run object" & vbCrLf
-        t = t & "           then has liveness {rule, ms, baseline, event, text} and the message says (liveness rule Rn). off waits as" & vbCrLf
-        t = t & "           contract 5 does. Exit 0 clean, 1 errors, 2 the harness failed, 3 the compile" & vbCrLf
-        t = t & "           never settled, 4 the compiler crashed. --trace writes every socket event, with" & vbCrLf
-        t = t & "           its time, to a file (a test aid: neither key is in it). The compiler's" & vbCrLf
-        t = t & "           version, read from its reply to the debugger channel's threads request (the" & vbCrLf
-        t = t & "           page asks the same right after StartCompiler), is in the --json" & vbCrLf
-        t = t & "           as compilerVersion (null if it was not read); a note says when the beta is" & vbCrLf
-        t = t & "           not one this tblaunch was checked against. A compiler older than BETA 1010, or" & vbCrLf
-        t = t & "           one whose version was not read, is refused: exit 2 and no process started, for every" & vbCrLf
-        t = t & "           command that starts a compiler (the version is read first from the install's" & vbCrLf
-        t = t & "           bin\twinBASIC_win32.dll or _win64.dll, then from the threads reply; a crash" & vbCrLf
-        t = t & "           keeps its own code). Without --ide or TB_IDE, an install on" & vbCrLf
-        t = t & "           the Desktop older than BETA 1010 is never chosen." & vbCrLf
-        t = t & "           An error nothing handles ends the run with exit 2 and" & vbCrLf
-        t = t & "           the message on standard error, never in a box." & vbCrLf
-        t = t & "           --community runs as the Community edition: the compiler gets an empty licence" & vbCrLf
-        t = t & "                      key, as on a machine with none (the registry is only read, never" & vbCrLf
-        t = t & "                      changed); build and run take it too" & vbCrLf
-        t = t & "           --import   with a project folder: writes the packed project to the virtual" & vbCrLf
-        t = t & "                      path <parent>\<folder name>.twinproj before any compiler starts, so" & vbCrLf
-        t = t & "                      that it is on disk even when the compile fails or crashes. A file" & vbCrLf
-        t = t & "                      there with the same bytes is left as it is; a different one refuses" & vbCrLf
-        t = t & "                      the command (exit 2) unless --overwrite replaces it. With a" & vbCrLf
-        t = t & "                      .twinproj, --import and --overwrite write nothing; --overwrite" & vbCrLf
-        t = t & "                      without --import is refused" & vbCrLf
-        t = t & "           --stub <command line> (compile, build, run) starts the command line in place of the stub and" & vbCrLf
-        t = t & "                      --compiler=0, as CreateProcessW starts a command line with no application name, in" & vbCrLf
-        t = t & "                      <install>\bin, with nothing appended; {stub} in it is the full path of the stub" & vbCrLf
-        t = t & "                      that would have been started (in double quotes when it holds a space), so" & vbCrLf
-        t = t & "                      --stub ""{stub} --compiler=0"" is the default. Its standard output must begin with" & vbCrLf
-        t = t & "                      the 42 handshake bytes; the job, the pipe and the version gate are as without it" & vbCrLf
-        t = t & "           --child-stderr <file> (compile, build, run) writes all of the started process's standard" & vbCrLf
-        t = t & "                      error to the file (made anew). Without it standard error is read all the same, and" & vbCrLf
-        t = t & "                      its last 4 KB are compiler.stderrTail in --json" & vbCrLf
-        t = t & vbCrLf
-        t = t & "build      Compiles the project as compile does and, when the compile has no errors, builds it as" & vbCrLf
-        t = t & "           the IDE's Build button does (a warning does not stop the build): waits for the compiler's" & vbCrLf
-        t = t & "           licence result, then asks it to build. The build goes where the project's settings say;" & vbCrLf
-        t = t & "           --out <dir> sets project.buildPath to <dir>\${ProjectName}_${Architecture}.${FileExtension}" & vbCrLf
-        t = t & "           in the settings the compiler hands over, and the project file is not written. --no-register" & vbCrLf
-        t = t & "           turns project.dllRegisterAfterBuild off the same way, so that an ActiveX project is not" & vbCrLf
-        t = t & "           registered by its build; without it the build registers as the IDE's does. --arch, --json," & vbCrLf
-        t = t & "           --compiler-options <s> (compile, build, run; tbrun's option) sets compiler.debugOptions (what a [RunAfterBuild]" & vbCrLf
-        t = t & "           run is compiled with) and compiler.buildOptions (the exe) to the string in the same answer, replacing the" & vbCrLf
-        t = t & "           project's values. --llvm (build, run) is --compiler-options +llvm, as tbbuild --llvm does; the two together" & vbCrLf
-        t = t & "           are refused. LLVM is on when the string has +llvm as a word, in any case. The compiler applies LLVM only on a" & vbCrLf
-        t = t & "           Professional or Ultimate licence, so on any other build and run are refused (exit 2) before the build is" & vbCrLf
-        t = t & "           asked for when the string names LLVM, and run also when the project's settings or a [CompilerOptions(...)]" & vbCrLf
-        t = t & "           attribute of its sources do (tbrun's rule); compile checks no licence. The licence is never changed." & vbCrLf
-        t = t & "           --project-id <guid|auto> (build, run) sets project.id the same way (auto: a new GUID), so that builds of copies" & vbCrLf
-        t = t & "           of one project at the same time each have an id of their own; without it the project keeps its id." & vbCrLf
-        t = t & "           When LLVM may be used (--llvm, or a source of the project has an attribute line (it starts with [)" & vbCrLf
-        t = t & "           with CompilerOptions and then llvm in it, or its settings name llvm) a build and a run make sure the machine's LLVM cache server is" & vbCrLf
-        t = t & "           registered before the build is asked for: the pipe's name is read from the install, a server" & vbCrLf
-        t = t & "           that is registered is used, and else one is started outside this process's compiler job with" & vbCrLf
-        t = t & "           --keepalive=0 (it ends 15 s after its last client), so that another tblaunch's build does not" & vbCrLf
-        t = t & "           lose its server when this process ends. --cache-threads <n> (default 1) is its --threads;" & vbCrLf
-        t = t & "           --no-cache-server leaves it to the compiler, which starts a server inside its job. --json" & vbCrLf
-        t = t & "           says what was done in cacheServer {pipe, state, pid, inJob, breakaway, outsideJob, threads, why}," & vbCrLf
-        t = t & "           state being found, started, none, unknown-pipe, off or not-needed." & vbCrLf
-        t = t & "           --compile-timeout, --harness, --ide, --trace, --import and --overwrite are compile's; --build-timeout (default 10 s) is" & vbCrLf
-        t = t & "           one clock from the build request, which the push and Executing waits count against." & vbCrLf
-        t = t & "           A console line ""LLVM compilation error in '<Proc>': ..."" or ""codegen error occurred when compiling '<Proc>': ..."" (with or" & vbCrLf
-        t = t & "           without [LLVM]) anywhere in the console fails the build: exit 5, the lines are the message, even when the exe was written." & vbCrLf
-        t = t & "           A [RunAfterBuild] procedure is not waited for. Prints compile's output, then built: <file>;" & vbCrLf
-        t = t & "           --json adds built (the file written, or null) and buildLog (the console lines from the" & vbCrLf
-        t = t & "           build's first line), and for exit 5 message. Exit codes are compile's, and 5: the build failed" & vbCrLf
-        t = t & "           after a clean compile (the message is the lines of the log before its [BUILD] failed line, joined with "" | "", or that line when there are none; or that the licence result" & vbCrLf
-        t = t & "           never came, and then no build was asked for; or that the build reported nothing within its limit)" & vbCrLf
-        t = t & vbCrLf
-        t = t & "run        Builds as build does, then waits for the project's [RunAfterBuild] procedure and prints what" & vbCrLf
-        t = t & "           it wrote to the debug console (Debug.Cls empties the capture). The wait ends at the sentinel" & vbCrLf
-        t = t & "           line the wrapper prints, after --compiler-run-quiet s (default 8) with no output, or" & vbCrLf
-        t = t & "           --max-output lines (default 200000, or 16 million characters) is the most the capture keeps: past it the run ends as a run" & vbCrLf
-        t = t & "           timeout ends it (exit 5), --json says truncated and droppedLines." & vbCrLf
-        t = t & "           --compiler-run-timeout s (default 10) after the procedure started. A project folder is wrapped as" & vbCrLf
-        t = t & "           tbrun wraps a probe (in its packed copy only; a missing sentinel is then exit 5); --no-wrap," & vbCrLf
-        t = t & "           --sentinel <line> (the project prints its own) and a packed file leave it as it is, and" & vbCrLf
-        t = t & "           --expect-sentinel makes a missing sentinel exit 5 then. --raw prints the console's timestamp column as tbrun --raw does: HH:MM:SS.mmm" & vbCrLf
-        t = t & "           and a space before the first line of each console entry (--json: run.raw, the same lines; run.output is never stamped)." & vbCrLf
-        t = t & "           the timeout options, --llvm, --out, --no-register, --json are build's; --json adds a" & vbCrLf
-        t = t & "           run object. Exit codes are tbrun's: 0 captured, 1 compile errors, 2 refused or failed (a" & vbCrLf
-        t = t & "           failed build and a compile that never settled included), 3 no output, 4 the compiler crashed, 5 the procedure ended before it" & vbCrLf
-        t = t & "           returned. Exit 2 after a build that wrote its exe, when the failure is the compiler's own run's, says so in" & vbCrLf
-        t = t & "           run.compilerRun {failed, message} (after the Executing line) or run.buildLogFailure (before it), and --exe still runs the exe." & vbCrLf
-        t = t & "           --exe also runs the exe the build wrote (give --out) on a private desktop, in a kill-on-close job, with" & vbCrLf
-        t = t & "           TbRun.Out (a module added to a project folder) writing to the file TBRUN_OUT names; every box it opens is" & vbCrLf
-        t = t & "           closed with OK and recorded, and the event log's fault record is read. --exe-run-timeout (default 10 s) ends it; an LLVM refusal (build exit 5) means it is not run. Exit 6: the" & vbCrLf
-        t = t & "           exe exited with a code other than 0, faulted, opened a box, or timed out. --json adds an exe object." & vbCrLf
-        t = t & "           --print-sink (with --exe) adds, in place of the TbRun module, a predeclared class TbRun that implements" & vbCrLf
-        t = t & "           VB.IVBPrint (so that TbRun.Print does the statements layout; Out, Cls and tbrun_InIDE as well) and sets" & vbCrLf
-        t = t & "           overrideSymbol *VB on the VB reference in the packed copy of Settings (the folder is never written)." & vbCrLf
-        t = t & "           --tests builds nothing and runs the project's own test cases instead, as tbrun --tests does (<project> is a" & vbCrLf
-        t = t & "           folder or a packed project; the cases are found before a compiler starts). A case is a [TestCase] Sub" & vbCrLf
-        t = t & "           without parameters in a [TestFixture] Module, run in the compiler's test mode, or a compile case: a line" & vbCrLf
-        t = t & "           ending in the comment ' CASE <Name>: <TBnnnn[, TBnnnn]|error|none>, judged by the compile's diagnostics" & vbCrLf
-        t = t & "           on that line. Prints PASS <name> or FAIL <name>: <detail> for each (compile cases first, then the Subs in" & vbCrLf
-        t = t & "           source order), then diagnostics: and the rows, then ""N of M cases failed."" on standard error (exit 7)." & vbCrLf
-        t = t & "           --only <names> judges the named cases only (a comma-separated list of Fixture.Sub and compile case names;" & vbCrLf
-        t = t & "           an unknown name is exit 2). A project with compile errors runs no Sub: each is ""not run"". Each case may run" & vbCrLf
-        t = t & "           --compiler-run-timeout s (default 10); one still running then is ""no answer"" and the cases after it are" & vbCrLf
-        t = t & "           ""not run"", because the compiler cannot cancel it. --exe is refused with --tests; --json adds run.tests," & vbCrLf
-        t = t & "           [{name, pass, detail[, timedOut]}]. Exit 7: a case failed; 2 also: a [TestCase] the runner cannot call, no case." & vbCrLf
-        t = t & vbCrLf
-        t = t & "broker     The private-desktop broker (WIP.Broker.md of the docs repo; the same program as tbbroker.exe): hands" & vbCrLf
-        t = t & "           out the desktops, slots and ports that tools need to start programs out of the user's sight, each" & vbCrLf
-        t = t & "           desktop made once and kept until logoff, because every CreateDesktop leaves handles in dwm.exe that" & vbCrLf
-        t = t & "           are never freed. run --exe leases its desktop from it. start (the default) starts the broker unless" & vbCrLf
-        t = t & "           it runs, from a copy of this exe under %LOCALAPPDATA%\tbbroker, with no window and out of the job" & vbCrLf
-        t = t & "           when the job allows; status prints its state as one line of JSON; stop ends it. The pipe is" & vbCrLf
-        t = t & "           \\.\pipe\tbbroker-<user name>; run uses TBLAUNCH_BROKER_PIPE instead when it is set, and starts" & vbCrLf
-        t = t & "           the broker itself when none answers. TB_BROKER=off makes run use a desktop of its own." & vbCrLf
-        t = t & "           --pipe <name>   --prefix <text> (default tbpool-)   --max <n> (default 32, at most 256)" & vbCrLf
-        t = t & "           --ports <a-b>|none (default 48000-48199)   --log <file>|none (default %LOCALAPPDATA%\tbbroker\tbbroker.log)" & vbCrLf
-        t = t & "           Exit 0 done, 1 failed, 2 a mistake in the command line, 3 --serve: another broker serves the pipe," & vbCrLf
-        t = t & "           4 status, stop: no broker runs." & vbCrLf
-        t = t & vbCrLf
-        t = t & "spawn      Starts the compiler stub that the project's settings call for, with" & vbCrLf
-        t = t & "           --compiler=0, in a job that ends it with this process; reads its port and" & vbCrLf
-        t = t & "           key; prints {""stub"":...,""pid"":...,""port"":...,""ms"":...} on one line, ms" & vbCrLf
-        t = t & "           being CreateProcessW to the 42 handshake bytes; then ends the compiler and" & vbCrLf
-        t = t & "           everything it started. The key is never printed." & vbCrLf
-        t = t & "           --arch    win32 (the default) or win64" & vbCrLf
-        t = t & "           --ide     the twinBASIC.exe of the install; else the TB_IDE environment" & vbCrLf
-        t = t & "                     variable; else the newest twinBASIC_IDE_BETA_<n> on the Desktop" & vbCrLf
-        t = t & "           --hold    keep the compiler running this many ms (or until it exits)" & vbCrLf
-        t = t & "                     before ending it; for tests" & vbCrLf
-        t = t & vbCrLf
-        t = t & "ide        Shows the install's own IDE page in a window of tblaunch's, as twinBASIC.exe does: the page" & vbCrLf
-        t = t & "           server and the compilers the page asks for are tblaunch's children, in jobs that end with it." & vbCrLf
-        t = t & "           <project> opens at the start. The IDE state is the shipped IDE's; --settings <app> reads that" & vbCrLf
-        t = t & "           app first and writes only to it, --no-save writes nothing. --udf is the WebView2 profile" & vbCrLf
-        t = t & "           (default %LOCALAPPDATA%\tblaunch\ide). --log copies the log to a file. --answer-dialogs" & vbCrLf
-        t = t & "           accepts the page's alert boxes into the log. --exit-after ends it after that many seconds," & vbCrLf
-        t = t & "           capturing the page to --shot first. --size is the window's outer size in logical pixels." & vbCrLf
-        t = t & "           The page reaches each compiler through tblaunch's relay; --no-relay gives it the compiler's own" & vbCrLf
-        t = t & "           port. --wire writes the relay's traffic to a file in tbprobe's capture format, keys masked." & vbCrLf
-        t = t & "           --script runs a test script (JavaScript, with tb: cdp on the page, files, the relay's events)" & vbCrLf
-        t = t & "           in a second WebView2 that is never shown; the exit code is the script's (3: --exit-after" & vbCrLf
-        t = t & "           came first, 4: the page exited). It reads under its folder, --out and each --read, and" & vbCrLf
-        t = t & "           writes under --out (default <its folder>\out)." & vbCrLf
-        t = t & "           Exit 0 the page called Exit, or --exit-after; 1 it could not start; 2 a mistake in the" & vbCrLf
-        t = t & "           command line; with --script, the script's code." & vbCrLf
-        t = t & vbCrLf
-        t = t & "decode     Prints a capture (tblaunch ide --wire's, or tbprobe's) one message per line, decoded:" & vbCrLf
-        t = t & "           ms from the start, the connection, the direction, the channel and the message. Keys are not" & vbCrLf
-        t = t & "           shown. --channel shows one channel; --full does not cut long values. Exit 0 decoded, 1 the" & vbCrLf
-        t = t & "           file could not be read, 2 a mistake in the command line." & vbCrLf
-        t = t & vbCrLf
-        t = t & "export, import, settings, licence, changelog, readme, --self-test" & vbCrLf
-        t = t & "           impexp's commands: tblaunch <arguments> is impexp <arguments>, with the same output, files" & vbCrLf
-        t = t & "           and exit codes (the docs repo's scripts/impexp/, compiled in). The first argument that is not" & vbCrLf
-        t = t & "           an option decides: one of these verbs, or none and --self-test, and impexp reads the whole" & vbCrLf
-        t = t & "           command line (its --help, -h and --overwrite included). export unpacks a .twinproj or" & vbCrLf
-        t = t & "           .twinpack into a folder, import packs a folder into one, settings, licence, changelog and" & vbCrLf
-        t = t & "           readme print the project's Settings, LICENCE.md, CHANGELOG.md and README.md. Exit 0 done, 1" & vbCrLf
-        t = t & "           failed, 2 a mistake in the command line, 3 refused: a file exists and --overwrite is not set," & vbCrLf
-        t = t & "           4 the project, the folder or the document does not exist, 5 the project is damaged or not one," & vbCrLf
-        t = t & "           or the folder has no Settings, 6 done with a warning (impexp --help says which)" & vbCrLf
-        t = t & vbCrLf
-        t = t & "read-settings" & vbCrLf
-        t = t & "           Prints, for each file or folder, one line {""file"":...,""dep"":...,""laa"":...," & vbCrLf
-        t = t & "           ""settings"":...} with the text of its Settings, or {""file"":...,""error"":...};" & vbCrLf
-        t = t & "           for tests of the container reader" & vbCrLf
-        t = t & vbCrLf
-        t = t & "pack       Test aid: packs a project folder as compile loads it and writes the container" & vbCrLf
-        t = t & "           to <file>, which must not exist; prints {""bytes"":...,""ms"":...}, ms being the" & vbCrLf
-        t = t & "           packing alone. Exit 0 done, 2 a refused command line, a folder that is not a" & vbCrLf
-        t = t & "           project folder, or a file that exists" & vbCrLf
-        t = t & vbCrLf
-        t = t & "tests-list Test aid: prints, as one line of JSON, the cases run --tests finds in a project folder or a packed" & vbCrLf
-        t = t & "           project: {tests:[{fixture,name,file,line}], compiles:[{name,file,line,codes,anyError}], problems:[...]}." & vbCrLf
-        t = t & "           Starts no compiler. Exit 0, or 2 when the project cannot be read" & vbCrLf
-        t = t & vbCrLf
-        t = t & "echo       Prints each argument on a line of its own and exits with --exit's value" & vbCrLf
-        t = t & vbCrLf
-        t = t & "wstest     Test aid for the WebSocket client: sends text and binary messages of the" & vbCrLf
-        t = t & "           given sizes to an echo server and checks every echo (JSON lines); --listen" & vbCrLf
-        t = t & "           only prints what arrives. Exit 0 all echoed and closed as asked, 1 not, 2 a" & vbCrLf
-        t = t & "           refused command line or URL, 3 no end within --timeout" & vbCrLf
-        t = t & vbCrLf
-        t = t & "wsexit     Test aid: starts the compiler, connects to its root channel, sends request 9" & vbCrLf
-        t = t & "           (Shutdown) and prints the times to the upgrade's reply and to the exit. Exit 0" & vbCrLf
-        t = t & "           the compiler exited with code 0, 1 not" & vbCrLf
-        t = t & vbCrLf
-        t = t & "Exit codes:" & vbCrLf
-        t = t & "  0  done" & vbCrLf
-        t = t & "  1  spawn: the compiler could not be started, gave no handshake within 10 s, or" & vbCrLf
-        t = t & "     did not end" & vbCrLf
-        t = t & "  2  a refused command line, or an input it names that cannot be used: no install," & vbCrLf
-        t = t & "     a file that is not a project, a project with no Settings, a folder with no" & vbCrLf
-        t = t & "     Settings file"
-        Return t
+    ' The usage text (Resources/HELP/usage.md, UsageText.twin): the line naming tblaunch's version, then Name's
+    ' section, the overview when Name has none ("tblaunch").
+    Public Function Usage(Optional ByVal Name As String = "tblaunch") As String
+        Dim head As String = "tblaunch " & Harness.TBLAUNCH_VERSION & " (contract " & CStr(Harness.CONTRACT_VERSION) & "): compiles, builds and runs twinBASIC projects with no IDE"
+        Dim body As String = UsageText.ForName(Name)
+        If Len(body) = 0 Then body = UsageText.ForName("tblaunch")
+        If Len(body) = 0 Then body = "usage: tblaunch <verb> [<arguments>] [<options>] (the usage text, Resources/HELP/usage.md, is not in this build)"
+        Return head & vbCrLf & body
     End Function
 
     ' ---- the command line ------------------------------------------------------------

@@ -1,0 +1,170 @@
+' CompileDone.twin's rule, fed recorded events: the fs tree, compilationStarted and publishDiagnostics, with the clock
+' set by the test (Clock.UseTestClock: a tick is a microsecond). Each case starts from ClearRule.
+[TestFixture]
+Module CompileDoneTests
+
+    ' Sources/A.twin and B.twin are sources; notes.txt is a file only; Packages (7) and References (1) are not waited for.
+    Private Const TREE As String = "[{""name"":""Sources"",""entries"":[{""name"":""A.twin""},{""name"":""B.twin""},{""name"":""notes.txt""}]}," & _
+        "{""name"":""Packages"",""specialItemId"":7,""entries"":[{""name"":""P"",""entries"":[{""name"":""P.twin""}]}]}," & _
+        "{""name"":""References"",""specialItemId"":1,""entries"":[]}]"
+    Private Const A_URI As String = "twinbasic:/Sources/A.twin"
+    Private Const B_URI As String = "twinbasic:/Sources/B.twin"
+
+    Private Sub Begin(Optional ByVal Tree As String = TREE)
+        Clock.UseTestClock 1000000
+        CompileDone.ClearRule
+        CompileDone.ReadTree Json.Parse(Tree)
+    End Sub
+
+    Private Sub Publish(ByVal Uri As String, Optional ByVal Tag As String = "")
+        CompileDone.NotePublished Uri, Json.Parse("{""uri"":""" & Uri & """,""tag"":""" & Tag & """}")
+    End Sub
+
+    [TestCase]
+    Public Sub Tree_SourcesAreTheTwinFilesOutsidePackagesAndReferences()
+        Begin
+        Assert.Strict.AreEqual 2&, CompileDone.SourceCount()
+        Assert.Strict.AreEqual A_URI, CompileDone.SourceUri(0)
+        Assert.Strict.AreEqual B_URI, CompileDone.SourceUri(1)
+        Assert.Strict.AreEqual 4&, CompileDone.TreeFileCount()
+        Assert.Strict.IsTrue CompileDone.IsKnownFile("twinbasic:/Packages/P/P.twin")
+        Assert.Strict.IsFalse CompileDone.IsKnownFile("twinbasic:/Sources/C.twin")
+    End Sub
+
+    [TestCase]
+    Public Sub Tree_AFileTwiceCountsOnce()
+        Begin "[{""name"":""Sources"",""entries"":[{""name"":""A.twin""},{""name"":""A.twin""}]}]"
+        Assert.Strict.AreEqual 1&, CompileDone.SourceCount()
+        Assert.Strict.AreEqual 1&, CompileDone.TreeFileCount()
+    End Sub
+
+    [TestCase]
+    Public Sub NoTree_EveryFileIsKnown()
+        Clock.UseTestClock 0
+        CompileDone.ClearRule
+        Assert.Strict.IsTrue CompileDone.IsKnownFile("twinbasic:/anything")
+    End Sub
+
+    [TestCase]
+    Public Sub Done_WhenEverySourceHasPublished_AndTrueOnce()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+        Publish B_URI
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+        Assert.Strict.IsTrue CompileDone.IsDone()
+        Assert.Strict.AreEqual 1000000^, CompileDone.DoneTicks()
+    End Sub
+
+    [TestCase]
+    Public Sub NotDone_WithoutACompilationStarted()
+        Begin
+        Publish A_URI
+        Publish B_URI
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+    End Sub
+
+    [TestCase]
+    Public Sub NotDone_WithNoSources()
+        Begin "[{""name"":""Packages"",""specialItemId"":7,""entries"":[{""name"":""P.twin""}]}]"
+        CompileDone.NoteStarted "1"
+        Publish "twinbasic:/Packages/P.twin"
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+    End Sub
+
+    [TestCase]
+    Public Sub TheFlake_PublishesReadBeforeTheFirstStartBelongToIt()
+        Begin
+        Publish A_URI
+        Publish B_URI
+        CompileDone.NoteStarted "1"
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+    End Sub
+
+    [TestCase]
+    Public Sub ALaterCompile_StartsAfresh()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        CompileDone.NoteStarted "2"
+        Publish B_URI
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+        Publish A_URI
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+    End Sub
+
+    [TestCase]
+    Public Sub AStartAfterDone_DoesNotUndoIt()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        Publish B_URI
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+        CompileDone.NoteStarted "2"
+        Assert.Strict.IsTrue CompileDone.IsDone()
+        Assert.Strict.AreEqual 2&, CompileDone.PubCount()
+        Assert.Strict.AreEqual 2&, CompileDone.StartCount()
+        Assert.Strict.AreEqual "2", CompileDone.StartId(1)
+    End Sub
+
+    [TestCase]
+    Public Sub Publish_KeepsTheLatestParamsOfAFile()
+        Begin
+        Publish A_URI, "first"
+        Publish A_URI, "second"
+        Assert.Strict.AreEqual 1&, CompileDone.PubCount()
+        Assert.Strict.AreEqual 2&, CompileDone.PublishEvents()
+        Assert.Strict.AreEqual "second", CompileDone.PubDoc(CompileDone.FindPub(A_URI)).Find("tag").StrValue
+    End Sub
+
+    [TestCase]
+    Public Sub Settle_QuietSinceDoneOrTheLatestLatePublish()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        Publish B_URI
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+        Clock.SetTestTicks 1100000
+        Assert.Strict.AreEqual 100&, CompileDone.SettleQuietMs()
+        Assert.Strict.AreEqual 0&, CompileDone.LateCount()
+        ' a generic's late publish restarts the window
+        Clock.SetTestTicks 1120000
+        Publish A_URI
+        Assert.Strict.AreEqual 1&, CompileDone.LateCount()
+        Assert.Strict.AreEqual 1120000^, CompileDone.LateTicks()
+        Clock.SetTestTicks 1200000
+        Assert.Strict.AreEqual 80&, CompileDone.SettleQuietMs()
+        Clock.SetTestTicks 1270000
+        Assert.Strict.IsTrue CompileDone.SettleQuietMs() >= CompileDone.SETTLE_MS
+    End Sub
+
+    [TestCase]
+    Public Sub PendingText_NamesTheLatestStartAndTheUnpublished()
+        Clock.UseTestClock 0
+        CompileDone.ClearRule
+        Assert.Strict.AreEqual "latest compilationStarted none, fs tree not read", CompileDone.PendingText()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        Assert.Strict.AreEqual "latest compilationStarted 1, 2 source file(s), unpublished: " & B_URI, CompileDone.PendingText()
+    End Sub
+
+    [TestCase]
+    Public Sub ClearRule_ForgetsEveryEvent()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        Publish B_URI
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+        CompileDone.ClearRule
+        Assert.Strict.IsFalse CompileDone.IsDone()
+        Assert.Strict.IsFalse CompileDone.HaveTree()
+        Assert.Strict.IsFalse CompileDone.HaveCompile()
+        Assert.Strict.AreEqual 0&, CompileDone.PubCount()
+        Assert.Strict.AreEqual 0&, CompileDone.SourceCount()
+        Assert.Strict.AreEqual 0&, CompileDone.PublishEvents()
+    End Sub
+
+End Module

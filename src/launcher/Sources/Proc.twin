@@ -60,7 +60,6 @@ Module Proc
         ExitCode As Long            ' the raw DWORD GetExitCodeProcess gave, as a Long (UnsignedText prints it)
     End Type
 
-    Private freq As LongLong
     Private pipeSeq As Long
     ' True when the last StartCompiler failed at the version gate (the caller's exit code is 2 then, not its own).
     Public StartRefused As Boolean
@@ -88,19 +87,14 @@ Module Proc
 
     ' ---- the clock ----------------------------------------------------------------
 
+    ' Clock.twin's: the rule modules use Clock directly, so that they need no more than it.
     Public Function NowTicks() As LongLong
-        Dim t As LongLong
-        QueryPerformanceCounter t
-        Return t
+        Return Clock.NowTicks()
     End Function
 
     ' A span of performance-counter ticks in microseconds.
     Public Function TicksToUs(ByVal Ticks As LongLong) As LongLong
-        If freq = 0 Then
-            QueryPerformanceFrequency freq
-            If freq = 0 Then freq = 1
-        End If
-        Return (Ticks * 1000000) \ freq
+        Return Clock.TicksToUs(Ticks)
     End Function
 
     ' Milliseconds since T0, a NowTicks value.
