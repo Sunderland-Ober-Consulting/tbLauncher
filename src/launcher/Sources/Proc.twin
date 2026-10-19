@@ -36,6 +36,9 @@ Module Proc
     Private Const HANDSHAKE_BYTES As Long = 42
     Private Const JOB_EMPTY_TIMEOUT_MS As Long = 5000
     Private Const PIPE_REJECT_REMOTE_CLIENTS As Long = 8
+    Private Const CREATE_NEW_CONSOLE As Long = &H10
+    Private Const STARTF_USESHOWWINDOW As Long = &H1
+    Private Const SW_HIDE As Integer = 0
 
     Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
 
@@ -298,7 +301,7 @@ Module Proc
             createWhat = "CreateProcessW for " & exe
         End If
         Dim t0 As LongLong
-        If Not StartProcess(C, "the compiler", appName, cmd, binDir, True, createWhat, t0, Why) Then Return False
+        If Not StartProcess(C, "the compiler", appName, cmd, binDir, True, True, createWhat, t0, Why) Then Return False
 
         ' The handshake.
         Dim hs(0 To 41) As Byte
@@ -327,10 +330,11 @@ Module Proc
     ' Starts the command line Cmd (AppName the program, or "" to let CreateProcessW find it from Cmd) in Cwd, suspended,
     ' in a job of its own, and resumes it once it is in the job. Its stdout is the pipe C.hPipe, read overlapped; its
     ' stdin is the NUL device; its stderr is ChildErr's pipe for a compiler (AsCompiler, which also records Cmd for
-    ' StubCommandLine) and the NUL device for anything else, since ChildErr follows one process. T0 is taken just
-    ' before CreateProcessW. CreateWhat names the CreateProcessW call in a failure. False with Why; the caller ends
-    ' whatever is left (Abandon, EndChild).
-    Private Function StartProcess(ByRef C As CompilerProcess, ByVal What As String, ByVal AppName As String, ByVal Cmd As String, ByVal Cwd As String, ByVal AsCompiler As Boolean, ByVal CreateWhat As String, ByRef T0 As LongLong, ByRef Why As String) As Boolean
+    ' StubCommandLine) and the NUL device for anything else, since ChildErr follows one process. With HiddenConsole it
+    ' gets a console of its own whose window is hidden, as the IDE starts its compilers; else no console window. T0 is
+    ' taken just before CreateProcessW. CreateWhat names the CreateProcessW call in a failure. False with Why; the
+    ' caller ends whatever is left (Abandon, EndChild).
+    Private Function StartProcess(ByRef C As CompilerProcess, ByVal What As String, ByVal AppName As String, ByVal Cmd As String, ByVal Cwd As String, ByVal AsCompiler As Boolean, ByVal HiddenConsole As Boolean, ByVal CreateWhat As String, ByRef T0 As LongLong, ByRef Why As String) As Boolean
         ' The job, with KILL_ON_JOB_CLOSE. JOBOBJECT_EXTENDED_LIMIT_INFORMATION is
         ' 112 bytes on win32 and 144 on win64, and LimitFlags is at offset 16 in both.
         Dim e As Long
@@ -404,6 +408,13 @@ Module Proc
         Dim si As STARTUPINFOW
         si.cb = LenB(si)
         si.dwFlags = STARTF_USESTDHANDLES
+        Dim consoleFlag As Long = CREATE_NO_WINDOW
+        If HiddenConsole Then
+            ' a console of its own whose window is hidden, as the IDE starts its compilers (CONTRACT 6.1, NOTES.md)
+            consoleFlag = CREATE_NEW_CONSOLE
+            si.dwFlags = si.dwFlags Or STARTF_USESHOWWINDOW
+            si.wShowWindow = SW_HIDE
+        End If
         si.hStdInput = hNul
         si.hStdOutput = hWrite
         si.hStdError = hErr
@@ -415,7 +426,7 @@ Module Proc
         ReDim cmdBytes(Len(Cmd) * 2 + 1)
         RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(Cmd), Len(Cmd) * 2
         T0 = NowTicks()
-        Dim made As Long = CreateProcessW(appPtr, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or CREATE_NO_WINDOW, 0, StrPtr(Cwd), VarPtr(si), VarPtr(pi))
+        Dim made As Long = CreateProcessW(appPtr, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or consoleFlag, 0, StrPtr(Cwd), VarPtr(si), VarPtr(pi))
         e = Err.LastDllError
         ' The child has its own copies of the three handles now.
         CloseHandle hWrite
@@ -451,8 +462,9 @@ Module Proc
 
     ' Starts Exe with Args (what follows its own quoted path) in Cwd, as StartProcess starts it, with no version gate
     ' and stderr on the NUL device, and reads its 42-byte handshake when Handshake is True. What names it in messages
-    ' and goes in C.Stub. True with C filled in; False with Why, and nothing left running.
-    Public Function StartChild(ByRef C As CompilerProcess, ByVal What As String, ByVal Exe As String, ByVal Args As String, ByVal Cwd As String, ByVal Handshake As Boolean, ByRef Why As String) As Boolean
+    ' and goes in C.Stub. With HiddenConsole it gets a console of its own whose window is hidden, as the IDE starts its
+    ' compilers (StartProcess). True with C filled in; False with Why, and nothing left running.
+    Public Function StartChild(ByRef C As CompilerProcess, ByVal What As String, ByVal Exe As String, ByVal Args As String, ByVal Cwd As String, ByVal Handshake As Boolean, ByRef Why As String, Optional ByVal HiddenConsole As Boolean = False) As Boolean
         Dim blank As CompilerProcess
         C = blank
         C.Stub = What
@@ -463,7 +475,7 @@ Module Proc
         Dim cmd As String = """" & Exe & """"
         If Len(Args) > 0 Then cmd = cmd & " " & Args
         Dim t0 As LongLong
-        If StartProcess(C, What, Exe, cmd, Cwd, False, "CreateProcessW for " & Exe, t0, Why) Then
+        If StartProcess(C, What, Exe, cmd, Cwd, False, HiddenConsole, "CreateProcessW for " & Exe, t0, Why) Then
             If Not Handshake Then Return True
             Dim hs(0 To 41) As Byte
             If ReadHandshake(What, C.hPipe, C.hProcess, t0, VarPtr(hs(0)), Why) Then

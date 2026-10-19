@@ -45,7 +45,17 @@ compiler's process handle (or until it exits) before ending it; the TerminatePro
    `twinBASIC_win32[_noDEP][_LAA]` (DEP is `project.depAware` true; absent or not exactly `true` is
    false), `twinBASIC_win64[_noDEP]` (no LAA variant). `--compiler=0`, cwd `<install>\bin`, the exe path
    quoted in the command line and also given as lpApplicationName, environment inherited, desktop
-   inherited, `CREATE_SUSPENDED | NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW`.
+   inherited, `CREATE_SUSPENDED | NORMAL_PRIORITY_CLASS | CREATE_NEW_CONSOLE` with `STARTF_USESHOWWINDOW` and
+   `SW_HIDE` (from 12.0; `CREATE_NO_WINDOW` before). The stub then has a console of its own with a hidden window, as the
+   IDE starts it. Found in r46c: the contributed package TBMANLIB_ConsoleCore's cases `OnResize_OutsideFullScreenMode_...`
+   (win32 and win64) failed 0 of 4 under tblaunch and passed 4 of 4 under tbrun, because the cases resize the console
+   and wait for the resize event, and under `CREATE_NO_WINDOW` the compiler has no console window at all
+   (`GetConsoleWindow` returned NULL). The probe (`experiments/r46c/probe`) prints what the stub has: under tbrun's IDE a
+   hidden `ConsoleWindowClass` window, `dwFlags` 0x101 and `wShowWindow` 0; under tblaunch before the change none; after
+   it the same as under tbrun. Every verb that starts the compiler through `Proc.StartCompiler` is affected (`compile`,
+   `build`, `run`, with or without `--stub`, and the `--ws-check` test verb); a process started through `Proc.StartChild`
+   (the compilers and the page server of `tblaunch ide`) keeps `CREATE_NO_WINDOW`, as do the built exe, the broker and the
+   cache server. Whether `ide`'s compilers should get a console too has not been looked at.
 2. **A job per compiler**, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, with a completion port. The suspended
    process is assigned before it runs. Killing tblaunch (TerminateProcess) closes the job handle and ends
    the compiler and its native debugger: checked with no launcher job around, win32 and win64

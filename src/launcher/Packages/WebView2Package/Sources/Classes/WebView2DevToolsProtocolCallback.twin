@@ -17,6 +17,7 @@ Private Class WebView2DevToolsProtocolCallback
         
         Dim jsonResponse As String = WStringToBSTR(returnObjectAsJson)
         RaiseEventByName(Me.Control, "DevToolsProtocolResponse", Array(Me.CustomEventId, jsonResponse))
+        RaiseEventByName(Me.Control, "DevToolsProtocolResult", Array(Me.CustomEventId, errorCode, jsonResponse))     ' vendored (tblaunch)
     End Sub
 
 End Class

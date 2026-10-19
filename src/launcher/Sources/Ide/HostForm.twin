@@ -47,6 +47,7 @@ Class HostForm
         HostFrame.Hook Me.hWnd
         PlaceWindow
         If HostOpts.ExitAfterMs > 0 Then HostFiles.After HostOpts.ExitAfterMs, "exit-after"
+        If Runner.RunActive() Then Runner.RunBegin
     End Sub
 
     ' --size in logical pixels (15 twips each at any DPI); else the rectangle and state the
@@ -87,9 +88,10 @@ Class HostForm
     ' a mistake in it is Form_Load's to report).
     Private Sub WebView_Create() Handles WebView.Create
         HostOpts.Parse
-        Dim udf As String = HostOpts.Udf
-        If Len(udf) = 0 Then udf = Environ$("LOCALAPPDATA") & "\tblaunch\ide"
+        Dim udf As String = HostOpts.ProfileFolder()
         WebView.EnvironmentOptions.UserDataFolder = udf
+        ' with --script, the pixels are made the same on every machine (Runner.twin)
+        If Runner.RunActive() Then WebView.EnvironmentOptions.AdditionalBrowserArguments = Runner.RUN_BROWSER_ARGS
         HostOpts.LogLine "WebView2 profile " & udf
     End Sub
 
@@ -109,6 +111,7 @@ Class HostForm
         ready = True
         HostOpts.LogLine "navigate " & Replace(HostState.PageUrl(), HostState.PageServer.Key, "{key}")
         WebView.Navigate HostState.PageUrl()
+        Runner.RunIdeIsReady
     End Sub
 
     Private Sub WebView_NavigationComplete(ByVal IsSuccess As Boolean, ByVal WebErrorStatus As Long) Handles WebView.NavigationComplete
@@ -117,7 +120,18 @@ Class HostForm
 
     Private Sub WebView_ProcessFailed(ByVal Kind As wv2ProcessFailedKind) Handles WebView.ProcessFailed
         HostOpts.LogLine "WebView2 process failed, kind " & CStr(Kind)
+        ' a script would wait for ever on a page that is gone
+        If Runner.RunActive() Then Runner.RunFailed "the IDE page's WebView2 process failed (" & ProcessFailedName(Kind) & ")"
     End Sub
+
+    Private Function ProcessFailedName(ByVal Kind As wv2ProcessFailedKind) As String
+        Select Case Kind
+            Case wv2BrowserProcessExited: Return "the browser process exited"
+            Case wv2RenderProcessExited: Return "the render process exited"
+            Case wv2RenderProcessUnresponsive: Return "the render process is unresponsive"
+            Case Else: Return "kind " & CStr(Kind)
+        End Select
+    End Function
 
     Private Sub WebView_PermissionRequested(ByVal IsUserInitiated As Boolean, State As wv2PermissionState, ByVal Uri As String, ByVal PermissionKind As wv2PermissionKind) Handles WebView.PermissionRequested
         ' The page reads the clipboard through the web API (plan/facts-host.md 1.4).
@@ -160,6 +174,40 @@ Class HostForm
         Quit 0
     End Sub
 
+    ' ---- the runner's DevTools protocol calls (Runner.twin) ----------------------------
+
+    Private Sub WebView_DevToolsProtocolResult(ByVal CustomEventId As Variant, ByVal ErrorCode As Long, ByVal JsonResponse As String) Handles WebView.DevToolsProtocolResult
+        Runner.RunCdpResult CStr(CustomEventId), ErrorCode, JsonResponse
+    End Sub
+
+    Private Sub WebView_DevToolsProtocolEvent(ByVal EventName As String, ByVal JsonParams As String) Handles WebView.DevToolsProtocolEvent
+        Runner.RunCdpEvent EventName, JsonParams
+    End Sub
+
+    Public Sub RunnerCdp(ByVal Method As String, ByVal ParamsJson As String, ByVal Tag As String)
+        If Not ready Then
+            Runner.RunCdpResult Tag, -1, "{""message"":""the IDE's WebView2 is not ready""}"
+            Exit Sub
+        End If
+        WebView.CallDevToolsProtocolMethod Method, ParamsJson, Tag
+    End Sub
+
+    Public Sub RunnerSubscribe(ByVal EventName As String)
+        WebView.SubscribeDevToolsProtocolEvent EventName
+    End Sub
+
+    ' The window's state for the runner: "maximized", "normal" or "minimized"; "" when done, else why not. The page
+    ' hears of it as from the user (Form_Resize posts WINDOW-MAXIMIZED or WINDOW-NORMAL).
+    Public Function RunnerWindow(ByVal State As String) As String
+        Select Case State
+            Case "maximized": Me.WindowState = vbMaximized
+            Case "normal": Me.WindowState = vbNormal
+            Case "minimized": Me.WindowState = vbMinimized
+            Case Else: Return "the window's state is maximized, normal or minimized, not " & State
+        End Select
+        Return ""
+    End Function
+
     Private Sub Form_Activate()
         Post "ACTIVATE"
     End Sub
@@ -192,12 +240,16 @@ Class HostForm
     Public Sub DoLater(ByVal Action As String, ByVal Arg As Variant)
         On Error Resume Next
         Select Case Action
-            Case "exit": Quit 0
+            Case "exit"
+                ' the page ends the IDE (File > Exit, --buildAndExit after a build): with a script still running, exit
+                ' 4, not a script's 0
+                If Runner.RunActive() Then Runner.RunPageExited Else Quit 0
             Case "title": Me.Caption = CStr(Arg)
             Case "minimize": Me.WindowState = vbMinimized
             Case "maximize": Me.WindowState = vbMaximized
             Case "restore": Me.WindowState = vbNormal
             Case "post": Post CStr(Arg)
+            Case "timer": TimerFired CStr(Arg)
             Case "titlebar": HostFrame.SetFrameless Me.hWnd, Not CBool(Arg)
             Case "focus": If ready Then WebView.MoveFocus
             Case "devtools": If ready Then WebView.OpenDevToolsWindow
@@ -211,7 +263,9 @@ Class HostForm
         Select Case Which
             Case "exit-after"
                 HostOpts.LogLine "--exit-after reached"
-                If Len(HostOpts.ShotFile) > 0 And ready Then
+                If Runner.RunActive() Then
+                    Runner.RunTimedOut
+                ElseIf Len(HostOpts.ShotFile) > 0 And ready Then
                     WebView.CallDevToolsProtocolMethod "Page.captureScreenshot", "{""format"":""png""}", "shot"
                     HostFiles.After 3000, "shot-timeout"
                 Else
@@ -220,6 +274,8 @@ Class HostForm
             Case "shot-timeout"
                 HostOpts.LogLine "shot: no reply in 3 s"
                 Quit 0
+            Case Else
+                If Left$(Which, 13) = "runner-sleep " Then Runner.RunSlept Mid$(Which, 14)
         End Select
     End Sub
 

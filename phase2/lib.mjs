@@ -65,9 +65,11 @@ let seq = 0;
  * @param {object} [o]
  * @param {boolean} [o.job]   the launcher's own kill-on-close job (default); false for none, so that
  *                            only tblaunch's own job can end what it started
+ * @param {string|false} [o.dialogs]  "close" (default): the launcher closes every dialog box the program opens, every
+ *                            250 ms; false for none (a test case that drives a dialog of its own would race it)
  * @returns {Promise<{pid: number, code: number|null, stdout: string, stderr: string, dialogs: object[]}>}
  */
-export async function runTblaunch(args, { job = true, tag = "t", env = {} } = {}) {
+export async function runTblaunch(args, { job = true, tag = "t", env = {}, dialogs = "close" } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), `${PFX}-run-`));
   const outFile = path.join(dir, "stdout.txt");
   const errFile = path.join(dir, "stderr.txt");
@@ -80,7 +82,7 @@ export async function runTblaunch(args, { job = true, tag = "t", env = {} } = {}
       env: { ...process.env, ...env },
       stdout: outFile,
       stderr: errFile,
-      dialogs: "close",
+      dialogs: dialogs || undefined,
     });
     const f = await h.finished;
     const stdout = readFileSync(outFile, "utf8");

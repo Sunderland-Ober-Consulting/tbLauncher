@@ -1,0 +1,519 @@
+' tblaunch ide --script: the runner (plan/PLAN-webview-ide.md section 21, stage 5).
+'
+' The script is JavaScript that runs in a second WebView2 (RunnerForm, never shown), on a bootstrap page that defines
+' tb. There is no host object and no blocking call: the page posts {id, op, ...} as a JSON text, and Runner answers
+' {id, result} or {id, error} with PostWebMessageAsJson; tb's methods are promises over that. Nothing waits inside a
+' WebView2 callback.
+'
+' The ops:
+'   cdp {method, params}        a DevTools protocol method on the IDE's page; the result is the protocol's result
+'   subscribe {name}            the IDE page's protocol event of that name, from now on as {event: "cdp", name, params}
+'                               (its domain must be enabled, e.g. Page.enable)
+'   readFile {path, encoding}   the file's text ("utf8") or bytes ("base64"); a relative path is against the
+'                               script's folder; only under the script's folder, --out and each --read
+'   writeFile {path, data, encoding}   makes or replaces the file (and its folders); a relative path is against
+'                               --out; only under --out
+'   log {text}                  a "script:" line in the log
+'   window {state}              the IDE window maximized, normal or minimized (the page hears of it as from the user)
+'   wake {sleep}                (no answer) the sleep of that id answers now, if it has not
+'   sleep {ms}                  answers after that many milliseconds (a host timer: the page is never shown, so its
+'                               own timers may be slowed)
+'   answerDialog {answer}       the host's next native dialog (open, save, choose folder) is not shown and answers
+'                               this (a path; "" is cancelled); answers queue, one per dialog
+'   exit {code}                 ends the run with that exit code (given to ExitProcess as it is)
+' and without an id, hello (the bootstrap is ready) and fail {text} (the script threw: exit 1).
+' Other ends: 1 when the runner cannot go on (the IDE page's WebView2 process failed, the script cannot be read),
+' 3 when --exit-after comes first, 4 when the page ends the IDE (its Exit: File > Exit, --buildAndExit) first.
+'
+' The relay's events reach the page as {event, pid, ...} (RelayEvents calls RunRelayEvent): compiler (a compiler's relay
+' started; the events follow it), compilerEnded {why: the page ended it, or its last connection closed}, done and
+' settled {round, problems, files; settled's byLimit}, console {text}, build {verdict: built | failed | refused |
+' notStarted, detail}, ev {text}, each line the log gets, and modelStopped {where, error} (the event model stopped on
+' an error of its own: no relay event follows, and the bootstrap's waits on them fail).
+' The script starts once the bootstrap is ready and the IDE's WebView2 is (its page may still be loading).
+Module Runner
+
+    ' The IDE's WebView2 and the runner's get the same arguments (one environment): the pixels are the same on every
+    ' machine (the docs repo's shoot_docs.mjs passes these).
+    Public Const RUN_BROWSER_ARGS As String = "--force-device-scale-factor=1 --disable-lcd-text"
+
+    Private pageReady As Boolean
+    Private ideReady As Boolean
+    Private started As Boolean
+    Private ending As Boolean
+    Private held As New Collection     ' messages for the page before it is ready
+    Private dialogAnswers As New Collection    ' tb.answerDialog's answers, oldest first
+
+    ' A native dialog of the host's is to open (HostDialogs): True and the script's answer when it gave one.
+    Public Function RunTakeDialogAnswer(ByVal Title As String, ByRef Reply As String) As Boolean
+        If dialogAnswers.Count = 0 Then Return False
+        Reply = dialogAnswers(1)
+        dialogAnswers.Remove 1
+        HostOpts.LogLine "  (no dialog: """ & Title & """ answered by the script: " & Fmt.JsonQuote(Reply) & ")"
+        Return True
+    End Function
+
+    Public Function RunActive() As Boolean
+        Return Len(HostOpts.ScriptFile) > 0
+    End Function
+
+    ' Form_Load, with --script: the runner's form, never shown.
+    Public Sub RunBegin()
+        HostOpts.LogLine "script " & HostOpts.ScriptFile & ", out " & HostOpts.OutDir
+        Load RunnerForm
+    End Sub
+
+    ' The IDE's WebView2 is ready: the script may use cdp.
+    Public Sub RunIdeIsReady()
+        If Not RunActive() Then Exit Sub
+        ideReady = True
+        MaybeStart
+    End Sub
+
+    Private Sub MaybeStart()
+        If started Or Not pageReady Or Not ideReady Then Exit Sub
+        Dim b() As Byte
+        Dim n As Long = HostFiles.ReadBytes(HostOpts.ScriptFile, b)
+        If n < 0 Then
+            RunFailed "the script cannot be read: " & HostOpts.ScriptFile
+            Exit Sub
+        End If
+        started = True
+        Dim text As String
+        If n > 0 Then text = Proc.Utf8Text(VarPtr(b(0)), n)
+        If Left$(text, 1) = ChrW$(&HFEFF) Then text = Mid$(text, 2)
+        Dim reads As String
+        Dim d As Variant
+        For Each d In HostOpts.ReadDirs
+            If Len(reads) > 0 Then reads = reads & ","
+            reads = reads & Fmt.JsonQuote(CStr(d))
+        Next
+        HostOpts.LogLine "script started"
+        PostToPage "{""start"":{""file"":" & Fmt.JsonQuote(HostOpts.ScriptFile) & ",""url"":" & Fmt.JsonQuote(FileUrl(HostOpts.ScriptFile)) & ",""out"":" & Fmt.JsonQuote(HostOpts.OutDir) & ",""read"":[" & reads & "],""text"":" & Fmt.JsonQuote(text) & "}}"
+    End Sub
+
+    ' ---- the page's messages ----------------------------------------------------------
+
+    Public Sub RunOnMessage(ByVal Text As String)
+        If ending Then Exit Sub
+        Dim m As JsonValue
+        Dim why As String
+        If Not Json.TryParse(Text, m, why) Then
+            RunFailed "the runner's page posted text that is not JSON: " & why
+            Exit Sub
+        End If
+        Dim op As String = Field(m, "op")
+        Dim id As String = Field(m, "id")
+        On Error GoTo OpFailed
+        Select Case op
+            Case "hello"
+                pageReady = True
+                HostOpts.LogLine "runner page ready"
+                Do While held.Count > 0
+                    RunnerForm.Send held(1)
+                    held.Remove 1
+                Loop
+                MaybeStart
+            Case "fail"
+                HostOpts.LogLine "script failed: " & Field(m, "text")
+                EndRun 1
+            Case "cdp"
+                Dim p As JsonValue = m.Find("params")
+                Dim pj As String = "{}"
+                If Not p Is Nothing Then pj = Json.Serialize(p)
+                HostForm.RunnerCdp Field(m, "method"), pj, "runner " & id
+            Case "subscribe"
+                HostForm.RunnerSubscribe Field(m, "name")
+                Answer id, "null"
+            Case "readFile"
+                ReadOp id, Field(m, "path"), Field(m, "encoding")
+            Case "writeFile"
+                WriteOp id, Field(m, "path"), Field(m, "data"), Field(m, "encoding")
+            Case "log"
+                HostOpts.LogLine "script: " & Field(m, "text")
+                Answer id, "null"
+            Case "window"
+                Dim wy As String = HostForm.RunnerWindow(Field(m, "state"))
+                If Len(wy) > 0 Then
+                    Reject id, "window: " & wy
+                Else
+                    HostOpts.LogLine "script: the window is " & Field(m, "state")
+                    Answer id, "null"
+                End If
+            Case "sleep"
+                HostFiles.After CLng(Val(Field(m, "ms"))), "runner-sleep " & id
+            Case "wake"
+                ' a sleep no longer wanted (a waitFor's timeout once its event came): it answers now
+                If HostFiles.Cancel("runner-sleep " & Field(m, "sleep")) Then Answer Field(m, "sleep"), "null"
+            Case "answerDialog"
+                dialogAnswers.Add Field(m, "answer")
+                Answer id, "null"
+            Case "exit"
+                EndRun CLng(Val(Field(m, "code")))
+            Case Else
+                Reject id, "no such op: " & op
+        End Select
+        Exit Sub
+    OpFailed:
+        Reject id, op & " failed: " & Err.Description
+    End Sub
+
+    ' A CDP method's result (HostForm, from the IDE's WebView2).
+    Public Sub RunCdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If Left$(Tag, 7) <> "runner " Then Exit Sub
+        Dim id As String = Mid$(Tag, 8)
+        If ErrorCode = 0 Then
+            If Len(JsonText) = 0 Then JsonText = "{}"
+            Answer id, JsonText
+            Exit Sub
+        End If
+        Dim why As String = JsonText
+        Dim e As JsonValue
+        Dim pe As String
+        ' {"error": {"code", "message"}, "id"}
+        If Json.TryParse(JsonText, e, pe) Then
+            If Not e.Find("error") Is Nothing Then Set e = e.Find("error")
+            If Len(Field(e, "message")) > 0 Then why = Field(e, "message")
+        End If
+        Reject id, "cdp: " & why & " (" & Hex$(ErrorCode) & ")"
+    End Sub
+
+    ' A subscribed CDP event of the IDE's page.
+    Public Sub RunCdpEvent(ByVal Name As String, ByVal JsonText As String)
+        If Not RunActive() Then Exit Sub
+        If Len(JsonText) = 0 Then JsonText = "{}"
+        PostToPage "{""event"":""cdp"",""name"":" & Fmt.JsonQuote(Name) & ",""params"":" & JsonText & "}"
+    End Sub
+
+    ' A relay event; Extra is more members, JSON text without the braces (or "").
+    Public Sub RunRelayEvent(ByVal Kind As String, ByVal Pid As Long, Optional ByVal Extra As String = "")
+        If Not RunActive() Then Exit Sub
+        Dim s As String = "{""event"":" & Fmt.JsonQuote(Kind) & ",""pid"":" & CStr(Pid)
+        If Len(Extra) > 0 Then s = s & "," & Extra
+        PostToPage s & "}"
+    End Sub
+
+    ' HostForm.TimerFired, for sleep.
+    Public Sub RunSlept(ByVal Id As String)
+        Answer Id, "null"
+    End Sub
+
+    ' --exit-after came before the script ended.
+    Public Sub RunTimedOut()
+        HostOpts.LogLine "script: --exit-after reached before it ended"
+        EndRun 3
+    End Sub
+
+    ' The page ended the IDE (its Exit) before the script ended: exit 4.
+    Public Sub RunPageExited()
+        HostOpts.LogLine "script: the page exited before the script ended"
+        EndRun 4
+    End Sub
+
+    ' The runner cannot go on: exit 1.
+    Public Sub RunFailed(ByVal Why As String)
+        HostOpts.LogLine "tblaunch ide: " & Why
+        EndRun 1
+    End Sub
+
+    Private Sub EndRun(ByVal Code As Long)
+        If ending Then Exit Sub
+        ending = True
+        HostOpts.LogLine "script exit " & CStr(Code)
+        HostForm.Quit Code
+    End Sub
+
+    ' ---- files ------------------------------------------------------------------------
+
+    Private Sub ReadOp(ByVal Id As String, ByVal Path As String, ByVal Encoding As String)
+        Dim full As String = FullPathIn(Path, Install.ParentDir(HostOpts.ScriptFile))
+        Dim ok As Boolean = Under(full, Install.ParentDir(HostOpts.ScriptFile)) Or Under(full, HostOpts.OutDir)
+        Dim d As Variant
+        For Each d In HostOpts.ReadDirs
+            If Under(full, CStr(d)) Then ok = True
+        Next
+        If Not ok Then
+            Reject Id, "readFile: not under the script's folder, --out or a --read folder: " & full
+            Exit Sub
+        End If
+        Dim b() As Byte
+        Dim n As Long = HostFiles.ReadBytes(full, b)
+        If n < 0 Then
+            Reject Id, "readFile: cannot read " & full
+            Exit Sub
+        End If
+        Select Case Encoding
+            Case "base64"
+                If n = 0 Then Answer Id, """""" Else Answer Id, Fmt.JsonQuote(Base64.Encode(b))
+            Case "utf8"
+                If n = 0 Then Answer Id, """""" Else Answer Id, Fmt.JsonQuote(Proc.Utf8Text(VarPtr(b(0)), n))
+            Case Else
+                Reject Id, "readFile: the encoding is utf8 or base64, not " & Encoding
+        End Select
+    End Sub
+
+    Private Sub WriteOp(ByVal Id As String, ByVal Path As String, ByVal Data As String, ByVal Encoding As String)
+        Dim full As String = FullPathIn(Path, HostOpts.OutDir)
+        If Not Under(full, HostOpts.OutDir) Then
+            Reject Id, "writeFile: not under --out: " & full
+            Exit Sub
+        End If
+        Dim b() As Byte
+        Select Case Encoding
+            Case "base64": b = Base64.Decode(Data)
+            Case "utf8": b = Codec.StringToUtf8(Data)
+            Case Else
+                Reject Id, "writeFile: the encoding is utf8 or base64, not " & Encoding
+                Exit Sub
+        End Select
+        HostFiles.EnsureFolder Install.ParentDir(full)
+        On Error Resume Next
+        Kill full
+        Err.Clear
+        Dim f As Integer = FreeFile
+        Open full For Binary Access Write As #f
+        If Len(Data) > 0 Then Put #f, 1, b
+        Close #f
+        If Err.Number <> 0 Then
+            Reject Id, "writeFile: cannot write " & full & ": " & Err.Description
+            Exit Sub
+        End If
+        On Error GoTo 0
+        Answer Id, Fmt.JsonQuote(full)
+    End Sub
+
+    ' Path made absolute (a relative one against Base), with backslashes and no . or ..
+    Private Function FullPathIn(ByVal Path As String, ByVal Base As String) As String
+        Dim p As String = Replace(Path, "/", "\")
+        If Not (Mid$(p, 2, 1) = ":" Or Left$(p, 2) = "\\") Then p = HostFiles.WithSlash(Base) & p
+        Return Install.FullPath(p)
+    End Function
+
+    Private Function Under(ByVal Full As String, ByVal Folder As String) As Boolean
+        If Len(Folder) = 0 Then Return False
+        ' with its slash first: "C:" alone is that drive's current folder (a script in a drive's root)
+        Dim d As String = HostFiles.WithSlash(Install.FullPath(HostFiles.WithSlash(Folder)))
+        Return StrComp(Left$(Full, Len(d)), d, vbTextCompare) = 0
+    End Function
+
+    ' A file: URL, percent-encoded as encodeURI does (tb.require names its libraries so), for stack frames.
+    Private Function FileUrl(ByVal Path As String) As String
+        Dim b() As Byte = Codec.StringToUtf8(Replace(Path, "\", "/"))
+        Dim s As String = "file:///"
+        Dim i As Long
+        Dim c As Long
+        For i = 0 To UBound(b)
+            c = b(i)
+            If (c >= 48 And c <= 57) Or (c >= 65 And c <= 90) Or (c >= 97 And c <= 122) Or InStr(";,/?:@&=+$-_.!~*'()#", ChrW$(c)) > 0 Then
+                s = s & ChrW$(c)
+            Else
+                s = s & "%" & Right$("0" & Hex$(c), 2)
+            End If
+        Next
+        Return s
+    End Function
+
+    ' ---- messages ---------------------------------------------------------------------
+
+    Private Function Field(ByVal V As JsonValue, ByVal Key As String) As String
+        Dim x As JsonValue = V.Find(Key)
+        If x Is Nothing Then Return ""
+        Return x.StrValue
+    End Function
+
+    Private Sub Answer(ByVal Id As String, ByVal ResultJson As String)
+        PostToPage "{""id"":" & Id & ",""result"":" & ResultJson & "}"
+    End Sub
+
+    Private Sub Reject(ByVal Id As String, ByVal Why As String)
+        If Len(Id) = 0 Then
+            HostOpts.LogLine "script: " & Why
+            Exit Sub
+        End If
+        PostToPage "{""id"":" & Id & ",""error"":" & Fmt.JsonQuote(Why) & "}"
+    End Sub
+
+    Private Sub PostToPage(ByVal Message As String)
+        If ending Then Exit Sub
+        If Not pageReady Then
+            held.Add Message
+            Exit Sub
+        End If
+        RunnerForm.Send Message
+    End Sub
+
+    ' ---- the bootstrap page -------------------------------------------------------------
+
+    Public Function RunBootstrapHtml() As String
+        Dim b As New JsonBuf
+        b.Append "<!doctype html><meta charset=""utf-8""><title>tblaunch runner</title><script>" & vbLf
+        b.Append "'use strict';" & vbLf
+        b.Append "(() => {" & vbLf
+        b.Append "  const pending = new Map();" & vbLf
+        b.Append "  const history = [];" & vbLf
+        b.Append "  const listeners = new Set();" & vbLf
+        b.Append "  let nextId = 1;" & vbLf
+        b.Append "  let loading = null;" & vbLf
+        b.Append "  let loadingLib = null;" & vbLf
+        b.Append "  let libError = null;" & vbLf
+        b.Append "  let nextLib = 1;" & vbLf
+        b.Append "  const post = (m) => chrome.webview.postMessage(JSON.stringify(m));" & vbLf
+        b.Append "  const call = (op, args) => new Promise((ok, fail) => {" & vbLf
+        b.Append "    const id = nextId++;" & vbLf
+        b.Append "    pending.set(id, { ok, fail });" & vbLf
+        b.Append "    post({ id, op, ...args });" & vbLf
+        b.Append "  });" & vbLf
+        b.Append "  const failed = (e) => post({ op: 'fail', text: (e && e.stack) || String(e) });" & vbLf
+        b.Append "  const tb = {" & vbLf
+        b.Append "    cdp: (method, params) => call('cdp', { method, params: params || {} })," & vbLf
+        b.Append "    subscribe: (name) => call('subscribe', { name })," & vbLf
+        b.Append "    readFile: (path, encoding) => call('readFile', { path, encoding: encoding || 'utf8' })," & vbLf
+        b.Append "    writeFile: (path, data, encoding) => {" & vbLf
+        b.Append "      if (typeof data !== 'string') return Promise.reject(new TypeError('writeFile: the data is a string (utf8 text, or base64 with ""base64""), not ' + typeof data));" & vbLf
+        b.Append "      return call('writeFile', { path, data, encoding: encoding || 'utf8' });" & vbLf
+        b.Append "    }," & vbLf
+        b.Append "    log: (...parts) => call('log', { text: parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ') })," & vbLf
+        b.Append "    sleep: (ms) => call('sleep', { ms: Math.max(0, Math.round(ms)) })," & vbLf
+        b.Append "    window: (state) => call('window', { state })," & vbLf
+        b.Append "    exit: (code) => call('exit', { code: code | 0 })," & vbLf
+        b.Append "    // The host's next native dialog (open, save, choose folder) answers this instead of showing ("""" is cancelled)." & vbLf
+        b.Append "    answerDialog: (answer) => call('answerDialog', { answer: answer == null ? '' : String(answer) })," & vbLf
+        b.Append "    // A library: the file's text is the body of a function of tb, whose return value this gives (a path as" & vbLf
+        b.Append "    // readFile takes it). It loads as the script does, so an error in it, a syntax error included, names the file," & vbLf
+        b.Append "    // line and column." & vbLf
+        b.Append "    async require(path) {" & vbLf
+        b.Append "      const text = await tb.readFile(path);" & vbLf
+        b.Append "      const url = encodeURI(path.replace(/\\/g, '/'));" & vbLf
+        b.Append "      const key = 'tbLib' + nextLib++;" & vbLf
+        b.Append "      const el = document.createElement('script');" & vbLf
+        b.Append "      el.textContent = 'window.' + key + ' = function (tb) {' + text + '\n};\n//# sourceURL=' + url;" & vbLf
+        b.Append "      libError = null;" & vbLf
+        b.Append "      loadingLib = url;" & vbLf
+        b.Append "      document.head.appendChild(el);" & vbLf
+        b.Append "      loadingLib = null;" & vbLf
+        b.Append "      el.remove();" & vbLf
+        b.Append "      const f = window[key];" & vbLf
+        b.Append "      delete window[key];" & vbLf
+        b.Append "      if (typeof f !== 'function') throw new SyntaxError(libError || 'require: ' + path + ' did not load');" & vbLf
+        b.Append "      return f(tb);" & vbLf
+        b.Append "    }," & vbLf
+        b.Append "    seq: () => history.length," & vbLf
+        b.Append "    events: (since) => history.slice(since || 0)," & vbLf
+        b.Append "    on(f) {" & vbLf
+        b.Append "      listeners.add(f);" & vbLf
+        b.Append "      return () => listeners.delete(f);" & vbLf
+        b.Append "    }," & vbLf
+        b.Append "    async evaluate(expression, options) {" & vbLf
+        b.Append "      const r = await tb.cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: !!(options && options.awaitPromise) });" & vbLf
+        b.Append "      if (r.exceptionDetails) {" & vbLf
+        b.Append "        const x = r.exceptionDetails;" & vbLf
+        b.Append "        throw new Error('evaluate: ' + ((x.exception && x.exception.description) || x.text));" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "      return r.result.value;" & vbLf
+        b.Append "    }," & vbLf
+        b.Append "    waitFor(kind, options) {" & vbLf
+        b.Append "      const o = options || {};" & vbLf
+        b.Append "      const since = o.since === undefined ? history.length : o.since;" & vbLf
+        b.Append "      const test = (m) => (kind === '*' || m.event === kind) && (!o.test || o.test(m));" & vbLf
+        b.Append "      const old = history.slice(since).find(test);" & vbLf
+        b.Append "      if (old) return Promise.resolve(old);" & vbLf
+        b.Append "      // the relay's events end when the event model stops: a wait on them fails then (cdp events go on)" & vbLf
+        b.Append "      const relayWait = kind !== 'cdp' && kind !== 'modelStopped';" & vbLf
+        b.Append "      const stopped = (m) => relayWait && m.event === 'modelStopped';" & vbLf
+        b.Append "      const why = (m) => new Error('no ' + kind + ' event: the event model stopped (' + m.where + ': ' + m.error + ')');" & vbLf
+        b.Append "      const gone = history.find(stopped);" & vbLf
+        b.Append "      if (gone) return Promise.reject(why(gone));" & vbLf
+        b.Append "      return new Promise((ok, fail) => {" & vbLf
+        b.Append "        let done = false;" & vbLf
+        b.Append "        let wake = null;" & vbLf
+        b.Append "        const end = (f, v) => {" & vbLf
+        b.Append "          done = true;" & vbLf
+        b.Append "          off();" & vbLf
+        b.Append "          if (wake) wake();" & vbLf
+        b.Append "          f(v);" & vbLf
+        b.Append "        };" & vbLf
+        b.Append "        const off = tb.on((m) => {" & vbLf
+        b.Append "          if (done) return;" & vbLf
+        b.Append "          if (test(m)) end(ok, m);" & vbLf
+        b.Append "          else if (stopped(m)) end(fail, why(m));" & vbLf
+        b.Append "        });" & vbLf
+        b.Append "        // a host sleep, woken (answered at once) when the wait ends first; no timeout, or Infinity, waits for ever" & vbLf
+        b.Append "        if (Number.isFinite(o.timeout) && o.timeout > 0) {" & vbLf
+        b.Append "          const id = nextId++;" & vbLf
+        b.Append "          new Promise((slept) => {" & vbLf
+        b.Append "            pending.set(id, { ok: slept, fail: slept });" & vbLf
+        b.Append "            post({ id, op: 'sleep', ms: Math.round(o.timeout) });" & vbLf
+        b.Append "          }).then(() => {" & vbLf
+        b.Append "            if (!done) end(fail, new Error('no ' + kind + ' event in ' + o.timeout + ' ms'));" & vbLf
+        b.Append "          });" & vbLf
+        b.Append "          wake = () => post({ op: 'wake', sleep: id });" & vbLf
+        b.Append "        }" & vbLf
+        b.Append "      });" & vbLf
+        b.Append "    }," & vbLf
+        b.Append "    async poll(check, options) {" & vbLf
+        b.Append "      const o = options || {};" & vbLf
+        b.Append "      const timeout = o.timeout === undefined ? 10000 : o.timeout;" & vbLf
+        b.Append "      const interval = o.interval === undefined ? 200 : o.interval;" & vbLf
+        b.Append "      const t0 = Date.now();" & vbLf
+        b.Append "      for (;;) {" & vbLf
+        b.Append "        const v = await check();" & vbLf
+        b.Append "        if (v) return v;" & vbLf
+        b.Append "        if (Date.now() - t0 >= timeout) return null;" & vbLf
+        b.Append "        await tb.sleep(interval);" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "    }," & vbLf
+        b.Append "  };" & vbLf
+        b.Append "  const run = async (s) => {" & vbLf
+        b.Append "    tb.script = s.file;" & vbLf
+        b.Append "    tb.out = s.out;" & vbLf
+        b.Append "    tb.readDirs = s.read;" & vbLf
+        b.Append "    // A script element, so that a syntax error reaches the error event with its line: the wrapper is on the script's" & vbLf
+        b.Append "    // first line, so the lines are the file's." & vbLf
+        b.Append "    const el = document.createElement('script');" & vbLf
+        b.Append "    el.textContent = 'window.tbMain = async function (tb) {' + s.text + '\n};\n//# sourceURL=' + s.url;" & vbLf
+        b.Append "    loading = s.url;" & vbLf
+        b.Append "    document.head.appendChild(el);" & vbLf
+        b.Append "    loading = null;" & vbLf
+        b.Append "    if (typeof window.tbMain !== 'function') return;" & vbLf
+        b.Append "    try {" & vbLf
+        b.Append "      await window.tbMain(tb);" & vbLf
+        b.Append "      await tb.exit(0);" & vbLf
+        b.Append "    } catch (e) {" & vbLf
+        b.Append "      failed(e);" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "  };" & vbLf
+        b.Append "  chrome.webview.addEventListener('message', (e) => {" & vbLf
+        b.Append "    const m = e.data;" & vbLf
+        b.Append "    if (m.id !== undefined) {" & vbLf
+        b.Append "      const p = pending.get(m.id);" & vbLf
+        b.Append "      if (!p) return;" & vbLf
+        b.Append "      pending.delete(m.id);" & vbLf
+        b.Append "      if (m.error !== undefined) p.fail(new Error(m.error));" & vbLf
+        b.Append "      else p.ok(m.result);" & vbLf
+        b.Append "    } else if (m.start) {" & vbLf
+        b.Append "      run(m.start);" & vbLf
+        b.Append "    } else if (m.event) {" & vbLf
+        b.Append "      history.push(m);" & vbLf
+        b.Append "      for (const f of [...listeners]) f(m);" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "  });" & vbLf
+        b.Append "  addEventListener('error', (e) => {" & vbLf
+        b.Append "    // a syntax error in the script: its position, in the script's file (a sourceURL is not applied when parsing fails)" & vbLf
+        b.Append "    if (loading) return failed(e.message + ' (' + loading + ':' + e.lineno + ':' + e.colno + ')');" & vbLf
+        b.Append "    // a syntax error in a library: tb.require throws it, with its position" & vbLf
+        b.Append "    if (loadingLib) {" & vbLf
+        b.Append "      libError = e.message + ' (' + loadingLib + ':' + e.lineno + ':' + e.colno + ')';" & vbLf
+        b.Append "      e.preventDefault();" & vbLf
+        b.Append "      return;" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    const where = e.filename ? ' (' + e.filename + ':' + e.lineno + ':' + e.colno + ')' : '';" & vbLf
+        b.Append "    failed(((e.error && e.error.stack) || e.message) + where);" & vbLf
+        b.Append "  });" & vbLf
+        b.Append "  addEventListener('unhandledrejection', (e) => failed(e.reason));" & vbLf
+        b.Append "  post({ op: 'hello' });" & vbLf
+        b.Append "})();" & vbLf
+        b.Append "</script>" & vbLf
+        Return b.Value()
+    End Function
+
+End Module

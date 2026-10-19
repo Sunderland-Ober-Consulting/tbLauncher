@@ -6,10 +6,12 @@
 ' use, so that all three agree:
 '   CompileDone   the fs tree (fs DownloadFolderStructure's reply), compilationStarted (debugger), each file's
 '                 textDocument/publishDiagnostics (language); done once every source has published since the latest
-'                 start, settled once SETTLE_MS pass with no further publish;
+'                 start, settled once SETTLE_MS pass with no further publish (and never once the followed
+'                 compiler's connections have all closed: a compiler that dies before its settle does not settle);
 '   BuildLogRule  the console lines (debugger output events) between the page's doBuild request and its response.
 ' The events go to the log ("ev" lines), the oracle being the same run's --wire log read with tblaunch decode
-' (experiments/webview-ide/events-check.mjs). Nothing here sends, and nothing changes what the relay sends.
+' (experiments/webview-ide/events-check.mjs), and with --script to the script too (Runner.RunRelayEvent). Nothing here
+' sends to the compiler or the page, and nothing changes what the relay sends.
 '
 ' Relay calls this module after it has sent the bytes (a frame is never held back by the event code), and nothing
 ' here raises into Relay: each entry has a handler, and an error stops the event model (logged once), never the relay.
@@ -18,7 +20,8 @@
 ' The followed compiler ends when the page ends it (RevRelayEnded, from RelayEnd), or when it has exited after the
 ' last of its relay's connections closed (it died): the same code runs either way. Its process is checked every
 ' ORPHAN_MS for ORPHAN_CHECKS checks after that close, since its sockets close before it has exited; one still running
-' then is followed on (the page left its connections, and a new relay moves the rules).
+' then ends too (the page left it). A connection that opens on its relay before then stops the checks, and a round
+' that was done goes on to its settle. A round whose compiler ends first gets compilerEnded and never settled.
 '
 ' The rules are modules with one state each, so they follow one compiler: the newest relay's. A page that starts a
 ' second compiler (the first refused the project, say) moves them to it. After a compile has settled, the next
@@ -98,6 +101,7 @@ Module RelayEvents
         End If
         StopOrphanTimer
         If trRelay >= 0 Then RevLog trPid, "the rules move to compiler pid " & Pid
+        Runner.RunRelayEvent "compiler", Pid
         trRelay = RelayIx
         trPid = Pid
         Set trTree = Nothing
@@ -144,6 +148,7 @@ Module RelayEvents
         End If
         If trDropped > 0 Then RevLog trPid, CStr(trDropped) & " more console line(s) not logged"
         trDropped = 0
+        Runner.RunRelayEvent "compilerEnded", trPid, """why"":" & Fmt.JsonQuote(Why)
         trRelay = -1
     End Sub
 
@@ -157,6 +162,8 @@ Module RelayEvents
         StopTimer
         StopOrphanTimer
         HostOpts.LogLine "  ev the event model stopped on " & Where & " (" & msg & ")"
+        ' a script waiting on the relay's events hears of it (its waits on them fail)
+        Runner.RunRelayEvent "modelStopped", trPid, """where"":" & Fmt.JsonQuote(Where) & ",""error"":" & Fmt.JsonQuote(msg)
     End Sub
 
     ' Relay's connection K opened on its channel (Relay's numbering: root, fs, debugger, language, formImage,
@@ -177,6 +184,13 @@ Module RelayEvents
         End If
         If RelayIx > UBoundOr(relOpen) Then ReDim Preserve relOpen(0 To RelayIx)
         relOpen(RelayIx) += 1
+        ' the followed compiler's connection reopens while its end is being checked: it is followed on, and a round
+        ' that was done goes on to its settle (RevConnClosed stopped the settle timer)
+        If RelayIx = trRelay And trOrphanTimer <> 0 Then
+            StopOrphanTimer
+            RevLog trPid, "a connection opens again on the followed compiler: it is followed on"
+            If CompileDone.IsDone() And Not trSettled Then StartTimer CompileDone.SETTLE_MS
+        End If
         evOpen(K) = True
         evRelay(K) = RelayIx
         evPid(K) = Pid
@@ -208,6 +222,9 @@ Module RelayEvents
         Dim r As Long = evRelay(K)
         relOpen(r) -= 1
         If relOpen(r) = 0 And r = trRelay Then
+            ' a round whose compiler's connections have all closed does not settle: it died (its compile was done,
+            ' perhaps, and the settle's quiet time had not passed), or the page left it
+            StopTimer
             StopOrphanTimer
             If Not HostState.CompilerRunning(trPid) Then
                 EndTracked "its last connection closed, and it has exited"
@@ -227,7 +244,8 @@ Module RelayEvents
     End Sub
 
     ' The followed relay has had no connection open since the last check: its compiler ends when its process has
-    ' exited; one still running after ORPHAN_CHECKS checks is followed on, and a connection that opens stops the checks.
+    ' exited, or once ORPHAN_CHECKS checks found it still running (the page left it); a connection that opens stops
+    ' the checks (RevConnOpen).
     Private Sub OrphanTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
         RevKillTimer 0, idEvent
         If idEvent <> trOrphanTimer Then Exit Sub
@@ -241,7 +259,7 @@ Module RelayEvents
         End If
         trOrphanChecks += 1
         If trOrphanChecks >= ORPHAN_CHECKS Then
-            RevLog trPid, "the followed compiler's connections all closed, and it still runs: it is still followed"
+            EndTracked "its connections all closed, and it still runs"
             Exit Sub
         End If
         trOrphanTimer = RevSetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
@@ -522,6 +540,7 @@ Module RelayEvents
     Private Sub Check(ByVal Pid As Long)
         If Not CompileDone.CheckDone() Then Exit Sub
         RevLog Pid, "compile done (round " & CStr(trRound) & "): " & CStr(CompileDone.SourceCount()) & " source(s) published since compilationStarted " & LatestStart() & "; " & ProblemsText()
+        Runner.RunRelayEvent "done", Pid, RoundMembers()
         trRounds = 0
         StartTimer CompileDone.SETTLE_MS
     End Sub
@@ -533,23 +552,35 @@ Module RelayEvents
 
     ' The problems panel's count: the diagnostics of the files the page has a node for.
     Private Function ProblemsText() As String
-        Dim i As Long
         Dim total As Long
         Dim files As Long
+        ProblemCounts total, files
+        Return CStr(total) & " diagnostic(s) in " & CStr(files) & " file(s)"
+    End Function
+
+    ' The round and the problems, as members of a runner event.
+    Private Function RoundMembers() As String
+        Dim total As Long
+        Dim files As Long
+        ProblemCounts total, files
+        Return """round"":" & CStr(trRound) & ",""problems"":" & CStr(total) & ",""files"":" & CStr(files)
+    End Function
+
+    Private Sub ProblemCounts(ByRef Total As Long, ByRef Files As Long)
+        Dim i As Long
         Dim ds As JsonValue
         For i = 0 To CompileDone.PubCount() - 1
             If CompileDone.IsKnownFile(CompileDone.PubUri(i)) Then
                 Set ds = CompileDone.PubDoc(i).Find("diagnostics")
                 If Not ds Is Nothing Then
                     If ds.Kind = jkArray Then
-                        If ds.Count > 0 Then files += 1
-                        total += ds.Count
+                        If ds.Count > 0 Then Files += 1
+                        Total += ds.Count
                     End If
                 End If
             End If
         Next
-        Return CStr(total) & " diagnostic(s) in " & CStr(files) & " file(s)"
-    End Function
+    End Sub
 
     Private Sub StartTimer(ByVal Ms As Long)
         StopTimer
@@ -573,10 +604,12 @@ Module RelayEvents
             trSettled = True
             trKeptCount = 0
             RevLog trPid, "compile settled (round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
+            Runner.RunRelayEvent "settled", trPid, RoundMembers()
         ElseIf trRounds >= CompileDone.SETTLE_MAX_ROUNDS Then
             trSettled = True
             trKeptCount = 0
             RevLog trPid, "compile settled by the round limit (round " & CStr(trRound) & ", " & CStr(trRounds) & " checks): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
+            Runner.RunRelayEvent "settled", trPid, RoundMembers() & ",""byLimit"":true"
         Else
             StartTimer CompileDone.SETTLE_MS - quiet
         End If
@@ -635,6 +668,7 @@ Module RelayEvents
     End Sub
 
     Private Sub ConsoleLine(ByVal Pid As Long, ByVal Text As String)
+        Runner.RunRelayEvent "console", Pid, """text"":" & Fmt.JsonQuote(Text)
         If trLines < MAX_CONSOLE_LINES Then
             trLines += 1
             RevLog Pid, "console: " & Text
@@ -674,13 +708,21 @@ Module RelayEvents
         End If
         If Len(BuildLogRule.LogRefusals()) > 0 Then
             RevLog Pid, "build refused by LLVM: " & BuildLogRule.LogRefusals()
+            BuildEvent Pid, "refused", BuildLogRule.LogRefusals()
         ElseIf Len(BuildLogRule.LogBuiltFile()) > 0 Then
             RevLog Pid, "build built " & BuildLogRule.LogBuiltFile()
+            BuildEvent Pid, "built", BuildLogRule.LogBuiltFile()
         ElseIf Not BuildLogRule.LogStarted() Then
             RevLog Pid, "build did not start" & IIf(Len(BuildLogRule.LogCrashLine()) > 0, ": " & BuildLogRule.LogCrashLine(), "")
+            BuildEvent Pid, "notStarted", BuildLogRule.LogCrashLine()
         Else
             RevLog Pid, "build failed: " & BuildLogRule.LogFailure()
+            BuildEvent Pid, "failed", BuildLogRule.LogFailure()
         End If
+    End Sub
+
+    Private Sub BuildEvent(ByVal Pid As Long, ByVal Verdict As String, ByVal Detail As String)
+        Runner.RunRelayEvent "build", Pid, """verdict"":" & Fmt.JsonQuote(Verdict) & ",""detail"":" & Fmt.JsonQuote(Detail)
     End Sub
 
     ' ================================================================================
@@ -689,6 +731,7 @@ Module RelayEvents
         Dim t As String = Text
         If Len(t) > LINE_MAX Then t = Left$(t, LINE_MAX) & "..."
         HostOpts.LogLine "  ev " & CStr(Pid) & " " & t
+        Runner.RunRelayEvent "ev", Pid, """text"":" & Fmt.JsonQuote(Text)
     End Sub
 
 End Module

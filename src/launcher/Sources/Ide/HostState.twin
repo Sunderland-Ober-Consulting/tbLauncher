@@ -61,7 +61,8 @@ Module HostState
         If NoCompile Then args = "--nocompile " & args
         Dim c As Proc.CompilerProcess
         Dim t As Double = HostOpts.NowMs()
-        If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why) Then
+        ' a hidden console of its own, as the shipped IDE gives its compilers: a program run in it (F5) may use it
+        If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why, True) Then
             HostOpts.LogLine "  compiler failed: " & why
             Return 0
         End If

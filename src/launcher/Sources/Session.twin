@@ -174,7 +174,8 @@ Module Session
     ' pass with no further output; R2 the procedure's stop event after the Executing line ends a run's wait; R6 the
     ' Executing line must follow the success line within LV_EXEC_START_MS. With --liveness off (Harness.LivenessOn)
     ' none of this runs and every wait is contract 5's. The rule that ended a stage is lvRule, --json's "liveness".
-    Private Const LV_CRASH_COLOR As Long = 16580608     ' the colour of the compiler's NATIVE EXCEPTION line (win32 and win64)
+    Private Const HTML_OUTPUT_COLOR As Long = 15395562  ' the colour of an output the page takes as HTML (the build's "Launch EXE / Open Folder" link line)
+    Private Const LV_CRASH_COLOR As Long = 16580608    ' the colour of the compiler's NATIVE EXCEPTION line (win32 and win64)
     Private Const LV_DRAIN_MS As Long = 250             ' R1: the drain after the crash line
     Private Const LV_TICK_MS As Long = 50               ' R1: the drain timer's period
     Private Const LV_EXEC_START_MS As Long = 2000       ' R6: the Executing line's wait, from the success line
@@ -345,7 +346,8 @@ Module Session
         End If
         ' the LLVM cache server (CacheServer.twin): whether the project may use LLVM is read now, before a folder's
         ' packed bytes are sent and erased
-        ' (--tests builds nothing, so it starts no server; it reads whether the project asks for LLVM, for the licence check)
+        ' (--tests builds nothing but its cases are compiled, so RunTests takes the lease as RunBuild does, and reads
+        ' whether the project asks for LLVM, for the licence check)
         If (oBuild Or oTests) And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked, oRun Or oTests
         rStub = Proc.ChooseStub(settings, Arch)
         rDep = Proc.SettingsFlag(settings, "project.depAware")
@@ -1428,7 +1430,12 @@ Oops:
                     End If
                     If Trace.IsOn() Then Trace.Log "output event time: " & IIf(Len(evTime) > 0, evTime, "(none)")
                 End If
-                BuildOutput o.StrValue, evTime
+                Dim asHtml As Boolean
+                Dim cv As JsonValue = body.Find("color")
+                If Not cv Is Nothing Then
+                    If cv.Kind = jkNumber Then asHtml = (cv.DblValue = HTML_OUTPUT_COLOR)
+                End If
+                BuildOutput o.StrValue, evTime, asHtml
                 Exit Sub
             End If
             If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 And Len(crashText) = 0 Then
@@ -2184,6 +2191,10 @@ Oops:
             If Not LicenceGate(True) Then Exit Sub
             bStage = BS_TESTS
         End If
+        ' the cases are compiled with LLVM when it is in play, and the compiler then starts a cache server in its own
+        ' job unless one is registered already: the same lease as RunBuild's (a server outside this process's job,
+        ' --no-cache-server honoured). With compile errors no case runs, so no server is started.
+        If Not errors Then CacheServer.Ensure installRoot, oLlvm
         For i = 0 To Tests.CompileCount() - 1
             pass = Tests.JudgeCompile(i, rRows, rRowCount, detail)
             AddResult Tests.CompileName(i), pass, detail, False
@@ -2774,13 +2785,16 @@ Oops:
         Return b.Value()
     End Function
 
-    ' One output event of the build: the compiler's lines (up to the Executing line) as the console shows them
-    ' (tags dropped, character references decoded); the debuggee's lines after it are taken raw, because the
+    ' One output event of the build: the compiler's lines (up to the Executing line) as the console shows them. The
+    ' page takes an output's text as HTML only when its colour is HTML_OUTPUT_COLOR (the "Launch EXE / Open Folder"
+    ' link line, AsHtml), so only that text has its tags dropped and its character references decoded; any other
+    ' text is escaped by the page and shown as written, a "<" or "&" included. The debuggee's lines after the
+    ' Executing line are taken raw, because the
     ' debugger channel carries a Debug.Print as written (the pages state "<r/>", not "" or "&lt;r/&gt;"). Split
     ' into lines at the line feeds, each trimmed as tbbuild's console reader trims.
-    Private Sub BuildOutput(ByVal Html As String, Optional ByVal EvTime As String = "")
+    Private Sub BuildOutput(ByVal Html As String, Optional ByVal EvTime As String = "", Optional ByVal AsHtml As Boolean = False)
         Dim text As String = Html
-        If Not bExecSeen Then text = ConsoleText.PlainText(Html)
+        If AsHtml And Not bExecSeen Then text = ConsoleText.PlainText(Html)
         Dim p As Long
         Dim ln As String
         If Trace.IsOn() Then Trace.Log "build output: " & Left$(Replace(text, vbCrLf, "|"), 200)

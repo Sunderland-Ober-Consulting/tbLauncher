@@ -281,7 +281,7 @@ Exit codes (tbrun's where they apply):
 
 **`--tests`** (version 12) is `tbrun --tests` under the same names, lines and exit code (docs repo: `scripts/tbrun.mjs`,
 `scripts/lib/tb-tests.mjs`; where this file and that code disagree, that code is right). It builds nothing: no
-`[RunAfterBuild]` procedure, no wrapper, no sentinel, no exe, no `--out` folder and no LLVM cache server. Source:
+`[RunAfterBuild]` procedure, no wrapper, no sentinel, no exe and no `--out` folder. Source:
 `Tests.twin`, `Session.RunTests`.
 
 - **The cases are found before any compiler starts**, in the text of the sources, so a project with none costs nothing.
@@ -327,7 +327,9 @@ Exit codes (tbrun's where they apply):
     the compiler answers); a connection that closes is (exit 4), as is a crash found during the compile.
   - LLVM: `--llvm` and `--compiler-options` apply to the compile as for `run`; a project that asks for LLVM, or an option string with
     `+llvm`, is refused on a licence that is not Professional or Ultimate as `run` refuses it (the wait for the licence result
-    comes after the compile). No cache server is started or leased for the tests.
+    comes after the compile). The cases are compiled with LLVM when it is in play, so the LLVM cache lease (6.4) is taken
+    as for `run`, once the compile has no errors and before the first case is sent; it is a server outside this process's
+    job, never one the compiler starts inside it.
 - **Output.** Standard output: `PASS <name>` or `FAIL <name>: <detail>` for each case, compile cases first (in the order of
   the files and lines), then the unit cases in source order; then, when the compile has diagnostics, `diagnostics:` and each
   row indented by two spaces. Standard error: `tblaunch: <failed> of <total> case(s) failed.` (`case` when the total is 1)
@@ -336,8 +338,9 @@ Exit codes (tbrun's where they apply):
   capture, `"run":{"tests":[{"name","pass","detail"[,"timedOut":true]}]}`; the diagnostics are `rows`. The `licence` phase
   and `compilerRun` (the first request sent to the last answer; absent with no unit case) are in `phases`, and the mark `tests done`
   is in `marks`.
-- `--out`, `--no-register`, `--raw`, `--max-output`, `--sentinel`, `--no-wrap`, `--expect-sentinel`, `--no-cache-server`
-  and `--cache-threads` are accepted and have no effect with `--tests` (tbrun has no such option; `--out` makes no folder).
+- `--out`, `--no-register`, `--raw`, `--max-output`, `--sentinel`, `--no-wrap` and `--expect-sentinel` are accepted and have
+  no effect with `--tests` (tbrun has no such option; `--out` makes no folder). `--no-cache-server` and `--cache-threads`
+  apply as for `run` (6.4).
 
 ### 2.4 `broker`
 
@@ -439,11 +442,11 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9; the relay from version 11)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
-[--buildAndExit32 | --buildAndExit64]`
+[--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64]`
 
 **It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
 and tools start it only on a private desktop (the docs repo's `launchOnDesktop`, or a broker lease), and pass
@@ -480,8 +483,8 @@ shows it.
   So are `--buildAndExit32` and `--buildAndExit64`, the page's own options.
 - **Any other argument that starts with `-` is refused**: exit 2, the message and the usage on standard error,
   nothing on standard output. The command line is checked before any window, page server or WebView2 exists
-  (`IdeCmd.Start`), so a refusal shows nothing. `experiments/webview-ide/ide-refusals.mjs` checks 13 cases (from
-  version 11; eight in version 9) and three `--help` lines.
+  (`IdeCmd.Start`), so a refusal shows nothing. `experiments/webview-ide/ide-refusals.mjs` checks 18 cases (from
+  version 13; 13 in version 11, eight in version 9) and three `--help` lines.
 
 **The IDE state.**
 - By default `tblaunch ide` reads and writes the shipped IDE's own state (`twinBASIC_IDE`), by design, for a person
@@ -495,6 +498,58 @@ shows it.
 - This repository's runners pass both (`experiments/webview-ide/run-tbide.mjs` and `compare-start.mjs`:
   `--settings tbide-test --no-save`).
 
+**The runner (`--script`, version 13).** `--script <file.js>` runs a test script that drives the page, and ends the
+run with the script's own exit code. It is how tests and the screenshot tools use `tblaunch ide`, with no remote
+debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
+- The script is JavaScript. It runs in a second WebView2 that is never shown (on a form of its own, in the same
+  WebView2 environment as the IDE's), on a bootstrap page that gives it `tb`. It starts once that page and the IDE's
+  WebView2 are ready; the IDE's page may still be loading. Its text is the body of an async function of `tb`.
+- There is no host object and no blocking call. Each `tb` method posts a message and returns a promise that the host's
+  answer settles; nothing waits inside a WebView2 callback.
+- `tb.cdp(method, params)` calls a DevTools protocol method on the IDE's page (in process: the WebView2's
+  `CallDevToolsProtocolMethod`) and gives the protocol's result; a protocol error rejects with its message.
+  `tb.subscribe(name)` passes that protocol event of the page to the script (its domain must be enabled).
+  `tb.evaluate(expression, {awaitPromise})` is `Runtime.evaluate` by value.
+- `tb.readFile(path, "utf8" | "base64")` reads a file under the script's folder, `--out` or a `--read` folder; a
+  relative path is against the script's folder. `tb.writeFile(path, data, "utf8" | "base64")` makes or replaces a
+  file, and its folders, under `--out` only; a relative path is against `--out`. Any other path is refused (the
+  promise rejects). `--out` is the script's folder's `out` by default.
+- `tb.require(path)` loads a library (a path as `tb.readFile` takes it) whose text is the body of a function of `tb`,
+  and gives its return value; an error in it, a syntax error included, names the library's file, line and column.
+- `tb.answerDialog(path)` answers the host's next native dialog (open, save, choose folder) with `path` instead of
+  showing it (`""` is cancelled; a multi-select open dialog takes `"<folder>?<name1>?<name2>"`). Answers queue in the
+  order given, one per dialog, across the kinds of dialog, and each is logged. It is how a script opens another
+  project with File > Open Project.
+- `tb.log(text)` writes a `script:` line to the log. `tb.sleep(ms)` waits on a host timer. `tb.window(state)` makes
+  the IDE window `maximized`, `normal` or `minimized`, as a user would (the page hears of it as it does from the
+  window's buttons). `tb.exit(code)` ends the run with that code, given to `ExitProcess` as it is (a 32-bit integer).
+- `tb.script` is the script's path, `tb.out` the `--out` folder, `tb.readDirs` the `--read` folders in order.
+- An error the script throws, a syntax error included, is logged with the script's file, line and column.
+- **The relay's events** reach the script as messages `{event, pid, ...}`:
+  - `compiler` (a compiler's relay started; the events follow it from then on);
+  - `compilerEnded` with `why` (the page ended it; its last connection closed and it has exited; or its connections
+    all closed and it still ran after 5 s);
+  - `done` and `settled` with `round` (0 for the project's first compile, then one more each compile), `problems` and
+    `files` (the problems panel's count); `settled` has `byLimit: true` when the settle's round limit, not its
+    quiet time (section 5), ended it. A round whose compiler ends first gets `compilerEnded` and no `settled`;
+  - `console` with `text` (each console line), `build` with `verdict` (`built`, `failed`, `refused`, `notStarted`)
+    and `detail`, `ev` with `text` (each `ev` line of the log);
+  - `modelStopped` with `where` and `error`: the event model stopped on an error of its own; no relay event follows
+    it, and `tb.waitFor` on a relay event fails (rejects) from then on;
+  - and `cdp` with `name` and `params` (a subscribed protocol event).
+- `tb.waitFor(kind, {since, timeout, test})` (since: an index into the events, by default from now on; no timeout
+  waits for ever), `tb.events(since)`, `tb.seq()`, `tb.on(f)` (f is called with each event from now on; it returns
+  a function that stops it) and `tb.poll(check, {timeout, interval})` are the bootstrap's JavaScript over them.
+- With `--script` the IDE's WebView2 (and the runner's) gets the browser arguments `--force-device-scale-factor=1
+  --disable-lcd-text`, so that the page's pixels are the same on every machine, as the docs repo's `shoot_docs.mjs`
+  starts the shipped IDE. The pictures are byte-identical to the shipped IDE's
+  (`experiments/webview-ide/s5/no-project.js`, 18 pictures, both exes, against `s5/node-tb.mjs` on `twinBASIC.exe`).
+- **The script is trusted code, not sandboxed.** `tb.readFile` and `tb.writeFile` are confined to the three folders
+  (a junction or symbolic link inside a folder is followed: the check is on the path, after `.` and `..` are
+  resolved), but the script is page JavaScript with the web platform's reach (fetch, navigation, workers), and
+  `tb.cdp` and `tb.evaluate` drive the IDE's page with all of its host powers (files, processes, the compiler). Run
+  only scripts you would run as a program.
+
 | Option | Meaning |
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
@@ -502,16 +557,22 @@ shows it.
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
 | `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either |
-| `--exit-after <s>` | Ends the run after that many seconds, exit 0 |
-| `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process) |
+| `--exit-after <s>` | Ends the run after that many seconds, exit 0; with `--script` (version 13), exit 3 |
+| `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process). Refused with `--script` (exit 2): the script captures what it needs |
 | `--size <w>x<h>` | The window's outer size in logical pixels. Without it, the window takes the rectangle and state the IDE saved (the `Window` key), else 1280x880, and saves them at the end unless `--no-save` is given |
 | `--no-relay` | No relay (version 11): `CreateCompilerInstance` answers the compiler's own port, and the page talks to the compiler directly, as in version 10 |
 | `--wire <file>` | Every byte between the page and its compilers is written to the file (version 11), in tbprobe's capture format (2.9), from the compiler's side: the `RequestInitialize` reply has the compiler's ports. The passkey is written as zeros and the licence key (`PreInitialize`, push 250) as asterisks, a fragmented `PreInitialize` included; only the file's copy is changed. The file is resolved against the current directory, and made, or overwritten, when the first compiler starts; with no compiler it is not made. A value that is empty or starts with `-`, and `--wire` with `--no-relay`, are refused (exit 2) |
+| `--script <file.js>` | Runs the test script (version 13, above). The run's exit code is the script's: the code it passes to `tb.exit`, 0 when it returns without calling it, 1 when it throws or the runner fails (the IDE page's WebView2 process failed, among others), 3 when `--exit-after` runs out first, 4 when the page ends the IDE first (its `Exit`: File > Exit, `--buildAndExit`). A name that is empty, starts with `-`, or is not a file is refused (exit 2) |
+| `--out <dir>` | With `--script`: the folder the script writes to (default: the script's folder's `out`). Refused without `--script` |
+| `--read <dir>` | With `--script`, may be given more than once: a folder the script may read besides its own and `--out`. Refused without `--script` |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
 42-byte handshake read for the page server and the compilers. The differences from 6.1:
 - stdin and stderr are the NUL device (ChildErr follows the one compiler of `compile`, `build` and `run`);
+- the page server and the settings verb get no console window (`CREATE_NO_WINDOW`); the compilers get a console of
+  their own whose window is hidden, as 6.1 step 5 starts the stub and as the shipped IDE starts its compilers
+  (version 13; `CREATE_NO_WINDOW` before), so a program run in the IDE (F5) that reads its console sees one;
 - there is no `--stub`;
 - the version gate (`DllVersion.Gate`) is applied to each compiler the page asks for, not to the page server.
 
@@ -523,10 +584,16 @@ shell's page does. Every child ends with tblaunch, however tblaunch ends. Source
 tblaunch ends with its children.
 
 **Streams.** The log goes to standard output, a line per event with milliseconds since the start. Nothing is promised
-about its lines. There is no `--json`. The `--wire` file is read with `tblaunch decode` (2.9).
+about its lines, except that the relay's events (version 12) are lines that begin `  ev <pid> ` (the compiler's
+process id): each compile round done and settled (with the problems count), console lines, `doBuild` and the build's
+verdict (built, failed, refused), the compiler version, and root and fs pushes. A page message over 64 KB (a package
+upload) is not decoded. Source: `Sources/Ide/RelayEvents.twin`. There is no `--json`. The `--wire` file is read with
+`tblaunch decode` (2.9).
 
 **Exit codes:** 0 the page called `Exit`, or `--exit-after` ran out; 1 it could not start (no install, the page
-server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts.
+server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts. With
+`--script` (version 13) the code is the script's (above): its `tb.exit` code, 0 when it returns, 1 when it throws or
+the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first.
 
 **Needs** the WebView2 runtime (Evergreen), which the IDE itself needs.
 
@@ -668,7 +735,7 @@ answer in time. The diagnostics of the compile are the run object's `rows`.
 
 | Stream | Content |
 |---|---|
-| standard output | the result: text (2.1 to 2.3) or the one JSON line; `ide`'s log (2.8); `decode`'s lines and its count (2.9) |
+| standard output | the result: text (2.1 to 2.3) or the one JSON line; `ide`'s log (2.8; with `--script`, the `script:` lines of the script's `tb.log` and the runner's own: `script started`, `script exit <n>`, `script failed: <the error's stack>`; nothing is promised about the log's lines, as before); `decode`'s lines and its count (2.9) |
 | standard error | `tblaunch: <message>` for a refusal or a failure; `tblaunch: note: <note>` for notes (text mode); the `--exe` note; a truncation notice; no-broker notice; `tblaunch ide: <message>` and `tblaunch decode: <message>` with the usage for their refusals (2.8, 2.9) |
 | the `--wire` file of `ide` | every byte between the page and its compilers, keys masked (2.8, version 11) |
 | the compiler's own standard error | read to its end by a thread of tblaunch's (section 6.1, step 4): its last 4 KB in `compiler.stderrTail` (3.2), all of it in the `--child-stderr` file. Never copied to tblaunch's own streams. Version 6 made it the NUL device |
@@ -767,8 +834,12 @@ null; the exit code and `message` say why it ended. `handshake.to` equals `load.
    whatever the volume. The file (relative to tblaunch's current folder) is created anew before the process starts;
    one that cannot be: exit 2, no process started, `--child-stderr: <full path> could not be created (error N)`.
 5. `"<install>\bin\<stub>.exe" --compiler=0` (or the `--stub` command line, 6.6) is started with `<install>\bin` as
-   its current folder and the flags `CREATE_SUSPENDED`, `NORMAL_PRIORITY_CLASS`, `CREATE_NO_WINDOW`, assigned
-   to the job, then (after the standard error thread is started) resumed.
+   its current folder and the flags `CREATE_SUSPENDED`, `NORMAL_PRIORITY_CLASS`, `CREATE_NEW_CONSOLE` (version 12;
+   `CREATE_NO_WINDOW` before, and still for every other process tblaunch starts but the compilers of `tblaunch ide`
+   (from version 13, 2.8)), with `STARTF_USESHOWWINDOW` and
+   `SW_HIDE`, assigned to the job, then (after the standard error thread is started) resumed. The stub thus has a console
+   of its own whose window is hidden, as the IDE starts it; with no console, a program run in the compiler that reads
+   its console (`GetConsoleWindow`, the console's resize events) saw none.
 6. The handshake: the first 42 bytes of the pipe (read overlapped, waiting on the read and the
    stub's process handle together): a little-endian DWORD, the root channel's port, then a
    38-character braced GUID, the key every channel's URL carries. The key lets whoever holds it
@@ -801,7 +872,7 @@ No other verb needs a desktop.
 
 When LLVM may be used (`--llvm`, a `--compiler-options` string that has `+llvm` as a word, or a source has an attribute line with `CompilerOptions` and
 `llvm`, or the project's settings name `llvm`), `build` and `run` make sure the machine's cache
-server is registered before `doBuild` (`CacheServer.Ensure`): a registered server is used; else
+server is registered before `doBuild` (`CacheServer.Ensure`), and `run --tests` (version 12) before its first case: a registered server is used; else
 one is started outside this process's job with `--keepalive=0` so that another tblaunch's build
 does not lose it when this process ends. Through `CreateProcessW` it has no console window; through
 WMI (the route from inside a job that allows no breakaway, as under the test tools) it is made on
@@ -927,7 +998,34 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 12.
+A build that reports none is version 1. The newest is 13.
+
+### Version 13 (2026-10-20)
+
+`tblaunch ide --script`, the runner, built by the webview-ide session (`plan/PLAN-webview-ide.md` section 21) and
+reviewed by the tblaunch session. Changes from version 12:
+
+- **`ide --script <file.js> [--out <dir>] [--read <dir>]...`** (section 2.8), asked for by the owner (2026-10-18: the
+  script runner lives inside tblaunch; test scripts are JavaScript in a hidden second WebView2). In version 12 the
+  three are unknown options (exit 2). The run's exit code is the script's, with 3 and 4 for `--exit-after` and for the
+  page's `Exit` first (2.8).
+- **With `--script` the IDE's WebView2 gets `--force-device-scale-factor=1 --disable-lcd-text`.** Without it,
+  nothing changes.
+- **`--shot` with `--script` is refused** (exit 2).
+- **The relay's event model** (the `ev` lines, 2.8): a followed compiler whose relay connections have all closed
+  ends (`compilerEnded`) once it has exited, or after 5 s if it still runs; before, one still running was followed on
+  with no end. A round whose compiler ends first never settles (a compiler killed after its compile was done, before
+  the settle's quiet time, was reported settled), and a connection that opens again on the relay of a compiler that
+  was done goes on to its settle.
+- **`ide`'s compilers get a hidden console of their own** (2.8), as the shipped IDE starts them and as `compile`,
+  `build` and `run` start the stub from version 12. In version 12 they had none (`CREATE_NO_WINDOW`): a program run
+  with F5 saw no console window. stderr stays the NUL device.
+- **The usage text** gains the three options on the `ide` line and three lines in its paragraph. A caller that
+  compares the usage text whole sees it change.
+- **The vendored WebView2 package** gains a `DevToolsProtocolResult` event (the protocol method's HRESULT); nothing
+  that uses the package changes.
+- **tblaunch is 13.0** (`--version --json` has `"version":"13.0"`, the exe's file version is 13.0.0.0), and
+  `contractVersion` is 13. Nothing else changes.
 
 ### Version 12 (2026-10-19)
 
@@ -945,6 +1043,19 @@ through tblaunch under the names and codes `tbrun --tests` uses. Changes from ve
   is its `--compiler-run-timeout`), the last line is `N of M case(s) failed.` with `case` when M is 1, a project with compile
   errors still judges its compile cases and ends with exit 7 or 0, never 1, and a project that asks for LLVM is checked against
   the licence as `run` checks it.
+- **A build line that holds `<` or `&` is now as the IDE shows it** (`Session.BuildOutput`): the plain-text conversion that
+  turns HTML output into text is applied only to the output colour the page passes as HTML (15395562), as the page does,
+  not to every line. In version 11 every compiler line before the Executing line went through it, so a `<...>` in a build
+  message was dropped from `buildLog` and an `&amp;` in it decoded, where the IDE's console shows them as written.
+- **The compiler stub has a console of its own, hidden** (section 6.1 step 5): `CREATE_NEW_CONSOLE` with `SW_HIDE`, as the
+  IDE starts it, in place of `CREATE_NO_WINDOW`. It applies to `compile`, `build` and `run` (and so `--tests`). A program
+  that runs in the compiler and uses its console (`GetConsoleWindow`, console resize events) now finds one; in version 11
+  it found none. Nothing else is seen to change.
+- **`tblaunch ide`: the relay decodes the compiler's traffic** and writes what it sees to the `--log` file and standard output
+  as `ev <pid> ...` lines (section 2.8; stage 4b of the webview-ide work, by the webview-ide session). The relay's behaviour towards
+  the page and the compiler is unchanged.
+- **`--tests` takes the LLVM cache lease** (section 6.4) when LLVM may be used, as `run` does, and honours `--no-cache-server`
+  and `--cache-threads`; the compiler never starts a cache server inside tblaunch's job for it.
 - **tblaunch is 12.0** (`--version --json` has `"version":"12.0"`, the exe's file version is 12.0.0.0), and `contractVersion` is 12.
 
 ### Version 11 (2026-10-19)

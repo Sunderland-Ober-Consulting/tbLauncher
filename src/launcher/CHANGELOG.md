@@ -7,6 +7,26 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 13.0 (contract 13), 2026-10-20
+
+### Added
+
+- `tblaunch ide --script <file.js> [--out <dir>] [--read <dir>]...`: runs a JavaScript test script in a hidden
+  second WebView2, with `tb`: DevTools protocol calls on the IDE's page and its events, `tb.evaluate`, files under
+  the script's folder, `--out` and `--read`, libraries with `tb.require`, the host's native dialogs answered with
+  `tb.answerDialog`, the window's state, and the relay's events (compiler, compilerEnded, done, settled, console,
+  build, ev, modelStopped). The exit code is the script's: its `tb.exit` code, 0 when it returns, 1 when it throws or
+  the runner fails, 3 when `--exit-after` comes first, 4 when the page ends the IDE first. With `--script` the IDE's
+  WebView2 gets `--force-device-scale-factor=1 --disable-lcd-text`, and `--shot` is refused.
+
+### Fixed
+
+- tblaunch ide: the compiler gets a hidden console window, as the shipped IDE gives it.
+- tblaunch ide: the relay's event model no longer reports a round settled when its compiler died after the compile
+  was done, before the settle's quiet time; a followed compiler whose connections have all closed ends once it has
+  exited, or after 5 s if it still runs (it was followed on with no end), and one whose connection opens again goes
+  on to its settle.
+
 ## 12.0 (contract 12), 2026-10-19
 
 ### Added
@@ -24,6 +44,25 @@ the record of each install.
 - A case may run as long as `--compiler-run-timeout` (default 10 s). One that is still running then is reported "no
   answer", and the cases after it "not run", because the compiler cannot stop it.
 - `tblaunch tests-list <project>` prints the cases the finder sees, as one line of JSON (a test aid).
+- tblaunch ide: the relay decodes the compiler's traffic and writes what it sees to the --log file as `ev <pid> ...` lines: each compile round done and settled (with the problems count), console lines, doBuild and the build's verdict (built, failed, refused), the compiler version, and root and fs pushes. Page messages over 64 KB (package uploads) are not decoded.
+- `run --tests` takes the LLVM cache server lease as `run` does when LLVM may be used (`--llvm`, `+llvm` in
+  `--compiler-options`, or the project asking for it): a server outside tblaunch's job, which `--no-cache-server`
+  turns off. The compiler no longer starts one inside the job for the cases.
+
+### Changed
+
+- The connections to the compiler now go through the same socket module as `tblaunch ide`'s relay. Nothing changes in
+  behaviour.
+- `compile`, `build` and `run` start the compiler with a console of its own whose window is hidden, as the IDE does
+  (`CREATE_NEW_CONSOLE`, `SW_HIDE`), in place of no console (`CREATE_NO_WINDOW`). A program that runs in the compiler
+  and reads its console (`GetConsoleWindow`, resize events) now finds one: TBMANLIB_ConsoleCore's `OnResize` cases
+  pass as they do under `tbrun`. Nothing else is seen to change.
+
+### Fixed
+
+- A build line holding `<` or `&` is now as the IDE shows it: `buildLog` kept neither a `<...>` nor an `&amp;` as
+  written, because the HTML-to-text conversion was applied to every compiler line, not only to the one the page takes
+  as HTML.
 
 ## 11.0 (contract 11), 2026-10-19
 

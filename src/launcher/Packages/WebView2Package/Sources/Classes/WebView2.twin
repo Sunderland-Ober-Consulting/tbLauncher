@@ -234,7 +234,10 @@ Class WebView2
             [Description("The DevToolsProtocolResponse event fires in response to CallDevToolsProtocolMethod")]
             Public Event DevToolsProtocolResponse(ByVal CustomEventId As Variant, ByVal JsonResponse As String)
 
-            ' vendored (tblaunch): the three events below are not in the shipped package.
+            ' vendored (tblaunch): the four events below are not in the shipped package.
+            [Description("The DevToolsProtocolResult event fires after DevToolsProtocolResponse, with the method's HRESULT: 0 when it succeeded, else a failure, and JsonResponse then holds the protocol's error object.")]
+            Public Event DevToolsProtocolResult(ByVal CustomEventId As Variant, ByVal ErrorCode As Long, ByVal JsonResponse As String)
+
             [Description("The DevToolsProtocolEvent event fires for each DevTools protocol event subscribed with SubscribeDevToolsProtocolEvent.  It is raised at once, not deferred, in order with DevToolsProtocolResponse.")]
             Public Event DevToolsProtocolEvent(ByVal EventName As String, ByVal JsonParams As String)
 

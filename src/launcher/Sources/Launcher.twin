@@ -82,7 +82,7 @@ Oops:
         t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink] | --tests [--only <names>]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--raw] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
-        t = t & "       tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>] [--buildAndExit32 | --buildAndExit64]" & vbCrLf
+        t = t & "       tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64]" & vbCrLf
         t = t & "       tblaunch decode <capture> [--channel root|fs|language|debugger|formImage] [--full]" & vbCrLf
         t = t & "       tblaunch export <project> <folder> [--overwrite]" & vbCrLf
         t = t & "       tblaunch import <project> <folder> [--overwrite]" & vbCrLf
@@ -269,8 +269,12 @@ Oops:
         t = t & "           capturing the page to --shot first. --size is the window's outer size in logical pixels." & vbCrLf
         t = t & "           The page reaches each compiler through tblaunch's relay; --no-relay gives it the compiler's own" & vbCrLf
         t = t & "           port. --wire writes the relay's traffic to a file in tbprobe's capture format, keys masked." & vbCrLf
+        t = t & "           --script runs a test script (JavaScript, with tb: cdp on the page, files, the relay's events)" & vbCrLf
+        t = t & "           in a second WebView2 that is never shown; the exit code is the script's (3: --exit-after" & vbCrLf
+        t = t & "           came first, 4: the page exited). It reads under its folder, --out and each --read, and" & vbCrLf
+        t = t & "           writes under --out (default <its folder>\out)." & vbCrLf
         t = t & "           Exit 0 the page called Exit, or --exit-after; 1 it could not start; 2 a mistake in the" & vbCrLf
-        t = t & "           command line." & vbCrLf
+        t = t & "           command line; with --script, the script's code." & vbCrLf
         t = t & vbCrLf
         t = t & "decode     Prints a capture (tblaunch ide --wire's, or tbprobe's) one message per line, decoded:" & vbCrLf
         t = t & "           ms from the start, the connection, the direction, the channel and the message. Keys are not" & vbCrLf

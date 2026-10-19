@@ -13,6 +13,7 @@ Module HostFiles
     Private laterArgs As New Collection
     Private laterTimer As LongPtr
     Private timerWhich As New Collection
+    Private timerIds As New Collection        ' Which -> the timer's id, for Cancel
 
     Public Function ExpandEnv(ByVal S As String) As String
         Dim n As Long = ExpandEnvironmentStringsW(StrPtr(S), 0, 0)
@@ -93,11 +94,30 @@ Module HostFiles
 
     ' ---- timers -------------------------------------------------------------------------
 
-    ' HostForm.TimerFired(Which) after Ms milliseconds, once.
+    ' HostForm.TimerFired(Which) after Ms milliseconds, once. A timer that cannot be set fires at once (through Later).
     Public Sub After(ByVal Ms As Long, ByVal Which As String)
         Dim id As LongPtr = SetTimer(0, 0, Ms, AddressOf TimerTick)
+        If id = 0 Then
+            HostOpts.LogLine "  (no timer for " & Which & ": it fires now)"
+            Later "timer", Which
+            Exit Sub
+        End If
         timerWhich.Add Which, "t" & CStr(id)
+        On Error Resume Next
+        timerIds.Add id, Which
     End Sub
+
+    ' The timer After set for Which, if it has not fired: True when it was stopped (it will not fire).
+    Public Function Cancel(ByVal Which As String) As Boolean
+        Dim id As LongPtr
+        On Error Resume Next
+        id = timerIds(Which)
+        If Err.Number <> 0 Then Return False
+        timerIds.Remove Which
+        timerWhich.Remove "t" & CStr(id)
+        KillTimer 0, id
+        Return True
+    End Function
 
     Private Sub TimerTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
         KillTimer 0, idEvent
@@ -105,6 +125,7 @@ Module HostFiles
         On Error Resume Next
         w = timerWhich("t" & CStr(idEvent))
         timerWhich.Remove "t" & CStr(idEvent)
+        timerIds.Remove w
         On Error GoTo 0
         If Len(w) > 0 Then HostForm.TimerFired w
     End Sub

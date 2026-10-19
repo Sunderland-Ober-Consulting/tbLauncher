@@ -1,0 +1,59 @@
+[FormDesignerId("867B87A2-5AE3-4AE8-A0F8-5079B4795CEC")]
+[PredeclaredId]
+Class RunnerForm
+    ' The runner's page (Runner.twin): a second WebView2 on a form that is loaded with --script and never shown. It
+    ' shares the IDE's WebView2 environment (the same profile and browser arguments, so one browser process serves
+    ' both), shows the bootstrap page that defines tb, and passes its messages to Runner. What it posts back goes
+    ' through Send.
+
+    Private ready As Boolean
+
+    Sub New()
+    End Sub
+
+    Private Sub Page_Create() Handles Page.Create
+        Page.EnvironmentOptions.UserDataFolder = HostOpts.ProfileFolder()
+        Page.EnvironmentOptions.AdditionalBrowserArguments = Runner.RUN_BROWSER_ARGS
+    End Sub
+
+    Private Sub Page_Error(ByVal code As Long, ByVal msg As String) Handles Page.Error
+        Runner.RunFailed "the runner's WebView2 failed: " & Hex$(code) & " " & msg
+    End Sub
+
+    Private Sub Page_Ready() Handles Page.Ready
+        ready = True
+        Page.AreBrowserAcceleratorKeysEnabled = False
+        Page.AreDefaultScriptDialogsEnabled = False
+        Page.NavigateToString Runner.RunBootstrapHtml()
+    End Sub
+
+    Private Sub Page_NavigationComplete(ByVal IsSuccess As Boolean, ByVal WebErrorStatus As Long) Handles Page.NavigationComplete
+        If Not IsSuccess Then Runner.RunFailed "the runner's page did not load: status " & CStr(WebErrorStatus)
+    End Sub
+
+    Private Sub Page_ProcessFailed(ByVal Kind As wv2ProcessFailedKind) Handles Page.ProcessFailed
+        Runner.RunFailed "the runner's WebView2 process failed, kind " & CStr(Kind)
+    End Sub
+
+    Private Sub Page_ScriptDialogOpening(ByVal ScriptDialogKind As wv2ScriptDialogKind, Accept As Boolean, ByVal ResultText As String, ByVal URI As String, ByVal Message As String, ByVal DefaultText As String) Handles Page.ScriptDialogOpening
+        Accept = True
+        HostOpts.LogLine "script dialog " & CStr(ScriptDialogKind) & " accepted: " & HostOpts.Brief(Message, 400)
+    End Sub
+
+    Private Sub Page_JsMessage(ByVal Message As Variant) Handles Page.JsMessage
+        If VarType(Message) <> vbString Then
+            Runner.RunFailed "the runner's page posted something that is not a string"
+            Exit Sub
+        End If
+        Runner.RunOnMessage CStr(Message)
+    End Sub
+
+    ' One message (a JSON text) to the bootstrap page.
+    Public Sub Send(ByVal Message As String)
+        If Not ready Then Exit Sub
+        On Error Resume Next
+        Page.PostWebMessageJSON Message
+        If Err.Number <> 0 Then HostOpts.LogLine "runner: a message to the script's page was not posted (" & Err.Description & "): " & Left$(Message, 200)
+    End Sub
+
+End Class

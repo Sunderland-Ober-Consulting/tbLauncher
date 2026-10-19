@@ -8,6 +8,7 @@ All notable changes to "twinBASIC WebView2Package" will be documented in this fi
   (ICoreWebView2.GetDevToolsProtocolEventReceiver), raised at once, in order with DevToolsProtocolResponse
 - added: CapturePreview and the CapturePreviewCompleted event (ICoreWebView2.CapturePreview into a memory stream)
 - added: the WindowCloseRequested event (ICoreWebView2.add_WindowCloseRequested), deferred like the others
+- added: the DevToolsProtocolResult event, raised after DevToolsProtocolResponse with the method's HRESULT
 
 ## [v0.0.3.0, 15th September 2022]
 - improved: made changes to ensure nothing within the package is being exposed unnecessarily

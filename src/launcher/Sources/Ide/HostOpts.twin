@@ -2,7 +2,7 @@
 '
 '   tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>]
 '         [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>]
-'         [--no-relay] [--wire <file>]
+'         [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...]
 '
 '   [--buildAndExit32 | --buildAndExit64]
 '
@@ -27,8 +27,15 @@
 ' resolved against the current directory, is made (or overwritten) when the first compiler starts. A --wire value
 ' that is empty or starts with - is refused.
 '
+' --script runs a test script (JavaScript) in a second WebView2 that is never shown (Runner.twin): it drives the IDE's
+' page through the DevTools protocol and ends the run with its own exit code. With --script the IDE's WebView2 gets
+' --force-device-scale-factor=1 --disable-lcd-text, so that its pixels are the same on every machine. The script may
+' read files under its own folder, --out and each --read folder, and write files under --out only (default: the
+' script's folder\out). --out and --read need --script.
+'
 ' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
-' start (no install, the page server, the WebView2); 2 a mistake in the command line.
+' start (no install, the page server, the WebView2); 2 a mistake in the command line. With --script: the code the
+' script passes to tb.exit (0 when it returns without calling it), 1 when it throws, 3 when --exit-after comes first.
 Module HostOpts
 
     Public Project As String
@@ -47,6 +54,9 @@ Module HostOpts
     Public HelpAsked As Boolean
     Public NoRelay As Boolean
     Public WireFile As String
+    Public ScriptFile As String
+    Public OutDir As String
+    Public ReadDirs As New Collection
 
     Private parsed As Boolean
     Private parseResult As String
@@ -94,7 +104,7 @@ Module HostOpts
                 Return ""
             End If
             Select Case LCase$(a(i))
-                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size", "--wire"
+                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size", "--wire", "--script", "--out", "--read"
                     If i + 1 >= n Then Return a(i) & " needs a value"
                     v = a(i + 1)
                     Select Case LCase$(a(i))
@@ -107,6 +117,13 @@ Module HostOpts
                             ' an option where the file should be (--wire --no-relay) or nothing is a mistake
                             If Len(v) = 0 Or Left$(v, 1) = "-" Then Return "--wire needs a file name"
                             WireFile = Install.FullPath(v)
+                        Case "--script", "--out", "--read"
+                            If Len(v) = 0 Or Left$(v, 1) = "-" Then Return a(i) & " needs " & IIf(LCase$(a(i)) = "--script", "a file name", "a folder")
+                            Select Case LCase$(a(i))
+                                Case "--script": ScriptFile = Install.FullPath(v)
+                                Case "--out": OutDir = Install.FullPath(v)
+                                Case "--read": ReadDirs.Add Install.FullPath(v)
+                            End Select
                         Case "--exit-after"
                             If Not IsNumeric(v) Then Return "--exit-after needs seconds"
                             ExitAfterMs = CLng(CDbl(v) * 1000)
@@ -145,8 +162,20 @@ Module HostOpts
         Loop
         If Len(ShotFile) > 0 And ExitAfterMs = 0 Then Return "--shot needs --exit-after"
         If Len(WireFile) > 0 And NoRelay Then Return "--wire needs the relay: not with --no-relay"
+        If Len(ScriptFile) = 0 And (Len(OutDir) > 0 Or ReadDirs.Count > 0) Then Return "--out and --read need --script"
+        If Len(ScriptFile) > 0 Then
+            If Len(ShotFile) > 0 Then Return "--shot is not used with --script: the script captures what it needs"
+            If (GetFileAttributesW(StrPtr(ScriptFile)) And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then Return "--script: no such file: " & ScriptFile
+            If Len(OutDir) = 0 Then OutDir = Left$(ScriptFile, InStrRev(ScriptFile, "\")) & "out"
+        End If
         If Len(Project) > 0 Then Project = Install.FullPath(Project)
         Return ""
+    End Function
+
+    ' The WebView2 profile: --udf, else %LOCALAPPDATA%\tblaunch\ide.
+    Public Function ProfileFolder() As String
+        If Len(Udf) > 0 Then Return Udf
+        Return Environ$("LOCALAPPDATA") & "\tblaunch\ide"
     End Function
 
     ' "" when the IDE state may be written; else why not. A tool that starts tblaunch ide (its standard output is a file

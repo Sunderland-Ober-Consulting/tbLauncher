@@ -1414,3 +1414,308 @@ JavaScript plus `tb.cdp`.
 
 **Next for stage 5:** the CONTRACT.md options (launcher-re 21's), then the runner WebView2 and its message protocol,
 then `Links.png` as the first script, then the `glyphs` setup's icons and `Menu_File.png` (a cut-out).
+
+## 22. Stage 5 built: the runner (2026-10-19)
+
+**Built** on branch `webview-ide` (commits `0206610`, `96972e2`, `f66477a`), in `Sources/Ide/` and the vendored package
+only; no version moved. Its contract is the next after launcher-re 21's 12 (13 or 14, set when it lands beside the
+usage-help rewrite); the CONTRACT text is a draft in the shared notes, `webview-ide-runner-contract-draft.md`.
+
+- **`tblaunch ide [<project>] --script <file.js> [--out <dir>] [--read <dir>]...`** (`HostOpts`). The exit code is the
+  script's: `tb.exit(n)`, 0 when it returns, 1 when it throws (a syntax error included) or the runner fails, 3 when
+  `--exit-after` comes first. `--out` (default `<the script's folder>\out`) and `--read` need `--script`; `--shot` is
+  refused with it. ide-refusals: 18 cases (5 new) and 3 help lines, both exes.
+- **The runner's form** (`RunnerForm`, never shown, loaded by `Form_Load` with `--script` only): one WebView2, `Page`,
+  in the IDE's environment (the same profile and arguments, so one browser process). It shows the bootstrap page
+  (`NavigateToString`; `Runner.RunBootstrapHtml`, generated from `experiments/webview-ide/s5/runner-bootstrap.js` by
+  `s5/splice-bootstrap.py`: edit the .js, then run the splice on `Runner.twin`).
+- **The first unknown, answered:** a second WebView2 on a form that is never shown works. Its page reports
+  `visibilityState` "visible", and its own `setTimeout(150)` took 164 ms (the host's sleep 155 ms), so its timers are
+  not slowed. Both share one browser process. The page is ready 0.34 s after start, before the IDE's page has loaded
+  (0.41 s).
+- **The protocol** (`Runner.twin`): the page posts `{id, op, ...}` as a JSON text (`chrome.webview.postMessage`), the
+  host answers `{id, result}` or `{id, error}` (`PostWebMessageAsJson`; a CDP result is passed as the protocol's JSON,
+  unparsed). Ops: `cdp`, `subscribe`, `readFile`, `writeFile`, `log`, `sleep`, `exit`; and, with no id, `hello` and
+  `fail`. Messages for the page before its `hello` are held. A CDP result comes in the WebView2's completion callback
+  (`DevToolsProtocolResult`, new in the vendored package, with the HRESULT); the answer is a post, which does not wait.
+- **Files:** reads under the script's folder, `--out` and each `--read`; writes under `--out` only (folders made). The
+  check is on the full path after `.` and `..` (a junction inside a folder is followed).
+- **Events** (`RelayEvents` calls `Runner.RunRelayEvent`): `compiler`, `compilerEnded` (`why`), `done` and `settled` (`round`,
+  `problems`, `files`; `byLimit` when the round limit settled it), `console` (`text`, every line, not capped), `build`
+  (`verdict`: `built`, `failed`, `refused`, `notStarted`; `detail`), `ev` (each `ev` line's text) and `cdp` (`name`,
+  `params`). The bootstrap keeps them all: `tb.events(since)`, `tb.seq()`, `tb.waitFor(kind, {since, timeout, test})`
+  (looks back from `since`, default now), `tb.on(f)`, `tb.poll(check, {timeout, interval})`.
+- With `--script` both WebView2s get `--force-device-scale-factor=1 --disable-lcd-text` (`Runner.RUN_BROWSER_ARGS`).
+
+**Checked** (build `experiments/webview-ide/out/s5-build3`; the runs' logs under `out/`, git-ignored):
+- `s5/probe-runner.js` (exit 7 as designed): host sleep, the page's timers, `cdp` and a protocol error's message,
+  `subscribe` with `Runtime.consoleAPICalled`, UTF-8 and base64 files, a write outside `--out` and a read outside the
+  folders refused.
+- **`s5/links.js`: `Links.png` byte-identical to `docs/IDE/Images/Links.png` at the first capture, tblaunch and
+  tblaunch64, the whole run 6.3 s** (probe 5 over Node: 7 s). It is probe 5's steps with `c.send` as `tb.cdp`.
+- `s5/events.js` on diag-proj: `compiler`, `done` then `settled` with 2 problems in 1 file, a build `failed` with 4
+  console lines before its verdict, an edit (`edit-round.js`, read through `--read`) and the next round settled with
+  3 problems in 2 files; **the whole run 3.9 s**, where the fixed-timer runs of stage 4b took 12-25 s. The events
+  seen: compiler compilerEnded compiler done settled build done settled (the page restarts its first compiler).
+- Exit codes: a throw 1, a syntax error 1, a return 0, a hang past `--exit-after 8` 3.
+- ide-refusals 18+3, both exes.
+
+The script runs as a script element whose wrapper is on its first line, so an error names the script's file, line
+and column (a syntax error included: `syntax2.js:3:11`).
+
+**The no-project pictures, and the oracle** (commit `95b8a82`):
+- **`tb.window(state)`** (`maximized`, `normal`, `minimized`): the form's real `WindowState`, so the window takes the
+  work area and the page hears `WINDOW-MAXIMIZED` from `Form_Resize`, as from a user. The page's layout does not
+  move: `fixPageSize` emulates 1280x880 at scale 2 whatever the view's size, and the captures of a maximized and a
+  normal window were byte-identical. A state set before the page has loaded is not heard by it (the post is lost):
+  set it after `fixPageSize`.
+- **`s5/shoot-lib.js`**: shoot_docs's helpers on `tb` (the menus, modals, themes, the cut-out, `capture` with its
+  gaps, `prepareNoProject`, `linksShot`, `menuShot` with no item, `menuBarShot`, `shootAll` for dark then light). A
+  script loads it with `new Function('tb', await tb.readFile('shoot-lib.js'))(tb)`. Left out: the user-name check,
+  `--svg`, unsteady regions, the light picture's preference for the dark one.
+- **`s5/no-project.js`**: Links, the menu bar and the seven plain drop-downs, dark and light, 18 pictures, 83 s.
+  **5 equal the docs files** (Links both, Menu_Help both, Menu_Window light); the 7 drop-downs differ in 0.3-2% of
+  their pixels by **one level at most**, and the menu bar shows the maximize button where the docs file shows the
+  restore button.
+- **The oracle, `s5/node-tb.mjs`:** the same script against the **shipped IDE** (`twinBASIC.exe`, no project, opened
+  by the docs repo's `launchIde` as shoot_docs opens it, `tb` over the remote-debugging port). **The shipped IDE's 18
+  pictures are byte-identical to tblaunch's, and tblaunch64's.** The docs files were retaken on BETA 1005
+  (2026-10-14, `439bafb2`); the install is 1010, so they are older than both, and the shipped IDE today shows the
+  maximize button too. tblaunch's host changes no pixel; the docs pictures are what is out of date.
+- **`s5/png-diff.mjs <a> <b> [--mark <dir>]`**: for each PNG in two folders, the pixels that differ, by how much, and
+  where; `--mark` writes them magenta.
+
+**Not done yet:** no `--json`; the pictures that need a project (the `glyphs` setup opens shoot_docs's
+`test/shots/sample`, packed with the install's `twinBASIC.ico`: a survey of what it needs, with shoot_docs's code quoted, is
+`webview-ide-shoot-survey.md` in the shared notes); menus with a submenu, a `before` or an `after`.
+
+**The pictures that need a project, and the other menus** (2026-10-19, commits `6acef12`, `a2e4745`, `9f00e49`):
+- **Staging:** `s5/stage-sample.mjs <work> [--setup sample|code-chapter|debugging]` stages a docs project as shoot_docs
+  does (its setup's start, then Lane.open's `stageProject`): `sample` is `test/shots/sample` with the Standard EXE
+  template's `twinBASIC.ico` (unpacked by `tblaunch export`); `code-chapter` is `test/shots/featuremap` with
+  `test/shots/codechapter` and the chapter's `project.warnings`; `debugging` adds `test/shots/debugging`. Settings gets
+  an explicit `project.buildPath` and a harness `project.id`; `tblaunch pack` makes `<work>/project.twinproj`. The
+  staging is Node's, outside the runner: a script reaches no process.
+- **Waiting for the project:** `lib.prepareSample()` waits for the relay's `settled` (`tb.waitFor('settled', {since:
+  0})`) where shoot_docs's Lane.open runs `waitForCompile`, then shoot_docs's prepareSample. The oracle, `node-tb.mjs
+  --project <file>`, opens the same file in the shipped IDE and gives `waitFor('settled')` as the docs repo's own
+  `waitForCompile` and `compileOutcome`. Both saw the same problems: 0 in the sample, 6 (4 warnings, a hint, an
+  information) in the code chapter's project.
+- **`s5/glyphs.js`**: the `glyphs` setup's 14 icons (`glyphShot`, `inDocked`, `treeIcon`, the Add submenu's icons with
+  a right click in the Project Explorer and `hoverItem`, WATCHES floated for Clear), dark and light: **28 pictures,
+  all byte-identical to the shipped IDE's**; 1 equals the docs file (`DebugConsole_Input.light.png`, the one kept from
+  2026-10-11), the 27 others differ from them by 1 to 3 levels, as the drop-downs do. 155 s.
+- **`s5/submenus.js`**: the no-project menus with a submenu (`menuShot` with `item`, one `subOnly`): Debug > Debugger
+  Options and its submenu alone, Window's Theme, Language, Panel Layouts, Panel Features, Keyboard Shortcuts: **14,
+  all byte-identical to the shipped IDE's**, 12 equal the docs files (the two Debugger Options pictures differ by one
+  level). 41 s.
+- **`s5/code-menus.js`** (`before`): Edit and View with the code editor focused (shoot_docs's `focusCode`:
+  `chapterTabs`, `openFile`, `caretOn`, ported with tb-operate.mjs's `openFile`, `setCursor` and its 700 ms reveal
+  wait): **4, all byte-identical to the shipped IDE's**, 3 equal the docs files. 16 s.
+- **`s5/debug-menus.js`** (`before` and `after`): Debug with Main paused at a breakpoint set with F9 in Inventory's
+  Total, Run with Checks' WaitAWhile running from F6, each followed by `debugReset` (Stop, the breakpoints and watches
+  cleared, the tabs closed, the default layout, the console cleared): **4, all byte-identical to the shipped IDE's**,
+  the two Debug pictures equal the docs files, the Run ones differ by one level. A run and a pause in the debugger,
+  through the relay. 24 s.
+- **`tb.require(path)`** (in the bootstrap, so in `Runner.twin`): a library whose text is the body of a function of
+  `tb`; its return value is the result. It loads as the script does (a script element with the wrapper on the file's
+  first line), so an error in it names the file, line and column, and a syntax error rejects with its position
+  (`syntax.js:3:11`) rather than ending the run. The scripts load `shoot-lib.js` with it.
+- `s5/checks.sh` runs the four new scripts on both exes and compares each with the shipped IDE's.
+
+Every picture so far that differs from the docs file differs from it by 1 to 3 levels and equals the shipped IDE's:
+the docs files are older (BETA 1005) than the install (1010). The cost of a picture that never equals its file is
+the capture loop's full 5.5 s (seven captures); one that equals costs about 1.1 s (stage 6).
+
+## 23. Stage 6, first: one IDE, many projects (2026-10-19)
+
+**There is no wedge.** The docs repo's note (WIP.md, commit `fd97fe63f` of 2026-09-21: "Reusing a live IDE for a
+second project wedges it", repeated in `scripts/probe_build_twice.mjs`) came from calling `root.loadProject(<B>)`
+from `Runtime.evaluate`, which skips File > Open Project's `closeProjectSafely`. The owner: the IDE opens other
+projects as a person uses it every day; use File > Close Project and see what it does on the wire. Measured on
+BETA 1010 (`experiments/webview-ide/s6/`):
+- **Close Project** (`tbProject_Close`, a real click, `s6/close-project.js` with `--wire`): the page sends the compiler
+  nothing; it ends it (`Shell("taskkill /PID n /F")`, the relay's `compilerEnded` "the page ends it") and its root
+  connection closes after the last push. No dialog. The page keeps its layout, empty, "tB Services: UNAVAILABLE".
+- **Open Project** is `openProject()`: `hostAppObject.OpenProject` (the host's file dialog), then
+  `closeProjectSafely(() => root.loadProject(path))`. The runner now answers the host's dialogs: **`tb.answerDialog(path)`**
+  queues the answer for the next native dialog (open, save, choose folder; `Runner.RunTakeDialogAnswer`, called first
+  by each `HostDialogs` function; logged as `(no dialog: "<title>" answered by the script: ...)`).
+- **`s6/switch.js`**: one IDE, A (sample) then Close Project, Open Project B (code chapter), then Open Project A again
+  with B open (the page closes B itself). Close 142 ms; B settled 2.2 s after the click; A again 2.0 s. **The
+  pictures equal a fresh IDE's byte for byte**: A's 28 glyphs before and after the two switches, B's 4 menus
+  (against `s5-tests2`'s runs). A fresh IDE costs 6-8 s per project.
+- **A changed project** (`s6/modified-switch.js`): Open Project asks "You've made changes to this project. Save now?"
+  (Save, Discard Changes, Cancel), **the page's own modal**, answered with `closeModal('Discard Changes')`; B settled
+  2.5 s later. The owner's guess for the old "invisible" dialog.
+- Not to be done again: a bare `root.loadProject` with a project open is not a path of the page's (it sends a second
+  LoadProject on the connection that has A). Note for any CDP client: the page has 90 `debugger;` statements
+  (`openProject`'s callback, `restoreProjectState`, ...), where a client with the Debugger domain enabled stops.
+
+**So the unit of work is a project switch of about 2 s, not a cold IDE of 6-8 s.** Next: shoot several setups in one
+IDE (the sample, the code chapter and debugging projects in one run), then the capture loop's cost (5.5 s for a
+picture that never equals its file).
+
+**Several setups in one IDE** (`s6/setups.js`, commit `9918519`, build `s6-build1`, run `out/set1`): the sample on the
+command line, its 28 glyphs; File > Close Project (75 ms); File > Open Project on the code chapter's project, settled
+**991 ms after the click**, its 4 menus (Edit and View with the code focused); File > Open Project on the debugging
+project with the code chapter open (the page ends its compiler itself), settled **984 ms after the click**, its 4 menus
+(Debug paused, Run running, each with `debugReset`). **All 36 pictures are byte-identical to the fresh IDEs' of
+`s5-tests2`, tblaunch's and tblaunch64's, and to the shipped IDE's**; the counts that equal the docs files are the
+cold runs' (1, 3, 2; exit 30).
+
+| | glyphs | code-menus | debug-menus | the set |
+|---|---|---|---|---|
+| three cold runs (`s5-tests2`, tblaunch, process start to exit) | 156.5 s | 16.9 s | 25.2 s | 198.6 s |
+| one IDE (`set1`, tblaunch) | 155.5 s (from start) | 15.0 s (from Close Project) | 23.2 s (from the click) | 194.2 s |
+
+A switch costs about 1 s where a cold IDE costs about 3 s (start to settled, and its exit), so two switches save about
+4 s. **The time is in the capture loop**: the glyphs' 27 pictures that never equal their docs files cost 5.5 s each
+(150 of the set's 194 s). With the docs pictures retaken on the current IDE, each would cost about 1.1 s; until then
+the loop's cost (Next) is what to shorten, not the IDE's start.
+
+`s5/checks.sh` now runs `s6/switch.js` and `s6/setups.js` on both exes and compares each phase's pictures with the
+fresh IDE's runs before it and the shipped IDE's (`ck-sw-*`, `ck-set-*`).
+
+**A project that crashes the compiler** (the owner: the IDE restarts the compiler two more times, then goes to Safe
+Mode, a target beside win32 and win64 where the compiler is disabled, with the compiler's crash diagnostics; the
+remedy is to close the project and go on with the next). The page's code (`main.js`, BETA 1010): when all four
+connections drop with no close of its own, it pushes the time on `autoRestartHistory` and restarts the compiler from
+memory ("restarting from MEMORY"); at the fourth entry within 60 s (seen after 3 crashes when switching from another
+project: the page's own end of the old compiler, after `closeProjectNow` cleared the list, likely is the first) it
+sets `buildConfigSelector` to `nocompile`, says
+"Compiler crash loop detected.  Restarting in SAFE mode." and starts a compiler with `--nocompile`
+(`CreateCompilerInstance(True, "win32", True, ...)`), which never finishes a compile, so **no `settled` comes**; once
+the project has loaded, the Safe Mode dialog ("twinBASIC SafeMode is designed to give you access to the file system of
+your project ...", OK). **Safe Mode outlives Close Project**: `closeProjectNow` clears `autoRestartHistory` but not the
+target, and `loadProject` keeps `nocompile` (it applies the project's last target only when not in Safe Mode), so the
+next project would open in Safe Mode too. The target has to be set back as the toolbar's list does (its `change`;
+with no project open it starts no compiler).
+- **`s6/switch-lib.js`** (a library of `lib`: `(await tb.require('switch-lib.js'))(lib)`): `closeProject`,
+  `openProject(folder)` (waits for `settled` or `buildConfigSelector.value === 'nocompile'`; reports `safeMode`, the
+  crashes, the dialogs), `leaveSafeMode(arch)` (each dialog with an OK closed as it comes to the top, the "Please
+  wait..." progress waited out, until the Safe Mode dialog; File > Close Project; the target set back). `setups.js`
+  uses it: a setup whose project goes to Safe Mode is left out (exit +100) and the next goes on.
+- **The crash, simulated** (the owner's choice; no crash diagnostics): **`s6/crash-inject.mjs <run>`** follows the
+  run's `tbide.log` and, between the script's `inject: crash on` and `inject: crash off` lines, ends each compiler
+  (TerminateProcess by pid) at its first `compilationStarted`, sparing Safe Mode's (`CreateCompilerInstance`'s third
+  argument). A kill 800 ms after the start came too late: the sample compiles in about 10 ms and had settled.
+- **`s6/crash.js`** (run `cr3`): the code chapter (4 pictures); Open Project on a staged sample with the injection on:
+  3 compilers ended, 2 restarts, **Safe Mode 2.7 s after the click**; the remedy 0.4 s (the Safe Mode dialog's OK,
+  Close Project 90 ms, the target back to win32); Open Project on the debugging project, settled 1.0 s after the
+  click, its 4 pictures **byte-identical to a fresh IDE's and the shipped IDE's**. The crash loop's message never
+  reached the top (the progress, then the Safe Mode dialog, were above it). The relay names the first two ends "its
+  last connection closed, and it has exited" and the third "the page ends it": the page's switch to Safe Mode kills
+  the dead compiler again, and that taskkill reaches the relay first, so the relay's crash count is a lower bound.
+  `checks.sh` runs it on both exes (`ck-crash-*`).
+
+**The check set in parallel** (the owner: no check needs the machine alone; `b6b8a16`): `checks.sh` starts its checks
+as background jobs, `J` at once (default 8), the longest first, each IDE on its own tbbroker desktop (the broker makes
+a launch wait while its slots, 32, are taken), and compares the pictures once all have ended. **On `s6-build1` the
+whole set took 406 s** (sequential it was about 45 minutes before stage 6's scripts were added); a run took about as
+long as alone (glyphs 162 s against 156 s), and 3-run-check (1137/1137), json-same, compile-check and s4b-suite
+passed beside the IDE runs. Every picture equals the shipped IDE's but one per exe: `Menu_Window_PanelLayouts`
+(tblaunch64's dark, tblaunch's light) differs by 1 pixel by 1 level at its right edge after the loop's 7 captures.
+That picture settles slowly (the shipped IDE needed 4-5 captures to match its docs file, alone): under load the
+fixed gaps ran out first. It is the capture loop's matter (12.3: wait for the page to be quiet rather than for fixed
+gaps), not the host's.
+
+## 24. The capture loop, measured and shortened (2026-10-19)
+
+**Measured** (`s6/settle-lib.js`, through a capture hook in shoot-lib, `setCapture`; `s6/settle-sub.js`: the 14
+submenu pictures, Menu_File, Menu_Help, the menu bar and Links; `s6/settle-gly.js`: the 28 glyphs; build `s7-build3`;
+the reference is the shipped IDE's pictures of `s7-tests3`, copied to `out/ref-s7`). Each shot is set up as before;
+then, in place of the loop, the page is captured back to back for 6 s (24-56 ms a capture) while a MutationObserver
+(the document and every shadow root) and a requestAnimationFrame counter run in the page.
+- Alone (`st-sub1`, `st-gly1`) and under load (6 IDEs at once, both exes, `st-l-*`): 194 shots, about 35,000
+  captures. **Every picture is final at its first capture** (1-3 ms after `quiet()`, the cut-out and two frames), and
+  **no DOM mutation** came in any shot's 6 s but one (a childList in `#compilerLicence` at 197 ms, outside the clip).
+- The one exception: **one pixel, by one level**, at x = width-2, y = 276 (the shadow of the submenu's bottom-right
+  corner, outside its edge), in Window > Panel Layouts and Window > Keyboard Shortcuts, both themes. It wobbles
+  between two values with no DOM change: some runs hold one value for all 6 s, some flip back and forth. This is the
+  `Menu_Window_PanelLayouts` difference of `s6-tests` and `s7-tests3`.
+- So **a page-side "quiet for N frames" signal (12.3) is not needed for still shots**: nothing moves in the DOM while
+  they are taken, and the one thing that does change is below the DOM. The waits that matter come before the capture
+  (the menu open, the hover, the theme's images) and are DOM waits already.
+- shoot_docs's 1 s rest and its gaps (150 to 1500 ms) waited on nothing: a picture that equals its docs file cost
+  about 1.1 s, one that never does 5.5 s.
+
+**The loop now** (shoot-lib `plainCapture`; shoot_docs's kept as `docsCapture`): captures back to back until two
+agree or one equals the docs file. A picture that agrees but is not the docs file is kept at once, unless it is within
+the wobble of it (`nearPng`: at most 4 pixels, each by at most 2 levels): then captures go on, `CAPTURE_GAPS` apart,
+until one equals the file or 5.5 s have gone. `decodePng` is a pure-JS PNG decoder over DecompressionStream, so the
+runner and `node-tb.mjs` decode alike; it equals the docs repo's `decodePng` on 287 files.
+- Gaps there, not captures back to back: with 100 ms gaps tblaunch never reached the docs file's Panel Layouts in
+  5.5 s (36 captures, both exes, `s8-tests`). With the gap ladder, 2 runs of 4 had all 14 submenus (`gap1`). A forced
+  re-raster between retries (the cut-out off and on) gave 3 of 4 (`rr1`) and was not kept: one run held the other
+  value through 25 re-rasters. The shipped IDE needs 6-7 captures for that picture.
+
+**The check set on `s7-build3` with the new loop** (logs `experiments/webview-ide/s8-tests2`): every check passes,
+and **all 552 picture comparisons are byte-identical** (344 against the shipped IDE's, 208 against the fresh IDEs'),
+Panel Layouts too this time. 3-run-check 1137/1137, json-same 24/24, s4b-suite 0 failures, ide-refusals both exes.
+
+| tblaunch, under the parallel set | `s7-tests3` | `s8-tests2` |
+|---|---|---|
+| glyphs (28) | 161-173 s | 15 s |
+| no-project (18) | 91 s | 10 s |
+| submenus (14) | 45-51 s | 18 s |
+| setups (36, three projects) | 223 s | 37 s |
+| switch (60) | 353 s | 33 s |
+| the parallel set | 484-667 s with s4b-suite | 161 s |
+
+**s4b-suite** passed alone on `s7-build3` (`s8-s4b`, 22 of 22, 6.5 min). Its failures in `s7-tests3` (`burst32`,
+`ok32`, earlier `form32`) were its fixed timers under 8 IDEs at once, not the relay fix (`422a601`). `checks.sh` now
+runs it alone after the parallel set, beside the picture comparisons: 343 of the set's 504 s. It is now the set's
+long pole; porting it to the runner's events is open (the user's word first, 12.1 and section 20).
+
+**Where a project switch's time goes** (12.4's item 3, a compiler started ahead of time; `ck-set-tblaunch`'s
+`tbide.log` in `s8-tests2`, the code chapter's Open Project): from the click to settled 1.8 s, of which
+- 22 ms to `CreateCompilerInstance`, then **333 ms from the compiler's start to its port** (667 ms for the IDE's first
+  project, 872 ms for the no-project compiler at the IDE's start);
+- 0.4 s of package uploads on the root channel (`GetPackageData`: VBA 0.8 MB, VBRUN 0.2 MB, VB 3.8 MB, the host's
+  reads 5-94 ms each);
+- **0.8 s with nothing on the wire the relay logs** after the last package, until the fs connection: the compiler's
+  own load of the packages and the project;
+- 0.23 s from the fs connection to settled.
+
+A compiler started ahead of time would save the 333 ms a switch (about 18%) and about 0.7 s at the IDE's start; the
+rest is the compiler's work, driven by the page. With the pictures now cheap, a setup in one IDE costs about 2 s of
+switch and its shots; a docs retake of N setups would save about N/3 s. **Not built**: a small payoff for a change
+in `HostState` (guess the variant, start it, hand it over at `CreateCompilerInstance`, end it when unused). The
+owner's word decides.
+
+**The owner's word on 24's open points (2026-10-20):** a compiler started ahead of time is wanted, later, not now;
+s4b-suite is to be ported to the runner's events (done, below); the capture loop was offered to tbdocs-10 and goes
+into shoot_docs with the deferred BETA 1010 retake, which serves as its settle run on the shipped IDE.
+
+**s4b-suite on the runner** (`00174de`): each scenario is `s4b/scenario.js`, named in `<--out>/scenario`. It waits for
+the first round settled and the licence answer (`root push KeyValidationResult`), acts, waits for its own event (the
+round settled with the edit's problems, the build's verdict, stopped_execution, the NATIVE EXCEPTION console line, the
+next compiler's settle), then for 0.5 s with no relay event; the page's console goes to events-check.mjs as a
+`script: page console:` line. Only Safe Mode keeps a fixed wait (1.5 s quiet after its compiler's fs tree and version:
+no event can show that no round comes). The form scenario captures the page until it is unchanged for 1.5 s, with and
+without `--no-relay`. The suite packs its own projects (`out/<tag>-proj`), so it runs in the parallel set beside
+ck-events. Alone 2 min 14 s, 0 failures (`s9-s4b-r1`), where the timers took 6.5 min; in the set 182 s.
+
+**launcher-re 21's review of stage 5** (`7679d04`, 2026-10-20): not yet "land", four fixes, all in `021fc46`:
+1. RelayEvents: a followed compiler whose connections all closed and which still runs after ORPHAN_CHECKS (5 s) now
+   ends (`compilerEnded`, "its connections all closed, and it still runs"); one whose connection opens again before
+   then is followed on, and a round that was done restarts its settle timer. A round whose compiler ends first gets
+   `compilerEnded` and no `settled` (documented).
+2. HostForm: the IDE page's WebView2 process failing ends a script run (exit 1, "the IDE page's WebView2 process
+   failed (the render process exited)").
+3. HostForm: the page's Exit (File > Exit, `--buildAndExit`) during a script run is exit 4, not 0 ("the page exited
+   before the script ended"); s4b-suite's build scenario takes 0 or 4.
+4. RevStop posts `modelStopped {where, error}`; the bootstrap's `waitFor` on a relay event rejects once it has come.
+The minor ones too: `waitFor`'s timeout sleep is woken when the wait ends (a `wake` op; `HostFiles.Cancel`), no or an
+Infinity timeout waits for ever, a timer that cannot be set fires at once through Later; `writeFile` refuses data that
+is not a string; `FileUrl` percent-encodes as encodeURI; `Under` with a drive root; a failed post to the runner page
+is logged. The contract draft says the script is trusted code (not sandboxed) and names `tb.on`, `tb.script`,
+`tb.out`, `tb.readDirs`, the events' members, `round` from 0, answerDialog's multi-select form and queue, exit 4.
+`s6/runner-edges.js` checks writeFile's refusal, the timeouts and the crashed page (`Page.crash`: exit 1); checks.sh
+runs it on both exes. Not exercised by a check: the orphan paths (a compiler alive with no connection, a reopened
+connection) and `modelStopped`.
+
+**The check set on `s9-build1`** (the review fixes; logs `experiments/webview-ide/s9-tests`): everything passes,
+552 of 552 pictures byte-identical, s4b-suite 0 failures inside the parallel set, ck-edges both exes; **195 s** for the
+whole set (504 s in `s8-tests2`).

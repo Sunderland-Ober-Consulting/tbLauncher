@@ -3,7 +3,8 @@
 ' titles and filters the shipped shell uses. Each answers the chosen path, or ""
 ' when cancelled. A multiple choice in Open answers "<folder>?<name1>?<name2>..."
 ' (the page adds the backslash). With --answer-dialogs no dialog is shown and the
-' answer is "": on a private desktop nobody could answer one.
+' answer is "": on a private desktop nobody could answer one. With --script, an
+' answer the script gave (tb.answerDialog) is taken first, and no dialog is shown.
 Module HostDialogs
 
     Private Type OPENFILENAMEW
@@ -69,6 +70,8 @@ Module HostDialogs
 
     ' Open: one file, or several with Multi.
     Public Function OpenFile(ByVal Title As String, ByVal Filter As String, Optional ByVal Multi As Boolean = False) As String
+        Dim scripted As String
+        If Runner.RunTakeDialogAnswer(Title, scripted) Then Return scripted
         If HostOpts.AnswerDialogs Then Return Refused(Title)
         Dim ofn As OPENFILENAMEW
         Dim fileBuf As String = String$(FILE_BUFFER, vbNullChar)
@@ -90,6 +93,8 @@ Module HostDialogs
     End Function
 
     Public Function SaveFile(ByVal Title As String, ByVal Filter As String, ByVal DefaultName As String, ByVal DefaultExt As String) As String
+        Dim scripted As String
+        If Runner.RunTakeDialogAnswer(Title, scripted) Then Return scripted
         If HostOpts.AnswerDialogs Then Return Refused(Title)
         Dim ofn As OPENFILENAMEW
         Dim fileBuf As String = Left$(DefaultName & String$(FILE_BUFFER, vbNullChar), FILE_BUFFER)
@@ -108,6 +113,8 @@ Module HostDialogs
     End Function
 
     Public Function ChooseFolder(ByVal Title As String) As String
+        Dim scripted As String
+        If Runner.RunTakeDialogAnswer(Title, scripted) Then Return scripted
         If HostOpts.AnswerDialogs Then Return Refused(Title)
         Dim bi As BROWSEINFOW
         Dim display As String = String$(260, vbNullChar)
