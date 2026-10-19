@@ -7,13 +7,14 @@
 '      The order of the checks is the order of the refusals a caller sees, and is kept (phase2/np0-cli-table.mjs).
 '   2. Configure sets every module the run reads, in one place and in this order: Trace, Container (--import), Session,
 '      Proc (--stub), ChildErr (--child-stderr), Pack (--exe, --print-sink) and Session's run options.
-'   3. Session.Compile runs the compiler: the compile, and for build and run the build and the procedure.
+'   3. Session.Compile runs the compiler: the compile, and for build and run the build and the procedure (run --tests:
+'      the project's cases instead, which Tests.Prepare found in step 1's order, after the install, before any compiler).
 '   4. run --exe: RunExe runs the exe the build wrote (ExeRun.twin).
 '   5. The result: --json is Session's object with the verb's fields added at the end of the run object (build's, then
-'      run's, then --exe's), or the text each verb prints.
+'      run's, then --exe's; with --tests run.tests alone), or the text each verb prints.
 '
 ' Exit codes are tbbuild's for compile and build (0 clean, 1 errors, 2 harness failure or refusal, 3 the compile never
-' settled, 4 the compiler crashed, 5 the build failed) and tbrun's for run (contract 2.3; 6 from --exe).
+' settled, 4 the compiler crashed, 5 the build failed) and tbrun's for run (contract 2.3; 6 from --exe, 7 from --tests).
 Module LaunchCmd
 
     Public Function Run(ByRef args() As String, ByVal Verb As Long) As Long
@@ -41,9 +42,18 @@ Module LaunchCmd
             ErrOut "tblaunch: no such file: " & ide
             Return 2
         End If
+        ' --tests: the cases are found before any compiler starts, so a project with none, or with a [TestCase] the runner
+        ' cannot call, costs nothing (Tests.twin; tbrun's order: after the install is found)
+        If o.DoTests Then
+            Dim testsWhy As String
+            If Not Tests.Prepare(o.Project, o.OnlyText, Len(o.OnlyText) > 0, testsWhy) Then
+                ErrOut "tblaunch: " & testsWhy
+                Return 2
+            End If
+        End If
 
         Configure o, Verb, maxOutLines
-        If Verb >= VERB_BUILD Then
+        If Verb >= VERB_BUILD And Not o.DoTests Then
             Dim why As String
             If Not Session.PrepareOut(why) Then
                 ErrOut "tblaunch: " & why
@@ -61,15 +71,22 @@ Module LaunchCmd
 
         If o.AsJson Then
             Dim extra As String
-            If Verb >= VERB_BUILD Then extra = Session.BuildJsonFields()
-            If Verb = VERB_RUN Then
-                extra = extra & Session.RunJsonFields()
-                If o.DoExe Then extra = extra & ExeRun.JsonField(exeRan)
+            If o.DoTests Then
+                extra = Session.TestsJsonFields()
+            Else
+                If Verb >= VERB_BUILD Then extra = Session.BuildJsonFields()
+                If Verb = VERB_RUN Then
+                    extra = extra & Session.RunJsonFields()
+                    If o.DoExe Then extra = extra & ExeRun.JsonField(exeRan)
+                End If
             End If
             Out Session.ResultJson(Install.FullPath(o.Project), extra)
             If Len(exeNote) > 0 Then ErrOut "tblaunch: " & exeNote
         Else
-            If Verb = VERB_RUN And code <> 1 Then
+            If o.DoTests Then
+                Dim tt As String = Session.TestsText()
+                If Len(tt) > 0 Then Out tt
+            ElseIf Verb = VERB_RUN And code <> 1 Then
                 Dim rt As String = Session.RunText()
                 If Len(rt) > 0 Then Out rt
                 If exeRan Then Out ExeRun.Text()
@@ -93,16 +110,27 @@ Module LaunchCmd
         If Len(O.TraceArg) > 0 Then Trace.Enable Install.FullPath(O.TraceArg)
         Container.SetImport O.DoImport, O.DoOverwrite
         Session.SetCommunity O.Community
-        If Verb >= VERB_BUILD Then Session.SetBuild True, OutDir(O.OutArg), O.NoRegister
+        If Verb >= VERB_BUILD Then
+            If O.DoTests Then
+                Session.SetBuild False, "", O.NoRegister
+            Else
+                Session.SetBuild True, OutDir(O.OutArg), O.NoRegister
+            End If
+        End If
         Session.SetCompilerOptions Opts.EffectiveOptions(O), Opts.OptionName(O)
         Proc.SetStub O.StubCmd
         If Len(O.ChildStderr) > 0 Then ChildErr.SetFile Install.FullPath(O.ChildStderr) Else ChildErr.SetFile ""
         If Verb >= VERB_BUILD Then Session.SetProjectId O.ProjectId
         If Verb = VERB_RUN Then
-            Pack.SetExe O.DoExe
-            Pack.SetSink O.PrintSink
-            Session.SetRun Harness.CompilerRunQuietMs(), Harness.CompilerRunMs(), O.ExpectSentinel, O.SentinelArg, (Not O.NoWrap) And Len(O.SentinelArg) = 0, MaxOutLines
-            Session.SetRaw O.Raw
+            If O.DoTests Then
+                ' nothing is built or run after a build: no wrapper, no exe, no capture; each case gets compilerRun's limit
+                Session.SetTests Harness.CompilerRunMs()
+            Else
+                Pack.SetExe O.DoExe
+                Pack.SetSink O.PrintSink
+                Session.SetRun Harness.CompilerRunQuietMs(), Harness.CompilerRunMs(), O.ExpectSentinel, O.SentinelArg, (Not O.NoWrap) And Len(O.SentinelArg) = 0, MaxOutLines
+                Session.SetRaw O.Raw
+            End If
         End If
     End Sub
 

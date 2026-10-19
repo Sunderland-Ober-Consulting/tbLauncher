@@ -98,6 +98,13 @@ Class CodecDecoder
         Return mChannel
     End Property
 
+    ' Lets the last frame's items go (their fields can hold the frame's bytes, up to its whole size); ItemAt has
+    ' nothing until the next Decode. The pending requests are kept.
+    Public Sub Clear()
+        Erase mItems
+        mItemCount = 0
+    End Sub
+
     Public Function ItemAt(ByVal index As Long) As CodecItem
         Return mItems(index)
     End Function

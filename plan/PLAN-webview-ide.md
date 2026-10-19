@@ -1105,3 +1105,312 @@ the rest. The checks were run again on the rebased build (`experiments/webview-i
   tblaunch compiled it; 10/10 on the second run;
 - json-same against the installed 10.0 21/22 on the first run: the known `buildPush` race in "run probe no-wrap
   json"; 22/22 on the second run.
+
+## 19. launcher-re 21's review of stage 3 and 4a, and its fixes (2026-10-19)
+
+launcher-re 21 reviewed the `src/launcher` diff and the contract draft and asked for ten fixes before landing, with no
+redesign. It checked and found fine: isolation (nothing outside `Ide/` reaches Tcp or Relay; no window with
+`--no-relay` or `decode`), the refusal before any window or socket, the state guard, loopback-only binds, FD_WRITE and
+partial sends, re-entrancy, struct sizes, and the parsing of masks, lengths and split headers.
+
+**The fixes** (commits `a3ffe9a` for the code, `149c71d` for contract 11):
+1. **Stale Tcp ids.** `UpData` sent to the page's end after it had closed, and Tcp ids were slots reused after
+   release, so bytes could reach an unrelated connection. Relay now drops compiler bytes once the page's end is
+   gone, and every Tcp id carries its slot's generation (`slot + 1 + generation * TCP_MAX_SOCK`, the generation
+   moved on at release), so a stale id names nothing. `TcpIndexOf(Id)` gives tables an index. Probe 4 checks it:
+   the first client's id 3 is unused while a new client has id 259 in the same slot.
+2. **The Initialize patch** matched any reply with the id, on any root connection. It now patches only the reply on
+   the connection that sent the Initialize, once, and forgets the id after.
+3. **Contract 11**: `CONTRACT_VERSION` 11, tblaunch 11.0, and CONTRACT.md written by this session at launcher-re 21's
+   request (2.8, a new 2.9, the verb overview, section 4, Version 11).
+4. **Closing.** `shutdown(SD_SEND)` then `closesocket` at once could send an RST and drop the last frames. A closing
+   socket now drains (reads dropped) until the peer's end, at most 2 s, then closes. `TcpState` is `TCP_CLOSING`
+   meanwhile. In probe 4 all four ends closed within 1-15 ms.
+5. **`TCP_MAX_SOCK`** is 256 (was 64), one exported constant; Relay uses it.
+6. **No upgrade reply** in the first 64 KB: the stream now passes through unread (it was parsed as frames).
+7. **A fragmented PreInitialize** would have had its licence key written after the first fragment. The reader keeps
+   the message's state (position, opcode, id, the redaction) across continuation frames, apart from each frame's
+   mask position, and control frames leave it alone.
+8. **Handler errors** in Relay now close both ends of the connection (logged); they left it half-updated.
+9. **`--wire`** with an empty value or one that starts with `-` is exit 2 (`--wire --no-relay` took the option as the
+   file). The contract says the file is overwritten, resolved against the current directory, and made when the
+   first compiler starts.
+10. **Contract text**: loopback and system-picked ports, the fallbacks when a listener fails, the socket limit.
+
+**Checks on 11.0** (build `out/s4-build7`, logs in `experiments/webview-ide/s4-tests-fixes/`; probe 4 in
+`out/p4-fix2-*`):
+- probe 4: 21 of 21 on win32 and win64;
+- ide-refusals: 13 of 13 and 3 of 3 help, on both exes; the relayed IDE run's shot is byte-identical to before;
+  `--buildAndExit32` through tblaunch64's relay built the exe;
+- smoke and `--self-test` 20/20 on both, harness-defaults equal (contract 11), decode-check on 2 relay logs and 3
+  tbprobe captures, compile-check 10/10, json-same against the installed 10.0 22/22;
+- np0 against the installed 10.0: 760 equal, 84 new-option cases not compared, 4 different, all `--version`
+  (contract 10 against 11), as r45a's run had;
+- `node build.mjs --check-install`: the install may go ahead (nothing installed);
+- 3-run-check plain win32: 1137/1137, 0 findings.
+
+**The review of the fixes** (launcher-re 21, `ce2c559`): all ten correct. Three small items, done in the next commit:
+1. `Relay.Abort` freed nothing when the error came before `MapConn` (in `PageAccept`) or in a close handler before
+   `Finish`: those ends bring no OnClose to the conn. `Abort` now counts an end that is not mapped to the conn as
+   gone and calls `Finish`, which frees the entry once both ends are gone (and unmaps them).
+2. The 11.0 dates (CHANGELOG, CONTRACT Version 11) are 2026-10-19, the expected install day; the installer sets the
+   real one if it differs.
+3. (optional, done) Tcp's trace lines print the Id, not the slot. A send queue (`Tcp`) or held-bytes buffer
+   (`Relay` `Sb`) larger than 1 MB is freed when it empties, so a 16 MB frame's room is not kept. Left as it is:
+   `Relay`'s `Pb`, the page's bytes held until the compiler's end opens. It is unbounded, but it lives only for the
+   connect to loopback (milliseconds), and the page sends only its upgrade request before the upgrade reply.
+
+**Checks on the rebased tip** (onto main `189d80c`; build `out/s4-build9`, logs in
+`experiments/webview-ide/s4-tests-final/`): smoke win32 and win64, `--self-test` 20/20 both, ide-refusals 13 of 13
+and 3 of 3 help both, harness-defaults equal (contract 11), compile-check 10/10, json-same against the installed 10.0
+24/24, probe 4 21/21 win32 and win64, 3-run-check plain win32 (`LR_PREFIX=lr-wv`) 1137/1137, 0 findings.
+
+launcher-re 21 accepted `dbcf78a` and asked the user about installing 11.0. It asked this session to start stage 4b
+with one rule: a change to `Session.twin`, `CompileDone.twin` or `BuildLogRule.twin` (not only calls to them) is told
+to it first, since its step 4 agent (`run --tests`, provisionally contract 12) edits them.
+
+## 20. Stage 4b, first part: the live event model (2026-10-19)
+
+**Built:** `Sources/Ide/RelayEvents.twin` (public names `Rev*`), fed by `Relay.twin`. No change to `Session.twin`,
+`CompileDone.twin` or `BuildLogRule.twin`: only calls. No version moved (11.0 is being installed; this goes with the
+next one).
+
+- **The messages.** Relay hands over every whole message of root, fs, debugger and language, both ways (formImage and
+  liveBackup are not decoded). Compiler to page: each frame as `ForwardServer` holds it, joined when fragmented. Page
+  to compiler: the reader joins a message's frames and unmasks them (FIN per frame, the message state kept across
+  continuation frames as for the licence key's mask). A compiler message over `HOLD_MAX` and a page message over
+  64 KB are only counted. Each connection has a `CodecDecoder`. An error in the event model stops it on that
+  connection and is logged; the relay goes on.
+- **Page messages over 64 KB** are package uploads (`ProvidePackageFileData`, 0.1-0.8 MB each, about 10 MB in all)
+  and file writes. Unmasking and decoding them all moved the page's fs connection from 1622-1681 ms after the start
+  (3 runs of stage 4a) to 1800-2008 ms (4 runs). With the 64 KB limit it is at 1634 and 1652 ms again. They are
+  logged once per connection (`root page messages over 64 KB are not decoded`).
+- **The followed compiler.** The rules are modules with one state, so they follow the newest relay: in every run the
+  page's first compiler refuses the project (LoadProject -5, wrong LAA awareness) and the second one is followed.
+  `RelayStart` clears both rules; `RelayEnd` logs `PendingText` if the compile was not done.
+- **The compile.** fs DownloadFolderStructure's reply gives `ReadTree` (the JSON after the reply's 8-byte version, as
+  Session reads it); `compilationStarted` gives `NoteStarted`; each `textDocument/publishDiagnostics` gives
+  `NotePublished`; `CheckDone` after each. Once done, a timer checks `SettleQuietMs` against `SETTLE_MS` (at most
+  `SETTLE_MAX_ROUNDS` checks). **Rounds:** after the settle, the next `compilationStarted` starts a new round: the
+  rule is cleared, given the kept tree and the start, then the publishes read since the settle (a quick compile's
+  publishes can come before its start, as `NoteStarted` says of the first compile). A start after done but before
+  the settle is not a new round (`NoteStarted` keeps a done compile done); its publishes are late ones, which put
+  the settle off. So while someone types, a round is done after the first keystroke's compile and settles once the
+  typing stops, with the problems of the last compile: **settled, not done, is the state to wait for.**
+- **The console and the build.** Output events are split at LF, lose a CR and are trimmed (`JsTrim`), as Session's
+  `BuildOutput` does; each line is logged (at most 5000 per compiler). Only an output of `color` 15395562 goes
+  through `ConsoleText.PlainText` first: the page shows that color's text as HTML (the build's "Launch EXE / Open
+  Folder" links) and escapes every other output (`DAPSocket.event_output`, `debugOutputPartial`'s third argument,
+  `TEXTtoHTML`), so a debuggee's `Debug.Print "<b>&amp;</b>"` shows as it is. Between the
+  page's `doBuild` request and its response the lines go to `BuildLogRule.FeedLine` (cleared at the request); at the
+  response the verdict is logged: `build built <file>`, `build failed: <LogFailure>`, `build refused by LLVM: ...` or
+  `build did not start`.
+- **The log:** `ev <pid> <event>` lines in tbide.log: root pushes and root replies with a code other than 0, fs
+  pushes, the fs tree's source and file counts, compilationStarted ids, publishDiagnostics with the count, compile
+  done and settled with the problems count (the files the tree knows), console lines, doBuild requested and
+  answered, the build's verdict, other debugger events by name.
+
+**The oracle:** `experiments/webview-ide/events-check.mjs <tbide.log> <wire capture>` reads the same run's `--wire`
+log with `probe/census.mjs` (the reference decoder's reader) and checks the `ev` lines kind by kind, in order:
+compilationStarted ids, publishDiagnostics (uri and count), root pushes by name, root replies with a code other than
+0, doBuild requests and answers and the build's verdict (the file from the console's success line, or a failure
+line), the followed compiler's console lines (its own PlainText and trim), the fs tree's source and file counts (its
+own tree walk), and no failure lines. Then the rounds: it reads the capture's starts and publishes in time order by
+the rule as the two modules state it (done once every source has published since the round's latest start; a start
+after the settle, 150 ms with no publish after done, opens a round that counts the publishes since the settle) and
+expects each `compile done` and `compile settled` line exactly: round, source count, latest start id, late publishes
+and the problems count (the latest publish of each file the tree knows).
+
+**Edits in the page:** `--eval 5 "$(cat experiments/webview-ide/edit-round.js)"` double-clicks `Clean.twin` in the
+explorer and adds a procedure with an error in its editor (the page's Monaco models are `inmemory://`, so the editor
+is found by its text); `edit-burst.js` types a line one character every 40 ms, waits 1 s and deletes it. Each edit is
+a `didChangeV2` and a compile (`compilationStarted "00000002"` and on; the burst and the deletion made 25 starts, up
+to `"0000001A"`). (The burst's typed line reads `DimQ = Undeclared3`: the space after `Dim` is lost, presumably the
+page's own handling; it does not matter here.)
+
+**The scenario** `experiments/webview-ide/diag-proj/` (pack it with `tblaunch pack`): HelloWorld's settings, three
+sources, two errors in `Broken.twin`, which `Main` calls, so that the problems panel has 2 rows and the build fails at
+the linker. `tblaunch compile` gives the same two rows.
+
+**Checks** (builds `out/s4b-build2`, and `out/s4b-build3` with the compiler version; logs in
+`experiments/webview-ide/s4b-tests/`):
+- events-check, all agreed, on eight runs: HelloWorld with `--buildAndExit32` (built), the scenario with
+  `--buildAndExit32` (`build failed: [LINKER] compilation (codegen) error detected in 'ModBroken.UseIt' at line #1`),
+  HelloWorld through tblaunch64 with `--buildAndExit64` (built), the scenario through tblaunch64 (compile done and
+  settled, 2 diagnostics in 1 file), and `edit-round.js` and `edit-burst.js` through each exe (round 1 with 3
+  diagnostics in 2 files; the burst's round 1 settled with 69 late publishes, then round 2 after the deletion);
+  all eight again on `out/s4b-build3` (runs `out/s4b-s1` to `s8`, the log in `s4b-tests/events-check.txt`), each with
+  `compiler version 0.15.1010`; earlier ones on `out/s4b-build1` too;
+- the shot of a relayed HelloWorld run is byte-identical to stage 4a's reference (`out/s4-r2/shot.png`);
+- ide-refusals 13 of 13 and 3 of 3 help, both exes.
+
+**Checks on the rebased tip** (webview-ide rebased onto main `26ba7e8`, which carries the refactor session's R10:
+WebSocket on Tcp, with Tcp's additions this session reviewed; build `out/s4b-build5` with the installed 11.0; logs
+in `experiments/webview-ide/s4b-tests/`, which the pre-rebase logs were overwritten by):
+- `bash experiments/webview-ide/s4b-suite.sh <build> <tag> <log folder>` runs every relay scenario of this section
+  through both exes (22 runs, events-check on each, the page's console where read) and the two form pairs: **0
+  failures**, both form pairs byte-identical (`events-check.txt`, `console-check.txt`, `crash-check.txt`,
+  `safe-mode-check.txt`, `form-check.txt`);
+- smoke and `--self-test` 20/20 on both, ide-refusals 13+3 on both, harness-defaults equal, compile-check 10/10,
+  json-same against the installed 11.0 24/24, probe 4 21/21 win32 and win64, 3-run-check plain win32 (`LR_PREFIX=lr-wv`)
+  1137/1137, 0 findings. (Before the rebase one 3-run-check sample failed with FileSystemTools' "Permission denied"
+  on a temp file, the known race with another tblaunch run on the machine; the rerun was clean.)
+- The suite takes about 6-7 minutes, almost all of it fixed `--exit-after` time: a run's work is 3-4 s. The user
+  (2026-10-19): event-reactive suites wait for stage 5's runner; `run-tbide.mjs` stays on fixed timers.
+
+**DAP `seq`, measured** (`--eval 5 "$(cat experiments/webview-ide/dap-seq.js)"`, run `out/s4b-d4`): a `threads`
+request with seq `0x7FFF0000`, sent on the page's own debugger socket (`debugSocket.webSocket.sendObject`, the
+`webSocketJson` wrapper of the raw socket), is answered like any other (`request_seq` 2147418112). The compiler's
+own response `seq` is one counter for all requests (the injected answer took 5, the page's next one got 6). The page
+does not read the server's `seq`. It pairs DAP responses by `request_seq` and LSP responses by `id`, and drops a
+response it did not ask for without a word (`DAPSocket.onReceivedObject`, `_LSPSocket.onReceivedObject`); its own
+`sequenceId` went on from 4 to 5. So on debugger and language, an injected request is safe even if its reply reached
+the page. (Unknown event and request types do raise an `alert`, so an injected *event* would not be.) Root and fs
+were not looked at.
+
+**The compiler version** is read passively: the page sends `threads` first on the debugger channel, and the reply's
+compiler thread name gives the version (`CompilerVersion.FromThreadName`); logged once per connection
+(`compiler version 0.15.1010`), and checked by events-check.
+
+**Injection, deferred:** every action measured so far is one the page can do itself from JavaScript (`debugSocket.build`,
+`request`, the editor), and stage 5's runner runs JavaScript in the page. Injection has no consumer yet; it is built
+when stage 5's command set or stage 7's fault injection names one, with ids from `0x7FFF0000` and the replies taken
+out of the held server frames.
+
+**F5 and the page's console** (build `out/s4b-build4`, the installed 11.0's build): `console-after.js` runs one of
+the page's IDE commands (`executeIdeCommand`, e.g. `tbDebug_StartOrContinue` for F5, `tbBuild_Start`) and returns
+the debug console's entries as the page holds them (`debugConsoleContent.dataNodes`, rendered, timestamps left out);
+events-check's third argument compares them with the logged console lines. The run scenario
+`experiments/webview-ide/run-proj/` prints five `Debug.Print` lines with `<b>&amp;</b>` in them. Six runs, all agreed
+(`s4b-tests/console-check.txt`): F5, a failing build and a successful build, each through tblaunch and tblaunch64.
+F5's console is "Executing 'Main'...", the run's lines, and "[DEBUGGER] global variables have been cleared"; the
+page adds its own "(time taken: ...s)" entry, which is not compiler output. The events: `started_execution`,
+`continued`, `thread`, then `stopped_execution`, `thread`.
+
+**For launcher-re 21 (Session.twin, not changed here):** Session's `BuildOutput` applies `PlainText` to every output
+before the Executing line, whatever its color. A build line with `<...>` or an entity such as `&amp;` in it would
+then differ from the page's console. None was seen in these runs.
+
+**A native exception and a compiler that ends** (`s4b-tests/crash-check.txt`, through each exe, F5 via
+`console-after.js`):
+- `experiments/webview-ide/crash-proj/`: `Main` reads address 0. The compiler survives: it writes
+  `0001 <time> NATIVE EXCEPTION: ACCESS_VIOLATION /HelloWorld.twin; ModHelloWorld.Main LINE 000010 [...]` (color
+  16580608) after `stopped_execution`, and the page adds its own `(runtime error -2147467259: NATIVE EXCEPTION:
+  ACCESS_VIOLATION)` and two `[IDE]` lines (trace mode switched on). The relay logs the compiler's line.
+- `experiments/webview-ide/exit-proj/`: `Main` calls `TerminateProcess` on the compiler's own process. The four
+  connections' compiler ends fail with Winsock 10054, the relay closes the page's ends and frees each connection;
+  the page writes "restarting from MEMORY [...]", starts a compiler (a new relay), and the rules move to it; its
+  compile is done and settled about a second later. `RelayEnd` was not called (the host did not end it).
+- events-check now checks every compiler alike (the event model followed the first one until the page restarted
+  it), and leaves the page's own entries out of the console comparison: `(time taken: ...)`, `(runtime error ...)`,
+  `[IDE] ...` and `restarting from MEMORY [...]`.
+
+**A form designer** (`s4b-tests/form-check.txt`): `repro-r1/proj-form/src` packed, and `--eval 5 "$(sed
+s/__FILE__/ChildBlue.tbform/ experiments/webview-ide/open-file.js)"` double-clicks the form in the explorer. The
+designer shows the form, drawn from the formImage channel (`relay: formImage connection 4`). The relayed run's shot
+and a `--no-relay` run's shot of the same steps are byte-identical, through tblaunch and through tblaunch64 (490193
+bytes each); events-check agrees on both relayed runs (2 sources, done and settled).
+
+**Safe Mode** (`s4b-tests/safe-mode-check.txt`): the page's build-configuration list has `win32`, `win64` and
+`nocompile`; `safe-mode.js` picks `nocompile` as a user does. The page ends its compiler (`taskkill` through `Shell`,
+so `RelayEnd` runs) and asks for `CreateCompilerInstance(True, "win32", True, ...)`, which the host starts with
+`--nocompile`, through a new relay. That compiler gives a tree of 5 files, `compilationStarted "00000000"`, the
+version, and no publish: **in Safe Mode a compile is never done**, so a test must not wait for settled there.
+events-check agrees, through both exes.
+
+**Stage 4b's list is done.** Left: fs pushes (FileCreated, ItemDeleted) do not change the kept tree yet (a file
+added in the page would not be waited for until the page downloads the tree again); injection, deferred above. A
+page with two connections on a channel would log language events twice (plan 17); the rule is not harmed (the
+latest params per file).
+
+**launcher-re 21's review of 4b, and the fixes** (2026-10-19; isolation, byte forwarding, keys, the 32/64-bit
+declarations and most caps were found fine):
+1. *The hooks delayed frames* (the decode, the tree's JSON parse and a synchronous log line ran before `TcpSend`).
+   Now the bytes go first: `PageData` sends (or holds) the page's bytes and then runs the reader (`ReadClient`: the
+   wire log, Initialize's id, the event model; the compiler's answer comes in a later event, so nothing it learns
+   is late); `ForwardServer` notes the batch's whole frames (`QueueEvent`) and hands them to the model after
+   `TcpSend` (`EventsAfterSend`), before the held bytes move, so the model reads the bytes the page got (the
+   Initialize reply's ports as rewritten). A log line can still block the whole loop if the launcher stops reading
+   standard output, the relay's own lines included: that is the log's, not the model's.
+2. *An error in the model could break the relay* (`RevConnOpen`/`Closed` inside the relay's handlers, which abort
+   the connection; `RevRelayStarted`/`Ended` with no handler, under `CreateCompilerInstance`). Every public entry of
+   RelayEvents now has a handler: an error logs `ev the event model stopped on <where>` once, and the model stops
+   (`RevWants` says no), as if there were none; the relay goes on. The settle timer's error does the same.
+3. *A compiler that dies was not seen.* RelayEvents counts each relay's open connections; when the followed one's
+   last connection closes, its process is checked (`HostState.CompilerRunning`) every 250 ms for 5 s, since its
+   sockets close before it has exited. Once it has exited, the same code as the page's taskkill runs (`EndTracked`):
+   `the followed compiler ends (its last connection closed, and it has exited)`, the compile not done, a doBuild not
+   answered, the unended console line, the lines not logged; the rules then follow nothing until the next relay. A
+   compiler still running after the 5 s (the page left its connections) is followed on, and a connection that opens
+   stops the checks (the review's third note on `19a35e1`). The process is checked at the close first, and a new
+   relay that starts during the checks ends the old compiler before the rules move (in exit-proj the page starts the
+   next compiler 0.2 s after the last close).
+4. *The unended console line was unbounded and rescanned* (quadratic). Only the new text is searched now, and a line
+   still unended at 64 KB (`PARTIAL_MAX`) is logged as it is.
+5. Minor: a connection whose handling of a message raises 5 times (`MAX_FAILURES`) is not decoded any more. **Only
+   errors count:** a frame `Codec.Decode` cannot parse is an `ckUnparsed` item, logged 5 times a connection
+   (`MAX_UNPARSED`) and not counted, and decoding goes on. clearDebugConsole drops the unended line and restarts the
+   line count, and so does each doBuild (so each build's lines are logged, the earlier ones' dropped count first).
+   The publishes kept after a settle are the latest of each file (as the rule keeps them); past 4096 files the
+   oldest kept goes, logged once a round. After the model stops (or stops decoding a connection), Relay asks
+   `RevWants` again on the connection's next bytes and joins nothing more for it.
+   `CodecDecoder.Clear` (in `Codec.twin`, with launcher-re 21's yes; its own commit) lets a message's items go after
+   RelayEvents has read them: a connection keeps no decoded message (up to 16 MB) between frames.
+- *Uncertain: two compilers at once?* `experiments/webview-ide/compiler-overlap.mjs` reads every tbide.log of these experiments (125 runs:
+  F5, builds, crash and exit, Safe Mode, forms, edits; 225 `CreateCompilerInstance` calls) and finds no call with
+  another compiler still live: the page ends its compiler (taskkill) before it asks for the next, or the compiler
+  has died. So following the newest relay follows the only one; and with fix 3 the rules let go of one that dies.
+
+## 21. Stage 5: the runner, a design (2026-10-19)
+
+**What the docs pictures need** (a survey of the docs repo's `scripts/shoot_docs.mjs` and `scripts/lib/`, read
+only):
+- A shot is `{ out, setup, take(ctx) }` (`SHOTS`, about 1,070 pictures, each dark and light). `take` is page
+  JavaScript plus CDP: `rectOf`, `snapOut`, `resetUi`, `openMenu`, `QUIET_CSS` and the like are plain page code and
+  port as they are.
+- **Pixels are made repeatable** by the IDE's browser arguments `--force-device-scale-factor=1 --disable-lcd-text`
+  and by `Emulation.setDeviceMetricsOverride {width 1280, height 880, deviceScaleFactor 2}` once the page reports
+  `scale100`. Captures are `Page.captureScreenshot {format png, clip {x, y, width, height, scale 1}}`, the PNG as
+  CDP gives it; menus are cut-outs (`Emulation.setDefaultBackgroundColorOverride {a: 0}` and a hiding style).
+- **Settling:** a 1 s rest, then captures at 150, 150, 300, 600, 1500, 1500 ms until one equals the file already
+  there, or two in a row agree.
+- Input is CDP `Input.dispatchMouseEvent` and `dispatchKeyEvent` (the IDE ignores DOM `.click()`), reads are
+  `Runtime.evaluate`, IDE commands go through `executeIdeCommand`.
+- The simplest first pictures: `IDE/Images/Links.png` (no project: the status bar's links, one clip),
+  `Toolbar_1.png`, `StatusBar.png`, then the `glyphs` setup's small icons (`Settings.png`,
+  `DebugConsole_Clear.png`, ...), then `IDE/Menu/Images/Menu_File.png` (a cut-out).
+- What the Node tooling does that the runner must ask the host for: files (reference PNGs, fixtures, the output),
+  CDP on the IDE page, the IDE's browser arguments, project staging (tblaunch's own `Pack`), and the private
+  desktop (tblaunch runs there already when a tool starts it).
+
+**The design** (a proposal; the options need a CONTRACT.md section, launcher-re 21's):
+- `tblaunch ide [<project>] --script <file.js> [--out <dir>]`, with `--settings`/`--no-save` as now; the exit code
+  and a `--json` result come from the script. With `--script`, the IDE's WebView2 gets the two browser arguments.
+- **The runner page** is a second WebView2 on the form, never shown, navigated to a small bootstrap page that
+  defines `tb` and then runs the script (read by the host). **No host object and no blocking call:** the runner
+  posts `{id, op, ...}` with `chrome.webview.postMessage`, the host answers with `PostWebMessageAsJson({id,
+  result | error})`, and `tb`'s methods are promises over that. CDP replies and relay events arrive the same way, so
+  nothing waits inside a WebView2 callback (12.3).
+- **Ops:** `cdp(method, params)` on the IDE page (the vendored package's `CallDevToolsProtocolMethod`, its events
+  by `SubscribeDevToolsProtocolEvent`); `capture(clip)`; `readFile`/`writeFile` (the script's folder and `--out`
+  only); `log`; `exit(code, result)`.
+- **Events:** the relay's model as messages: compiler started, compile done and settled (with the problems
+  count), console lines, the build's verdict, a compiler ending. `tb.waitFor("settled")` and the like are written
+  in the bootstrap's JavaScript over them.
+- **The first script** reproduces `IDE/Images/Links.png`; its oracle is the docs file, byte for byte.
+
+**First, a feasibility probe in Node** (the stand-in the user allowed): `tblaunch ide` with no project, the two
+browser arguments, CDP over the remote-debugging port as `run-tbide.mjs --eval` attaches, the same steps as
+`shoot_docs`'s `Links` shot, and the PNG compared with `docs/IDE/Images/Links.png`. If the host's window or
+WebView2 environment changes the pixels, that shows before any runner code is written.
+
+**Probe 5 done** (`experiments/webview-ide/probe5-links.mjs <run> --tblaunch <exe>`; logs
+`s4b-tests/probe5-links.txt` and `probe5-links-win64.txt`): **`Links.png` is byte-identical to the docs file (3054
+bytes) at the first capture**, in three runs, through tblaunch and tblaunch64; attach at 1.7 s, the picture at
+6.2-6.4 s, the whole run 7 s. The host's window and WebView2 environment change no pixel. PAGE_DEFAULTS reported one
+option differing in the `tbide-test` settings app (`showToolboxIconsOnly`), which it resets. The probe carries a
+copy of shoot_docs's helpers (it is a script, not a module); stage 5's first script should carry the same, as page
+JavaScript plus `tb.cdp`.
+
+**Next for stage 5:** the CONTRACT.md options (launcher-re 21's), then the runner WebView2 and its message protocol,
+then `Links.png` as the first script, then the `glyphs` setup's icons and `Menu_File.png` (a cut-out).

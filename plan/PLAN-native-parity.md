@@ -29,8 +29,11 @@ These override the sections below where they disagree.
    `test/harness.md` (compile 30 s, build 15 s, ...), which tblaunch's built-in defaults equal (the user,
    2026-10-17), and the options are as in `src/launcher/CONTRACT.md` section 7.2.
 7. **`--project-id`: go ahead, opt-in.**
+6. **`--tests` takes a project folder and a packed `.twinproj`** (the user, 2026-10-19): the cases are found in the
+   sources unpacked in process (impexp's reader, contract 8). tbrun takes only a folder, so the `.twinproj` form is
+   an extra; with a folder, everything is as tbrun's. This replaces step 4's "refused in v1".
 
-Questions 4, 5, 6 and 8 below are not decided; the main session's recommendations: 4 restart-and-replay only on a
+Questions 4, 5 and 8 below are not decided; the main session's recommendations: 4 restart-and-replay only on a
 crash; 5 tblaunch's TB5074 is right; 6 a folder and a `.twinproj`; 8 keep tblaunch's messages (the reproducers'
 patterns match both forms).
 
@@ -292,6 +295,12 @@ non-`Debug.Print` events was not observed; the code covers both.
 ---
 
 ## 4. `--tests`, `--only`, exit 7 (L)
+
+**Built as contract 12 (r46a).** Where this section and tbrun differ, tbrun was followed (CONTRACT.md, Version 12): a case's
+limit is `compilerRun`'s (`tbrun --timeout` with `--tests` is that limit; there is no 120 s), the last line says `case`
+when there is one case, `--tests` still checks the licence of a run that asks for LLVM, and a `.twinproj` is accepted
+(decision 6). Risk 1 is settled: `evaluate {isTest:true}` works right after the compile, with no `threads` request or
+breakpoint first. `phase3/np4-tests-check.mjs` is the check; `tools/tests-drift-check.mjs` guards the finder.
 
 ### Facts
 

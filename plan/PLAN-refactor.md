@@ -284,6 +284,31 @@ smoke, container-check (50 of 50, 23 of 23), harness-defaults-check, compile-che
   a run's output is not copied. Gone from Session: LinesBeforeFailure, RefusalLines, OK_PREFIX, PKG_PREFIX; RunFinish
   keeps CrashLineInBuild (FinishBuild does not run on every path to it), through `IsCrashLine`. reset-check: 178
   variables. Shown unchanged against R9a (`out-r9m`; experiments/refactor/r9b-*.log): json-same 22/22, and its new cases: Sample 23 (no Sub Main, the bare "[BUILD] failed" path) 2/2 and --llvm 12/12 (a link, a run, and four docs reproducers whose LLVM build is refused, each giving its refusal line as the message, experiments/refactor/llvm-messages.mjs; json-same now masks the console clock in crash lines); the liveness demo 12 the same; phase3/1c-a-endbuild every run as expected; folder-check build, build-out, build-import 203 of 203; 3-run-check plain win32 1137 of 1137. phase3/2a-llvm-check.mjs no longer runs: the docs repo retired the three bugs/filed projects it builds (r9b-llvm.log).
+- **folder-check's liveness pair closed** (2026-10-19): `bugs/generic-array-type-argument-crash` win32 is the one
+  compile pair that crashes, so the one whose runs have a `liveness` field, and the two sides differed only in its
+  `ms` (R1's 250 ms of quiet, polled every 50 ms: 251 to 313 in six runs, both sides). folder-check now compares
+  `liveness` without `ms` (rule, baseline, event and text still compared): compile 144/144, build 248/248 on the R9
+  build (`experiments/refactor/lp-folder.log`).
+- **R10, WebSocket.twin on Tcp.twin** (agreed with launcher-re 21, 2026-10-18; after webview-ide's Tcp.twin reached
+  main, dbcf78a): WebSocket keeps its frames, upgrade, close handshake, timers (on its own window), `Run` and its
+  public surface, and gives its sockets to Tcp: `TcpConnect` with three handlers (`TOpen`, `TData`, `TClose`, each
+  guarded into `Guard.Die "the window procedure (WebSocket.twin)"`, as WndProc's socket events were), `TcpSend` from
+  its frame queue, `TcpAbort` where it called closesocket. Its Winsock declares, `OnSocketEvent`, `OnRead`, the recv
+  buffer and the send loop are gone; `ResolveHost` is `CheckHost` (the same refusal text, before a slot is taken).
+  What Tcp gained, so that nothing WebSocket does changes (webview-ide's file; it approved the diff with no change, 2026-10-19):
+  `TcpAbort` (close now, the queue dropped, no drain: closesocket's behaviour; TcpClose's drain would change what
+  the compiler sees), `TcpEndCause`/`TcpEndError` with `TCP_END_*` (ws-check pins "could not connect to the server
+  (Winsock error 10061)", and an asynchronous send failure is "sending failed", not "ended without a Close frame"),
+  `TcpSetSendBufferBytes` and `TcpSendBlockedCount` (ws-check's `pause` case), and `RECV_CHUNK` 128 KB, WebSocket's,
+  so one FD_READ reads what it read before. Two differences remain, both in a connection's end: Tcp delivers the
+  peer's end through a posted message, one message later than WebSocket's FD_CLOSE handling did, and a send to a
+  connection whose end is posted but not yet delivered is dropped (Flush, as the socket took it whose peer had
+  closed), so that the OnClose, not the send, says what happened. Trace lines: the `wsN event FD_*` and `recv 0`
+  lines are Tcp's own `tcpN` lines now. Shown unchanged against the installed 11.0 (`out-ws1`;
+  experiments/refactor/ws1-*.log): ws-check 379/379, handshake-check 55/55, compile-check 10/10, json-same 24/24, the
+  liveness demo 12 the same, 1c-a-endbuild 13 runs as expected, folder-check 347/347, 3-run-check plain win32
+  1137/1137 and `--raw` (0 runs differ), `--self-test` 20/20 on both exes, smoke on both exes; and for Tcp's own
+  users, webview-ide's probe 4 (built from this Tcp.twin) 21/21 win32 and win64 and ide-refusals 13+3 on both exes.
 - **Modules other programs compile** (launcher-re 21, 2026-10-18): tbide, the IDE host on branch `webview-ide`
   (`src/ide/`), compiles `Install`, `Base64`, `Win32` and `DllVersion` unchanged through its `tBLaunch.json`. No
   step here renames, splits or changes the public members of those four; one that has to says so here first, so

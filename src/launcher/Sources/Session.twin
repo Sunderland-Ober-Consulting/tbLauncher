@@ -26,7 +26,8 @@
 ' is never put in any text this module returns. Nor is the compiler's own key.
 '
 ' Exit codes, as tbbuild's: 0 clean, 1 errors, 2 the harness failed, 3 the compile never settled (2 for run, as tbrun's),
-' 4 the compiler crashed (a NATIVE EXCEPTION on the debugger channel, or its connections closing).
+' 4 the compiler crashed (a NATIVE EXCEPTION on the debugger channel, or its connections closing). Run --tests (RunTests):
+' 7 a case failed.
 Module Session
 
     ' The limits of the load, setup, compile, licence, build, compilerRun, compilerRunQuiet and exeRun phases are
@@ -42,6 +43,7 @@ Module Session
     Private Const PH_COMPILE As Long = 3
     Private Const PH_END As Long = 4
     Private Const PH_BUILD As Long = 5
+    Private Const PH_TEST As Long = 6       ' run --tests: the cases run on the debugger channel after the compile (RunTests)
 
     ' tblaunch build: how long to wait for the licence result (root push 250), for the doBuild reply and
     ' for push 236 after it. The page waits 5 s for the licence; tbbuild's Build press waits 60 s; this waits Harness.LicenceMs (10 s).
@@ -64,6 +66,7 @@ Module Session
     Private Const BS_PUSH As Long = 2        ' push 236, after a reply that says success
     Private Const BS_RUN As Long = 3         ' a run: the Executing line, then the procedure's sentinel (RunWait)
     Private Const BS_RAB_OUTPUT As Long = 4  ' a build: the first output of a [RunAfterBuild] procedure after push 236 with no reply
+    Private Const BS_TESTS As Long = 5       ' run --tests: BuildCheck waits for nothing
     Private bReplied As Boolean
     Private bPushed As Boolean
     Private bReply As String             ' the doBuild reply, as JSON
@@ -83,6 +86,25 @@ Module Session
     Private bT0 As LongLong              ' Proc.NowTicks when doBuild was sent: the one clock of the build limit (Harness.BuildMs)
     Private bExecWaitMs As Long          ' how long RunWait waited for the Executing line (EXEC_START_MS, less what the build limit left)
     Private rLlvmRefused As Boolean      ' the console holds an LLVM refusal line (BuildLogRule.LogRefusals): exit 5, whatever else the build wrote
+
+    ' tblaunch run --tests (contract 12; tbrun --tests, scripts/lib/tb-tests.mjs): the project's cases are in Tests.twin. The compile
+    ' cases are judged from the compile's rows; each unit case is one `evaluate` request with isTest on the debugger channel
+    ' (seq 2 and up: `threads` is 0 and `doBuild` 1), answered by a response whose request_seq names it. Results are kept in
+    ' the order printed: compile cases first, then the unit cases in source order.
+    Private oTests As Boolean            ' set by SetTests: judge the cases, build nothing
+    Private oTestLimitMs As Long         ' each case's limit: compilerRun's (Harness.CompilerRunMs)
+    Private tResCount As Long
+    Private tResName() As String
+    Private tResPass() As Boolean
+    Private tResDetail() As String
+    Private tResTimedOut() As Boolean
+    Private tSeq As Long                 ' the seq of the last evaluate request
+    Private tGot As Boolean              ' its response came
+    Private tSuccess As Boolean
+    Private tMessage As String
+    Private tError As String             ' body.error, "" for none
+    Private tErrLine As Long             ' body.lineNumber
+    Private tStalled As Boolean          ' a case did not answer in time: the compiler is busy with it, so it is not asked to shut down
 
     ' tblaunch run (Step 3, NOTES.md): the console of a [RunAfterBuild] procedure, as tbrun captures it.
     ' bRaw() is bLines() untrimmed (a printed line keeps its leading and trailing blanks, as tbrun's capture does).
@@ -323,7 +345,8 @@ Module Session
         End If
         ' the LLVM cache server (CacheServer.twin): whether the project may use LLVM is read now, before a folder's
         ' packed bytes are sent and erased
-        If oBuild And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked, oRun
+        ' (--tests builds nothing, so it starts no server; it reads whether the project asks for LLVM, for the licence check)
+        If (oBuild Or oTests) And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked, oRun Or oTests
         rStub = Proc.ChooseStub(settings, Arch)
         rDep = Proc.SettingsFlag(settings, "project.depAware")
         rLaa = Proc.SettingsFlag(settings, "project.largeAddressAware")
@@ -371,6 +394,8 @@ Module Session
         End If
         If rExit = 0 And oBuild Then RunBuild
         If oRun And rBuildSeen Then RunFinish
+        ' --tests: a compile with errors is not the end (the cases are judged, tbrun's way); a crash, a limit and a refusal are
+        If oTests And (rExit = 0 Or rExit = 1) Then RunTests
         NoteVersion
         EndSession cp
         Return rExit
@@ -486,6 +511,14 @@ Module Session
         bT0 = 0
         bExecWaitMs = 0
         rLlvmRefused = False
+        tResCount = 0
+        tSeq = 1
+        tGot = False
+        tSuccess = False
+        tMessage = ""
+        tError = ""
+        tErrLine = 0
+        tStalled = False
         bRawCount = 0
         bStampCount = 0
         bItemCount = 1
@@ -593,7 +626,7 @@ Module Session
             If Not ok And Not CompileDone.IsDone() Then
                 If Len(crashText) > 0 Then
                     sFail 4, "the compiler crashed: " & crashText
-                ElseIf oRun Then
+                ElseIf oRun Or oTests Then
                     ' tbrun's exit: 3 is its "no output", so an unsettled compile is 2 (contract 2.3)
                     sFail 2, NeverSettledMessage()
                 Else
@@ -669,7 +702,8 @@ Module Session
         Dim ok As Boolean
         ' a phase the run stopped in (a failure, a limit) ends here, where the waiting ends
         PhaseCloseAll
-        If Not rFailed And phase = PH_END And chOpen(ccRoot) Then
+        ' (a case that never answered keeps the compiler's main thread busy, so Shutdown would hang: the job ends it)
+        If Not rFailed And phase = PH_END And chOpen(ccRoot) And Not tStalled Then
             Dim frame() As Byte = Codec.BuildRequest(9, NextId(ccRoot), shNone, 0, 0, noBytes, noBytes)
             ok = WebSocket.SendBinary(chId(ccRoot), frame, Codec.ByteCount(frame))
             If ok Then
@@ -1020,6 +1054,13 @@ Oops:
             If inRun Then WebSocket.StopLoop
             Exit Sub
         End If
+        If phase = PH_TEST Then
+            ' a connection that closes while the cases run: the compiler went away. A case that fails, and one that ends in
+            ' an access violation, are answered by the compiler (the response's body.error) and leave it running.
+            If rFailed Then Exit Sub
+            sFail 4, "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & "; " & CompilerEnding() & ") during the tests: the compiler went away"
+            Exit Sub
+        End If
         If phase = PH_BUILD Then
             ' a connection that closes while the build runs: the compiler went away (a crash writes
             ' NATIVE EXCEPTION to the console first, and tbbuild reports that line as the failure)
@@ -1356,6 +1397,7 @@ Oops:
         If It.JsonKindName = "resp" Then
             If It.Name = "threads" Then ThreadsReply It
             If It.Name = "doBuild" Then BuildReply It
+            If It.Name = "evaluate" And phase = PH_TEST Then EvaluateReply It
             Exit Sub
         End If
         If It.JsonKindName <> "event" Then Exit Sub
@@ -1372,6 +1414,9 @@ Oops:
             Dim o As JsonValue = body.Find("output")
             If o Is Nothing Then Exit Sub
             If o.Kind <> jkString Then Exit Sub
+            ' While the cases run a NATIVE EXCEPTION line is a case's access violation, which the compiler survives and answers
+            ' (body.error); only a connection that closes is a crash (SClose)
+            If phase = PH_TEST Then Exit Sub
             If lvOn Then LvOutput body, o.StrValue
             If phase = PH_BUILD Then
                 Dim evTime As String
@@ -1945,7 +1990,7 @@ Oops:
 
     ' Stops the loop of the build's current wait when what it waits for has come.
     Private Sub BuildCheck()
-        If phase <> PH_BUILD Then Exit Sub
+        If phase <> PH_BUILD And phase <> PH_TEST Then Exit Sub   ' (--tests waits only for the licence result)
         If Not inRun Then Exit Sub
         If bStage = BS_LICENCE And rHaveLicenceResult Then WebSocket.StopLoop
         ' The 120 s wait (Step 3): with a [RunAfterBuild] procedure the doBuild reply never comes (buildReply null
@@ -1956,15 +2001,12 @@ Oops:
         If bStage = BS_RUN And bSentinel Then WebSocket.StopLoop
     End Sub
 
-    ' The build, after a compile with no errors (a warning does not stop it, as in tbbuild). The page waits for
-    ' the licence result (push 250) before it sends doBuild, and so does this: doBuild is never sent before
-    ' that push. If it never comes the build does not happen, and the result is exit 5 with tbbuild's message
-    ' for the same case. Then doBuild goes out on the debugger channel and the build ends with its reply and
-    ' push 236; its console lines are the output events' text.
-    Private Sub RunBuild()
+    ' The licence result, waited for as the page waits for it before it builds, and the refusal of LLVM on a licence that
+    ' does not allow it. The build and `run --tests` both go through it (phase is PH_BUILD or PH_TEST, bStage BS_LICENCE).
+    ' False when the run cannot go on: the failure is set (exit 2, or exit 5 for a build whose licence never came), and a
+    ' build that the crash timer ended has been finished. ForTests: the message of a licence that never came names the tests.
+    Private Function LicenceGate(ByVal ForTests As Boolean) As Boolean
         Dim ok As Boolean
-        phase = PH_BUILD
-        bStage = BS_LICENCE
         ' The page's own rule (main.js, on debugger connect; the same in BETA 1010): with no key, or one shorter than
         ' 84 characters, it declares COMMUNITY itself and does not wait, and the compiler sends no push 250 then.
         If Not rHaveLicenceResult And Len(licence) < LICENCE_MIN_LEN Then
@@ -1978,17 +2020,22 @@ Oops:
             PhaseBegin "licence"
             If Trace.IsOn() Then Trace.Log "run build: waiting for the licence result"
             ok = Wait(Harness.LicenceMs())
-            If rFailed Then Exit Sub
+            If rFailed Then Return False
             If bCrashed Then
                 phase = PH_END
                 FinishBuild
-                Exit Sub
+                Return False
             End If
             If Not rHaveLicenceResult Then
                 phase = PH_END
-                rExit = 5
-                rMessage = "cannot build: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s, so no build was asked for"
-                Exit Sub
+                If ForTests Then
+                    rExit = 2
+                    rMessage = "cannot run the tests: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s"
+                Else
+                    rExit = 5
+                    rMessage = "cannot build: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s, so no build was asked for"
+                End If
+                Return False
             End If
         End If
         Mark "licence result"
@@ -1999,7 +2046,7 @@ Oops:
         Dim askedLlvm As Boolean = oLlvm
         If oLlvm Then
             asked = oOptionName
-        ElseIf oRun Then
+        ElseIf oRun Or oTests Then
             askedLlvm = CacheServer.ProjectAsksLlvm()
         End If
         If askedLlvm Then
@@ -2009,9 +2056,22 @@ Oops:
             If Len(refusal) > 0 Then
                 phase = PH_END
                 sFail 2, refusal
-                Exit Sub
+                Return False
             End If
         End If
+        Return True
+    End Function
+
+    ' The build, after a compile with no errors (a warning does not stop it, as in tbbuild). The page waits for
+    ' the licence result (push 250) before it sends doBuild, and so does this: doBuild is never sent before
+    ' that push. If it never comes the build does not happen, and the result is exit 5 with tbbuild's message
+    ' for the same case. Then doBuild goes out on the debugger channel and the build ends with its reply and
+    ' push 236; its console lines are the output events' text.
+    Private Sub RunBuild()
+        Dim ok As Boolean
+        phase = PH_BUILD
+        bStage = BS_LICENCE
+        If Not LicenceGate(False) Then Exit Sub
         ' a server registered before the compiler's first LLVM build, outside this process's compiler job
         CacheServer.Ensure installRoot, oLlvm
         bStage = BS_REPLY
@@ -2071,6 +2131,227 @@ Oops:
         phase = PH_END
         FinishBuild
     End Sub
+
+    ' ================================================================================
+    ' Tests (tblaunch run --tests, contract 12): the project's own cases, judged as tbrun --tests judges them
+    ' ================================================================================
+
+    ' Set before Compile: judge the cases in Tests.twin and build nothing. LimitMs: how long each unit case may run
+    ' (Harness.CompilerRunMs: --compiler-run-timeout; tbrun's --timeout with --tests is its compilerRun limit too).
+    Public Sub SetTests(ByVal LimitMs As Long)
+        oTests = True
+        oTestLimitMs = LimitMs
+    End Sub
+
+    Private Sub AddResult(ByVal CaseName As String, ByVal Pass As Boolean, ByVal Detail As String, ByVal TimedOut As Boolean)
+        If tResCount = 0 Then
+            ReDim tResName(15)
+            ReDim tResPass(15)
+            ReDim tResDetail(15)
+            ReDim tResTimedOut(15)
+        ElseIf tResCount > UBound(tResName) Then
+            ReDim Preserve tResName(tResCount * 2 - 1)
+            ReDim Preserve tResPass(tResCount * 2 - 1)
+            ReDim Preserve tResDetail(tResCount * 2 - 1)
+            ReDim Preserve tResTimedOut(tResCount * 2 - 1)
+        End If
+        tResName(tResCount) = CaseName
+        tResPass(tResCount) = Pass
+        tResDetail(tResCount) = Detail
+        tResTimedOut(tResCount) = TimedOut
+        tResCount += 1
+    End Sub
+
+    ' The cases, after a compile that is done (tbrun's runCases): the compile cases judged from the rows, then each unit
+    ' case in source order, one `evaluate` at a time. A project with compile errors runs none of the unit cases and says so
+    ' for each. A case still running at its limit is "no answer", and the cases after it are "not run", not sent: the
+    ' compiler's main thread is busy with it and cannot cancel it. The exit is 0, or 7 when any case failed.
+    Private Sub RunTests()
+        Dim i As Long
+        Dim detail As String
+        Dim pass As Boolean
+        Dim timedOut As Boolean
+        Dim caseName As String
+        Dim stalled As String
+        Dim errors As Boolean = rCounts(0) > 0
+        phase = PH_TEST
+        ' tbrun's llvmLicence: a run that asks for LLVM needs a licence that compiles with it. The wait for push 250 is the
+        ' only wait BuildCheck serves here; once it is over bStage is BS_TESTS, so that the push, which comes whenever the
+        ' compiler has checked the key, does not stop a case's wait.
+        bStage = BS_TESTS
+        If oLlvm Or CacheServer.ProjectAsksLlvm() Then
+            bStage = BS_LICENCE
+            If Not LicenceGate(True) Then Exit Sub
+            bStage = BS_TESTS
+        End If
+        For i = 0 To Tests.CompileCount() - 1
+            pass = Tests.JudgeCompile(i, rRows, rRowCount, detail)
+            AddResult Tests.CompileName(i), pass, detail, False
+        Next
+        For i = 0 To Tests.TestCount() - 1
+            caseName = Tests.TestFullName(i)
+            If errors Then
+                AddResult caseName, False, "not run: the project has compile errors", False
+            ElseIf Len(stalled) > 0 Then
+                AddResult caseName, False, "not run: " & stalled & " did not return", False
+            Else
+                PhaseBegin "compilerRun"
+                If Not EvaluateCase(caseName, pass, detail, timedOut) Then Exit For
+                AddResult caseName, pass, detail, timedOut
+                If timedOut Then stalled = caseName
+            End If
+        Next
+        PhaseEnd "compilerRun"
+        Mark "tests done"
+        phase = PH_END
+        If rFailed Then Exit Sub
+        Dim failed As Long = 0
+        For i = 0 To tResCount - 1
+            If Not tResPass(i) Then failed += 1
+        Next
+        If failed = 0 Then
+            rExit = 0
+        Else
+            rExit = 7
+            rMessage = CStr(failed) & " of " & CStr(tResCount) & " case" & IIf(tResCount = 1, "", "s") & " failed."
+        End If
+    End Sub
+
+    ' One unit case, as tb-tests.mjs's runTest runs it: the debugger channel's evaluate request with isTest, the request the
+    ' IDE's CodeLens "run" link sends plus that flag. In test mode a failed assertion, an unhandled error and an access
+    ' violation each end the case and come back as the response's body.error (with body.lineNumber), and the compiler goes on.
+    ' False when the run cannot go on (a failure was set); else Pass and Detail say how the case ended, TimedOut that no
+    ' answer came within the limit.
+    Private Function EvaluateCase(ByVal CaseName As String, ByRef Pass As Boolean, ByRef Detail As String, ByRef TimedOut As Boolean) As Boolean
+        tSeq += 1
+        tGot = False
+        tSuccess = False
+        tMessage = ""
+        tError = ""
+        tErrLine = 0
+        TimedOut = False
+        waitingFor = "the answer to the evaluate request for " & CaseName
+        Dim req As String = "{""seq"":" & CStr(tSeq) & ",""type"":""request"",""command"":""evaluate"",""arguments"":{""expression"":" & Json.Quote(CaseName) & ",""isTest"":true}}"
+        If Trace.IsOn() Then Trace.Log "tx debugger evaluate seq=" & CStr(tSeq) & " " & CaseName
+        If Not WebSocket.SendText(chId(ccDebugger), req) Then
+            sFail 2, "debugger: the evaluate request could not be sent"
+            Return False
+        End If
+        Dim ok As Boolean = Wait(oTestLimitMs)
+        If rFailed Then Return False
+        If Not tGot Then
+            If ok Then
+                sFail 2, "the message loop stopped before the evaluate request for " & CaseName & " was answered"
+                Return False
+            End If
+            ' still running: the compiler cannot cancel it, so Shutdown would hang too (EndSession)
+            tStalled = True
+            TimedOut = True
+            Pass = False
+            Detail = "no answer from the compiler after " & Harness.SecText(oTestLimitMs) & " s"
+            Return True
+        End If
+        If Trace.IsOn() Then Trace.Log "rx debugger evaluate seq=" & CStr(tSeq) & " success=" & CStr(tSuccess) & " error=" & tError
+        If Not tSuccess Then
+            ' success false: the expression did not compile, as for a Sub that is not there
+            Pass = False
+            If Len(tMessage) > 0 Then Detail = Tests.OneLine(tMessage) Else Detail = "the compiler refused to run it"
+        ElseIf Len(tError) > 0 Then
+            Pass = False
+            Detail = Tests.OneLine(tError)
+            If tErrLine > 0 Then Detail = Detail & " (line " & CStr(tErrLine) & ")"
+        Else
+            Pass = True
+            Detail = ""
+        End If
+        Return True
+    End Function
+
+    ' JavaScript's truth of a parsed value: false, null, 0, "" and a missing member are false.
+    Private Function JsTruthy(ByVal V As JsonValue) As Boolean
+        If V Is Nothing Then Return False
+        Select Case V.Kind
+            Case jkNull
+                Return False
+            Case jkBool
+                Return V.BoolValue
+            Case jkNumber
+                Return V.DblValue <> 0
+            Case jkString
+                Return Len(V.StrValue) > 0
+        End Select
+        Return True
+    End Function
+
+    ' A member's text as the page would show it: a string as it is, anything else as JSON.
+    Private Function JsText(ByVal V As JsonValue) As String
+        If V Is Nothing Then Return ""
+        If V.Kind = jkString Then Return V.StrValue
+        If V.Kind = jkNull Then Return ""
+        Return Json.Serialize(V)
+    End Function
+
+    ' The response to an evaluate request: {"type":"response","request_seq":N,"command":"evaluate","success":bool,
+    ' "message":"...","body":{"error":"...","lineNumber":N}}. Only the one this run asked for counts.
+    Private Sub EvaluateReply(ByVal It As CodecItem)
+        If It.IdText <> CStr(tSeq) Then Exit Sub
+        Dim doc As JsonValue = It.JsonDoc
+        Dim v As JsonValue = doc.Find("success")
+        tSuccess = JsTruthy(v)
+        Set v = doc.Find("message")
+        If JsTruthy(v) Then tMessage = JsText(v) Else tMessage = ""
+        tError = ""
+        tErrLine = 0
+        Dim body As JsonValue = doc.Find("body")
+        If Not body Is Nothing Then
+            If body.Kind = jkObject Then
+                Set v = body.Find("error")
+                If JsTruthy(v) Then tError = JsText(v)
+                Set v = body.Find("lineNumber")
+                If Not v Is Nothing Then
+                    If v.Kind = jkNumber Then
+                        If v.DblValue > 0 And v.DblValue < 2147483647 Then tErrLine = CLng(v.DblValue)
+                    End If
+                End If
+            End If
+        End If
+        tGot = True
+        If inRun Then WebSocket.StopLoop
+    End Sub
+
+    ' What `run --tests` prints on standard output: PASS or FAIL for each case, then the diagnostics (tbrun's order).
+    Public Function TestsText() As String
+        If tResCount = 0 Then Return ""
+        Dim b As New JsonBuf
+        Dim i As Long
+        For i = 0 To tResCount - 1
+            If i > 0 Then b.Append vbCrLf
+            b.Append Tests.CaseLine(tResName(i), tResPass(i), tResDetail(i))
+        Next
+        If rRowCount > 0 Then
+            b.Append vbCrLf & "diagnostics:"
+            For i = 0 To rRowCount - 1
+                b.Append vbCrLf & "  " & rRows(i)
+            Next
+        End If
+        Return b.Value()
+    End Function
+
+    ' The fields `run --tests --json` adds to the compile's object: run.tests, one {name, pass, detail[, timedOut]} per case
+    ' in the order printed. The diagnostics are the object's rows.
+    Public Function TestsJsonFields() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append ",""run"":{""tests"":["
+        For i = 0 To tResCount - 1
+            If i > 0 Then b.Append ","
+            b.Append "{""name"":" & Json.Quote(tResName(i)) & ",""pass"":" & BoolJson(tResPass(i)) & ",""detail"":" & Json.Quote(tResDetail(i))
+            If tResTimedOut(i) Then b.Append ",""timedOut"":true"
+            b.Append "}"
+        Next
+        b.Append "]}"
+        Return b.Value()
+    End Function
 
     ' ================================================================================
     ' Run (tblaunch run, Step 3): the output of the [RunAfterBuild] procedure

@@ -7,7 +7,25 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
-## 11.0 (contract 11), 2026-10-18
+## 12.0 (contract 12), 2026-10-19
+
+### Added
+
+- `tblaunch run <project> --tests [--only <names>]` runs the project's own test cases and builds nothing, as `tbrun
+  --tests` does. `<project>` is a folder or a packed `.twinproj`. A case is a parameterless `[TestCase]` Sub in a
+  `[TestFixture]` Module, run in the compiler's test mode, or a compile case, a line ending in a comment `' CASE
+  <Name>: <TBnnnn|error|none>` that is judged by the compile's diagnostics on that line. The output is `PASS <name>` or
+  `FAIL <name>: <detail>` for each case, then the diagnostics; `--json` has `run.tests`, one `{name, pass, detail}` per
+  case (with `timedOut` for a case that did not answer). `--only` takes a comma-separated list of `Fixture.Sub` and
+  compile case names.
+- Exit 7: a case failed (`N of M cases failed.` on standard error). Exit 2, before a compiler starts: a `[TestCase]`
+  the runner cannot call (a Function, one with parameters, one outside a `[TestFixture]` Module), a project with no
+  case, a name `--only` does not know, `--exe` given with `--tests`, `--only` without `--tests`.
+- A case may run as long as `--compiler-run-timeout` (default 10 s). One that is still running then is reported "no
+  answer", and the cases after it "not run", because the compiler cannot stop it.
+- `tblaunch tests-list <project>` prints the cases the finder sees, as one line of JSON (a test aid).
+
+## 11.0 (contract 11), 2026-10-19
 
 ### Added
 

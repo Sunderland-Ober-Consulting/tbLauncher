@@ -35,6 +35,7 @@ const MODULES = [
       mkCount: ["mkNames", "mkTicks"],
       phCount: ["phNames", "phFrom", "phTo"],
       noteCount: "noteList",
+      tResCount: ["tResName", "tResPass", "tResDetail", "tResTimedOut"],
     },
     // Assigned by Compile (or its first steps) before anything reads them, or filled only by a reply whose arrival a
     // reset rHave* flag records.

@@ -1,0 +1,694 @@
+' The relay's live event model (plan/PLAN-webview-ide.md section 20, stage 4b).
+'
+' Relay hands this module every whole message of the four decoded channels (root, fs, debugger, language), both
+' ways: compiler-to-page frames as Relay holds them whole, page-to-compiler messages as Relay's reader joins their
+' frames. Page messages over 64 KB (package uploads, file writes) are only counted. Each connection has a CodecDecoder, and the decoded items feed the two rules tbbuild and tblaunch's Session
+' use, so that all three agree:
+'   CompileDone   the fs tree (fs DownloadFolderStructure's reply), compilationStarted (debugger), each file's
+'                 textDocument/publishDiagnostics (language); done once every source has published since the latest
+'                 start, settled once SETTLE_MS pass with no further publish;
+'   BuildLogRule  the console lines (debugger output events) between the page's doBuild request and its response.
+' The events go to the log ("ev" lines), the oracle being the same run's --wire log read with tblaunch decode
+' (experiments/webview-ide/events-check.mjs). Nothing here sends, and nothing changes what the relay sends.
+'
+' Relay calls this module after it has sent the bytes (a frame is never held back by the event code), and nothing
+' here raises into Relay: each entry has a handler, and an error stops the event model (logged once), never the relay.
+' A connection whose messages fail to decode MAX_FAILURES times is not decoded any more.
+'
+' The followed compiler ends when the page ends it (RevRelayEnded, from RelayEnd), or when it has exited after the
+' last of its relay's connections closed (it died): the same code runs either way. Its process is checked every
+' ORPHAN_MS for ORPHAN_CHECKS checks after that close, since its sockets close before it has exited; one still running
+' then is followed on (the page left its connections, and a new relay moves the rules).
+'
+' The rules are modules with one state each, so they follow one compiler: the newest relay's. A page that starts a
+' second compiler (the first refused the project, say) moves them to it. After a compile has settled, the next
+' compilationStarted starts a new round: the rule is cleared and given the tree again, and the publishes read since
+' the settle are given to it again, since a quick compile's publishes can be read before its start (the two travel on
+' different sockets; CompileDone.NoteStarted says the same of the first compile).
+'
+' Every public name starts with Rev (TB5134).
+Module RelayEvents
+
+    Private Const MAX_CONSOLE_LINES As Long = 5000    ' console lines logged per compiler; the rest are counted
+    Private Const MAX_UNPARSED As Long = 5            ' frames that did not parse, logged per connection
+    Private Const MAX_FAILURES As Long = 5            ' decode failures on a connection before it is not decoded any more
+    Private Const PARTIAL_MAX As Long = 65536         ' an unended console line longer than this is logged as it is
+    Private Const ORPHAN_MS As Long = 250             ' after the followed relay's last connection closed: the check's period
+    Private Const ORPHAN_CHECKS As Long = 20          ' and how many checks
+    Private Const MAX_KEPT_PUBS As Long = 4096        ' publishes kept after a settle, for the next round
+    Private Const LINE_MAX As Long = 300              ' a logged line's longest text
+    Private Const HTML_COLOR As Long = 15395562       ' the output color whose text the page shows as HTML
+
+    Private Declare PtrSafe Function RevSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Function RevKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr) As Long
+
+    ' per Relay conn index
+    Private evDec() As CodecDecoder
+    Private evRelay() As Long
+    Private evPid() As Long
+    Private evBad() As Long
+    Private evPageSkips() As Long
+    Private evVersionSeen() As Boolean
+    Private evFailures() As Long
+    Private evOpen() As Boolean       ' counted in relOpen
+    Private evCount As Long
+    ' per relay index: its connections open now
+    Private relOpen() As Long
+    ' the whole model stopped on an error (RevStop)
+    Private revOff As Boolean
+
+    ' the compiler the rules follow
+    Private trRelay As Long = -1
+    Private trPid As Long
+    Private trTree As JsonValue
+    Private trRound As Long
+    Private trSettled As Boolean
+    Private trRounds As Long          ' settle checks of this round
+    Private trTimer As LongPtr
+    Private trOrphanTimer As LongPtr  ' the followed relay has no connection open: is its compiler still running?
+    Private trOrphanChecks As Long
+    Private trKeptFull As Boolean     ' the kept publishes reached MAX_KEPT_PUBS this round (logged once)
+    Private trKeptUri() As String     ' publishes read after the settle, for the next round
+    Private trKeptDoc() As JsonValue
+    Private trKeptCount As Long
+    ' the console
+    Private trPartial As String
+    Private trLines As Long
+    Private trDropped As Long
+    Private trBuildOn As Boolean
+    Private trBuildSeq As String
+
+    ' ================================================================================
+    ' What Relay tells
+    ' ================================================================================
+
+    ' A relay started for the compiler with this pid: the rules follow it from now on.
+    Public Sub RevRelayStarted(ByVal RelayIx As Long, ByVal Pid As Long)
+        If revOff Then Exit Sub
+        On Error GoTo Failed
+        StopTimer
+        ' a compiler whose connections have all closed, still being checked: it ends here, as it would have
+        If trOrphanTimer <> 0 And trRelay >= 0 Then
+            StopOrphanTimer
+            If HostState.CompilerRunning(trPid) Then
+                EndTracked "its last connection closed, and a new compiler starts"
+            Else
+                EndTracked "its last connection closed, and it has exited"
+            End If
+        End If
+        StopOrphanTimer
+        If trRelay >= 0 Then RevLog trPid, "the rules move to compiler pid " & Pid
+        trRelay = RelayIx
+        trPid = Pid
+        Set trTree = Nothing
+        trRound = 0
+        trSettled = False
+        trKeptCount = 0
+        trKeptFull = False
+        trPartial = ""
+        trLines = 0
+        trDropped = 0
+        trBuildOn = False
+        CompileDone.ClearRule
+        BuildLogRule.ClearLog
+        Exit Sub
+    Failed:
+        RevStop "a relay's start"
+    End Sub
+
+    ' The relay of that compiler ends (the page is ending the compiler).
+    Public Sub RevRelayEnded(ByVal RelayIx As Long)
+        If revOff Then Exit Sub
+        On Error GoTo Failed
+        If RelayIx = trRelay Then EndTracked "the page ends it"
+        Exit Sub
+    Failed:
+        RevStop "a relay's end"
+    End Sub
+
+    ' The followed compiler ends: what its compile and its build were waiting for, if anything. The rules follow
+    ' nothing until the next relay starts.
+    Private Sub EndTracked(ByVal Why As String)
+        StopTimer
+        StopOrphanTimer
+        RevLog trPid, "the followed compiler ends (" & Why & ")"
+        If CompileDone.HaveCompile() And Not CompileDone.IsDone() Then RevLog trPid, "compile not done at the end: " & CompileDone.PendingText()
+        If trBuildOn Then
+            trBuildOn = False
+            RevLog trPid, "doBuild not answered (seq " & trBuildSeq & ") at the end"
+        End If
+        If Len(trPartial) > 0 Then
+            Dim rest As String = trPartial
+            trPartial = ""
+            ConsoleLine trPid, ConsoleText.JsTrim(rest)
+        End If
+        If trDropped > 0 Then RevLog trPid, CStr(trDropped) & " more console line(s) not logged"
+        trDropped = 0
+        trRelay = -1
+    End Sub
+
+    ' An error in the event model's own code: logged once, and the model stops (Relay asks RevWants, which then says
+    ' no). The relay goes on as it would with no event model.
+    Private Sub RevStop(ByVal Where As String)
+        Dim msg As String = Err.Description
+        On Error Resume Next
+        If revOff Then Exit Sub
+        revOff = True
+        StopTimer
+        StopOrphanTimer
+        HostOpts.LogLine "  ev the event model stopped on " & Where & " (" & msg & ")"
+    End Sub
+
+    ' Relay's connection K opened on its channel (Relay's numbering: root, fs, debugger, language, formImage,
+    ' liveBackup). The last two are not decoded.
+    Public Sub RevConnOpen(ByVal K As Long, ByVal RelayIx As Long, ByVal Pid As Long, ByVal Channel As Long)
+        If revOff Then Exit Sub
+        On Error GoTo Failed
+        If K >= evCount Then
+            ReDim Preserve evDec(0 To K)
+            ReDim Preserve evRelay(0 To K)
+            ReDim Preserve evPid(0 To K)
+            ReDim Preserve evBad(0 To K)
+            ReDim Preserve evPageSkips(0 To K)
+            ReDim Preserve evVersionSeen(0 To K)
+            ReDim Preserve evFailures(0 To K)
+            ReDim Preserve evOpen(0 To K)
+            evCount = K + 1
+        End If
+        If RelayIx > UBoundOr(relOpen) Then ReDim Preserve relOpen(0 To RelayIx)
+        relOpen(RelayIx) += 1
+        evOpen(K) = True
+        evRelay(K) = RelayIx
+        evPid(K) = Pid
+        evBad(K) = 0
+        evPageSkips(K) = 0
+        evVersionSeen(K) = False
+        evFailures(K) = 0
+        Set evDec(K) = Nothing
+        Dim cc As Long = CodecChannelOf(Channel)
+        If cc < 0 Then Exit Sub
+        Dim d As CodecDecoder
+        Set d = New CodecDecoder
+        d.Init cc
+        Set evDec(K) = d
+        Exit Sub
+    Failed:
+        RevStop "a connection's start"
+    End Sub
+
+    ' Connection K closed. When it was the last open one of the followed compiler's relay, that compiler ends once its
+    ' process has exited (OrphanTick).
+    Public Sub RevConnClosed(ByVal K As Long)
+        If revOff Then Exit Sub
+        On Error GoTo Failed
+        If K >= evCount Then Exit Sub
+        Set evDec(K) = Nothing
+        If Not evOpen(K) Then Exit Sub
+        evOpen(K) = False
+        Dim r As Long = evRelay(K)
+        relOpen(r) -= 1
+        If relOpen(r) = 0 And r = trRelay Then
+            StopOrphanTimer
+            If Not HostState.CompilerRunning(trPid) Then
+                EndTracked "its last connection closed, and it has exited"
+            Else
+                trOrphanChecks = 0
+                trOrphanTimer = RevSetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
+            End If
+        End If
+        Exit Sub
+    Failed:
+        RevStop "a connection's end"
+    End Sub
+
+    Private Sub StopOrphanTimer()
+        If trOrphanTimer <> 0 Then RevKillTimer 0, trOrphanTimer
+        trOrphanTimer = 0
+    End Sub
+
+    ' The followed relay has had no connection open since the last check: its compiler ends when its process has
+    ' exited; one still running after ORPHAN_CHECKS checks is followed on, and a connection that opens stops the checks.
+    Private Sub OrphanTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
+        RevKillTimer 0, idEvent
+        If idEvent <> trOrphanTimer Then Exit Sub
+        trOrphanTimer = 0
+        On Error GoTo Failed
+        If revOff Or trRelay < 0 Then Exit Sub
+        If relOpen(trRelay) > 0 Then Exit Sub
+        If Not HostState.CompilerRunning(trPid) Then
+            EndTracked "its last connection closed, and it has exited"
+            Exit Sub
+        End If
+        trOrphanChecks += 1
+        If trOrphanChecks >= ORPHAN_CHECKS Then
+            RevLog trPid, "the followed compiler's connections all closed, and it still runs: it is still followed"
+            Exit Sub
+        End If
+        trOrphanTimer = RevSetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
+        Exit Sub
+    Failed:
+        RevStop "the compiler's end check"
+    End Sub
+
+    Private Function UBoundOr(ByRef A() As Long) As Long
+        If Not IsArrayInitialized(A) Then Return -1
+        Return UBound(A)
+    End Function
+
+    ' Whether Relay should hand over connection K's messages.
+    Public Function RevWants(ByVal K As Long) As Boolean
+        If revOff Then Return False
+        If K >= evCount Then Return False
+        Return Not evDec(K) Is Nothing
+    End Function
+
+    ' One whole message of connection K. Nothing raises from here: an error is logged, and the relay goes on.
+    Public Sub RevMessage(ByVal K As Long, ByVal FromClient As Boolean, ByRef Msg() As Byte)
+        If Not RevWants(K) Then Exit Sub
+        On Error GoTo Failed
+        Dim d As CodecDecoder = evDec(K)
+        Dim n As Long = d.Decode(Msg, FromClient)
+        Dim i As Long
+        For i = 0 To n - 1
+            OnItem K, d.ItemAt(i)
+        Next
+        ' the items hold the message's bytes until the next one: let them go now
+        d.Clear
+        Exit Sub
+    Failed:
+        Dim why As String = Err.Description
+        On Error Resume Next
+        evDec(K).Clear
+        evFailures(K) += 1
+        RevLog evPid(K), "the event model failed on a " & Codec.ChannelName(evDec(K).Channel) & " message (" & why & ")"
+        If evFailures(K) >= MAX_FAILURES Then
+            RevLog evPid(K), "a " & Codec.ChannelName(evDec(K).Channel) & " connection's messages failed " & CStr(MAX_FAILURES) & " times: they are not decoded any more"
+            Set evDec(K) = Nothing
+        End If
+    End Sub
+
+    ' A message of connection K that Relay does not join: a page message over 64 KB (package uploads and file writes,
+    ' which the rules do not need; logged once per connection), or a compiler message too long to hold.
+    Public Sub RevSkipped(ByVal K As Long, ByVal FromClient As Boolean, ByVal Length As LongLong)
+        If Not RevWants(K) Then Exit Sub
+        On Error GoTo Failed
+        If FromClient Then
+            evPageSkips(K) += 1
+            If evPageSkips(K) = 1 Then RevLog evPid(K), Codec.ChannelName(evDec(K).Channel) & " page messages over 64 KB are not decoded (the first: " & CStr(Length) & " bytes)"
+            Exit Sub
+        End If
+        RevLog evPid(K), "a " & Codec.ChannelName(evDec(K).Channel) & " compiler message of " & CStr(Length) & " bytes was too long to decode"
+        Exit Sub
+    Failed:
+        RevStop "a skipped message"
+    End Sub
+
+    ' ================================================================================
+    ' The items
+    ' ================================================================================
+
+    Private Function CodecChannelOf(ByVal Channel As Long) As Long
+        Select Case Channel
+            Case 0: Return ccRoot
+            Case 1: Return ccFs
+            Case 2: Return ccDebugger
+            Case 3: Return ccLanguage
+            Case Else: Return -1
+        End Select
+    End Function
+
+    Private Sub OnItem(ByVal K As Long, ByVal It As CodecItem)
+        Dim tracked As Boolean = (evRelay(K) = trRelay)
+        Dim pid As Long = evPid(K)
+        If It.Kind = ckUnparsed Then
+            evBad(K) += 1
+            If evBad(K) <= MAX_UNPARSED Then RevLog pid, "a " & Codec.ChannelName(It.Channel) & IIf(It.FromClient, " page", " compiler") & " message did not parse (" & It.ErrorText & ")"
+            Exit Sub
+        End If
+        Select Case It.Channel
+            Case ccRoot
+                If It.FromClient Then Exit Sub
+                If It.Kind = ckPush Then
+                    RevLog pid, "root push " & PushText(It)
+                ElseIf It.Kind = ckReply And It.Code <> 0 Then
+                    RevLog pid, "root reply " & IIf(Len(It.Name) > 0, It.Name, "id " & CStr(It.RequestId)) & " code " & CStr(It.Code)
+                End If
+            Case ccFs
+                If It.FromClient Then Exit Sub
+                If It.Kind = ckReply And It.Op = 0 Then
+                    FsTree pid, tracked, It
+                ElseIf It.Kind = ckPush Then
+                    RevLog pid, "fs push " & PushText(It)
+                End If
+            Case ccLanguage
+                If It.FromClient Or It.Kind <> ckJson Then Exit Sub
+                If It.Name = "textDocument/publishDiagnostics" Then Published pid, tracked, It
+            Case ccDebugger
+                If It.Kind <> ckJson Then Exit Sub
+                If It.FromClient Then
+                    If It.JsonKindName = "req" And It.Name = "doBuild" Then BuildRequested pid, tracked, It
+                ElseIf It.JsonKindName = "event" Then
+                    DebuggerEvent pid, tracked, It
+                ElseIf It.JsonKindName = "resp" And It.Name = "doBuild" Then
+                    BuildAnswered pid, tracked, It
+                ElseIf It.JsonKindName = "resp" And It.Name = "threads" Then
+                    ThreadsAnswered K, pid, It
+                End If
+        End Select
+    End Sub
+
+    ' The reply to `threads`, which the page sends first on the debugger channel: the compiler's thread is named with
+    ' its version (CompilerVersion.FromThreadName, as Session reads it). Logged once per connection.
+    Private Sub ThreadsAnswered(ByVal K As Long, ByVal Pid As Long, ByVal It As CodecItem)
+        If evVersionSeen(K) Then Exit Sub
+        Dim body As JsonValue = It.JsonDoc.Find("body")
+        If body Is Nothing Then Exit Sub
+        Dim list As JsonValue = body.Find("threads")
+        If list Is Nothing Then Exit Sub
+        If list.Kind <> jkArray Then Exit Sub
+        Dim i As Long
+        Dim nm As JsonValue
+        Dim v As String
+        For i = 0 To list.Count - 1
+            If list.ItemAt(i).Kind = jkObject Then
+                Set nm = list.ItemAt(i).Find("name")
+                If Not nm Is Nothing Then
+                    If nm.Kind = jkString Then v = CompilerVersion.FromThreadName(nm.StrValue)
+                End If
+            End If
+            If Len(v) > 0 Then Exit For
+        Next
+        If Len(v) = 0 Then Exit Sub
+        evVersionSeen(K) = True
+        RevLog Pid, "compiler version " & v
+    End Sub
+
+    Private Function PushText(ByVal It As CodecItem) As String
+        If Len(It.Name) > 0 Then Return It.Name & " (" & CStr(It.Code) & ")"
+        Return CStr(It.Code)
+    End Function
+
+    ' fs DownloadFolderStructure's reply: an i64 version, then the tree as JSON (Session.TreeReply reads it so).
+    Private Sub FsTree(ByVal Pid As Long, ByVal Tracked As Boolean, ByVal It As CodecItem)
+        If It.Code <> 0 Then
+            RevLog Pid, "fs DownloadFolderStructure failed (code " & CStr(It.Code) & ")"
+            Exit Sub
+        End If
+        Dim n As Long = Codec.ByteCount(It.Payload)
+        If n < 8 Then Exit Sub
+        Dim body() As Byte = Codec.Slice(It.Payload, 8, n - 8)
+        Dim tree As JsonValue
+        Dim msg As String
+        If Not Json.TryParse(Codec.Utf8ToString(body), tree, msg) Then
+            RevLog Pid, "the fs tree did not parse (" & msg & ")"
+            Exit Sub
+        End If
+        If Not Tracked Then
+            RevLog Pid, "fs tree read (not the followed compiler's)"
+            Exit Sub
+        End If
+        Set trTree = tree.Find("entries")
+        CompileDone.ReadTree trTree
+        RevLog Pid, "fs tree: " & CStr(CompileDone.SourceCount()) & " source(s), " & CStr(CompileDone.TreeFileCount()) & " file(s)"
+        Check Pid
+    End Sub
+
+    Private Sub DebuggerEvent(ByVal Pid As Long, ByVal Tracked As Boolean, ByVal It As CodecItem)
+        Dim body As JsonValue = It.JsonDoc.Find("body")
+        Select Case It.Name
+            Case "compilationStarted"
+                Dim idText As String = "null"
+                If Not body Is Nothing Then
+                    Dim cid As JsonValue = body.Find("compileId")
+                    If Not cid Is Nothing Then idText = Json.Serialize(cid)
+                End If
+                RevLog Pid, "compilationStarted " & idText
+                If Tracked Then Started Pid, idText
+            Case "output"
+                If body Is Nothing Then Exit Sub
+                Dim o As JsonValue = body.Find("output")
+                If o Is Nothing Then Exit Sub
+                If o.Kind <> jkString Then Exit Sub
+                Dim outColor As Long = -1
+                Dim cv As JsonValue = body.Find("color")
+                If Not cv Is Nothing Then
+                    If cv.Kind = jkNumber And cv.IsInteger Then outColor = CLng(cv.IntValue)
+                End If
+                If Tracked Then OnOutput Pid, o.StrValue, outColor
+            Case "clearDebugConsole"
+                RevLog Pid, "clearDebugConsole"
+                If Tracked Then ConsoleCleared Pid
+            Case Else
+                RevLog Pid, "debugger event " & It.Name
+        End Select
+    End Sub
+
+    ' ================================================================================
+    ' The compile
+    ' ================================================================================
+
+    Private Sub Started(ByVal Pid As Long, ByVal IdText As String)
+        Dim i As Long
+        If trSettled Then
+            ' a new compile: the rule starts afresh, with the tree and what was published since the settle
+            StopTimer
+            trRound += 1
+            trSettled = False
+            trRounds = 0
+            CompileDone.ClearRule
+            If Not trTree Is Nothing Then CompileDone.ReadTree trTree
+            CompileDone.NoteStarted IdText
+            For i = 0 To trKeptCount - 1
+                CompileDone.NotePublished trKeptUri(i), trKeptDoc(i)
+            Next
+            If trKeptCount > 0 Then RevLog Pid, "compile round " & CStr(trRound) & ": " & CStr(trKeptCount) & " publish(es) read since the settle kept for it"
+            trKeptCount = 0
+        Else
+            CompileDone.NoteStarted IdText
+        End If
+        Check Pid
+    End Sub
+
+    Private Sub Published(ByVal Pid As Long, ByVal Tracked As Boolean, ByVal It As CodecItem)
+        Dim p As JsonValue = It.JsonDoc.Find("params")
+        If p Is Nothing Then Exit Sub
+        Dim u As JsonValue = p.Find("uri")
+        If u Is Nothing Then Exit Sub
+        If u.Kind <> jkString Then Exit Sub
+        Dim nd As Long = 0
+        Dim ds As JsonValue = p.Find("diagnostics")
+        If Not ds Is Nothing Then
+            If ds.Kind = jkArray Then nd = ds.Count
+        End If
+        RevLog Pid, "publishDiagnostics " & u.StrValue & " (" & CStr(nd) & " diagnostic(s))"
+        If Not Tracked Then Exit Sub
+        If trSettled Then KeepPublish Pid, u.StrValue, p
+        CompileDone.NotePublished u.StrValue, p
+        Check Pid
+    End Sub
+
+    ' A publish read after the settle, kept for the next round: the latest of each file, as the rule keeps them. Past
+    ' MAX_KEPT_PUBS files the oldest kept goes (logged once a round).
+    Private Sub KeepPublish(ByVal Pid As Long, ByVal Uri As String, ByVal Doc As JsonValue)
+        Dim i As Long
+        For i = 0 To trKeptCount - 1
+            If trKeptUri(i) = Uri Then
+                Set trKeptDoc(i) = Doc
+                Exit Sub
+            End If
+        Next
+        If trKeptCount >= MAX_KEPT_PUBS Then
+            If Not trKeptFull Then RevLog Pid, "more than " & CStr(MAX_KEPT_PUBS) & " files published since the settle: the oldest kept are dropped"
+            trKeptFull = True
+            For i = 1 To trKeptCount - 1
+                trKeptUri(i - 1) = trKeptUri(i)
+                Set trKeptDoc(i - 1) = trKeptDoc(i)
+            Next
+            trKeptCount -= 1
+        ElseIf trKeptCount = 0 Then
+            trKeptFull = False
+            ReDim trKeptUri(15)
+            ReDim trKeptDoc(15)
+        ElseIf trKeptCount > UBound(trKeptUri) Then
+            ReDim Preserve trKeptUri(trKeptCount * 2 - 1)
+            ReDim Preserve trKeptDoc(trKeptCount * 2 - 1)
+        End If
+        trKeptUri(trKeptCount) = Uri
+        Set trKeptDoc(trKeptCount) = Doc
+        trKeptCount += 1
+    End Sub
+
+    ' After each event: the compile is done once, then the settle timer runs.
+    Private Sub Check(ByVal Pid As Long)
+        If Not CompileDone.CheckDone() Then Exit Sub
+        RevLog Pid, "compile done (round " & CStr(trRound) & "): " & CStr(CompileDone.SourceCount()) & " source(s) published since compilationStarted " & LatestStart() & "; " & ProblemsText()
+        trRounds = 0
+        StartTimer CompileDone.SETTLE_MS
+    End Sub
+
+    Private Function LatestStart() As String
+        If CompileDone.StartCount() = 0 Then Return "none"
+        Return CompileDone.StartId(CompileDone.StartCount() - 1)
+    End Function
+
+    ' The problems panel's count: the diagnostics of the files the page has a node for.
+    Private Function ProblemsText() As String
+        Dim i As Long
+        Dim total As Long
+        Dim files As Long
+        Dim ds As JsonValue
+        For i = 0 To CompileDone.PubCount() - 1
+            If CompileDone.IsKnownFile(CompileDone.PubUri(i)) Then
+                Set ds = CompileDone.PubDoc(i).Find("diagnostics")
+                If Not ds Is Nothing Then
+                    If ds.Kind = jkArray Then
+                        If ds.Count > 0 Then files += 1
+                        total += ds.Count
+                    End If
+                End If
+            End If
+        Next
+        Return CStr(total) & " diagnostic(s) in " & CStr(files) & " file(s)"
+    End Function
+
+    Private Sub StartTimer(ByVal Ms As Long)
+        StopTimer
+        trTimer = RevSetTimer(0, 0, Ms, AddressOf SettleTick)
+    End Sub
+
+    Private Sub StopTimer()
+        If trTimer <> 0 Then RevKillTimer 0, trTimer
+        trTimer = 0
+    End Sub
+
+    Private Sub SettleTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
+        RevKillTimer 0, idEvent
+        If idEvent <> trTimer Then Exit Sub
+        trTimer = 0
+        On Error GoTo Failed
+        If revOff Or trRelay < 0 Or Not CompileDone.IsDone() Then Exit Sub
+        Dim quiet As Long = CompileDone.SettleQuietMs()
+        trRounds += 1
+        If quiet >= CompileDone.SETTLE_MS Then
+            trSettled = True
+            trKeptCount = 0
+            RevLog trPid, "compile settled (round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
+        ElseIf trRounds >= CompileDone.SETTLE_MAX_ROUNDS Then
+            trSettled = True
+            trKeptCount = 0
+            RevLog trPid, "compile settled by the round limit (round " & CStr(trRound) & ", " & CStr(trRounds) & " checks): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
+        Else
+            StartTimer CompileDone.SETTLE_MS - quiet
+        End If
+        Exit Sub
+    Failed:
+        RevStop "the settle check"
+    End Sub
+
+    ' ================================================================================
+    ' The console and the build
+    ' ================================================================================
+
+    ' An output event's text: whole lines are logged, and fed to the build rule while a build is on. The page shows
+    ' the text of color HTML_COLOR as HTML (the build's "Launch EXE / Open Folder" links), so its plain text is what
+    ' the console holds; every other output it escapes and shows as it is (DAPSocket.event_output, debugOutputPartial).
+    ' Only the new text is searched for line ends (what was kept has none), and a line that has not ended by
+    ' PARTIAL_MAX characters is taken as it is, so that the text kept stays small.
+    Private Sub OnOutput(ByVal Pid As Long, ByVal Text As String, ByVal Color As Long)
+        Dim p As Long
+        Dim start As Long = 1
+        Dim from As Long = Len(trPartial) + 1
+        Dim ln As String
+        If Color = HTML_COLOR Then
+            trPartial = trPartial & ConsoleText.PlainText(Text)
+        Else
+            trPartial = trPartial & Text
+        End If
+        Do
+            p = InStr(from, trPartial, vbLf)
+            If p = 0 Then Exit Do
+            ln = Mid$(trPartial, start, p - start)
+            If Right$(ln, 1) = vbCr Then ln = Left$(ln, Len(ln) - 1)
+            ConsoleLine Pid, ConsoleText.JsTrim(ln)
+            start = p + 1
+            from = start
+        Loop
+        If start > 1 Then trPartial = Mid$(trPartial, start)
+        If Len(trPartial) > PARTIAL_MAX Then
+            ln = trPartial
+            trPartial = ""
+            ConsoleLine Pid, ConsoleText.JsTrim(ln)
+        End If
+    End Sub
+
+    ' The page cleared its console, or a build starts: what was not logged of the earlier lines is counted, and the
+    ' line count starts again, so that each build's lines are logged.
+    Private Sub ResetLines(ByVal Pid As Long)
+        If trDropped > 0 Then RevLog Pid, CStr(trDropped) & " more console line(s) not logged"
+        trLines = 0
+        trDropped = 0
+    End Sub
+
+    Private Sub ConsoleCleared(ByVal Pid As Long)
+        trPartial = ""
+        ResetLines Pid
+    End Sub
+
+    Private Sub ConsoleLine(ByVal Pid As Long, ByVal Text As String)
+        If trLines < MAX_CONSOLE_LINES Then
+            trLines += 1
+            RevLog Pid, "console: " & Text
+        Else
+            trDropped += 1
+        End If
+        If trBuildOn Then
+            BuildLogRule.FeedLine Text
+            If BuildLogRule.IsCrashLine(Text) Then RevLog Pid, "the compiler wrote a crash line"
+        End If
+    End Sub
+
+    Private Sub BuildRequested(ByVal Pid As Long, ByVal Tracked As Boolean, ByVal It As CodecItem)
+        RevLog Pid, "doBuild requested (seq " & It.IdText & ")"
+        If Not Tracked Then Exit Sub
+        ResetLines Pid
+        BuildLogRule.ClearLog
+        trBuildOn = True
+        trBuildSeq = It.IdText
+    End Sub
+
+    Private Sub BuildAnswered(ByVal Pid As Long, ByVal Tracked As Boolean, ByVal It As CodecItem)
+        Dim ok As String = "?"
+        Dim s As JsonValue = It.JsonDoc.Find("success")
+        If Not s Is Nothing Then
+            If s.Kind = jkBool Then ok = LCase$(CStr(s.BoolValue))
+        End If
+        RevLog Pid, "doBuild answered (request_seq " & It.IdText & ", success " & ok & ")"
+        If Not Tracked Or Not trBuildOn Then Exit Sub
+        trBuildOn = False
+        ' a line not ended yet is the build's last
+        If Len(ConsoleText.JsTrim(trPartial)) > 0 Then
+            Dim rest As String = trPartial
+            trPartial = ""
+            If Right$(rest, 1) = vbCr Then rest = Left$(rest, Len(rest) - 1)
+            ConsoleLine Pid, ConsoleText.JsTrim(rest)
+        End If
+        If Len(BuildLogRule.LogRefusals()) > 0 Then
+            RevLog Pid, "build refused by LLVM: " & BuildLogRule.LogRefusals()
+        ElseIf Len(BuildLogRule.LogBuiltFile()) > 0 Then
+            RevLog Pid, "build built " & BuildLogRule.LogBuiltFile()
+        ElseIf Not BuildLogRule.LogStarted() Then
+            RevLog Pid, "build did not start" & IIf(Len(BuildLogRule.LogCrashLine()) > 0, ": " & BuildLogRule.LogCrashLine(), "")
+        Else
+            RevLog Pid, "build failed: " & BuildLogRule.LogFailure()
+        End If
+    End Sub
+
+    ' ================================================================================
+
+    Private Sub RevLog(ByVal Pid As Long, ByVal Text As String)
+        Dim t As String = Text
+        If Len(t) > LINE_MAX Then t = Left$(t, LINE_MAX) & "..."
+        HostOpts.LogLine "  ev " & CStr(Pid) & " " & t
+    End Sub
+
+End Module

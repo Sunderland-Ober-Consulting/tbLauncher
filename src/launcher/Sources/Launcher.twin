@@ -38,6 +38,8 @@ Module Launcher
                 code = CmdSettings(args)
             Case "pack"
                 code = CmdPack(args)
+            Case "tests-list"
+                code = Tests.CmdList(args)
             Case "echo"
                 code = CmdEcho(args)
             Case "wstest"
@@ -78,7 +80,7 @@ Oops:
         t = "tblaunch " & Harness.TBLAUNCH_VERSION & " (contract " & CStr(Harness.CONTRACT_VERSION) & "): compiles, builds and runs twinBASIC projects without the IDE" & vbCrLf
         t = t & "usage: tblaunch compile <project> [--arch win32|win64] [--json] [--community] [--compiler-options <s>] [--compile-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch build <project> [--arch win32|win64] [--community] [--out <dir>] [--no-register] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--no-cache-server] [--cache-threads <n>] [--json] [--compile-timeout <s>] [--build-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
-        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--raw] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
+        t = t & "       tblaunch run <tree|project> [--arch win32|win64] [--community] [--llvm | --compiler-options <s>] [--project-id <guid|auto>] [--exe [--print-sink] | --tests [--only <names>]] [--no-cache-server] [--cache-threads <n>] [--json] [--out <dir>] [--no-register] [--compile-timeout <s>] [--build-timeout <s>] [--compiler-run-timeout <s>] [--compiler-run-quiet <s>] [--exe-run-timeout <s>] [--harness <file>] [--liveness on|off] [--stub <command line>] [--child-stderr <file>] [--max-output <lines>] [--sentinel <line>] [--no-wrap] [--raw] [--expect-sentinel] [--ide <twinBASIC.exe>] [--trace <file>] [--import [--overwrite]]" & vbCrLf
         t = t & "       tblaunch spawn <project> [--arch win32|win64] [--ide <twinBASIC.exe>] [--hold <ms>]" & vbCrLf
         t = t & "       tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>] [--buildAndExit32 | --buildAndExit64]" & vbCrLf
         t = t & "       tblaunch decode <capture> [--channel root|fs|language|debugger|formImage] [--full]" & vbCrLf
@@ -88,6 +90,7 @@ Oops:
         t = t & "       tblaunch --self-test" & vbCrLf
         t = t & "       tblaunch read-settings <project, package or project folder>..." & vbCrLf
         t = t & "       tblaunch pack <project folder> <file>" & vbCrLf
+        t = t & "       tblaunch tests-list <project>" & vbCrLf
         t = t & "       tblaunch echo [<argument>...] [--exit <n>]" & vbCrLf
         t = t & "       tblaunch broker [start|status|stop] [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
         t = t & "       tblaunch broker --serve [--pipe <name>] [--prefix <text>] [--max <n>] [--ports <a-b>|none] [--log <file>|none]" & vbCrLf
@@ -221,6 +224,17 @@ Oops:
         t = t & "           --print-sink (with --exe) adds, in place of the TbRun module, a predeclared class TbRun that implements" & vbCrLf
         t = t & "           VB.IVBPrint (so that TbRun.Print does the statements layout; Out, Cls and tbrun_InIDE as well) and sets" & vbCrLf
         t = t & "           overrideSymbol *VB on the VB reference in the packed copy of Settings (the folder is never written)." & vbCrLf
+        t = t & "           --tests builds nothing and runs the project's own test cases instead, as tbrun --tests does (<project> is a" & vbCrLf
+        t = t & "           folder or a packed project; the cases are found before a compiler starts). A case is a [TestCase] Sub" & vbCrLf
+        t = t & "           without parameters in a [TestFixture] Module, run in the compiler's test mode, or a compile case: a line" & vbCrLf
+        t = t & "           ending in the comment ' CASE <Name>: <TBnnnn[, TBnnnn]|error|none>, judged by the compile's diagnostics" & vbCrLf
+        t = t & "           on that line. Prints PASS <name> or FAIL <name>: <detail> for each (compile cases first, then the Subs in" & vbCrLf
+        t = t & "           source order), then diagnostics: and the rows, then ""N of M cases failed."" on standard error (exit 7)." & vbCrLf
+        t = t & "           --only <names> judges the named cases only (a comma-separated list of Fixture.Sub and compile case names;" & vbCrLf
+        t = t & "           an unknown name is exit 2). A project with compile errors runs no Sub: each is ""not run"". Each case may run" & vbCrLf
+        t = t & "           --compiler-run-timeout s (default 10); one still running then is ""no answer"" and the cases after it are" & vbCrLf
+        t = t & "           ""not run"", because the compiler cannot cancel it. --exe is refused with --tests; --json adds run.tests," & vbCrLf
+        t = t & "           [{name, pass, detail[, timedOut]}]. Exit 7: a case failed; 2 also: a [TestCase] the runner cannot call, no case." & vbCrLf
         t = t & vbCrLf
         t = t & "broker     The private-desktop broker (WIP.Broker.md of the docs repo; the same program as tbbroker.exe): hands" & vbCrLf
         t = t & "           out the desktops, slots and ports that tools need to start programs out of the user's sight, each" & vbCrLf
@@ -283,6 +297,10 @@ Oops:
         t = t & "           to <file>, which must not exist; prints {""bytes"":...,""ms"":...}, ms being the" & vbCrLf
         t = t & "           packing alone. Exit 0 done, 2 a refused command line, a folder that is not a" & vbCrLf
         t = t & "           project folder, or a file that exists" & vbCrLf
+        t = t & vbCrLf
+        t = t & "tests-list Test aid: prints, as one line of JSON, the cases run --tests finds in a project folder or a packed" & vbCrLf
+        t = t & "           project: {tests:[{fixture,name,file,line}], compiles:[{name,file,line,codes,anyError}], problems:[...]}." & vbCrLf
+        t = t & "           Starts no compiler. Exit 0, or 2 when the project cannot be read" & vbCrLf
         t = t & vbCrLf
         t = t & "echo       Prints each argument on a line of its own and exits with --exit's value" & vbCrLf
         t = t & vbCrLf

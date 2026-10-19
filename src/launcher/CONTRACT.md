@@ -203,7 +203,9 @@ even with `--no-cache-server`). A settings text or an attribute that holds `llvm
 | `--no-wrap` | none | off | do not add tbrun's wrapper to the packed copy of a folder |
 | `--raw` | none | off | (version 10) keep the console's timestamp column, as `tbrun --raw` does; `compile` and `build` refuse it (unknown option, exit 2). See below |
 | `--expect-sentinel` | none | off | a missing sentinel is exit 5 |
-| `--exe` | none | off | also run the exe the build wrote (below) |
+| `--exe` | none | off | also run the exe the build wrote (below). Refused with `--tests` |
+| `--tests` | none | off | (version 12) judge the project's own test cases and build nothing, as `tbrun --tests` does; see below. `compile` and `build` refuse it (unknown option, exit 2) |
+| `--only` | names | none | (version 12) with `--tests`, judge only these cases: a comma-separated list of `Fixture.Sub` and compile case names, each trimmed and matched exactly. Without `--tests`: exit 2, `--only needs --tests` |
 | `--print-sink` | none | off | needs `--exe`, else exit 2. Adds a predeclared class `TbRun` that implements `VB.IVBPrint` (so `TbRun.Print` does the statements layout; `Out`, `Cls` and `tbrun_InIDE` as well) and sets `overrideSymbol *VB` on the VB reference in the packed copy of `Settings` |
 
 **`--raw`** changes what is printed and never what is checked, as tbrun's. The page's console is a list of
@@ -275,7 +277,67 @@ Exit codes (tbrun's where they apply):
 | 4 | the compiler crashed |
 | 5 | the procedure ended before it returned (a missing expected sentinel), the capture was truncated, or the build failed with an LLVM refusal anywhere in the console (section 2.2; any other failed build is 2) |
 | 6 | `--exe` only: the exe exited with a code other than 0, faulted, opened a box, or was still running at `--exe-run-timeout`. Given only when the run itself gave 0 |
-| 7 | not used (reserved for `--tests`, section 7.5) |
+| 7 | `--tests` only (version 12): a case failed; every case's line is printed all the same. The compile having errors is not exit 1 there |
+
+**`--tests`** (version 12) is `tbrun --tests` under the same names, lines and exit code (docs repo: `scripts/tbrun.mjs`,
+`scripts/lib/tb-tests.mjs`; where this file and that code disagree, that code is right). It builds nothing: no
+`[RunAfterBuild]` procedure, no wrapper, no sentinel, no exe, no `--out` folder and no LLVM cache server. Source:
+`Tests.twin`, `Session.RunTests`.
+
+- **The cases are found before any compiler starts**, in the text of the sources, so a project with none costs nothing.
+  `<project>` is a project folder (its `Sources` folder, every `.twin` file in it and below, read from disk as `tbrun`
+  reads a tree; `tBLaunch.json` includes are not read) or a packed `.twinproj` (its `Sources` read in process with
+  impexp's reader, never unpacked to disk; tbrun takes only a folder). Either way the files are taken in the order of
+  their paths with `\` as separator (a plain code-unit sort) and a file is named by its path under `Sources` with `/`:
+  `Tests/Probe.twin`. A line ends at CR LF, LF or a lone CR.
+  - A **unit case** is a parameterless `Sub` after a `[TestCase]` attribute inside a `Module` after a `[TestFixture]`
+    attribute. An attribute is `[Name]` or `[Name(args)]`, any number before a declaration, on its own lines or the
+    declaration's, with an argument of `False` switching it off; modifiers before `Module`, `Sub` or `Function` are
+    the docs repo's `twin-declarations.mjs` `MODIFIERS`, which `Tests.MODIFIERS` repeats word for word
+    (`tools/tests-drift-check.mjs` compares them and the finder). The case is named `Fixture.Sub`.
+  - A **compile case** is a line that ends in a comment `' CASE <Name>: <what>`, `<what>` being `none`, `error` or
+    `TBnnnn[, TBnnnn...]` in any case. It passes when the compile's diagnostics on that line (the rows of `rows`, matched
+    on the file under `Sources` in lower case and the line) hold each code named, an error of any code (`error`), or no row
+    at all (`none`). The detail of a failure is `expected <what> on <file> line <n>, got <codes or none>`.
+  - **Refusals (exit 2, a message on standard error, before a compiler starts; the install is looked for first, as in
+    tbrun):** `tblaunch: --exe and --tests cannot be given together`; `tblaunch: --only needs --tests`; for a `[TestCase]`
+    that is not on a Sub, is not in a `[TestFixture]` Module, is a Function or takes arguments,
+    `tblaunch: --tests:` and, one to a line indented by two spaces, `<file> line <n>: [TestCase] Sub <name> takes
+    arguments` (and the other three: `is not on a Sub`, `Sub <name> is not in a [TestFixture] Module`, `<name> is a
+    Function, not a Sub`); for a name `--only` does not know, `tblaunch: --tests --only: no such case: <names, ", ">`;
+    for none at all, `tblaunch: --tests: Sources/ holds no [TestCase] Sub in a [TestFixture] Module, and no line ending in a
+    ' CASE <Name>: <codes> comment`; for a folder without `Settings`, `tblaunch: no Settings file in <folder>`. (tbrun's
+    messages start `tbrun`; the rest is verbatim.)
+- **The run.** The compile is as `compile`'s. If it ends with exit 0 or 1 (errors are not the end) the compile cases are
+  judged from its rows, then each unit case is one request on the debugger channel,
+  `{"type":"request","command":"evaluate","arguments":{"expression":"<Fixture>.<Sub>","isTest":true}}` with `seq` 2 and up,
+  one at a time, answered by a `response` whose `request_seq` names it. In the compiler's test mode a failed assertion, an
+  unhandled error and an access violation each end the case and come back as `body.error` (with `body.lineNumber`), and
+  the compiler goes on to the next case. Nothing else is sent first (no `threads`, no breakpoint).
+  - A project with compile errors runs no unit case: each is `FAIL <name>: not run: the project has compile errors`.
+  - **Judging** (verbatim from tbrun): `success` false is `FAIL` with `message` on one line (or `the compiler refused to run
+    it`); `body.error` is `FAIL` with the error on one line and ` (line <n>)` when `body.lineNumber` is above 0; else `PASS`.
+    A run of white space with a line feed in it becomes one space.
+  - **A case that does not answer** within `compilerRun`'s limit (`--compiler-run-timeout`, `--run-timeout`, the variable
+    `TB_COMPILER_RUN_TIMEOUT`, the harness file; default 10 s; tbrun's `--timeout` with `--tests` is the same limit) is
+    `FAIL <name>: no answer from the compiler after <s> s` (`timedOut` true in `--json`). The compiler's main thread is busy
+    with it and refuses every request, so each later unit case is `FAIL <name>: not run: <that name> did not return` and
+    nothing more is sent, and no Shutdown is asked for (the compiler is ended with its job).
+  - **A `NATIVE EXCEPTION` line in the console is not a crash while the cases run** (it is a case's access violation, which
+    the compiler answers); a connection that closes is (exit 4), as is a crash found during the compile.
+  - LLVM: `--llvm` and `--compiler-options` apply to the compile as for `run`; a project that asks for LLVM, or an option string with
+    `+llvm`, is refused on a licence that is not Professional or Ultimate as `run` refuses it (the wait for the licence result
+    comes after the compile). No cache server is started or leased for the tests.
+- **Output.** Standard output: `PASS <name>` or `FAIL <name>: <detail>` for each case, compile cases first (in the order of
+  the files and lines), then the unit cases in source order; then, when the compile has diagnostics, `diagnostics:` and each
+  row indented by two spaces. Standard error: `tblaunch: <failed> of <total> case(s) failed.` (`case` when the total is 1)
+  with exit 7, then the notes. Exit 0 when every case passed. Exit 2, 3 (never: an unsettled compile is 2), 4 are the
+  compile's and the connection's. `--json` is the run object (3.2) with the build fields left out and, in place of the
+  capture, `"run":{"tests":[{"name","pass","detail"[,"timedOut":true]}]}`; the diagnostics are `rows`. The `licence` phase
+  and `compilerRun` (the first request sent to the last answer; absent with no unit case) are in `phases`, and the mark `tests done`
+  is in `marks`.
+- `--out`, `--no-register`, `--raw`, `--max-output`, `--sentinel`, `--no-wrap`, `--expect-sentinel`, `--no-cache-server`
+  and `--cache-threads` are accepted and have no effect with `--tests` (tbrun has no such option; `--out` makes no folder).
 
 ### 2.4 `broker`
 
@@ -305,6 +367,7 @@ Named only; their output is not a contract.
 | `spawn <project> [--arch] [--ide] [--hold <ms>]` | starts the stub, prints `{"stub","pid","port","ms"}` (CreateProcess to the 42 handshake bytes), ends it. Exit 0, 1 could not start or gave no handshake in 10 s, 2 refused (version gate included) |
 | `read-settings <file-or-folder>...` | prints each project's `Settings` as JSON lines `{"file","dep","laa","settings"}` or `{"file","error"}`; exit 2 if any failed. Named `settings` before version 8 |
 | `pack <folder> <file>` | writes the container `compile` would load; the file must not exist; prints `{"bytes","ms"}` |
+| `tests-list <project>` | version 12: prints what the case finder of `run --tests` sees in a project folder or a packed project, as one line of JSON: `{"tests":[{"fixture","name","file","line"}],"compiles":[{"name","file","line","codes":[...],"anyError"}],"problems":[...]}`, before `--only`. Starts no compiler. Exit 0, 2 the project cannot be read (a folder needs a `Settings` file). `tools/tests-drift-check.mjs` compares it with the docs repo's `findCases` over every test tree |
 | `echo [<arg>...] [--exit <n>]` | prints its arguments; exits with `--exit` |
 | `wstest <ws-url> ...` | exercises the WebSocket client against an echo server; exit 0, 1, 2, 3 |
 | `wsexit <project> ...` | starts the compiler, sends request 9 (Shutdown), prints the times; exit 0 if the compiler exited with 0 |
@@ -543,7 +606,7 @@ prints the `--exe` note there.
 | `rows` | string[] | when the compile finished: the diagnostic rows, as tbbuild prints them |
 | `counts` | number[4] | when the compile finished: errors, warnings, hints, info |
 | `stageMarks` | array | `[{stage, ms, at}]`: for each stage of the table in `Session.StageJson`, its duration and its end from the launch (null when a mark was not reached). Stages: launch to the 42-byte handshake; root connect; PreInitialize; Initialize; LoadProject (incl. packages), with a line for the packages' first request to last reply; AllProjectsLoaded; fs/language/debugger connect; fs tree; StartCompiler to compile done; three totals (from the launch, from the start, from the handshake, to compile done) |
-| `marks` | array | `[{name, ms}]`, `ms` from the start of the command, at most 31. Names, in the order they occur: `settings read, stub chosen`, `launch`, `handshake`, `root connected`, `PreInit reply`, `Initialize reply`, `LoadProject reply`, `AllProjectsLoaded reply`, `fs, language, debugger connected`, `StartCompiler reply`, `fs tree read`, `StartCompiler sent`, `compile done`, `licence result`, `doBuild sent`, `doBuild reply` (when the reply came), `build done`, `run done` |
+| `marks` | array | `[{name, ms}]`, `ms` from the start of the command, at most 31. Names, in the order they occur: `settings read, stub chosen`, `launch`, `handshake`, `root connected`, `PreInit reply`, `Initialize reply`, `LoadProject reply`, `AllProjectsLoaded reply`, `fs, language, debugger connected`, `StartCompiler reply`, `fs tree read`, `StartCompiler sent`, `compile done`, `licence result`, `doBuild sent`, `doBuild reply` (when the reply came), `build done`, `run done`, and for `run --tests` `tests done` |
 | `pkg` | object | `{n, bytes, firstPushToLastReplyMs}`: the packages the compiler asked for |
 | `language` | object | `{keys, chars, bytes, fnv1a}` of the language JSON sent |
 | `licenceResult` | number | when known: the result of root push 250, or 0 decided locally. 4 Professional, 2 Ultimate, 1 Personal, any other value Community |
@@ -586,6 +649,10 @@ prints the `--exe` note there.
 | `buildLogFailure` | string \| null | the build wrote its exe and a non-LLVM failure line sits in the log before the Executing line |
 | `stoppedExecution` | number | `stopped_execution` events seen |
 | `quietMs`, `runTimeoutMs` | number | the values used (`compilerRunQuiet` and `compilerRun`, in milliseconds) |
+
+With `--tests` (version 12) the build fields (3.3) are left out and `run` is `{"tests":[{"name","pass","detail"[,"timedOut"]}]}`
+alone: one entry for each case in the order printed, `detail` `""` for a pass, `timedOut` (always `true`) only on a case that gave no
+answer in time. The diagnostics of the compile are the run object's `rows`.
 
 `exe` (object or null; present with `--exe`, null if the exe did not run):
 `{file, started, exitCode, timedOut, dialogs: [{title, text}], fault: {code, module, offset} | null, lines}`.
@@ -670,7 +737,7 @@ command (the base of `marks`). Source: `Session.twin`, `PhaseBegin`, `PhaseEnd`,
 | `compile` | the `StartCompiler reply` mark | the end of the settle: the rows are final | after the setup |
 | `licence` | the start of the wait for root push 250 | the `licence result` mark | only when tblaunch waited for it (not with a short key, `--community`, or a result already in) |
 | `build` | `doBuild sent` | `build done`; for `run`, the Executing line when it came | when `doBuild` was sent |
-| `compilerRun` | the Executing line | the `run done` mark: the end of the run's wait (the sentinel, a stop event, the quiet period, the limit, the cap) | `run`, when the Executing line came |
+| `compilerRun` | the Executing line | the `run done` mark: the end of the run's wait (the sentinel, a stop event, the quiet period, the limit, the cap) | `run`, when the Executing line came. With `--tests`: the first `evaluate` request sent, to the last answer (the `tests done` mark); absent with no unit case to run |
 | `compilerRunQuiet` | the later of the Executing line and the last output | `run done` (equal to `compilerRun.to`): the quiet stretch the wait ended in | as `compilerRun`, when its wait reached `run done` (not when a failure, such as a crash, ended it) |
 | `exeRun` | the exe resumed | its wait ended (its exit, or the job ended at the limit) | `run --exe`, when the exe ran |
 
@@ -815,7 +882,6 @@ it). Still planned there, under the names tbbuild and tbrun use:
 
 | Item | Meaning |
 |---|---|
-| `--tests`, `--only <names>`, exit 7 | run each `[TestCase]` as tbrun `--tests` does; exit 7 when a case failed |
 | `crashFiles` | the files the compiler was parsing when it crashed, in the JSON, named as tbbuild names them |
 
 Not planned, structurally IDE-only: `--keep`, `--show`, `--hide`, `--port`, `dialogs` from a page.
@@ -861,9 +927,27 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 11.
+A build that reports none is version 1. The newest is 12.
 
-### Version 11 (2026-10-18)
+### Version 12 (2026-10-19)
+
+Native parity step 4 (`plan/PLAN-native-parity.md`), asked for by the owner: the docs tools can run a project's test cases
+through tblaunch under the names and codes `tbrun --tests` uses. Changes from version 11:
+
+- **`run --tests [--only <names>]`** (section 2.3), exit 7. In version 11, `--tests` and `--only` are unknown options (exit 2) on
+  `run`, as on the other verbs, and exit 7 is not used. Without `--tests` nothing changes. `compile` and `build` still refuse
+  both.
+- **The input** is a project folder and, beyond tbrun, a packed `.twinproj` (the owner, decision 6 of the plan: the cases are
+  found in the sources read in process with impexp's reader).
+- **`--json`** has `run.tests`, `[{name, pass, detail[, timedOut]}]`, in place of the capture (section 2.3).
+- **`tests-list <project>`** (section 2.5), a test verb.
+- **Where tbrun and the plan differ, tbrun is followed:** a case's limit is `compilerRun`'s (tbrun's `--timeout` with `--tests`
+  is its `--compiler-run-timeout`), the last line is `N of M case(s) failed.` with `case` when M is 1, a project with compile
+  errors still judges its compile cases and ends with exit 7 or 0, never 1, and a project that asks for LLVM is checked against
+  the licence as `run` checks it.
+- **tblaunch is 12.0** (`--version --json` has `"version":"12.0"`, the exe's file version is 12.0.0.0), and `contractVersion` is 12.
+
+### Version 11 (2026-10-19)
 
 `tblaunch ide`'s relay and `tblaunch decode`, built by the webview-ide session (`plan/PLAN-webview-ide.md` sections 15
 to 18) and reviewed by the tblaunch session. Changes from version 10:

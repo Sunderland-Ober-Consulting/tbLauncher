@@ -1,0 +1,956 @@
+' Tests.twin: a project's own test cases, found in its sources (contract 2.3, `run --tests`). A port of the docs repo's
+' scripts/lib/tb-tests.mjs (findCases, judgeCompiles, caseLine), which `tbrun --tests` uses; where this module and that file
+' disagree, that file is right. Two kinds of case:
+'
+'   * a unit test: a parameterless Sub marked [TestCase] in a Module marked [TestFixture]. Session runs it with the debugger
+'     channel's `evaluate` request and `isTest` true (Session.RunTests);
+'   * a compile case: a line of source ending in a comment `' CASE <Name>: TB5074[, TB5075...]`, `' CASE <Name>: error`
+'     or `' CASE <Name>: none`. It is judged from the compile's diagnostic rows (JudgeCompile).
+'
+' The cases are found before any compiler starts, in pure text, so a project with none costs nothing. The scanner is
+' hand-written where tb-tests.mjs has regular expressions; each routine says which. ASCII word characters (JavaScript's \w)
+' and JavaScript's white space (\s, ConsoleText.IsJsSpace) are kept where the regular expressions use them, so a
+' line is read as tbrun reads it. MODIFIERS is the docs repo's scripts/lib/twin-declarations.mjs list, word for word:
+' tools/tests-drift-check.mjs compares the two.
+'
+' Where the sources come from: a project folder is read from disk (its Sources folder, every .twin file in it and below,
+' as tbrun reads a tree), a packed project through impexp's reader (ProjectFormat.Parse; the file is never unpacked to
+' disk). Either way the files are taken in the order of their paths with `\` as the separator (JavaScript's sort of
+' readdirSync's names), and a file's name is its path under Sources with `/`: "Tests/Probe.twin".
+Module Tests
+
+    ' scripts/lib/twin-declarations.mjs, MODIFIERS. Do not edit one without the other.
+    Public Const MODIFIERS As String = "Public|Private|Friend|Global|Protected|Static|Shared|Partial|Default|ReadOnly|WriteOnly|WithEvents|NotDispatchable|Overridable|Overrides|Overloads|MustOverride|MustInherit|NotInheritable|Iterator|Async|PtrSafe|Naked|CDecl|StdCall|Unsafe|Extern|Inline"
+
+    Private Const MAX_DEPTH As Long = 64
+
+    ' the unit tests, in source order
+    Private tCount As Long
+    Private tFixture() As String
+    Private tName() As String
+    Private tFile() As String
+    Private tLine() As Long
+
+    ' the compile cases
+    Private cCount As Long
+    Private cName() As String
+    Private cFile() As String
+    Private cLine() As Long
+    Private cCodes() As String       ' the codes, upper case, joined with ","; "" for none and for error
+    Private cAnyError() As Boolean
+
+    ' a [TestCase] the runner cannot call
+    Private pCount As Long
+    Private pText() As String
+
+    ' the lower-case modifier list between bars, built on first use
+    Private modList As String
+
+    ' the sources being loaded, kept in order by LoadAdd
+    Private lsCount As Long
+    Private lsName() As String
+    Private lsText() As String
+
+    Public Sub Reset()
+        tCount = 0
+        cCount = 0
+        pCount = 0
+        lsCount = 0
+    End Sub
+
+    ' ---- what was found ---------------------------------------------------------------------------------
+
+    Public Function TestCount() As Long
+        Return tCount
+    End Function
+
+    Public Function TestFixture(ByVal I As Long) As String
+        Return tFixture(I)
+    End Function
+
+    Public Function TestSub(ByVal I As Long) As String
+        Return tName(I)
+    End Function
+
+    ' "Fixture.Sub", the case's name in a result and in --only.
+    Public Function TestFullName(ByVal I As Long) As String
+        Return tFixture(I) & "." & tName(I)
+    End Function
+
+    Public Function TestFile(ByVal I As Long) As String
+        Return tFile(I)
+    End Function
+
+    Public Function TestLine(ByVal I As Long) As Long
+        Return tLine(I)
+    End Function
+
+    Public Function CompileCount() As Long
+        Return cCount
+    End Function
+
+    Public Function CompileName(ByVal I As Long) As String
+        Return cName(I)
+    End Function
+
+    Public Function CompileFile(ByVal I As Long) As String
+        Return cFile(I)
+    End Function
+
+    Public Function CompileLine(ByVal I As Long) As Long
+        Return cLine(I)
+    End Function
+
+    ' The codes a compile case expects, "TB5074,TB5075", "" for none and for error.
+    Public Function CompileCodes(ByVal I As Long) As String
+        Return cCodes(I)
+    End Function
+
+    Public Function CompileAnyError(ByVal I As Long) As Boolean
+        Return cAnyError(I)
+    End Function
+
+    Public Function ProblemCount() As Long
+        Return pCount
+    End Function
+
+    Public Function Problem(ByVal I As Long) As String
+        Return pText(I)
+    End Function
+
+    ' ---- character classes ------------------------------------------------------------------------------
+
+    Private Function IsWordCode(ByVal C As Long) As Boolean
+        Return (C >= 48 And C <= 57) Or (C >= 65 And C <= 90) Or (C >= 97 And C <= 122) Or C = 95
+    End Function
+
+    Private Function IsDigitCode(ByVal C As Long) As Boolean
+        Return C >= 48 And C <= 57
+    End Function
+
+    Private Function CodeAt(ByRef S As String, ByVal P As Long) As Long
+        If P < 1 Or P > Len(S) Then Return 0
+        Return AscW(Mid$(S, P, 1)) And &HFFFF&
+    End Function
+
+    ' [ \t]*: the first position at or after P that is not a space or a tab.
+    Private Function SkipBlanks(ByRef S As String, ByVal P As Long) As Long
+        Dim c As Long
+        Do While P <= Len(S)
+            c = CodeAt(S, P)
+            If c <> 32 And c <> 9 Then Exit Do
+            P += 1
+        Loop
+        Return P
+    End Function
+
+    ' \w*: how many word characters run from P.
+    Private Function WordLen(ByRef S As String, ByVal P As Long) As Long
+        Dim n As Long = 0
+        Do While P + n <= Len(S)
+            If Not IsWordCode(CodeAt(S, P + n)) Then Exit Do
+            n += 1
+        Loop
+        Return n
+    End Function
+
+    Private Function DigitLen(ByRef S As String, ByVal P As Long) As Long
+        Dim n As Long = 0
+        Do While P + n <= Len(S)
+            If Not IsDigitCode(CodeAt(S, P + n)) Then Exit Do
+            n += 1
+        Loop
+        Return n
+    End Function
+
+    ' True when S has Word at P, in any ASCII case (the /i flag without /u).
+    Private Function WordIs(ByRef S As String, ByVal P As Long, ByVal Word As String) As Boolean
+        If P < 1 Or P + Len(Word) - 1 > Len(S) Then Return False
+        Return TextKit.LowerAscii(Mid$(S, P, Len(Word)), False) = Word
+    End Function
+
+    ' \b after a word that ends at P - 1: the character at P is not a word character, or there is none.
+    Private Function WordEndsAt(ByRef S As String, ByVal P As Long) As Boolean
+        Return Not IsWordCode(CodeAt(S, P))
+    End Function
+
+    ' ---- the line scanners (tb-tests.mjs's regular expressions) -----------------------------------------
+
+    ' COMMENT_RE: /^[ \t]*(?:'|Rem\b)/i
+    Private Function IsComment(ByRef S As String) As Boolean
+        Dim p As Long = SkipBlanks(S, 1)
+        If CodeAt(S, p) = 39 Then Return True
+        If WordIs(S, p, "rem") Then Return WordEndsAt(S, p + 3)
+        Return False
+    End Function
+
+    Private Function IsModifier(ByVal Word As String) As Boolean
+        If Len(modList) = 0 Then modList = "|" & LCase$(MODIFIERS) & "|"
+        If Len(Word) = 0 Or InStr(Word, "|") > 0 Then Return False
+        Return InStr(modList, "|" & TextKit.LowerAscii(Word, False) & "|") > 0
+    End Function
+
+    ' The start of the declaration's keyword in /^[ \t]*(?:(?:MODIFIERS)[ \t]+)*/i: the position of the first word, after
+    ' the blanks, that is not a modifier followed by a blank.
+    Private Function SkipModifiers(ByRef S As String, ByVal P As Long) As Long
+        Dim e As Long
+        Dim c As Long
+        P = SkipBlanks(S, P)
+        Do
+            e = P
+            Do While e <= Len(S)
+                c = CodeAt(S, e)
+                If c = 32 Or c = 9 Then Exit Do
+                e += 1
+            Loop
+            If e > Len(S) Or e = P Then Return P
+            If Not IsModifier(Mid$(S, P, e - P)) Then Return P
+            P = SkipBlanks(S, e)
+        Loop
+    End Function
+
+    ' True when the keyword Word (lower case) stands at P and a blank follows it: `Word[ \t]+`. E is the first position
+    ' after the blanks.
+    Private Function KeywordThenBlank(ByRef S As String, ByVal P As Long, ByVal Word As String, ByRef E As Long) As Boolean
+        If Not WordIs(S, P, Word) Then Return False
+        Dim q As Long = P + Len(Word)
+        E = SkipBlanks(S, q)
+        Return E > q
+    End Function
+
+    ' MODULE_RE: /^[ \t]*(?:(?:MODIFIERS)[ \t]+)*Module[ \t]+(\w+)/i. The module's name, "" when the line is no match.
+    Private Function ModuleName(ByRef S As String) As String
+        Dim e As Long
+        Dim p As Long = SkipModifiers(S, 1)
+        If Not KeywordThenBlank(S, p, "module", e) Then Return ""
+        Dim n As Long = WordLen(S, e)
+        If n = 0 Then Return ""
+        Return Mid$(S, e, n)
+    End Function
+
+    ' END_MODULE_RE: /^[ \t]*End[ \t]+Module\b/i
+    Private Function IsEndModule(ByRef S As String) As Boolean
+        Dim e As Long
+        Dim p As Long = SkipBlanks(S, 1)
+        If Not KeywordThenBlank(S, p, "end", e) Then Return False
+        If Not WordIs(S, e, "module") Then Return False
+        Return WordEndsAt(S, e + 6)
+    End Function
+
+    ' SUB_RE: /^[ \t]*(?:(?:MODIFIERS)[ \t]+)*(Sub|Function)[ \t]+(\w+)[ \t]*(\([^)]*\))?/i.
+    ' DeclKind is "sub" or "function" (lower case), Name the \w+ run, Parens the "(...)" group or "" when there is none.
+    Private Function SubDecl(ByRef S As String, ByRef DeclKind As String, ByRef SubName As String, ByRef Parens As String) As Boolean
+        Dim e As Long
+        Dim p As Long = SkipModifiers(S, 1)
+        If KeywordThenBlank(S, p, "sub", e) Then
+            DeclKind = "sub"
+        ElseIf KeywordThenBlank(S, p, "function", e) Then
+            DeclKind = "function"
+        Else
+            Return False
+        End If
+        Dim n As Long = WordLen(S, e)
+        If n = 0 Then Return False
+        SubName = Mid$(S, e, n)
+        Parens = ""
+        Dim q As Long = SkipBlanks(S, e + n)
+        If CodeAt(S, q) = 40 Then
+            Dim r As Long = InStr(q + 1, S, ")")
+            If r > 0 Then Parens = Mid$(S, q, r - q + 1)
+        End If
+        Return True
+    End Function
+
+    ' ATTRIBUTE_RE: /^[ \t]*\[[ \t]*(\w+)[ \t]*(?:\(((?:"[^"]*"|[^)"])*)\))?[ \t]*\]/. Returns how many characters the match
+    ' takes (0 for none); Name is the attribute, HasArgs says whether there was a parenthesised group, Args its content.
+    Private Function MatchAttribute(ByRef S As String, ByRef AttrName As String, ByRef HasArgs As Boolean, ByRef Args As String) As Long
+        Dim p As Long = SkipBlanks(S, 1)
+        If CodeAt(S, p) <> 91 Then Return 0
+        p = SkipBlanks(S, p + 1)
+        Dim n As Long = WordLen(S, p)
+        If n = 0 Then Return 0
+        AttrName = Mid$(S, p, n)
+        p = SkipBlanks(S, p + n)
+        HasArgs = False
+        Args = ""
+        If CodeAt(S, p) = 40 Then
+            Dim q As Long = p + 1
+            Dim r As Long
+            Do
+                If q > Len(S) Then Return 0
+                Select Case CodeAt(S, q)
+                    Case 41
+                        Exit Do
+                    Case 34
+                        r = InStr(q + 1, S, """")
+                        If r = 0 Then Return 0
+                        q = r + 1
+                    Case Else
+                        q += 1
+                End Select
+            Loop
+            Args = Mid$(S, p + 1, q - p - 1)
+            HasArgs = True
+            p = SkipBlanks(S, q + 1)
+        End If
+        If CodeAt(S, p) <> 93 Then Return 0
+        Return p
+    End Function
+
+    ' isOn: an attribute with no arguments, or whose argument is not False, is on.
+    Private Function AttrIsOn(ByVal HasArgs As Boolean, ByVal Args As String) As Boolean
+        If Not HasArgs Then Return True
+        Return LCase$(ConsoleText.JsTrim(Args)) <> "false"
+    End Function
+
+    ' CASE_RE: /'[ \t]*CASE[ \t]+(\w+)[ \t]*:[ \t]*(none|error|TB\d+(?:[ \t]*,[ \t]*TB\d+)*)[ \t]*$/i, tried at each
+    ' apostrophe in turn. CaseName is the \w+ run, What the third group as written.
+    Private Function MatchCase(ByRef S As String, ByRef CaseName As String, ByRef What As String) As Boolean
+        Dim p As Long = InStr(1, S, "'")
+        Do While p > 0
+            If TryCaseAt(S, p + 1, CaseName, What) Then Return True
+            p = InStr(p + 1, S, "'")
+        Loop
+        Return False
+    End Function
+
+    Private Function TryCaseAt(ByRef S As String, ByVal P As Long, ByRef CaseName As String, ByRef What As String) As Boolean
+        Dim e As Long
+        P = SkipBlanks(S, P)
+        If Not KeywordThenBlank(S, P, "case", e) Then Return False
+        Dim n As Long = WordLen(S, e)
+        If n = 0 Then Return False
+        CaseName = Mid$(S, e, n)
+        P = SkipBlanks(S, e + n)
+        If CodeAt(S, P) <> 58 Then Return False
+        P = SkipBlanks(S, P + 1)
+        If WordIs(S, P, "none") Then
+            If SkipBlanks(S, P + 4) <= Len(S) Then Return False
+            What = Mid$(S, P, 4)
+            Return True
+        End If
+        If WordIs(S, P, "error") Then
+            If SkipBlanks(S, P + 5) <= Len(S) Then Return False
+            What = Mid$(S, P, 5)
+            Return True
+        End If
+        ' TB\d+(?:[ \t]*,[ \t]*TB\d+)*[ \t]*$
+        Dim start As Long = P
+        Dim d As Long
+        Dim q As Long
+        Do
+            If Not WordIs(S, P, "tb") Then Return False
+            d = DigitLen(S, P + 2)
+            If d = 0 Then Return False
+            P += 2 + d
+            q = SkipBlanks(S, P)
+            If q > Len(S) Then
+                What = Mid$(S, start, P - start)
+                Return True
+            End If
+            If CodeAt(S, q) <> 44 Then Return False
+            P = SkipBlanks(S, q + 1)
+        Loop
+    End Function
+
+    ' ---- finding the cases (findCases) ------------------------------------------------------------------
+
+    ' Adds the cases of one file. File is its name under Sources ("Tests/Probe.twin"). Files are added in the order the
+    ' cases are to be listed in.
+    Public Sub AddFile(ByVal File As String, ByVal Text As String)
+        Dim lines() As String = Split(Replace(Replace(Text, vbCrLf, vbLf), vbCr, vbLf), vbLf)
+        Dim fixture As String
+        Dim inFixture As Boolean = False
+        Dim pendName() As String
+        Dim pendOn() As Boolean
+        Dim pendCount As Long = 0
+        Dim i As Long
+        Dim raw As String
+        Dim rest As String
+        Dim n As Long
+        Dim attr As String
+        Dim hasArgs As Boolean
+        Dim args As String
+        Dim caseName As String
+        Dim what As String
+        Dim skip As Boolean
+        Dim modName As String
+        Dim kind As String
+        Dim subName As String
+        Dim parens As String
+        Dim whereText As String
+        Dim k As Long
+        Dim hasFixture As Boolean
+        Dim hasCase As Boolean
+        For i = 0 To UBound(lines)
+            raw = lines(i)
+            If MatchCase(raw, caseName, what) Then AddCompile caseName, File, i + 1, what
+            skip = IsComment(raw) Or Len(ConsoleText.JsTrim(raw)) = 0
+            If Not skip Then
+                rest = raw
+                Do
+                    n = MatchAttribute(rest, attr, hasArgs, args)
+                    If n = 0 Then Exit Do
+                    If pendCount = 0 Then
+                        ReDim pendName(7)
+                        ReDim pendOn(7)
+                    ElseIf pendCount > UBound(pendName) Then
+                        ReDim Preserve pendName(pendCount * 2 - 1)
+                        ReDim Preserve pendOn(pendCount * 2 - 1)
+                    End If
+                    pendName(pendCount) = LCase$(attr)
+                    pendOn(pendCount) = AttrIsOn(hasArgs, args)
+                    pendCount += 1
+                    rest = Mid$(rest, n + 1)
+                Loop
+                skip = Len(ConsoleText.JsTrim(rest)) = 0 Or IsComment(rest)
+            End If
+            If Not skip Then
+                hasFixture = False
+                hasCase = False
+                For k = 0 To pendCount - 1
+                    If pendOn(k) Then
+                        If pendName(k) = "testfixture" Then hasFixture = True
+                        If pendName(k) = "testcase" Then hasCase = True
+                    End If
+                Next
+                modName = ModuleName(rest)
+                If Len(modName) > 0 Then
+                    inFixture = hasFixture
+                    If hasFixture Then fixture = modName
+                ElseIf IsEndModule(rest) Then
+                    inFixture = False
+                ElseIf hasCase Then
+                    whereText = File & " line " & CStr(i + 1)
+                    If Not SubDecl(rest, kind, subName, parens) Then
+                        AddProblem whereText & ": [TestCase] is not on a Sub"
+                    ElseIf Not inFixture Then
+                        AddProblem whereText & ": [TestCase] Sub " & subName & " is not in a [TestFixture] Module"
+                    ElseIf kind <> "sub" Then
+                        AddProblem whereText & ": [TestCase] " & subName & " is a Function, not a Sub"
+                    ElseIf ParensHoldText(parens) Then
+                        AddProblem whereText & ": [TestCase] Sub " & subName & " takes arguments"
+                    Else
+                        AddTest fixture, subName, File, i + 1
+                    End If
+                End If
+                pendCount = 0
+            End If
+        Next
+    End Sub
+
+    ' sub[3] && sub[3].slice(1, -1).trim(): the group "(...)" has something but white space between its parentheses. (And does
+    ' not short-circuit, so the empty group is tested apart.)
+    Private Function ParensHoldText(ByVal Parens As String) As Boolean
+        If Len(Parens) < 2 Then Return False
+        Return Len(ConsoleText.JsTrim(Mid$(Parens, 2, Len(Parens) - 2))) > 0
+    End Function
+
+    Private Sub AddTest(ByVal Fixture As String, ByVal SubName As String, ByVal File As String, ByVal LineNo As Long)
+        If tCount = 0 Then
+            ReDim tFixture(15)
+            ReDim tName(15)
+            ReDim tFile(15)
+            ReDim tLine(15)
+        ElseIf tCount > UBound(tName) Then
+            ReDim Preserve tFixture(tCount * 2 - 1)
+            ReDim Preserve tName(tCount * 2 - 1)
+            ReDim Preserve tFile(tCount * 2 - 1)
+            ReDim Preserve tLine(tCount * 2 - 1)
+        End If
+        tFixture(tCount) = Fixture
+        tName(tCount) = SubName
+        tFile(tCount) = File
+        tLine(tCount) = LineNo
+        tCount += 1
+    End Sub
+
+    ' What is the third group of CASE_RE: none, error, or the codes. Codes are trimmed and put in upper case.
+    Private Sub AddCompile(ByVal CaseName As String, ByVal File As String, ByVal LineNo As Long, ByVal What As String)
+        If cCount = 0 Then
+            ReDim cName(15)
+            ReDim cFile(15)
+            ReDim cLine(15)
+            ReDim cCodes(15)
+            ReDim cAnyError(15)
+        ElseIf cCount > UBound(cName) Then
+            ReDim Preserve cName(cCount * 2 - 1)
+            ReDim Preserve cFile(cCount * 2 - 1)
+            ReDim Preserve cLine(cCount * 2 - 1)
+            ReDim Preserve cCodes(cCount * 2 - 1)
+            ReDim Preserve cAnyError(cCount * 2 - 1)
+        End If
+        Dim w As String = LCase$(What)
+        cName(cCount) = CaseName
+        cFile(cCount) = File
+        cLine(cCount) = LineNo
+        cAnyError(cCount) = (w = "error")
+        If w = "none" Or w = "error" Then
+            cCodes(cCount) = ""
+        Else
+            Dim parts() As String = Split(What, ",")
+            Dim j As Long
+            For j = 0 To UBound(parts)
+                parts(j) = UCase$(ConsoleText.JsTrim(parts(j)))
+            Next
+            cCodes(cCount) = Join(parts, ",")
+        End If
+        cCount += 1
+    End Sub
+
+    Private Sub AddProblem(ByVal Text As String)
+        If pCount = 0 Then
+            ReDim pText(7)
+        ElseIf pCount > UBound(pText) Then
+            ReDim Preserve pText(pCount * 2 - 1)
+        End If
+        pText(pCount) = Text
+        pCount += 1
+    End Sub
+
+    ' ---- --only ------------------------------------------------------------------------------------------
+
+    ' Keeps the cases the comma-separated list Only names ("Fixture.Sub" for a unit test, the name for a compile case; each
+    ' name trimmed, matched exactly). False when a name is no case, with Unknown the names that are none, in the order given
+    ' and each once, joined with ", " (an empty name, as in "a,,b", is one, and its text is ""); nothing is dropped then.
+    Public Function KeepOnly(ByVal Only As String, ByRef Unknown As String) As Boolean
+        Dim wanted() As String = Split(Only, ",")
+        Dim w As Long
+        Dim i As Long
+        Dim j As Long
+        Dim seen As Boolean
+        Dim known As Boolean
+        Dim uniq() As String
+        Unknown = ""
+        Dim uCount As Long = 0
+        ReDim uniq(UBound(wanted))
+        For w = 0 To UBound(wanted)
+            wanted(w) = ConsoleText.JsTrim(wanted(w))
+            seen = False
+            For j = 0 To uCount - 1
+                If uniq(j) = wanted(w) Then seen = True: Exit For
+            Next
+            If Not seen Then
+                uniq(uCount) = wanted(w)
+                uCount += 1
+            End If
+        Next
+        Dim firstUnknown As Boolean = True
+        Dim anyUnknown As Boolean = False
+        For w = 0 To uCount - 1
+            known = False
+            For i = 0 To tCount - 1
+                If TestFullName(i) = uniq(w) Then known = True: Exit For
+            Next
+            If Not known Then
+                For i = 0 To cCount - 1
+                    If cName(i) = uniq(w) Then known = True: Exit For
+                Next
+            End If
+            If Not known Then
+                If Not firstUnknown Then unknown = unknown & ", "
+                unknown = unknown & uniq(w)
+                firstUnknown = False
+                anyUnknown = True
+            End If
+        Next
+        If anyUnknown Then Return False
+        Dim keep As Long = 0
+        For i = 0 To tCount - 1
+            If InList(uniq, uCount, TestFullName(i)) Then
+                If keep <> i Then
+                    tFixture(keep) = tFixture(i)
+                    tName(keep) = tName(i)
+                    tFile(keep) = tFile(i)
+                    tLine(keep) = tLine(i)
+                End If
+                keep += 1
+            End If
+        Next
+        tCount = keep
+        keep = 0
+        For i = 0 To cCount - 1
+            If InList(uniq, uCount, cName(i)) Then
+                If keep <> i Then
+                    cName(keep) = cName(i)
+                    cFile(keep) = cFile(i)
+                    cLine(keep) = cLine(i)
+                    cCodes(keep) = cCodes(i)
+                    cAnyError(keep) = cAnyError(i)
+                End If
+                keep += 1
+            End If
+        Next
+        cCount = keep
+        Return True
+    End Function
+
+    Private Function InList(ByRef List() As String, ByVal Count As Long, ByVal Item As String) As Boolean
+        Dim i As Long
+        For i = 0 To Count - 1
+            If List(i) = Item Then Return True
+        Next
+        Return False
+    End Function
+
+    ' ---- judging the compile cases (judgeCompiles) ------------------------------------------------------
+
+    ' ROW_RE: /^\{(\w+)\}[ \t]+(\S+)[ \t]+\[(\d+),\d+\]:[ \t]+(TB\d+)/ on a diagnostic row such as
+    ' "{ERROR} /Project/Sources/Startup.twin [19,28]: TB5074 Cannot construct ...".
+    Private Function ParseRow(ByRef Row As String, ByRef Severity As String, ByRef RowFile As String, ByRef RowLine As Long, ByRef Code As String) As Boolean
+        If CodeAt(Row, 1) <> 123 Then Return False
+        Dim n As Long = WordLen(Row, 2)
+        If n = 0 Then Return False
+        Severity = Mid$(Row, 2, n)
+        Dim p As Long = 2 + n
+        If CodeAt(Row, p) <> 125 Then Return False
+        p += 1
+        Dim e As Long = SkipBlanks(Row, p)
+        If e = p Then Return False
+        Dim q As Long = e
+        Do While q <= Len(Row)
+            If ConsoleText.IsJsSpace(CodeAt(Row, q)) Then Exit Do
+            q += 1
+        Loop
+        If q = e Then Return False
+        RowFile = Mid$(Row, e, q - e)
+        p = SkipBlanks(Row, q)
+        If p = q Then Return False
+        If CodeAt(Row, p) <> 91 Then Return False
+        Dim d As Long = DigitLen(Row, p + 1)
+        If d = 0 Then Return False
+        If d > 9 Then RowLine = -1 Else RowLine = CLng(Mid$(Row, p + 1, d))
+        p += 1 + d
+        If CodeAt(Row, p) <> 44 Then Return False
+        Dim d2 As Long = DigitLen(Row, p + 1)
+        If d2 = 0 Then Return False
+        p += 1 + d2
+        If CodeAt(Row, p) <> 93 Or CodeAt(Row, p + 1) <> 58 Then Return False
+        p += 2
+        e = SkipBlanks(Row, p)
+        If e = p Then Return False
+        If CodeAt(Row, e) <> 84 Or CodeAt(Row, e + 1) <> 66 Then Return False
+        d = DigitLen(Row, e + 2)
+        If d = 0 Then Return False
+        Code = Mid$(Row, e, 2 + d)
+        Return True
+    End Function
+
+    ' underSources: the file of a row as findCases names it, lower case: its path under /<project>/Sources/, or "" for a file
+    ' elsewhere (a package's). /^\/[^/]+\/Sources\/(.+)$/i
+    Private Function UnderSources(ByRef RowFile As String) As String
+        If CodeAt(RowFile, 1) <> 47 Then Return ""
+        Dim s As Long = InStr(2, RowFile, "/")
+        If s < 3 Then Return ""
+        If TextKit.LowerAscii(Mid$(RowFile, s, 9), False) <> "/sources/" Then Return ""
+        If Len(RowFile) < s + 9 Then Return ""
+        Return LCase$(Mid$(RowFile, s + 9))
+    End Function
+
+    ' Whether compile case I passed, judged by the rows of the compile (Session's rows: "{ERROR} /Project/Sources/X.twin
+    ' [3,5]: TB5074 ..."). Detail is "" for a pass, else "expected <what> on <file> line <n>, got <codes or none>".
+    Public Function JudgeCompile(ByVal I As Long, ByRef Rows() As String, ByVal RowCount As Long, ByRef Detail As String) As Boolean
+        Dim sev As String
+        Dim rowFile As String
+        Dim rowLine As Long
+        Dim code As String
+        Dim r As Long
+        Dim here As String          ' the codes on the case's line, ","-joined, each once, in the order met
+        Dim hereCount As Long = 0
+        Dim anyErr As Boolean = False
+        Dim want As String = LCase$(cFile(I))
+        For r = 0 To RowCount - 1
+            If ParseRow(Rows(r), sev, rowFile, rowLine, code) Then
+                If rowLine = cLine(I) And UnderSources(rowFile) = want Then
+                    If UCase$(sev) = "ERROR" Then anyErr = True
+                    If InStr("," & here & ",", "," & UCase$(code) & ",") = 0 Then
+                        If hereCount > 0 Then here = here & ","
+                        here = here & UCase$(code)
+                    End If
+                    hereCount += 1
+                End If
+            End If
+        Next
+        Dim pass As Boolean
+        Dim wanted As String
+        If cAnyError(I) Then
+            pass = anyErr
+            wanted = "an error"
+        ElseIf Len(cCodes(I)) > 0 Then
+            pass = True
+            Dim codes() As String = Split(cCodes(I), ",")
+            Dim k As Long
+            For k = 0 To UBound(codes)
+                If InStr("," & here & ",", "," & codes(k) & ",") = 0 Then pass = False
+            Next
+            wanted = Join(codes, ", ")
+        Else
+            pass = (hereCount = 0)
+            wanted = "none"
+        End If
+        If pass Then
+            Detail = ""
+            Return True
+        End If
+        Dim got As String = "none"
+        If hereCount > 0 Then got = Replace(here, ",", ", ")
+        Detail = "expected " & wanted & " on " & cFile(I) & " line " & CStr(cLine(I)) & ", got " & got
+        Return False
+    End Function
+
+    ' ---- a case's line (caseLine) -----------------------------------------------------------------------
+
+    ' "PASS name" or "FAIL name: detail", as tbrun prints a case.
+    Public Function CaseLine(ByVal CaseName As String, ByVal Pass As Boolean, ByVal Detail As String) As String
+        Dim t As String
+        If Pass Then t = "PASS " & CaseName Else t = "FAIL " & CaseName
+        If Len(Detail) > 0 Then t = t & ": " & Detail
+        Return t
+    End Function
+
+    ' A text on one line: each run of white space that holds a line feed becomes one space, the ends are trimmed (tb-tests.mjs's
+    ' oneLine: replace(/\s*\r?\n\s*/g, " ").trim()).
+    Public Function OneLine(ByVal Text As String) As String
+        Dim b As New JsonBuf
+        Dim i As Long = 1
+        Dim j As Long
+        Dim hasLf As Boolean
+        Do While i <= Len(Text)
+            If ConsoleText.IsJsSpace(CodeAt(Text, i)) Then
+                j = i
+                hasLf = False
+                Do While j <= Len(Text)
+                    If Not ConsoleText.IsJsSpace(CodeAt(Text, j)) Then Exit Do
+                    If CodeAt(Text, j) = 10 Then hasLf = True
+                    j += 1
+                Loop
+                If hasLf Then b.Append " " Else b.Append Mid$(Text, i, j - i)
+                i = j
+            Else
+                b.Append Mid$(Text, i, 1)
+                i += 1
+            End If
+        Loop
+        Return ConsoleText.JsTrim(b.Value())
+    End Function
+
+    ' ---- the sources ------------------------------------------------------------------------------------
+
+    ' Loads the sources of a project folder or a packed project and finds the cases in them (Reset first). False, with Why,
+    ' when the project cannot be read. Nothing is written, and no compiler is started.
+    Public Function LoadSources(ByVal Project As String, ByRef Why As String) As Boolean
+        Reset
+        On Error GoTo Oops
+        Dim full As String = FileSys.FullPath(Project)
+        Dim projKind As Long = FileSys.KindOf(full)
+        Dim ok As Boolean
+        If projKind = FileSys.KIND_FOLDER Then
+            ok = LoadFolder(full, Why)
+        ElseIf projKind = FileSys.KIND_FILE Then
+            ok = LoadProject(full, Why)
+        Else
+            Why = "no such project: " & Project
+            ok = False
+        End If
+        If Not ok Then Return False
+        Dim i As Long
+        For i = 0 To lsCount - 1
+            AddFile Replace(lsName(i), "\", "/"), lsText(i)
+        Next
+        Erase lsName
+        Erase lsText
+        lsCount = 0
+        Return True
+Oops:
+        Why = Err.Description
+        Return False
+    End Function
+
+    ' Adds a source to the loaded ones, keeping them in the order of their names (JavaScript's sort: by UTF-16 code unit;
+    ' a name equal to one there goes after it).
+    Private Sub LoadAdd(ByVal RelName As String, ByVal Text As String)
+        If lsCount = 0 Then
+            ReDim lsName(15)
+            ReDim lsText(15)
+        ElseIf lsCount > UBound(lsName) Then
+            ReDim Preserve lsName(lsCount * 2 - 1)
+            ReDim Preserve lsText(lsCount * 2 - 1)
+        End If
+        Dim p As Long = lsCount
+        Do While p > 0
+            If TextKit.CompareOrdinal(lsName(p - 1), RelName) <= 0 Then Exit Do
+            lsName(p) = lsName(p - 1)
+            lsText(p) = lsText(p - 1)
+            p -= 1
+        Loop
+        lsName(p) = RelName
+        lsText(p) = Text
+        lsCount += 1
+    End Sub
+
+    Private Function IsTwinName(ByVal FileName As String) As Boolean
+        If Len(FileName) < 5 Then Return False
+        Return Right$(TextKit.LowerAscii(FileName, True), 5) = ".twin"
+    End Function
+
+    ' A project folder: its Settings must be there (tbrun: "no Settings file in <dir>"), and every .twin file under Sources is
+    ' read, as tbrun's twinFiles reads them.
+    Private Function LoadFolder(ByVal Folder As String, ByRef Why As String) As Boolean
+        If FileSys.KindOf(Folder & "\Settings") <> FileSys.KIND_FILE Then
+            Why = "no Settings file in " & Folder
+            Return False
+        End If
+        If FileSys.KindOf(Folder & "\Sources") = FileSys.KIND_FOLDER Then WalkFolder Folder & "\Sources", "", 1
+        Return True
+    End Function
+
+    Private Sub WalkFolder(ByVal Dir As String, ByVal Rel As String, ByVal Depth As Long)
+        If Depth > MAX_DEPTH Then Exit Sub
+        Dim names() As String
+        Dim n As Long = FileSys.ListNames(Dir, names)
+        Dim i As Long
+        Dim path As String
+        Dim relName As String
+        Dim data() As Byte
+        Dim size As Long
+        For i = 0 To n - 1
+            path = Dir & "\" & names(i)
+            relName = Rel & names(i)
+            Select Case FileSys.KindOf(path)
+                Case FileSys.KIND_FOLDER
+                    WalkFolder path, relName & "\", Depth + 1
+                Case FileSys.KIND_FILE
+                    If IsTwinName(names(i)) Then
+                        size = FileSys.ReadAllBytes(path, data)
+                        LoadAdd relName, TextKit.Utf8Decode(data, 0, size)
+                    End If
+            End Select
+        Next
+    End Sub
+
+    ' A packed project: the Sources folder of its root, read in process.
+    Private Function LoadProject(ByVal File As String, ByRef Why As String) As Boolean
+        Dim data() As Byte
+        Dim size As Long
+        If Not Container.ReadAll(File, data, size, Why) Then Return False
+        Dim root As Entry
+        On Error Resume Next
+        Set root = ProjectFormat.Parse(data, size)
+        If Err.Number <> 0 Then
+            Why = File & " is damaged or is not a project file: " & Err.Description
+            On Error GoTo 0
+            Return False
+        End If
+        On Error GoTo 0
+        Dim i As Long
+        Dim child As Entry
+        For i = 1 To root.Children.Count
+            Set child = root.Children(i)
+            If Not child.IsFile And TextKit.LowerAscii(child.Name, False) = "sources" Then WalkEntry child, "", 1
+        Next
+        Return True
+    End Function
+
+    Private Sub WalkEntry(ByVal Folder As Entry, ByVal Rel As String, ByVal Depth As Long)
+        If Depth > MAX_DEPTH Then Exit Sub
+        Dim i As Long
+        Dim child As Entry
+        Dim data() As Byte
+        Dim size As Long
+        For i = 1 To Folder.Children.Count
+            Set child = Folder.Children(i)
+            If child.IsFile Then
+                If IsTwinName(child.Name) Then
+                    size = child.GetContent(data)
+                    LoadAdd Rel & child.Name, TextKit.Utf8Decode(data, 0, size)
+                End If
+            Else
+                WalkEntry child, Rel & child.Name & "\", Depth + 1
+            End If
+        Next
+    End Sub
+
+    ' ---- the command lines --------------------------------------------------------------------------------
+
+    ' What `run --tests` does with the cases before any compiler starts (tbrun's refusals, exit 2): loads the project, finds
+    ' the cases, refuses a [TestCase] the runner cannot call, applies --only (Only "" for none) and refuses a project with
+    ' no case. False, with Why (more than one line for the first), when it cannot go on.
+    Public Function Prepare(ByVal Project As String, ByVal Only As String, ByVal HasOnly As Boolean, ByRef Why As String) As Boolean
+        If Not LoadSources(Project, Why) Then Return False
+        If pCount > 0 Then
+            Dim i As Long
+            Why = "--tests:"
+            For i = 0 To pCount - 1
+                Why = Why & vbCrLf & "  " & pText(i)
+            Next
+            Return False
+        End If
+        If HasOnly Then
+            Dim unknown As String
+            If Not KeepOnly(Only, unknown) Then
+                Why = "--tests --only: no such case: " & unknown
+                Return False
+            End If
+        End If
+        If tCount = 0 And cCount = 0 Then
+            Why = "--tests: Sources/ holds no [TestCase] Sub in a [TestFixture] Module, and no line ending in a ' CASE <Name>: <codes> comment"
+            Return False
+        End If
+        Return True
+    End Function
+
+    ' tblaunch tests-list <project>: what the finder found, as one line of JSON, for the drift check against tb-tests.mjs
+    ' (tools/tests-drift-check.mjs). Exit 0, or 2 when the project cannot be read.
+    Public Function CmdList(ByRef Args() As String) As Long
+        Dim none() As String
+        none = Split("")
+        Dim unused() As String
+        Dim places(0) As String
+        Select Case Opts.ParseTestVerb(Args, none, unused, places, 1, "tblaunch: tests-list takes one project, and got a second: ")
+            Case Opts.PARSE_HELP
+                Return 0
+            Case Opts.PARSE_REFUSED
+                Return 2
+        End Select
+        If Len(places(0)) = 0 Then
+            ErrOut "tblaunch: tests-list needs a project"
+            Return 2
+        End If
+        Dim why As String
+        If Not LoadSources(places(0), why) Then
+            ErrOut "tblaunch: " & why
+            Return 2
+        End If
+        Dim b As New JsonBuf
+        Dim i As Long
+        Dim codes() As String
+        Dim k As Long
+        b.Append "{""tests"":["
+        For i = 0 To tCount - 1
+            If i > 0 Then b.Append ","
+            b.Append "{""fixture"":" & Json.Quote(tFixture(i)) & ",""name"":" & Json.Quote(tName(i)) & ",""file"":" & Json.Quote(tFile(i)) & ",""line"":" & CStr(tLine(i)) & "}"
+        Next
+        b.Append "],""compiles"":["
+        For i = 0 To cCount - 1
+            If i > 0 Then b.Append ","
+            b.Append "{""name"":" & Json.Quote(cName(i)) & ",""file"":" & Json.Quote(cFile(i)) & ",""line"":" & CStr(cLine(i)) & ",""codes"":["
+            If Len(cCodes(i)) > 0 Then
+                codes = Split(cCodes(i), ",")
+                For k = 0 To UBound(codes)
+                    If k > 0 Then b.Append ","
+                    b.Append Json.Quote(codes(k))
+                Next
+            End If
+            b.Append "],""anyError"":" & IIf(cAnyError(i), "true", "false") & "}"
+        Next
+        b.Append "],""problems"":["
+        For i = 0 To pCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(pText(i))
+        Next
+        b.Append "]}"
+        Out b.Value()
+        Return 0
+    End Function
+
+End Module

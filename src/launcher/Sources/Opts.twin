@@ -42,6 +42,8 @@ Module Opts
         ExpectSentinel As Boolean
         NoWrap As Boolean
         Raw As Boolean
+        DoTests As Boolean          ' --tests (run): judge the project's own test cases, build nothing (contract 12)
+        OnlyText As String          ' --only: the cases to judge, comma-separated; "" when not given (an empty value is refused)
         MaxOutText As String
         SentinelArg As String
         CompilerOptions As String   ' --compiler-options, or "+llvm" for --llvm; "" when neither was given
@@ -97,6 +99,9 @@ Module Opts
             Case "--raw"
                 If Verb < VERB_RUN Then Return False
                 O.Raw = True
+            Case "--tests"
+                If Verb < VERB_RUN Then Return False
+                O.DoTests = True
             Case Else
                 Return False
         End Select
@@ -119,6 +124,8 @@ Module Opts
             r = Launcher.TakeOption(Args, I, "--max-output", O.MaxOutText)
             If r <> 0 Then Return r
             r = Launcher.TakeOption(Args, I, "--sentinel", O.SentinelArg)
+            If r <> 0 Then Return r
+            r = Launcher.TakeOption(Args, I, "--only", O.OnlyText)
             If r <> 0 Then Return r
         End If
         r = Launcher.TakeOption(Args, I, "--compiler-options", O.CompilerOptions)
@@ -172,6 +179,14 @@ Module Opts
         End If
         If O.Llvm And Len(O.CompilerOptions) > 0 Then
             ErrOut "tblaunch: --llvm and --compiler-options cannot be given together"
+            Return PARSE_REFUSED
+        End If
+        If O.DoTests And O.DoExe Then
+            ErrOut "tblaunch: --exe and --tests cannot be given together"
+            Return PARSE_REFUSED
+        End If
+        If Len(O.OnlyText) > 0 And Not O.DoTests Then
+            ErrOut "tblaunch: --only needs --tests"
             Return PARSE_REFUSED
         End If
         If Len(O.StubCmd) > 0 And Len(Trim$(Replace$(O.StubCmd, vbTab, " "))) = 0 Then

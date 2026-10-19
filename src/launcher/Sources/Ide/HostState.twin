@@ -91,6 +91,15 @@ Module HostState
         Return False
     End Function
 
+    ' Whether the compiler with that pid, one of ours, is still running.
+    Public Function CompilerRunning(ByVal Pid As Long) As Boolean
+        Dim i As Long
+        For i = 0 To compilerCount - 1
+            If compilers(i).Pid = Pid And compilers(i).hProcess <> 0 Then Return WaitForSingleObject(compilers(i).hProcess, 0) = WAIT_TIMEOUT
+        Next
+        Return False
+    End Function
+
     Public Sub EndAll()
         Dim i As Long
         For i = 0 To compilerCount - 1

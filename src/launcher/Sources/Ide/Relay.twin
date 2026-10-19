@@ -30,11 +30,19 @@
 ' is changed, once. Nothing goes to the page after its end has closed. An error in a handler closes both ends of
 ' that connection. A server stream with no upgrade reply in its first 64 KB passes through unread.
 '
+' The event model (RelayEvents.twin) gets every whole message of root, fs, debugger and language, both ways: the
+' compiler's as the frames are held, the page's joined by the reader and unmasked. A compiler message longer than
+' HOLD_MAX, and a page message longer than PAGE_JOIN_MAX (64 KB), is only counted. It runs after the bytes have been
+' sent (the page's reader after TcpSend to the compiler; the compiler's whole frames after TcpSend to the page), so it
+' never holds a frame back. An error there stops the event model, never the relay.
+'
 ' All of it runs on the form's loop through Tcp.twin, and nothing here waits. Every public name starts with Relay
 ' (TB5134).
 Module Relay
 
     Private Const HOLD_MAX As Long = 16777216
+    Private Const SHRINK_ABOVE As Long = 1048576  ' a held-bytes buffer larger than this is freed when it empties
+    Private Const PAGE_JOIN_MAX As Long = 65536   ' a page message longer than this is not decoded (JoinClient)
     Private Const YIELD_MS As Long = 50         ' TcpSetYield: timers still tick while a package upload streams
     Private Const CH_ROOT As Long = 0
     Private Const CH_COUNT As Long = 6          ' root, then the Initialize reply's order: fs, debugger, language, formImage, liveBackup
@@ -97,6 +105,20 @@ Module Relay
         Sn As Long
         SCap As Long
         SRem As LongLong            ' a frame longer than HOLD_MAX: its bytes still to stream through unheld
+        ' the event model (RelayEvents) takes this connection's whole messages
+        Ev As Boolean
+        Fin As Boolean              ' page to compiler: the frame's FIN bit
+        Jb() As Byte                ' page to compiler: the message's payload so far, unmasked
+        Jn As Long
+        JCap As Long
+        JOver As Boolean            ' longer than HOLD_MAX: not joined, only counted in JLen
+        JLen As LongLong
+        Kb() As Byte                ' compiler to page: a fragmented message's payload so far
+        Kn As Long
+        KCap As Long
+        KOn As Boolean
+        KOver As Boolean
+        KLen As LongLong
     End Type
 
     Private relays() As RlRelay
@@ -121,6 +143,13 @@ Module Relay
     ' Initialize replies of one batch whose ports are changed once the wire log has them
     Private patchAt(0 To 3) As Long
     Private patchCount As Long
+    ' whole frames of one batch for the event model, handed over once the batch is sent (EventsAfterSend): kind 1 a
+    ' frame held whole (its first header byte, its payload's place and length), kind 2 a frame too long to hold
+    Private evqKind() As Long
+    Private evqB0() As Long
+    Private evqAt() As Long
+    Private evqLen() As LongLong
+    Private evqCount As Long
 
     ' ================================================================================
     ' The public surface
@@ -150,6 +179,7 @@ Module Relay
             Return 0
         End If
         HostOpts.LogLine "  relay root port " & relays(r).Port(CH_ROOT) & " for compiler pid " & Pid & " (port " & CompilerPort & ")"
+        RevRelayStarted r, Pid
         Return relays(r).Port(CH_ROOT)
     End Function
 
@@ -162,6 +192,7 @@ Module Relay
         For r = 0 To relayCount - 1
             If relays(r).Pid = Pid And Not relays(r).Ended Then
                 relays(r).Ended = True
+                RevRelayEnded r
                 For c = 0 To CH_COUNT - 1
                     If relays(r).Listener(c) <> 0 Then
                         x = TcpIndexOf(relays(r).Listener(c))
@@ -265,6 +296,8 @@ Module Relay
         conns(k).Channel = ch
         conns(k).PageId = Id
         MapConn Id, k
+        RevConnOpen k, r, relays(r).Pid, ch
+        conns(k).Ev = RevWants(k)
         wireSocks += 1
         conns(k).WireSock = wireSocks
         WireText k, "A " & relays(r).Target(ch) & ":0"
@@ -295,12 +328,16 @@ Module Relay
         If conns(k).PageGone Then Exit Sub
         On Error GoTo Failed
         conns(k).BytesIn += Length
-        ReadClient k, Data, Length
         If conns(k).UpLive Then
             TcpSend conns(k).UpId, Data, 0, Length
         ElseIf Not conns(k).UpGone Then
             Append conns(k).Pb, conns(k).Pn, conns(k).PCap, Data, 0, Length
         End If
+        ' the reader (the wire log, Initialize's id, the event model) once the bytes are on their way: nothing it
+        ' learns can change them, and the compiler's answer comes in a later event. A model that has stopped (or
+        ' stopped decoding this connection) is asked again, so that nothing is joined for it.
+        If conns(k).Ev Then conns(k).Ev = RevWants(k)
+        ReadClient k, Data, Length
         Exit Sub
     Failed:
         Abort k, "page to compiler"
@@ -329,6 +366,7 @@ Module Relay
         If conns(k).PageGone Then Exit Sub
         On Error GoTo Failed
         Append conns(k).Sb, conns(k).Sn, conns(k).SCap, Data, 0, Length
+        If conns(k).Ev Then conns(k).Ev = RevWants(k)
         ForwardServer k
         Exit Sub
     Failed:
@@ -381,17 +419,30 @@ Module Relay
         HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & " failed in " & Where & " (" & msg & "): both ends closed"
         conns(k).UpLive = False
         If Not conns(k).PageGone Then TcpClose conns(k).PageId
-        If Not conns(k).UpGone Then TcpClose conns(k).UpId
+        If Not conns(k).UpGone And conns(k).UpId <> 0 Then TcpClose conns(k).UpId
+        ' An end not mapped to this conn (the error came before MapConn, or in its close handler) brings no OnClose
+        ' here: it counts as gone now, so that Finish frees the entry once the mapped ends have closed.
+        If ConnOfId(conns(k).PageId) <> k Then conns(k).PageGone = True
+        If conns(k).UpId = 0 Then
+            conns(k).UpGone = True
+        ElseIf ConnOfId(conns(k).UpId) <> k Then
+            conns(k).UpGone = True
+        End If
+        Finish k
     End Sub
 
     Private Sub Finish(ByVal k As Long)
+        If Not conns(k).InUse Then Exit Sub
         If Not (conns(k).PageGone And conns(k).UpGone) Then Exit Sub
+        UnmapConn conns(k).PageId
+        If conns(k).UpId <> 0 Then UnmapConn conns(k).UpId
         WireText k, "C"
         HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & " closed: " & conns(k).BytesIn & " bytes to the compiler, " & conns(k).BytesOut & " to the page in " & conns(k).Frames & " frames"
         If relays(conns(k).RelayIx).InitConn = k Then
             relays(conns(k).RelayIx).InitConn = -1
             relays(conns(k).RelayIx).InitId = -1
         End If
+        RevConnClosed k
         Dim blank As RlConn
         conns(k) = blank
     End Sub
@@ -468,6 +519,7 @@ Module Relay
             Else
                 n = Length - p
                 If n > conns(k).Togo Then n = conns(k).Togo
+                If conns(k).Ev And Not conns(k).Ctl Then JoinClient k, Data, p, CLng(n)
                 If (conns(k).Inspect Or conns(k).Redact) And Not conns(k).Ctl Then
                     ' q counts in the message (its fragments joined); the mask counts in the frame
                     For j = 0 To CLng(n) - 1
@@ -505,7 +557,10 @@ Module Relay
                 End If
                 conns(k).Togo -= n
                 p += CLng(n)
-                If conns(k).Togo = 0 Then conns(k).InPayload = False
+                If conns(k).Togo = 0 Then
+                    conns(k).InPayload = False
+                    If conns(k).Ev And conns(k).Fin And Not conns(k).Ctl Then EndClientMessage k
+                End If
             End If
         Loop
         If copied Then
@@ -545,7 +600,11 @@ Module Relay
         conns(k).Pos = 0
         conns(k).Togo = plen
         conns(k).Ctl = (opcode >= 8)
+        conns(k).Fin = (conns(k).Hb(0) And 128) <> 0
         If opcode = 1 Or opcode = 2 Then
+            conns(k).Jn = 0
+            conns(k).JOver = False
+            conns(k).JLen = 0
             ' a message starts: its state is new. A continuation frame (0) keeps it, so that a PreInitialize sent in
             ' fragments still has its licence key masked to the end, and a control frame leaves it alone.
             conns(k).MPos = 0
@@ -556,6 +615,146 @@ Module Relay
             conns(k).Commas = 0
         End If
         conns(k).InPayload = (plen > 0)
+        If plen = 0 And conns(k).Ev And conns(k).Fin And Not conns(k).Ctl Then EndClientMessage k
+    End Sub
+
+    ' N payload bytes of a page frame at P, for the event model: joined to the message, unmasked. A message longer
+    ' than PAGE_JOIN_MAX is only counted: the event model needs none of them (package uploads, file writes), and
+    ' unmasking and decoding them slowed the page's start by about 180 ms. An error here stops the event model on
+    ' this connection, never the relay.
+    Private Sub JoinClient(ByVal k As Long, ByRef Data() As Byte, ByVal P As Long, ByVal N As Long)
+        On Error GoTo Failed
+        Dim j As Long
+        Dim w0 As Long
+        Dim ph As Long
+        Dim m(0 To 3) As Byte
+        conns(k).JLen += N
+        If conns(k).JOver Then Exit Sub
+        If conns(k).JLen > PAGE_JOIN_MAX Then
+            conns(k).JOver = True
+            conns(k).Jn = 0
+            Exit Sub
+        End If
+        w0 = conns(k).Jn
+        Append conns(k).Jb, conns(k).Jn, conns(k).JCap, Data, P, N
+        ph = CLng(conns(k).Pos Mod 4)
+        For j = 0 To 3
+            m(j) = conns(k).Mk((ph + j) And 3)
+        Next
+        For j = 0 To N - 1
+            conns(k).Jb(w0 + j) = conns(k).Jb(w0 + j) Xor m(j And 3)
+        Next
+        Exit Sub
+    Failed:
+        EventsFailed k, "joining a page message"
+    End Sub
+
+    ' The page's message is whole: to the event model.
+    Private Sub EndClientMessage(ByVal k As Long)
+        On Error GoTo Failed
+        If conns(k).JOver Then
+            RevSkipped k, True, conns(k).JLen
+        Else
+            Dim m() As Byte
+            If conns(k).Jn > 0 Then
+                ReDim m(0 To conns(k).Jn - 1)
+                RtlMoveMemory VarPtr(m(0)), VarPtr(conns(k).Jb(0)), conns(k).Jn
+            End If
+            RevMessage k, True, m
+        End If
+        conns(k).Jn = 0
+        conns(k).JOver = False
+        conns(k).JLen = 0
+        If conns(k).JCap > SHRINK_ABOVE Then
+            Erase conns(k).Jb
+            conns(k).JCap = 0
+        End If
+        Exit Sub
+    Failed:
+        EventsFailed k, "a page message"
+    End Sub
+
+    ' A whole compiler-to-page frame at At (its payload, Length bytes; B0 its first header byte), for the event
+    ' model: a whole message goes on at once, a fragmented one once its last frame has come.
+    Private Sub ServerMessage(ByVal k As Long, ByVal B0 As Long, ByVal At As Long, ByVal Length As Long)
+        On Error GoTo Failed
+        Dim op As Long = B0 And 15
+        Dim fin As Boolean = (B0 And 128) <> 0
+        Dim m() As Byte
+        If op >= 8 Then Exit Sub
+        If op = 1 Or op = 2 Then
+            conns(k).KOn = False
+            conns(k).Kn = 0
+            conns(k).KOver = False
+            conns(k).KLen = 0
+            If fin Then
+                If Length > 0 Then
+                    ReDim m(0 To Length - 1)
+                    RtlMoveMemory VarPtr(m(0)), VarPtr(conns(k).Sb(At)), Length
+                End If
+                RevMessage k, False, m
+                Exit Sub
+            End If
+            conns(k).KOn = True
+        ElseIf Not conns(k).KOn Then
+            Exit Sub
+        End If
+        conns(k).KLen += Length
+        If Not conns(k).KOver Then
+            If conns(k).KLen > HOLD_MAX Then
+                conns(k).KOver = True
+                conns(k).Kn = 0
+                conns(k).KCap = 0
+                Erase conns(k).Kb
+            Else
+                Append conns(k).Kb, conns(k).Kn, conns(k).KCap, conns(k).Sb, At, Length
+            End If
+        End If
+        If Not fin Then Exit Sub
+        If conns(k).KOver Then
+            RevSkipped k, False, conns(k).KLen
+        Else
+            If conns(k).Kn > 0 Then
+                ReDim m(0 To conns(k).Kn - 1)
+                RtlMoveMemory VarPtr(m(0)), VarPtr(conns(k).Kb(0)), conns(k).Kn
+            End If
+            RevMessage k, False, m
+        End If
+        conns(k).KOn = False
+        conns(k).Kn = 0
+        conns(k).KOver = False
+        conns(k).KLen = 0
+        If conns(k).KCap > SHRINK_ABOVE Then
+            Erase conns(k).Kb
+            conns(k).KCap = 0
+        End If
+        Exit Sub
+    Failed:
+        EventsFailed k, "a compiler message"
+    End Sub
+
+    ' A compiler frame too long to hold streams through unread: the message it belongs to is not decoded.
+    Private Sub ServerSkipped(ByVal k As Long, ByVal B0 As Long, ByVal Length As LongLong)
+        On Error GoTo Failed
+        Dim op As Long = B0 And 15
+        If op >= 8 Then Exit Sub
+        If op = 0 And Not conns(k).KOn Then Exit Sub
+        If op <> 0 Then conns(k).KLen = 0
+        conns(k).KLen += Length
+        conns(k).KOn = (B0 And 128) = 0
+        conns(k).KOver = conns(k).KOn
+        conns(k).Kn = 0
+        If Not conns(k).KOn Then RevSkipped k, False, conns(k).KLen
+        Exit Sub
+    Failed:
+        EventsFailed k, "a long compiler message"
+    End Sub
+
+    Private Sub EventsFailed(ByVal k As Long, ByVal Where As String)
+        Dim msg As String = Err.Description
+        On Error Resume Next
+        conns(k).Ev = False
+        HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the event model stopped on " & Where & " (" & msg & ")"
     End Sub
 
     ' A root request's opcode and id are known (the message's first 5 bytes).
@@ -595,6 +794,7 @@ Module Relay
         n = conns(k).Sn
         redCount = 0
         patchCount = 0
+        evqCount = 0
         If conns(k).SRaw Then
             ' not WebSocket: everything passes through as it is, unread
             TcpSend conns(k).PageId, conns(k).Sb, 0, n
@@ -650,6 +850,7 @@ Module Relay
             If n - p < h Then Exit Do
             If plen > HOLD_MAX Then
                 ' too long to hold: it streams through from here, unread
+                If conns(k).Ev Then QueueEvent 2, conns(k).Sb(p), 0, plen
                 take = n - p
                 If take > h + plen Then take = h + plen
                 conns(k).SRem = h + plen - take
@@ -657,6 +858,7 @@ Module Relay
             Else
                 If n - p < h + plen Then Exit Do
                 If Not masked Then InspectServer k, conns(k).Sb(p) And 15, p + h, CLng(plen)
+                If conns(k).Ev And Not masked Then QueueEvent 1, conns(k).Sb(p), p + h, plen
                 conns(k).Frames += 1
                 p += h + CLng(plen)
             End If
@@ -677,8 +879,50 @@ Module Relay
         If patchCount > 0 Then ApplyPatches k
         TcpSend conns(k).PageId, conns(k).Sb, 0, p
         conns(k).BytesOut += p
+        ' the event model reads the frames where they are held, so before they are moved
+        If evqCount > 0 Then EventsAfterSend k
         If p < n Then RtlMoveMemory VarPtr(conns(k).Sb(0)), VarPtr(conns(k).Sb(p)), n - p
         conns(k).Sn = n - p
+        ' a large frame's room is given back once it has gone
+        If conns(k).Sn = 0 And conns(k).SCap > SHRINK_ABOVE Then
+            Erase conns(k).Sb
+            conns(k).SCap = 0
+        End If
+    End Sub
+
+    Private Sub QueueEvent(ByVal Kind As Long, ByVal B0 As Long, ByVal At As Long, ByVal Length As LongLong)
+        If evqCount = 0 Then
+            ReDim evqKind(0 To 15)
+            ReDim evqB0(0 To 15)
+            ReDim evqAt(0 To 15)
+            ReDim evqLen(0 To 15)
+        ElseIf evqCount > UBound(evqKind) Then
+            ReDim Preserve evqKind(0 To evqCount * 2 - 1)
+            ReDim Preserve evqB0(0 To evqCount * 2 - 1)
+            ReDim Preserve evqAt(0 To evqCount * 2 - 1)
+            ReDim Preserve evqLen(0 To evqCount * 2 - 1)
+        End If
+        evqKind(evqCount) = Kind
+        evqB0(evqCount) = B0
+        evqAt(evqCount) = At
+        evqLen(evqCount) = Length
+        evqCount += 1
+    End Sub
+
+    ' The batch's frames to the event model, in order, once the batch has been sent (the bytes the page got, the
+    ' Initialize reply's ports included). Each call has its own handler (EventsFailed), which ends the model on
+    ' this connection.
+    Private Sub EventsAfterSend(ByVal k As Long)
+        Dim i As Long
+        For i = 0 To evqCount - 1
+            If Not conns(k).Ev Then Exit For
+            If evqKind(i) = 1 Then
+                ServerMessage k, evqB0(i), evqAt(i), CLng(evqLen(i))
+            Else
+                ServerSkipped k, evqB0(i), evqLen(i)
+            End If
+        Next
+        evqCount = 0
     End Sub
 
     ' A whole compiler-to-page frame at At (its payload), on the held bytes.

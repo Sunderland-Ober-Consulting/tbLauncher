@@ -1,12 +1,12 @@
 ' An RFC 6455 WebSocket client on Winsock 2, driven by events and never by polling.
 '
-' How it runs. Every connection is a non-blocking socket whose events
-' (FD_CONNECT, FD_READ, FD_WRITE, FD_CLOSE) WSAAsyncSelect posts to one hidden
-' message-only window, as the message WM_APP + slot. The program's own GetMessage
-' loop delivers them to the window procedure, which does all the work and calls
-' the handlers the caller gave. So there is no thread and no lock; every handler
-' runs on the thread that pumps the messages. A console program that has no loop of
-' its own calls Run, which is one.
+' How it runs. Every connection is a connection of Tcp.twin, whose socket events
+' come to Tcp's message-only window; this module's own hidden window has its timers
+' (the connect and close limits, Run's limit). The program's own GetMessage loop
+' delivers both, and the handlers here do all the work and call the handlers the
+' caller gave. So there is no thread and no lock; every handler runs on the thread
+' that pumps the messages. A console program that has no loop of its own calls Run,
+' which is one.
 '
 ' What the caller sees, per connection (an Id from Connect):
 '
@@ -67,48 +67,23 @@ Module WebSocket
     ' ---- limits and constants -------------------------------------------------------
 
     Private Const MAX_CONN As Long = 16
-    Private Const WM_APP_BASE As Long = 32768
     Private Const WM_TIMER As Long = 275
     Private Const WM_TEST_RAISE As Long = 32868
     Private Const TIMER_RUN As Long = 1
     Private Const CONNECT_TIMEOUT_MS As Long = 10000
     Private Const CLOSE_TIMEOUT_MS As Long = 3000
-    Private Const RECV_CHUNK As Long = 131072
     Private Const MAX_HEADER_BYTES As Long = 16384
     Private Const MAX_MESSAGE_BYTES As Long = 268435456
     Private Const MAX_SEND_BYTES As Long = 268435456
     Private Const WS_GUID As String = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     Private Const HWND_MESSAGE As LongPtr = -3
-    Private Const INVALID_SOCKET As LongPtr = -1
     Private Const ERROR_CLASS_ALREADY_EXISTS As Long = 1410
-
-    Private Const AF_INET As Long = 2
-    Private Const SOCK_STREAM As Long = 1
-    Private Const IPPROTO_TCP As Long = 6
-    Private Const TCP_NODELAY As Long = 1
-    Private Const SOL_SOCKET As Long = 65535
-    Private Const SO_SNDBUF As Long = 4097
-    Private Const FD_READ As Long = 1
-    Private Const FD_WRITE As Long = 2
-    Private Const FD_CONNECT As Long = 16
-    Private Const FD_CLOSE As Long = 32
-    Private Const WSAEWOULDBLOCK As Long = 10035
     Private Const MB_ERR_INVALID_CHARS As Long = 8
     Private Const BCRYPT_USE_SYSTEM_PREFERRED_RNG As Long = 2
     Private Const CRYPT_STRING_BASE64 As Long = 1
     Private Const CRYPT_STRING_NOCRLF As Long = &H40000000
 
     ' ---- the Win32 this module calls (all Private) -----------------------------------
-
-    Private Declare PtrSafe Function WSAStartup Lib "ws2_32" (ByVal wVersionRequested As Long, ByVal lpWSAData As LongPtr) As Long
-    Private Declare PtrSafe Function WSAGetLastError Lib "ws2_32" () As Long
-    Private Declare PtrSafe Function WSAAsyncSelect Lib "ws2_32" (ByVal s As LongPtr, ByVal hWnd As LongPtr, ByVal wMsg As Long, ByVal lEvent As Long) As Long
-    Private Declare PtrSafe Function ws_socket Lib "ws2_32" Alias "socket" (ByVal af As Long, ByVal stype As Long, ByVal protocol As Long) As LongPtr
-    Private Declare PtrSafe Function ws_connect Lib "ws2_32" Alias "connect" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByVal cbName As Long) As Long
-    Private Declare PtrSafe Function ws_send Lib "ws2_32" Alias "send" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
-    Private Declare PtrSafe Function ws_recv Lib "ws2_32" Alias "recv" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
-    Private Declare PtrSafe Function ws_closesocket Lib "ws2_32" Alias "closesocket" (ByVal s As LongPtr) As Long
-    Private Declare PtrSafe Function ws_setsockopt Lib "ws2_32" Alias "setsockopt" (ByVal s As LongPtr, ByVal level As Long, ByVal optname As Long, ByVal lpVal As LongPtr, ByVal cbVal As Long) As Long
 
     Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
     Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
@@ -160,7 +135,7 @@ Module WebSocket
     Private Type WsConn
         InUse As Boolean
         State As Long
-        Sock As LongPtr
+        TcpId As Long        ' its Tcp connection, 0 once Tcp's OnClose came or this end dropped it
         Host As String
         Port As Long
         Path As String
@@ -175,8 +150,6 @@ Module WebSocket
         TConnected As LongLong
         TOpened As LongLong
         ' reading
-        Rb() As Byte
-        InRead As Boolean
         Hs() As Byte
         HsCap As Long
         HsLen As Long
@@ -206,14 +179,13 @@ Module WebSocket
     End Type
 
     Private conns(0 To MAX_CONN - 1) As WsConn
+    ' The connection (its slot + 1, 0 for none) of each Tcp connection, by TcpIndexOf.
+    Private byTcp(0 To TCP_MAX_SOCK - 1) As Long
     Private hwndMain As LongPtr
-    Private wsaStarted As Boolean
     Private timerSeq As LongPtr = 1
     Private loopTimedOut As Boolean
     Private stopRequested As Boolean
     Private cbError As String
-    Private sendBlocked As Long
-    Private sndBuf As Long
 
     ' ================================================================================
     ' The public surface
@@ -229,8 +201,7 @@ Module WebSocket
         Dim port As Long
         Dim path As String
         If Not ParseUrl(Url, host, port, path, Why) Then Return 0
-        Dim sa(0 To 15) As Byte
-        If Not ResolveHost(host, VarPtr(sa(0)), Why) Then Return 0
+        If Not CheckHost(host, Why) Then Return 0
         If Not EnsureWindow(Why) Then Return 0
         Dim i As Long = FreeSlot()
         If i < 0 Then
@@ -248,7 +219,6 @@ Module WebSocket
         conns(i).OnMessage = OnMessage
         conns(i).OnClose = OnClose
         conns(i).OnError = OnError
-        ReDim conns(i).Rb(0 To RECV_CHUNK - 1)
         ReDim conns(i).Msg(0 To 1023)
         conns(i).MsgCap = 1024
         conns(i).MsgMax = MAX_MESSAGE_BYTES
@@ -267,32 +237,14 @@ Module WebSocket
             Return 0
         End If
 
-        Dim s As LongPtr = ws_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-        If s = INVALID_SOCKET Then
-            Why = "socket failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+        ' Tcp's own refusals (socket, WSAAsyncSelect, connect) are Why as they were here
+        Dim t As Long = TcpConnect(host, port, AddressOf TOpen, AddressOf TData, AddressOf TClose, Why)
+        If t = 0 Then
             ReleaseSlot i
             Return 0
         End If
-        conns(i).Sock = s
-        Dim one As Long = 1
-        ws_setsockopt s, IPPROTO_TCP, TCP_NODELAY, VarPtr(one), 4
-        If sndBuf > 0 Then ws_setsockopt s, SOL_SOCKET, SO_SNDBUF, VarPtr(sndBuf), 4
-        If WSAAsyncSelect(s, hwndMain, WM_APP_BASE + i, FD_CONNECT Or FD_READ Or FD_WRITE Or FD_CLOSE) <> 0 Then
-            Why = "WSAAsyncSelect failed (Winsock error " & CStr(WSAGetLastError()) & ")"
-            ReleaseSlot i
-            Return 0
-        End If
-        sa(0) = AF_INET
-        sa(2) = port \ 256
-        sa(3) = port And 255
-        If ws_connect(s, VarPtr(sa(0)), 16) <> 0 Then
-            Dim e As Long = WSAGetLastError()
-            If e <> WSAEWOULDBLOCK Then
-                Why = "connect failed (Winsock error " & CStr(e) & ")"
-                ReleaseSlot i
-                Return 0
-            End If
-        End If
+        conns(i).TcpId = t
+        byTcp(TcpIndexOf(t)) = i + 1
         ArmTimer i, 1, CONNECT_TIMEOUT_MS
         If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " connect port " & CStr(port) & " " & Mid$(path, InStrRev(path, "/") + 1)
         Return i + 1
@@ -415,13 +367,13 @@ Module WebSocket
     ' the system's own, which on loopback takes many megabytes without refusing a
     ' send). A test makes it small so that a send is refused and FD_WRITE is needed.
     Public Sub SetSendBufferBytes(ByVal Bytes As Long)
-        sndBuf = Bytes
+        TcpSetSendBufferBytes Bytes
     End Sub
 
     ' How many times a send was refused with WSAEWOULDBLOCK (the rest of the queue
     ' then waited for FD_WRITE); a test uses it to know that path was taken.
     Public Function SendBlockedCount() As Long
-        Return sendBlocked
+        Return TcpSendBlockedCount()
     End Function
 
     ' The last error a handler raised (its message), "" if none did. An error in a
@@ -437,15 +389,6 @@ Module WebSocket
 
     Private Function EnsureWindow(ByRef Why As String) As Boolean
         If hwndMain <> 0 Then Return True
-        If Not wsaStarted Then
-            Dim wsa(0 To 511) As Byte
-            Dim r As Long = WSAStartup(514, VarPtr(wsa(0)))
-            If r <> 0 Then
-                Why = "WSAStartup failed (error " & CStr(r) & ")"
-                Return False
-            End If
-            wsaStarted = True
-        End If
         Dim wide As Boolean = (LenB(Of LongPtr) = 8)
         Dim wc As WNDCLASSEXW
         Dim msg As WsMsg
@@ -482,10 +425,7 @@ Module WebSocket
     ' error). What a handler raises is caught lower down, in CallOpen and the others, and noted.
     Private Function WndProc(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
         On Error GoTo Oops
-        If uMsg >= WM_APP_BASE And uMsg < WM_APP_BASE + MAX_CONN Then
-            OnSocketEvent uMsg - WM_APP_BASE, wParam, CLng(lParam And 65535), CLng((lParam \ 65536) And 65535)
-            Return 0
-        ElseIf uMsg = WM_TIMER Then
+        If uMsg = WM_TIMER Then
             OnTimer wParam
             Return 0
         ElseIf uMsg = WM_TEST_RAISE Then
@@ -514,45 +454,72 @@ Oops:
         End If
     End Sub
 
-    ' One FD_ event of the socket Sck, posted for slot I. A message that was posted
-    ' for a connection that has ended since may still be in the queue when the slot
-    ' holds a new one; the socket handle in it tells.
-    Private Sub OnSocketEvent(ByVal i As Long, ByVal Sck As LongPtr, ByVal Ev As Long, ByVal ErrCode As Long)
-        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " event " & EvName(Ev) & " err=" & CStr(ErrCode) & " inuse=" & CStr(conns(i).InUse) & " state=" & CStr(conns(i).State) & " inread=" & CStr(conns(i).InRead)
-        If Not conns(i).InUse Then Exit Sub
-        If conns(i).State = WS_CLOSED Then Exit Sub
-        If conns(i).Sock <> Sck Then Exit Sub
-        Select Case Ev
-            Case FD_CONNECT
-                OnConnect i, ErrCode
-            Case FD_WRITE
-                If conns(i).State >= WS_UPGRADING Then Flush i
-            Case FD_READ
-                ' One recv, not a drain: see OnRead.
-                OnRead i, False
-            Case FD_CLOSE
-                ' The server's end is closed, and bytes it sent before may still be
-                ' unread: read until recv says so.
-                OnRead i, True
-                If conns(i).InUse Then
-                    If conns(i).State <> WS_CLOSED Then PeerClosed i, ErrCode
-                End If
-        End Select
+    ' The connection of a Tcp connection, or -1 when it has none (this end dropped it already).
+    Private Function ConnOf(ByVal TcpId As Long) As Long
+        Dim k As Long = TcpIndexOf(TcpId)
+        If k < 0 Then Return -1
+        Dim i As Long = byTcp(k) - 1
+        If i < 0 Then Return -1
+        If Not conns(i).InUse Then Return -1
+        If conns(i).TcpId <> TcpId Then Return -1
+        If conns(i).State = WS_CLOSED Then Return -1
+        Return i
+    End Function
+
+    ' Tcp's three handlers. Tcp calls them from its window procedure, and catches what they raise; an error in this
+    ' module's own work there ends the run in Guard.Die, as it did when the socket events came to WndProc. What the
+    ' caller's handlers raise is caught lower down, in CallOpen and the others.
+
+    ' The TCP connection is made: the upgrade request goes out.
+    Private Sub TOpen(ByVal TcpId As Long)
+        On Error GoTo Oops
+        Dim i As Long = ConnOf(TcpId)
+        If i < 0 Then Exit Sub
+        OnConnect i
+        Exit Sub
+Oops:
+        Guard.Die "the window procedure (WebSocket.twin)"
     End Sub
 
-    Private Function EvName(ByVal Ev As Long) As String
-        Select Case Ev
-            Case FD_CONNECT
-                Return "FD_CONNECT"
-            Case FD_WRITE
-                Return "FD_WRITE"
-            Case FD_READ
-                Return "FD_READ"
-            Case FD_CLOSE
-                Return "FD_CLOSE"
+    ' One recv's bytes: one FD_READ's, or, after FD_CLOSE, each piece up to the peer's end. Tcp reads once per
+    ' FD_READ, not until there is no more, which keeps the order across connections (see "On reading" below).
+    Private Sub TData(ByVal TcpId As Long, ByRef Data() As Byte, ByVal Length As Long)
+        On Error GoTo Oops
+        Dim i As Long = ConnOf(TcpId)
+        If i < 0 Then Exit Sub
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " recv " & CStr(Length) & " bytes"
+        Select Case conns(i).State
+            Case WS_UPGRADING
+                FeedUpgrade i, VarPtr(Data(0)), Length
+            Case WS_OPEN, WS_CLOSING
+                FeedFrames i, VarPtr(Data(0)), Length
         End Select
-        Return "event " & CStr(Ev)
-    End Function
+        Exit Sub
+Oops:
+        Guard.Die "the window procedure (WebSocket.twin)"
+    End Sub
+
+    ' The TCP connection ended (the server's end, or an error), after every byte before it went to TData.
+    Private Sub TClose(ByVal TcpId As Long, ByVal Why As String)
+        On Error GoTo Oops
+        Dim i As Long = ConnOf(TcpId)
+        If i < 0 Then Exit Sub
+        Dim cause As Long = TcpEndCause(TcpId)
+        Dim e As Long = TcpEndError(TcpId)
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " tcp end cause=" & CStr(cause) & " err=" & CStr(e)
+        byTcp(TcpIndexOf(TcpId)) = 0
+        conns(i).TcpId = 0
+        If cause = TCP_END_CONNECT And conns(i).State = WS_CONNECTING Then
+            Fail i, WS_CLOSE_ABNORMAL, "could not connect to the server (Winsock error " & CStr(e) & ")"
+        ElseIf cause = TCP_END_SEND Then
+            Fail i, WS_CLOSE_ABNORMAL, "sending failed (Winsock error " & CStr(e) & ")"
+        Else
+            PeerClosed i, e
+        End If
+        Exit Sub
+Oops:
+        Guard.Die "the window procedure (WebSocket.twin)"
+    End Sub
 
     Private Sub OnTimer(ByVal TimerId As LongPtr)
         If TimerId = TIMER_RUN Then
@@ -626,25 +593,27 @@ Oops:
     Private Sub ReleaseSlot(ByVal i As Long)
         Dim blank As WsConn
         If conns(i).TimerId <> 0 Then KillTimer hwndMain, conns(i).TimerId
-        CloseSock i
+        DropTcp i
         conns(i) = blank
     End Sub
 
-    Private Sub CloseSock(ByVal i As Long)
-        If conns(i).Sock <> 0 And conns(i).Sock <> INVALID_SOCKET Then ws_closesocket conns(i).Sock
-        conns(i).Sock = 0
+    ' Closes the TCP connection now, with nothing more sent, as closesocket did; Tcp's OnClose for it, which comes
+    ' later from the loop, then finds no connection here.
+    Private Sub DropTcp(ByVal i As Long)
+        Dim t As Long = conns(i).TcpId
+        If t = 0 Then Exit Sub
+        conns(i).TcpId = 0
+        Dim k As Long = TcpIndexOf(t)
+        If k >= 0 Then byTcp(k) = 0
+        TcpAbort t
     End Sub
 
     ' ================================================================================
     ' Connecting and the upgrade
     ' ================================================================================
 
-    Private Sub OnConnect(ByVal i As Long, ByVal ErrCode As Long)
+    Private Sub OnConnect(ByVal i As Long)
         If conns(i).State <> WS_CONNECTING Then Exit Sub
-        If ErrCode <> 0 Then
-            Fail i, WS_CLOSE_ABNORMAL, "could not connect to the server (Winsock error " & CStr(ErrCode) & ")"
-            Exit Sub
-        End If
         conns(i).TConnected = Proc.NowTicks()
         conns(i).State = WS_UPGRADING
         Dim hostHeader As String = conns(i).Host
@@ -791,58 +760,15 @@ Oops:
     ' Reading
     ' ================================================================================
 
-    ' Reads what the socket has. Drain False (an FD_READ message) takes one recv's worth and
-    ' returns to the message loop; when data is left, or more arrives, Winsock posts FD_READ
-    ' again. That keeps the order across connections: a connection whose handler is slow no
-    ' longer reads on, through the data that arrived meanwhile, ahead of the FD_READ messages
-    ' that other connections had queued first. tblaunch compile had a frame of 39 KB on the
-    ' language socket that took 4 ms to parse, a compile that finished meanwhile, and the
-    ' language socket's publishes were handled before the debugger socket's compilationStarted
-    ' and the root socket's reply to StartCompiler, which were older (NOTES.md, "The flake").
-    ' Drain True (FD_CLOSE) reads until recv says there is no more, since nothing is posted after.
-    Private Sub OnRead(ByVal i As Long, ByVal Drain As Boolean)
-        If conns(i).InRead Then Exit Sub
-        conns(i).InRead = True
-        Dim n As Long
-        Dim e As Long
-        Do
-            n = ws_recv(conns(i).Sock, VarPtr(conns(i).Rb(0)), RECV_CHUNK, 0)
-            e = 0
-            If n < 0 Then e = WSAGetLastError()
-            If Trace.IsOn() Then
-                If n > 0 Then
-                    Trace.Log "ws" & CStr(i + 1) & " recv " & CStr(n) & " bytes"
-                ElseIf n = 0 Then
-                    Trace.Log "ws" & CStr(i + 1) & " recv 0 (the peer closed)"
-                Else
-                    Trace.Log "ws" & CStr(i + 1) & " recv error " & CStr(e)
-                End If
-            End If
-            If n > 0 Then
-                Consume i, n
-                If Not conns(i).InUse Then Exit Sub
-                If conns(i).State = WS_CLOSED Then Exit Do
-                If Not Drain Then Exit Do
-            ElseIf n = 0 Then
-                PeerClosed i, 0
-                Exit Do
-            Else
-                If e = WSAEWOULDBLOCK Then Exit Do
-                PeerClosed i, e
-                Exit Do
-            End If
-        Loop
-        If conns(i).InUse Then conns(i).InRead = False
-    End Sub
-
-    Private Sub Consume(ByVal i As Long, ByVal n As Long)
-        Select Case conns(i).State
-            Case WS_UPGRADING
-                FeedUpgrade i, VarPtr(conns(i).Rb(0)), n
-            Case WS_OPEN, WS_CLOSING
-                FeedFrames i, VarPtr(conns(i).Rb(0)), n
-        End Select
-    End Sub
+    ' On reading. Tcp takes one recv's worth per FD_READ message and returns to the
+    ' message loop; when data is left, or more arrives, Winsock posts FD_READ again. That keeps
+    ' the order across connections: a connection whose handler is slow does not read on,
+    ' through the data that arrived meanwhile, ahead of the FD_READ messages that other
+    ' connections had queued first. tblaunch compile had a frame of 39 KB on the language
+    ' socket that took 4 ms to parse, a compile that finished meanwhile, and the language
+    ' socket's publishes were handled before the debugger socket's compilationStarted and the
+    ' root socket's reply to StartCompiler, which were older (NOTES.md, "The flake"). After
+    ' FD_CLOSE it reads until recv says there is no more, since nothing is posted after.
 
     ' The server ended the TCP connection (or it broke, with Winsock error E).
     Private Sub PeerClosed(ByVal i As Long, ByVal E As Long)
@@ -1215,30 +1141,28 @@ Oops:
         SendControl i, 8, VarPtr(pl(0)), n
     End Sub
 
-    ' Sends what the queue holds, as far as the socket takes it. What is left goes
-    ' when FD_WRITE says the socket can take more. False when sending failed, which
-    ' ended the connection.
+    ' Hands what the queue holds to Tcp, which sends it as far as the socket takes it, and
+    ' the rest when FD_WRITE says the socket can take more. False when sending failed, which
+    ' ended the connection. A TCP connection that has ended, its OnClose still to come,
+    ' takes the bytes and drops them, as the socket did whose peer had closed: the OnClose
+    ' says what happened.
     Private Function Flush(ByVal i As Long) As Boolean
-        Dim n As Long
-        Dim e As Long
-        Do While conns(i).SqPos < conns(i).SqLen
-            n = ws_send(conns(i).Sock, VarPtr(conns(i).Sq(conns(i).SqPos)), conns(i).SqLen - conns(i).SqPos, 0)
-            e = 0
-            If n <= 0 Then e = WSAGetLastError()
-            If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " send " & CStr(n) & " of " & CStr(conns(i).SqLen - conns(i).SqPos) & " bytes queued" & IIf(n <= 0, " (error " & CStr(e) & ")", "")
-            If n > 0 Then
-                conns(i).SqPos += n
-            Else
-                If n < 0 And e = WSAEWOULDBLOCK Then
-                    sendBlocked += 1
-                    Return True
-                End If
-                Fail i, WS_CLOSE_ABNORMAL, "sending failed (Winsock error " & CStr(e) & ")"
-                Return False
-            End If
-        Loop
+        Dim n As Long = conns(i).SqLen - conns(i).SqPos
+        If n <= 0 Then
+            conns(i).SqPos = 0
+            conns(i).SqLen = 0
+            Return True
+        End If
+        Dim t As Long = conns(i).TcpId
+        Dim ok As Boolean = True
+        If TcpState(t) <> TCP_CLOSED Then ok = TcpSend(t, conns(i).Sq, conns(i).SqPos, n)
+        If Trace.IsOn() Then Trace.Log "ws" & CStr(i + 1) & " send " & CStr(n) & " bytes, " & CStr(TcpQueued(t)) & " queued" & IIf(ok, "", " (error " & CStr(TcpEndError(t)) & ")")
         conns(i).SqPos = 0
         conns(i).SqLen = 0
+        If Not ok Then
+            Fail i, WS_CLOSE_ABNORMAL, "sending failed (Winsock error " & CStr(TcpEndError(t)) & ")"
+            Return False
+        End If
         Return True
     End Function
 
@@ -1269,7 +1193,7 @@ Oops:
         If conns(i).State = WS_CLOSED Then Exit Sub
         conns(i).State = WS_CLOSED
         DisarmTimer i
-        CloseSock i
+        DropTcp i
         CallClose i, Code, Reason, Clean
         ReleaseSlot i
     End Sub
@@ -1380,18 +1304,12 @@ Oops:
         Return result
     End Function
 
-    ' Writes the IPv4 address of Host into the sockaddr at Sa (offset 4): localhost
-    ' or four decimal numbers. Nothing else is looked up, because a name lookup
-    ' would block the loop.
-    Private Function ResolveHost(ByVal Host As String, ByVal Sa As LongPtr, ByRef Why As String) As Boolean
+    ' True when Host is localhost or four decimal numbers, which Tcp connects to.
+    ' Nothing else is looked up, because a name lookup would block the loop. Checked
+    ' here, before a slot is taken, so that the refusal says what it always said.
+    Private Function CheckHost(ByVal Host As String, ByRef Why As String) As Boolean
         Dim k As Long
-        If LCase$(Host) = "localhost" Then
-            PutMem1 Sa + 4, 127
-            PutMem1 Sa + 5, 0
-            PutMem1 Sa + 6, 0
-            PutMem1 Sa + 7, 1
-            Return True
-        End If
+        If LCase$(Host) = "localhost" Then Return True
         Dim parts() As String = Split(Host, ".")
         If UBound(parts) <> 3 Then
             Why = "the host must be localhost or an IPv4 address"
@@ -1408,7 +1326,6 @@ Oops:
                 Why = "the host must be localhost or an IPv4 address"
                 Return False
             End If
-            PutMem1 Sa + 4 + k, v
         Next
         Return True
     End Function
