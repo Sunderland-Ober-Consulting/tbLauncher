@@ -42,9 +42,6 @@ Module RelayEvents
     Private Const LINE_MAX As Long = 300              ' a logged line's longest text
     Private Const HTML_COLOR As Long = 15395562       ' the output color whose text the page shows as HTML
 
-    Private Declare PtrSafe Function RevSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
-    Private Declare PtrSafe Function RevKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr) As Long
-
     ' per Relay conn index
     Private evDec() As CodecDecoder
     Private evRelay() As Long
@@ -230,7 +227,7 @@ Module RelayEvents
                 EndTracked "its last connection closed, and it has exited"
             Else
                 trOrphanChecks = 0
-                trOrphanTimer = RevSetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
+                trOrphanTimer = SetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
             End If
         End If
         Exit Sub
@@ -239,7 +236,7 @@ Module RelayEvents
     End Sub
 
     Private Sub StopOrphanTimer()
-        If trOrphanTimer <> 0 Then RevKillTimer 0, trOrphanTimer
+        If trOrphanTimer <> 0 Then KillTimer 0, trOrphanTimer
         trOrphanTimer = 0
     End Sub
 
@@ -247,7 +244,7 @@ Module RelayEvents
     ' exited, or once ORPHAN_CHECKS checks found it still running (the page left it); a connection that opens stops
     ' the checks (RevConnOpen).
     Private Sub OrphanTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
-        RevKillTimer 0, idEvent
+        KillTimer 0, idEvent
         If idEvent <> trOrphanTimer Then Exit Sub
         trOrphanTimer = 0
         On Error GoTo Failed
@@ -262,7 +259,7 @@ Module RelayEvents
             EndTracked "its connections all closed, and it still runs"
             Exit Sub
         End If
-        trOrphanTimer = RevSetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
+        trOrphanTimer = SetTimer(0, 0, ORPHAN_MS, AddressOf OrphanTick)
         Exit Sub
     Failed:
         RevStop "the compiler's end check"
@@ -584,16 +581,16 @@ Module RelayEvents
 
     Private Sub StartTimer(ByVal Ms As Long)
         StopTimer
-        trTimer = RevSetTimer(0, 0, Ms, AddressOf SettleTick)
+        trTimer = SetTimer(0, 0, Ms, AddressOf SettleTick)
     End Sub
 
     Private Sub StopTimer()
-        If trTimer <> 0 Then RevKillTimer 0, trTimer
+        If trTimer <> 0 Then KillTimer 0, trTimer
         trTimer = 0
     End Sub
 
     Private Sub SettleTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
-        RevKillTimer 0, idEvent
+        KillTimer 0, idEvent
         If idEvent <> trTimer Then Exit Sub
         trTimer = 0
         On Error GoTo Failed

@@ -47,15 +47,6 @@ Module CacheServer
     Private Const CS_PROCESS_TERMINATE As Long = 1
     Private Const CS_PROCESS_QUERY_LIMITED_INFORMATION As Long = &H1000
 
-    Private Declare PtrSafe Function CsIsProcessInJob Lib "kernel32" Alias "IsProcessInJob" (ByVal hProcess As LongPtr, ByVal hJob As LongPtr, ByRef Result As Long) As Long
-    Private Declare PtrSafe Function CsQueryInformationJobObject Lib "kernel32" Alias "QueryInformationJobObject" (ByVal hJob As LongPtr, ByVal InfoClass As Long, ByVal lpInfo As LongPtr, ByVal cbInfo As Long, ByVal lpReturnLength As LongPtr) As Long
-    Private Declare PtrSafe Function CsWaitNamedPipeW Lib "kernel32" Alias "WaitNamedPipeW" (ByVal lpNamedPipeName As LongPtr, ByVal nTimeOut As Long) As Long
-    Private Declare PtrSafe Function CsCreateNamedPipeW Lib "kernel32" Alias "CreateNamedPipeW" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
-    Private Declare PtrSafe Function CsOpenProcess Lib "kernel32" Alias "OpenProcess" (ByVal dwDesiredAccess As Long, ByVal bInheritHandle As Long, ByVal dwProcessId As Long) As LongPtr
-    Private Declare PtrSafe Sub CsSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
-    Private Declare PtrSafe Function CsCoCreateGuid Lib "ole32" Alias "CoCreateGuid" (ByVal pguid As LongPtr) As Long
-    Private Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
-
     Private cEnabled As Boolean = True
     Private cThreads As Long = 1
     Private cMayLlvm As Boolean
@@ -263,7 +254,7 @@ Module CacheServer
     ' True when the pipe exists: WaitNamedPipe fails with "file not found" only when there is no such pipe (a busy
     ' pipe times out with another error). It connects to nothing.
     Private Function PipeExists(ByVal Name As String) As Boolean
-        If CsWaitNamedPipeW(StrPtr(Name), 1) <> 0 Then Return True
+        If WaitNamedPipeW(StrPtr(Name), 1) <> 0 Then Return True
         Return Err.LastDllError <> ERROR_FILE_NOT_FOUND
     End Function
 
@@ -276,14 +267,14 @@ Module CacheServer
         cBreakFlag = False
         cOutside = True
         Dim inJob As Long
-        If CsIsProcessInJob(-1, 0, inJob) = 0 Then Exit Sub
+        If IsProcessInJob(-1, 0, inJob) = 0 Then Exit Sub
         If inJob = 0 Then Exit Sub
         cInJob = True
         cOutside = False
         Dim lim(0 To 143) As Byte
         Dim limSize As Long = 112
         If LenB(Of LongPtr) = 8 Then limSize = 144
-        If CsQueryInformationJobObject(0, JobObjectExtendedLimitInformation, VarPtr(lim(0)), limSize, 0) = 0 Then Exit Sub
+        If QueryInformationJobObject(0, JobObjectExtendedLimitInformation, VarPtr(lim(0)), limSize, 0) = 0 Then Exit Sub
         Dim flags As Long
         GetMem4 VarPtr(lim(0)) + 16, flags
         If (flags And JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) <> 0 Then
@@ -355,7 +346,7 @@ Module CacheServer
         Dim h As LongPtr
         Dim e As Long
         Do
-            h = CsCreateNamedPipeW(StrPtr(name), CS_PIPE_ACCESS_INBOUND Or CS_FIRST_PIPE_INSTANCE, CS_PIPE_REJECT_REMOTE_CLIENTS, CS_PIPE_UNLIMITED_INSTANCES, 512, 512, 0, 0)
+            h = CreateNamedPipeW(StrPtr(name), CS_PIPE_ACCESS_INBOUND Or CS_FIRST_PIPE_INSTANCE, CS_PIPE_REJECT_REMOTE_CLIENTS, CS_PIPE_UNLIMITED_INSTANCES, 512, 512, 0, 0)
             e = Err.LastDllError
             If h <> INVALID_HANDLE_VALUE Then
                 cLock = "held"
@@ -373,7 +364,7 @@ Module CacheServer
                 cLock = "timeout after " & CStr(LOCK_MS \ 1000) & " s"
                 Return 0
             End If
-            CsSleep LOCK_POLL_MS
+            Sleep LOCK_POLL_MS
         Loop
     End Function
 
@@ -423,7 +414,7 @@ Failed:
         If Not cOutside Then
             If StartViaWmi(cmd, pid, why) Then
                 cRoute = "wmi"
-                hProc = CsOpenProcess(CS_SYNCHRONIZE Or CS_PROCESS_QUERY_LIMITED_INFORMATION Or CS_PROCESS_TERMINATE, 0, pid)
+                hProc = OpenProcess(CS_SYNCHRONIZE Or CS_PROCESS_QUERY_LIMITED_INFORMATION Or CS_PROCESS_TERMINATE, 0, pid)
                 ok = True
             Else
                 cRoute = "wmi-failed"
@@ -482,7 +473,7 @@ Failed:
             End If
             If hProc = 0 Then
                 ' no handle (OpenProcess by pid failed): poll the pipe
-                CsSleep POLL_MS
+                Sleep POLL_MS
             ElseIf WaitForSingleObject(hProc, POLL_MS) = WAIT_OBJECT_0 Then
                 code = 0
                 GetExitCodeProcess hProc, code
@@ -511,8 +502,8 @@ Failed:
             Return False
         End If
         Dim msg(0 To 35) As Byte
-        CsCoCreateGuid VarPtr(msg(0))
-        CsCoCreateGuid VarPtr(msg(16))
+        CoCreateGuid VarPtr(msg(0))
+        CoCreateGuid VarPtr(msg(16))
         PutMem4 VarPtr(msg(32)), GetCurrentProcessId()
         Dim ev As LongPtr = CreateEventW(0, 1, 0, 0)
         Dim ov As OVERLAPPED

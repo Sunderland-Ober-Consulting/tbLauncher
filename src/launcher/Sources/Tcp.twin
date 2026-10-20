@@ -95,33 +95,6 @@ Module Tcp
     Private Const FD_CLOSE As Long = 32
     Private Const WSAEWOULDBLOCK As Long = 10035
 
-    ' ---- the Win32 this module calls (all Private) -----------------------------------
-
-    Private Declare PtrSafe Function TcWSAStartup Lib "ws2_32" Alias "WSAStartup" (ByVal wVersionRequested As Long, ByVal lpWSAData As LongPtr) As Long
-    Private Declare PtrSafe Function TcWSAGetLastError Lib "ws2_32" Alias "WSAGetLastError" () As Long
-    Private Declare PtrSafe Function TcWSAAsyncSelect Lib "ws2_32" Alias "WSAAsyncSelect" (ByVal s As LongPtr, ByVal hWnd As LongPtr, ByVal wMsg As Long, ByVal lEvent As Long) As Long
-    Private Declare PtrSafe Function tc_socket Lib "ws2_32" Alias "socket" (ByVal af As Long, ByVal stype As Long, ByVal protocol As Long) As LongPtr
-    Private Declare PtrSafe Function tc_bind Lib "ws2_32" Alias "bind" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByVal cbName As Long) As Long
-    Private Declare PtrSafe Function tc_listen Lib "ws2_32" Alias "listen" (ByVal s As LongPtr, ByVal backlog As Long) As Long
-    Private Declare PtrSafe Function tc_accept Lib "ws2_32" Alias "accept" (ByVal s As LongPtr, ByVal lpAddr As LongPtr, ByVal lpAddrLen As LongPtr) As LongPtr
-    Private Declare PtrSafe Function tc_connect Lib "ws2_32" Alias "connect" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByVal cbName As Long) As Long
-    Private Declare PtrSafe Function tc_getsockname Lib "ws2_32" Alias "getsockname" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByRef namelen As Long) As Long
-    Private Declare PtrSafe Function tc_send Lib "ws2_32" Alias "send" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
-    Private Declare PtrSafe Function tc_recv Lib "ws2_32" Alias "recv" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
-    Private Declare PtrSafe Function tc_shutdown Lib "ws2_32" Alias "shutdown" (ByVal s As LongPtr, ByVal how As Long) As Long
-    Private Declare PtrSafe Function tc_closesocket Lib "ws2_32" Alias "closesocket" (ByVal s As LongPtr) As Long
-    Private Declare PtrSafe Function tc_setsockopt Lib "ws2_32" Alias "setsockopt" (ByVal s As LongPtr, ByVal level As Long, ByVal optname As Long, ByVal lpVal As LongPtr, ByVal cbVal As Long) As Long
-
-    Private Declare PtrSafe Function TcGetModuleHandleW Lib "kernel32" Alias "GetModuleHandleW" (ByVal lpModuleName As LongPtr) As LongPtr
-    Private Declare PtrSafe Function TcRegisterClassExW Lib "user32" Alias "RegisterClassExW" (ByVal lpwcx As LongPtr) As Long
-    Private Declare PtrSafe Function TcCreateWindowExW Lib "user32" Alias "CreateWindowExW" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal X As Long, ByVal Y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
-    Private Declare PtrSafe Function TcDefWindowProcW Lib "user32" Alias "DefWindowProcW" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
-    Private Declare PtrSafe Function TcPostMessageW Lib "user32" Alias "PostMessageW" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
-    Private Declare PtrSafe Function TcSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
-    Private Declare PtrSafe Function TcKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
-    Private Declare PtrSafe Function TcQueryPerformanceCounter Lib "kernel32" Alias "QueryPerformanceCounter" (ByRef lpCount As LongLong) As Long
-    Private Declare PtrSafe Function TcQueryPerformanceFrequency Lib "kernel32" Alias "QueryPerformanceFrequency" (ByRef lpFrequency As LongLong) As Long
-
     Private Type TcWndClass
         cbSize As Long
         style As Long
@@ -199,33 +172,33 @@ Module Tcp
             Why = "too many sockets are open"
             Return 0
         End If
-        Dim s As LongPtr = tc_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        Dim s As LongPtr = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
         If s = INVALID_SOCKET Then
-            Why = "socket failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
+            Why = "socket failed (Winsock error " & CStr(WSAGetLastError()) & ")"
             Return 0
         End If
         Dim sa(0 To 15) As Byte
         LoopbackAddr sa, Port
-        If tc_bind(s, VarPtr(sa(0)), 16) <> 0 Then
-            Why = "bind to 127.0.0.1:" & CStr(Port) & " failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
-            tc_closesocket s
+        If bind(s, VarPtr(sa(0)), 16) <> 0 Then
+            Why = "bind to 127.0.0.1:" & CStr(Port) & " failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            closesocket s
             Return 0
         End If
         Dim n As Long = 16
-        If tc_getsockname(s, VarPtr(sa(0)), n) <> 0 Then
-            Why = "getsockname failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
-            tc_closesocket s
+        If getsockname(s, VarPtr(sa(0)), n) <> 0 Then
+            Why = "getsockname failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            closesocket s
             Return 0
         End If
         BoundPort = CLng(sa(2)) * 256 + sa(3)
-        If tc_listen(s, SOMAXCONN) <> 0 Then
-            Why = "listen failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
-            tc_closesocket s
+        If listen(s, SOMAXCONN) <> 0 Then
+            Why = "listen failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            closesocket s
             Return 0
         End If
-        If TcWSAAsyncSelect(s, hwndTcp, WM_APP_BASE + i, FD_ACCEPT) <> 0 Then
-            Why = "WSAAsyncSelect failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
-            tc_closesocket s
+        If WSAAsyncSelect(s, hwndTcp, WM_APP_BASE + i, FD_ACCEPT) <> 0 Then
+            Why = "WSAAsyncSelect failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            closesocket s
             Return 0
         End If
         socks(i).InUse = True
@@ -258,24 +231,24 @@ Module Tcp
             Why = "too many sockets are open"
             Return 0
         End If
-        Dim s As LongPtr = tc_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        Dim s As LongPtr = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
         If s = INVALID_SOCKET Then
-            Why = "socket failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
+            Why = "socket failed (Winsock error " & CStr(WSAGetLastError()) & ")"
             Return 0
         End If
         Dim one As Long = 1
-        tc_setsockopt s, IPPROTO_TCP, TCP_NODELAY, VarPtr(one), 4
-        If sndBuf > 0 Then tc_setsockopt s, SOL_SOCKET, SO_SNDBUF, VarPtr(sndBuf), 4
-        If TcWSAAsyncSelect(s, hwndTcp, WM_APP_BASE + i, FD_CONNECT Or FD_READ Or FD_WRITE Or FD_CLOSE) <> 0 Then
-            Why = "WSAAsyncSelect failed (Winsock error " & CStr(TcWSAGetLastError()) & ")"
-            tc_closesocket s
+        setsockopt s, IPPROTO_TCP, TCP_NODELAY, VarPtr(one), 4
+        If sndBuf > 0 Then setsockopt s, SOL_SOCKET, SO_SNDBUF, VarPtr(sndBuf), 4
+        If WSAAsyncSelect(s, hwndTcp, WM_APP_BASE + i, FD_CONNECT Or FD_READ Or FD_WRITE Or FD_CLOSE) <> 0 Then
+            Why = "WSAAsyncSelect failed (Winsock error " & CStr(WSAGetLastError()) & ")"
+            closesocket s
             Return 0
         End If
-        If tc_connect(s, VarPtr(sa(0)), 16) <> 0 Then
-            Dim e As Long = TcWSAGetLastError()
+        If Win32.connect(s, VarPtr(sa(0)), 16) <> 0 Then
+            Dim e As Long = WSAGetLastError()
             If e <> WSAEWOULDBLOCK Then
                 Why = "connect failed (Winsock error " & CStr(e) & ")"
-                tc_closesocket s
+                closesocket s
                 Return 0
             End If
         End If
@@ -404,11 +377,11 @@ Module Tcp
         If Not EnsureWindow(why) Then Exit Sub
         yieldMs = Ms
         If Ms > 0 Then
-            If qpcFreq = 0 Then TcQueryPerformanceFrequency qpcFreq
-            TcQueryPerformanceCounter lastBeat
-            TcSetTimer hwndTcp, TIMER_BEAT, BEAT_MS, 0
+            If qpcFreq = 0 Then QueryPerformanceFrequency qpcFreq
+            QueryPerformanceCounter lastBeat
+            SetTimer hwndTcp, TIMER_BEAT, BEAT_MS, 0
         Else
-            TcKillTimer hwndTcp, TIMER_BEAT
+            KillTimer hwndTcp, TIMER_BEAT
             ResumeReads
         End If
     End Sub
@@ -431,7 +404,7 @@ Module Tcp
         If hwndTcp <> 0 Then Return True
         If Not wsaStarted Then
             Dim wsa(0 To 511) As Byte
-            Dim r As Long = TcWSAStartup(514, VarPtr(wsa(0)))
+            Dim r As Long = WSAStartup(514, VarPtr(wsa(0)))
             If r <> 0 Then
                 Why = "WSAStartup failed (error " & CStr(r) & ")"
                 Return False
@@ -446,15 +419,15 @@ Module Tcp
         Dim cls As String = "TblaunchTcpWindow"
         wc.cbSize = LenB(wc)
         wc.lpfnWndProc = AddressOf TcpWndProc
-        wc.hInstance = TcGetModuleHandleW(0)
+        wc.hInstance = GetModuleHandleW(0)
         wc.lpszClassName = StrPtr(cls)
-        If (TcRegisterClassExW(VarPtr(wc)) And 65535) = 0 Then
+        If (RegisterClassExW(VarPtr(wc)) And 65535) = 0 Then
             If Err.LastDllError <> ERROR_CLASS_ALREADY_EXISTS Then
                 Why = "RegisterClassExW failed (error " & CStr(Err.LastDllError) & ")"
                 Return False
             End If
         End If
-        hwndTcp = TcCreateWindowExW(0, StrPtr(cls), StrPtr(cls), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, wc.hInstance, 0)
+        hwndTcp = CreateWindowExW(0, StrPtr(cls), StrPtr(cls), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, wc.hInstance, 0)
         If hwndTcp = 0 Then
             Why = "CreateWindowExW failed (error " & CStr(Err.LastDllError) & ")"
             Return False
@@ -473,14 +446,14 @@ Module Tcp
             DeliverFinish CLng(wParam)
             Return 0
         ElseIf uMsg = WM_TIMER And wParam = TIMER_BEAT Then
-            TcQueryPerformanceCounter lastBeat
+            QueryPerformanceCounter lastBeat
             If anyPaused Then ResumeReads
             Return 0
         ElseIf uMsg = WM_TIMER And wParam = TIMER_DRAIN Then
             DrainTick
             Return 0
         End If
-        Return TcDefWindowProcW(hWnd, uMsg, wParam, lParam)
+        Return DefWindowProcW(hWnd, uMsg, wParam, lParam)
 Oops:
         If Not faultSet Then Guard.Die "the window procedure (Tcp.twin)"
         Fault "the window procedure (Tcp.twin) raised error " & CStr(Err.Number) & ": " & Err.Description
@@ -548,7 +521,7 @@ Oops:
     Private Function Starved() As Boolean
         If anyPaused Then Return True
         Dim now As LongLong
-        TcQueryPerformanceCounter now
+        QueryPerformanceCounter now
         Return (now - lastBeat) * 1000 > CLngLng(yieldMs) * qpcFreq
     End Function
 
@@ -559,7 +532,7 @@ Oops:
         For i = 0 To MAX_SOCK - 1
             If socks(i).ReadPaused Then
                 socks(i).ReadPaused = False
-                If socks(i).InUse And socks(i).State <> TCP_CLOSED Then TcPostMessageW hwndTcp, WM_APP_BASE + i, socks(i).Sock, FD_READ
+                If socks(i).InUse And socks(i).State <> TCP_CLOSED Then PostMessageW hwndTcp, WM_APP_BASE + i, socks(i).Sock, FD_READ
             End If
         Next
     End Sub
@@ -601,7 +574,7 @@ Oops:
     End Sub
 
     Private Sub CloseSock(ByVal i As Long)
-        If socks(i).Sock <> 0 And socks(i).Sock <> INVALID_SOCKET Then tc_closesocket socks(i).Sock
+        If socks(i).Sock <> 0 And socks(i).Sock <> INVALID_SOCKET Then closesocket socks(i).Sock
         socks(i).Sock = 0
     End Sub
 
@@ -612,21 +585,21 @@ Oops:
     Private Sub OnAcceptEvent(ByVal i As Long)
         Dim lsock As LongPtr = socks(i).Sock
         Do
-            Dim s As LongPtr = tc_accept(lsock, 0, 0)
+            Dim s As LongPtr = accept(lsock, 0, 0)
             If s = INVALID_SOCKET Then Exit Do
             Dim j As Long = FreeSlot()
             If j < 0 Then
-                tc_closesocket s
+                closesocket s
                 Fault "listener tcp" & CStr(IdOf(i)) & " refused a connection: too many sockets are open"
                 Exit Do
             End If
             Dim one As Long = 1
-            tc_setsockopt s, IPPROTO_TCP, TCP_NODELAY, VarPtr(one), 4
+            setsockopt s, IPPROTO_TCP, TCP_NODELAY, VarPtr(one), 4
             ' The accepted socket has the listener's message and events until this call gives it its
             ' own; an FD_READ for bytes that came already is posted again by it.
-            If TcWSAAsyncSelect(s, hwndTcp, WM_APP_BASE + j, FD_READ Or FD_WRITE Or FD_CLOSE) <> 0 Then
-                Fault "WSAAsyncSelect failed on an accepted connection (Winsock error " & CStr(TcWSAGetLastError()) & ")"
-                tc_closesocket s
+            If WSAAsyncSelect(s, hwndTcp, WM_APP_BASE + j, FD_READ Or FD_WRITE Or FD_CLOSE) <> 0 Then
+                Fault "WSAAsyncSelect failed on an accepted connection (Winsock error " & CStr(WSAGetLastError()) & ")"
+                closesocket s
                 Exit Do
             End If
             socks(j).InUse = True
@@ -666,7 +639,7 @@ Oops:
         Dim n As Long
         Dim e As Long
         Do
-            n = tc_recv(s, VarPtr(socks(i).Rb(0)), RECV_CHUNK, 0)
+            n = recv(s, VarPtr(socks(i).Rb(0)), RECV_CHUNK, 0)
             If n > 0 Then
                 If Not socks(i).Draining Then CallData i, n
                 If socks(i).State = TCP_CLOSED Then Exit Do
@@ -675,7 +648,7 @@ Oops:
                 Finish i, ""
                 Exit Do
             Else
-                e = TcWSAGetLastError()
+                e = WSAGetLastError()
                 If e = WSAEWOULDBLOCK Then Exit Do
                 Finish i, "receiving failed (Winsock error " & CStr(e) & ")", TCP_END_RECV, e
                 Exit Do
@@ -696,12 +669,12 @@ Oops:
             socks(i).SqLen = 0
             Dim r As Long
             Do While n > 0
-                r = tc_send(socks(i).Sock, p, n, 0)
+                r = send(socks(i).Sock, p, n, 0)
                 If r > 0 Then
                     p += r
                     n -= r
                 Else
-                    Dim e As Long = TcWSAGetLastError()
+                    Dim e As Long = WSAGetLastError()
                     If r < 0 And e = WSAEWOULDBLOCK Then
                         sendBlocked += 1
                         Exit Do
@@ -743,11 +716,11 @@ Oops:
     Private Sub Flush(ByVal i As Long)
         Dim n As Long
         Do While socks(i).SqPos < socks(i).SqLen
-            n = tc_send(socks(i).Sock, VarPtr(socks(i).Sq(socks(i).SqPos)), socks(i).SqLen - socks(i).SqPos, 0)
+            n = send(socks(i).Sock, VarPtr(socks(i).Sq(socks(i).SqPos)), socks(i).SqLen - socks(i).SqPos, 0)
             If n > 0 Then
                 socks(i).SqPos += n
             Else
-                Dim e As Long = TcWSAGetLastError()
+                Dim e As Long = WSAGetLastError()
                 If n < 0 And e = WSAEWOULDBLOCK Then
                     sendBlocked += 1
                     Exit Sub
@@ -771,17 +744,17 @@ Oops:
     ' which can make the peer drop what this end sent last. Bytes that come meanwhile are read and dropped.
     Private Sub EndClosing(ByVal i As Long)
         If socks(i).Draining Then Exit Sub
-        If tc_shutdown(socks(i).Sock, SD_SEND) <> 0 Then
+        If shutdown(socks(i).Sock, SD_SEND) <> 0 Then
             Finish i, ""
             Exit Sub
         End If
-        If qpcFreq = 0 Then TcQueryPerformanceFrequency qpcFreq
+        If qpcFreq = 0 Then QueryPerformanceFrequency qpcFreq
         Dim now As LongLong
-        TcQueryPerformanceCounter now
+        QueryPerformanceCounter now
         socks(i).Draining = True
         socks(i).DrainUntil = now + qpcFreq * DRAIN_MAX_MS \ 1000
         drainCount += 1
-        If drainCount = 1 Then TcSetTimer hwndTcp, TIMER_DRAIN, DRAIN_TICK_MS, 0
+        If drainCount = 1 Then SetTimer hwndTcp, TIMER_DRAIN, DRAIN_TICK_MS, 0
         ' the peer may have closed already, with no event to come for it
         OnRead i, True
     End Sub
@@ -789,7 +762,7 @@ Oops:
     ' The drain timer: a closing socket whose peer has not ended within DRAIN_MAX_MS is closed now.
     Private Sub DrainTick()
         Dim now As LongLong
-        TcQueryPerformanceCounter now
+        QueryPerformanceCounter now
         Dim i As Long
         For i = 0 To MAX_SOCK - 1
             If socks(i).InUse And socks(i).Draining Then
@@ -813,10 +786,10 @@ Oops:
         If socks(i).Draining Then
             socks(i).Draining = False
             drainCount -= 1
-            If drainCount = 0 Then TcKillTimer hwndTcp, TIMER_DRAIN
+            If drainCount = 0 Then KillTimer hwndTcp, TIMER_DRAIN
         End If
         CloseSock i
-        If TcPostMessageW(hwndTcp, WM_TCP_FINISH, i, 0) = 0 Then
+        If PostMessageW(hwndTcp, WM_TCP_FINISH, i, 0) = 0 Then
             Fault "PostMessage failed (error " & CStr(Err.LastDllError) & "): tcp" & CStr(IdOf(i)) & "'s OnClose runs at once"
             DeliverFinish i
         End If

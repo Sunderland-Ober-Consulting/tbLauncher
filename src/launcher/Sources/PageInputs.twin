@@ -8,17 +8,15 @@ Module PageInputs
     Private Const RRF_RT_REG_SZ As Long = 2
     Private Const FILE_ATTRIBUTE_DIR As Long = &H10
 
-    Private Declare PtrSafe Function SsRegGetValue Lib "advapi32" Alias "RegGetValueW" (ByVal hKey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByVal pdwType As LongPtr, ByVal pvData As LongPtr, ByRef pcbData As Long) As Long
-
     ' IDESettings\LicenceKey, read only. "" when there is none.
     Public Function ReadLicence() As String
         Dim subKey As String = "Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings"
         Dim valueName As String = "LicenceKey"
         Dim cb As Long = 0
-        Dim rc As Long = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, 0, cb)
+        Dim rc As Long = RegGetValueW(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, 0, VarPtr(cb))
         If rc <> 0 Or cb < 2 Then Return ""
         Dim buf As String = String$(cb \ 2 + 1, vbNullChar)
-        rc = SsRegGetValue(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, StrPtr(buf), cb)
+        rc = RegGetValueW(HKEY_CURRENT_USER_VALUE, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_SZ, 0, StrPtr(buf), VarPtr(cb))
         If rc <> 0 Then Return ""
         Dim z As Long = InStr(buf, vbNullChar)
         If z > 0 Then Return Left$(buf, z - 1)

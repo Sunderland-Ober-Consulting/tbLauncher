@@ -156,7 +156,7 @@ Phase 2 scripts may match it).
 New `phase3/np1-options-check.mjs`, oracle tbrun/tbbuild on the same input:
 - `--llvm` vs `--compiler-options +llvm`: byte-identical `--json` apart from time fields.
 - the `Debug.Assert` evaluation-count probe through `run`: `+llvm`, `+optimize`, none, against `tbrun
-  --compiler-options` (same exit, same output). Needs a Professional/Ultimate licence (as 2a-llvm-check does).
+  --compiler-options` (same exit, same output). Needs a Professional/Ultimate licence (as `phase2/json-same.mjs --llvm` does).
 - the refusal: `--community --compiler-options +llvm` exit 2 for `run` and `build`; a project whose own settings
   name llvm: `run` exit 2, `build` exit 0 (tbrun/tbbuild do the same; compare).
 - `--build-timeout 2` on `bugs/filed/interface-extends-itself` once step 2 exists.
@@ -539,7 +539,7 @@ tbbuild/tbrun are slow; the cached oracle files cover the compile/build corpora.
    the option table must not add to it).
 3. Phase 3 build mode: `build-check.mjs`, `corpus-build-mode.mjs` (expected after steps 1 to 2: the two
    `interface-extends-itself` EXPLAINED entries retire; 238-pair totals unchanged otherwise), `build-regcheck.mjs`
-   (registry guard), `4c-cache-race.mjs`, `2a-llvm-check.mjs` (with `--compiler-options +llvm` as well as `--llvm`).
+   (registry guard), `4c-cache-race.mjs`, `phase2/json-same.mjs --llvm` (it replaces the retired `2a-llvm-check.mjs`; run `np1-options-check.mjs` for `--compiler-options +llvm`).
 4. Phase 3 run: `3-run-check.mjs` and `23a-run-check.mjs` (exit-code handling at `:526,579` assumes `3` for an
    unsettled run: check against step 2.3's change to 2), `5a-exe-check.mjs`, `4a-flood.mjs`, `7a-traceprint.mjs`,
    `7b-ivbprint.mjs`, `r11a-tests.mjs a|b|d` (broker).

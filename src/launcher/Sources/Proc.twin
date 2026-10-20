@@ -40,8 +40,6 @@ Module Proc
     Private Const STARTF_USESHOWWINDOW As Long = &H1
     Private Const SW_HIDE As Integer = 0
 
-    Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
-
     ' A compiler. Key is the compiler's own key, the 38-character braced GUID: it
     ' lets whoever holds it command the compiler, so it is never printed. The
     ' handles are Proc's.

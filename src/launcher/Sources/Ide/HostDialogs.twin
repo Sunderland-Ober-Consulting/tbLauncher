@@ -44,12 +44,6 @@ Module HostDialogs
         iImage As Long
     End Type
 
-    Private Declare PtrSafe Function GetOpenFileNameW Lib "comdlg32" (ByRef ofn As OPENFILENAMEW) As Long
-    Private Declare PtrSafe Function GetSaveFileNameW Lib "comdlg32" (ByRef ofn As OPENFILENAMEW) As Long
-    Private Declare PtrSafe Function SHBrowseForFolderW Lib "shell32" (ByRef bi As BROWSEINFOW) As LongPtr
-    Private Declare PtrSafe Function SHGetPathFromIDListW Lib "shell32" (ByVal pidl As LongPtr, ByVal pszPath As LongPtr) As Long
-    Private Declare PtrSafe Sub CoTaskMemFree Lib "ole32" (ByVal pv As LongPtr)
-
     Private Const OFN_OVERWRITEPROMPT As Long = &H2
     Private Const OFN_HIDEREADONLY As Long = &H4
     Private Const OFN_ALLOWMULTISELECT As Long = &H200
@@ -85,7 +79,7 @@ Module HostDialogs
         ofn.lpstrTitle = StrPtr(Title)
         ofn.Flags = OFN_EXPLORER Or OFN_FILEMUSTEXIST Or OFN_PATHMUSTEXIST Or OFN_HIDEREADONLY
         If Multi Then ofn.Flags = ofn.Flags Or OFN_ALLOWMULTISELECT
-        If GetOpenFileNameW(ofn) = 0 Then Return ""
+        If GetOpenFileNameW(VarPtr(ofn)) = 0 Then Return ""
         ' One file: the path, then two NULs. Several: the folder, NUL, each name, NUL, then a second NUL.
         Dim parts() As String = Split(Left$(fileBuf, InStr(fileBuf, vbNullChar & vbNullChar) - 1), vbNullChar)
         If UBound(parts) = 0 Then Return parts(0)
@@ -108,7 +102,7 @@ Module HostDialogs
         ofn.lpstrTitle = StrPtr(Title)
         ofn.lpstrDefExt = StrPtr(DefaultExt)
         ofn.Flags = OFN_EXPLORER Or OFN_PATHMUSTEXIST Or OFN_HIDEREADONLY Or OFN_OVERWRITEPROMPT
-        If GetSaveFileNameW(ofn) = 0 Then Return ""
+        If GetSaveFileNameW(VarPtr(ofn)) = 0 Then Return ""
         Return Left$(fileBuf, InStr(fileBuf, vbNullChar) - 1)
     End Function
 
@@ -122,7 +116,7 @@ Module HostDialogs
         bi.pszDisplayName = StrPtr(display)
         bi.lpszTitle = StrPtr(Title)
         bi.ulFlags = BIF_RETURNONLYFSDIRS Or BIF_NEWDIALOGSTYLE
-        Dim pidl As LongPtr = SHBrowseForFolderW(bi)
+        Dim pidl As LongPtr = SHBrowseForFolderW(VarPtr(bi))
         If pidl = 0 Then Return ""
         Dim path As String = String$(MAX_PATH_W, vbNullChar)
         Dim ok As Long = SHGetPathFromIDListW(pidl, StrPtr(path))

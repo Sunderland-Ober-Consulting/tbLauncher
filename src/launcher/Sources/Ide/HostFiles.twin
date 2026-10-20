@@ -4,11 +4,6 @@
 ' queue that a thread timer drains on the message loop.
 Module HostFiles
 
-    Private Declare PtrSafe Function ExpandEnvironmentStringsW Lib "kernel32" (ByVal lpSrc As LongPtr, ByVal lpDst As LongPtr, ByVal nSize As Long) As Long
-    Private Declare PtrSafe Function SHCreateDirectoryExW Lib "shell32" (ByVal hwnd As LongPtr, ByVal pszPath As LongPtr, ByVal psa As LongPtr) As Long
-    Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
-    Private Declare PtrSafe Function KillTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr) As Long
-
     Private laterActions As New Collection
     Private laterArgs As New Collection
     Private laterTimer As LongPtr

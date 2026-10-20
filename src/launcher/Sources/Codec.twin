@@ -349,8 +349,6 @@ Module Codec
         fkB64 = 6          ' base64 text
     End Enum
 
-    Private Declare PtrSafe Sub CodecMove Lib "kernel32" Alias "RtlMoveMemory" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
-
     Private rootNames() As String
     Private rootShapes() As Long
     Private fsNames() As String
@@ -480,7 +478,7 @@ Module Codec
         If start < 0 Or start + count > ByteCount(src) Then Fail "a slice runs past the frame"
         Dim out() As Byte
         ReDim out(count - 1)
-        CodecMove VarPtr(out(0)), VarPtr(src(start)), count
+        RtlMoveMemory VarPtr(out(0)), VarPtr(src(start)), count
         Return out
     End Function
 
@@ -527,7 +525,7 @@ Module Codec
 
     Private Sub PutBytes(ByRef dst() As Byte, ByVal pos As Long, ByRef src() As Byte)
         Dim n As Long = ByteCount(src)
-        If n > 0 Then CodecMove VarPtr(dst(pos)), VarPtr(src(LBound(src))), n
+        If n > 0 Then RtlMoveMemory VarPtr(dst(pos)), VarPtr(src(LBound(src))), n
     End Sub
 
     ' --- fields --------------------------------------------------------------------------

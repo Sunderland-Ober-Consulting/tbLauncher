@@ -52,9 +52,6 @@ Module Pack
     Private incCount As Long
     Private incRoot As String
 
-    Private Declare PtrSafe Function PkMoveFile Lib "kernel32" Alias "MoveFileExW" (ByVal lpExistingFileName As LongPtr, ByVal lpNewFileName As LongPtr, ByVal dwFlags As Long) As Long
-    Private Declare PtrSafe Function PkDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
-
     ' Makes the file at Path hold Data, for compile's --import. A file that is not there is created. One
     ' that holds exactly Data is left as it is, not even its modified time changes. One that differs is
     ' refused, or with Overwrite replaced: the new bytes are written beside it and moved over it, so a
@@ -93,12 +90,12 @@ Module Pack
         End If
         Dim tmp As String = Path & "." & CStr(GetCurrentProcessId()) & ".tmp"
         If Not WriteNewFile(tmp, Data, Why) Then
-            PkDeleteFile StrPtr(Wide(tmp))
+            DeleteFileW StrPtr(Wide(tmp))
             Return False
         End If
-        If PkMoveFile(StrPtr(Wide(tmp)), StrPtr(Wide(Path)), 1) = 0 Then
+        If MoveFileExW(StrPtr(Wide(tmp)), StrPtr(Wide(Path)), 1) = 0 Then
             Why = "cannot replace " & Path & " (error " & CStr(Err.LastDllError) & ")"
-            PkDeleteFile StrPtr(Wide(tmp))
+            DeleteFileW StrPtr(Wide(tmp))
             Return False
         End If
         Return True

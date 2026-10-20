@@ -60,44 +60,6 @@ Module ExeRun
         dwThreadId As Long
     End Type
 
-    Private Declare PtrSafe Function ExCreateDesktop Lib "user32" Alias "CreateDesktopW" (ByVal lpszDesktop As LongPtr, ByVal lpszDevice As LongPtr, ByVal pDevmode As LongPtr, ByVal dwFlags As Long, ByVal dwDesiredAccess As Long, ByVal lpsa As LongPtr) As LongPtr
-    Private Declare PtrSafe Function ExOpenDesktop Lib "user32" Alias "OpenDesktopW" (ByVal lpszDesktop As LongPtr, ByVal dwFlags As Long, ByVal fInherit As Long, ByVal dwDesiredAccess As Long) As LongPtr
-    Private Declare PtrSafe Function ExCloseDesktop Lib "user32" Alias "CloseDesktop" (ByVal hDesktop As LongPtr) As Long
-    Private Declare PtrSafe Function ExEnumDesktopWindows Lib "user32" Alias "EnumDesktopWindows" (ByVal hDesktop As LongPtr, ByVal lpfn As LongPtr, ByVal lParam As LongPtr) As Long
-    Private Declare PtrSafe Function ExEnumChildWindows Lib "user32" Alias "EnumChildWindows" (ByVal hWndParent As LongPtr, ByVal lpfn As LongPtr, ByVal lParam As LongPtr) As Long
-    Private Declare PtrSafe Function ExIsWindowVisible Lib "user32" Alias "IsWindowVisible" (ByVal hWnd As LongPtr) As Long
-    Private Declare PtrSafe Function ExGetClassName Lib "user32" Alias "GetClassNameW" (ByVal hWnd As LongPtr, ByVal lpClassName As LongPtr, ByVal nMaxCount As Long) As Long
-    Private Declare PtrSafe Function ExGetWindowText Lib "user32" Alias "GetWindowTextW" (ByVal hWnd As LongPtr, ByVal lpString As LongPtr, ByVal nMaxCount As Long) As Long
-    Private Declare PtrSafe Function ExGetDlgItem Lib "user32" Alias "GetDlgItem" (ByVal hDlg As LongPtr, ByVal nIDDlgItem As Long) As LongPtr
-    Private Declare PtrSafe Function ExPostMessage Lib "user32" Alias "PostMessageW" (ByVal hWnd As LongPtr, ByVal Msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
-    Private Declare PtrSafe Function ExCreateProcess Lib "kernel32" Alias "CreateProcessW" (ByVal lpApplicationName As LongPtr, ByVal lpCommandLine As LongPtr, ByVal lpProcessAttributes As LongPtr, ByVal lpThreadAttributes As LongPtr, ByVal bInheritHandles As Long, ByVal dwCreationFlags As Long, ByVal lpEnvironment As LongPtr, ByVal lpCurrentDirectory As LongPtr, ByVal lpStartupInfo As LongPtr, ByVal lpProcessInformation As LongPtr) As Long
-    Private Declare PtrSafe Function ExCreateJob Lib "kernel32" Alias "CreateJobObjectW" (ByVal lpJobAttributes As LongPtr, ByVal lpName As LongPtr) As LongPtr
-    Private Declare PtrSafe Function ExSetJobInfo Lib "kernel32" Alias "SetInformationJobObject" (ByVal hJob As LongPtr, ByVal InfoClass As Long, ByVal lpInfo As LongPtr, ByVal cbInfo As Long) As Long
-    Private Declare PtrSafe Function ExAssignJob Lib "kernel32" Alias "AssignProcessToJobObject" (ByVal hJob As LongPtr, ByVal hProcess As LongPtr) As Long
-    Private Declare PtrSafe Function ExTerminateJob Lib "kernel32" Alias "TerminateJobObject" (ByVal hJob As LongPtr, ByVal uExitCode As Long) As Long
-    Private Declare PtrSafe Function ExResumeThread Lib "kernel32" Alias "ResumeThread" (ByVal hThread As LongPtr) As Long
-    Private Declare PtrSafe Function ExWait Lib "kernel32" Alias "WaitForSingleObject" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
-    Private Declare PtrSafe Function ExGetExitCode Lib "kernel32" Alias "GetExitCodeProcess" (ByVal hProcess As LongPtr, ByRef lpExitCode As Long) As Long
-    Private Declare PtrSafe Function ExGetProcessTimes Lib "kernel32" Alias "GetProcessTimes" (ByVal hProcess As LongPtr, ByRef lpCreation As LongLong, ByRef lpExit As LongLong, ByRef lpKernel As LongLong, ByRef lpUser As LongLong) As Long
-    Private Declare PtrSafe Function ExCloseHandle Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
-    Private Declare PtrSafe Function ExSetEnv Lib "kernel32" Alias "SetEnvironmentVariableW" (ByVal lpName As LongPtr, ByVal lpValue As LongPtr) As Long
-    Private Declare PtrSafe Function ExSetErrorMode Lib "kernel32" Alias "SetErrorMode" (ByVal uMode As Long) As Long
-    Private Declare PtrSafe Function ExGetTempPath Lib "kernel32" Alias "GetTempPathW" (ByVal nBufferLength As Long, ByVal lpBuffer As LongPtr) As Long
-    Private Declare PtrSafe Function ExDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
-    Private Declare PtrSafe Function ExGetCurrentPid Lib "kernel32" Alias "GetCurrentProcessId" () As Long
-    Private Declare PtrSafe Sub ExSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
-    Private Declare PtrSafe Function ExTick Lib "kernel32" Alias "GetTickCount64" () As LongLong
-    Private Declare PtrSafe Function ExSystemTimeToFileTime Lib "kernel32" Alias "SystemTimeToFileTime" (ByVal lpSystemTime As LongPtr, ByRef lpFileTime As LongLong) As Long
-    Private Declare PtrSafe Function ExEvtQuery Lib "wevtapi" Alias "EvtQuery" (ByVal Session As LongPtr, ByVal Path As LongPtr, ByVal Query As LongPtr, ByVal Flags As Long) As LongPtr
-    Private Declare PtrSafe Function ExEvtNext Lib "wevtapi" Alias "EvtNext" (ByVal ResultSet As LongPtr, ByVal EventsSize As Long, ByRef Events As LongPtr, ByVal Timeout As Long, ByVal Flags As Long, ByRef Returned As Long) As Long
-    Private Declare PtrSafe Function ExEvtRender Lib "wevtapi" Alias "EvtRender" (ByVal Context As LongPtr, ByVal Fragment As LongPtr, ByVal Flags As Long, ByVal BufferSize As Long, ByVal Buffer As LongPtr, ByRef BufferUsed As Long, ByRef PropertyCount As Long) As Long
-    Private Declare PtrSafe Function ExEvtClose Lib "wevtapi" Alias "EvtClose" (ByVal Obj As LongPtr) As Long
-
-    Private Declare PtrSafe Function ExCreateFile Lib "kernel32" Alias "CreateFileW" (ByVal lpFileName As LongPtr, ByVal dwDesiredAccess As Long, ByVal dwShareMode As Long, ByVal lpSecurityAttributes As LongPtr, ByVal dwCreationDisposition As Long, ByVal dwFlagsAndAttributes As Long, ByVal hTemplateFile As LongPtr) As LongPtr
-    Private Declare PtrSafe Function ExReadFile Lib "kernel32" Alias "ReadFile" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByRef lpNumberOfBytesRead As Long, ByVal lpOverlapped As LongPtr) As Long
-    Private Declare PtrSafe Function ExGetFileSizeEx Lib "kernel32" Alias "GetFileSizeEx" (ByVal hFile As LongPtr, ByRef lpFileSize As LongLong) As Long
-    Private Declare PtrSafe Function ExSetFilePointerEx Lib "kernel32" Alias "SetFilePointerEx" (ByVal hFile As LongPtr, ByVal liDistanceToMove As LongLong, ByVal lpNewFilePointer As LongPtr, ByVal dwMoveMethod As Long) As Long
-
     ' How much of an exe's output file is read (ReadOutput): the first and the last of it.
     Private Const OUT_HEAD_BYTES As Long = 8388608
     Private Const OUT_TAIL_BYTES As Long = 8388608
@@ -156,12 +118,12 @@ Module ExeRun
 
         ' the file TbRun.Out appends to
         Dim tmp As String = Space$(520)
-        Dim tn As Long = ExGetTempPath(520, StrPtr(tmp))
-        Dim outFile As String = Left$(tmp, tn) & "tblaunch-exe-" & CStr(ExGetCurrentPid()) & "-" & CStr(ExTick() And &HFFFFFF) & ".txt"
-        ExDeleteFile StrPtr(outFile)
+        Dim tn As Long = GetTempPathW(520, StrPtr(tmp))
+        Dim outFile As String = Left$(tmp, tn) & "tblaunch-exe-" & CStr(GetCurrentProcessId()) & "-" & CStr(GetTickCount64() And &HFFFFFF) & ".txt"
+        DeleteFileW StrPtr(outFile)
 
         ' the job, with KILL_ON_JOB_CLOSE (JOBOBJECT_EXTENDED_LIMIT_INFORMATION: 112 bytes on win32, 144 on win64)
-        Dim hJob As LongPtr = ExCreateJob(0, 0)
+        Dim hJob As LongPtr = CreateJobObjectW(0, 0)
         If hJob = 0 Then
             Why = "CreateJobObjectW failed (error " & CStr(Err.LastDllError) & ")"
             Return False
@@ -170,9 +132,9 @@ Module ExeRun
         Dim limSize As Long = 112
         If LenB(Of LongPtr) = 8 Then limSize = 144
         PutMem4 VarPtr(lim(0)) + 16, KILL_ON_CLOSE
-        If ExSetJobInfo(hJob, 9, VarPtr(lim(0)), limSize) = 0 Then
+        If SetInformationJobObject(hJob, 9, VarPtr(lim(0)), limSize) = 0 Then
             Why = "SetInformationJobObject failed (error " & CStr(Err.LastDllError) & ")"
-            ExCloseHandle hJob
+            CloseHandle hJob
             Return False
         End If
 
@@ -186,7 +148,7 @@ Module ExeRun
         Dim slot As Long
         Dim lWhy As String
         If BrokerClient.TakeLease("tblaunch run --exe " & BaseName(Exe), slot, deskName, leaseId, lWhy) Then
-            hDesk = ExOpenDesktop(StrPtr(deskName), 0, 0, GENERIC_ALL_ACCESS)
+            hDesk = OpenDesktopW(StrPtr(deskName), 0, 0, GENERIC_ALL_ACCESS)
             If hDesk <> 0 Then
                 leased = True
                 If Trace.IsOn() Then Trace.Log "exe: broker lease " & CStr(leaseId) & ", slot " & CStr(slot) & ", desktop " & deskName
@@ -201,11 +163,11 @@ Module ExeRun
             ' TB_BROKER=off is what the caller asked for; any other reason is said on stderr as well.
             If lWhy <> "TB_BROKER=off" Then StdIo.ErrOut "tblaunch: no broker (" & lWhy & "); the exe runs on a desktop of its own"
             desktopSeq += 1
-            deskName = "tblaunch-exe-" & CStr(ExGetCurrentPid()) & "-" & CStr(desktopSeq)
-            hDesk = ExCreateDesktop(StrPtr(deskName), 0, 0, 0, GENERIC_ALL_ACCESS, 0)
+            deskName = "tblaunch-exe-" & CStr(GetCurrentProcessId()) & "-" & CStr(desktopSeq)
+            hDesk = CreateDesktopW(StrPtr(deskName), 0, 0, 0, GENERIC_ALL_ACCESS, 0)
             If hDesk = 0 Then
                 Why = "CreateDesktopW failed (error " & CStr(Err.LastDllError) & ")"
-                ExCloseHandle hJob
+                CloseHandle hJob
                 Return False
             End If
             If Trace.IsOn() Then Trace.Log "exe: own desktop " & deskName
@@ -220,27 +182,27 @@ Module ExeRun
         Dim cmdBytes() As Byte
         ReDim cmdBytes(Len(cmd) * 2 + 1)
         RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(cmd), Len(cmd) * 2
-        ExSetEnv StrPtr("TBRUN_OUT"), StrPtr(outFile)
-        Dim oldMode As Long = ExSetErrorMode(0)
-        Dim made As Long = ExCreateProcess(StrPtr(Exe), VarPtr(cmdBytes(0)), 0, 0, 0, CREATE_SUSPENDED_FLAG Or CREATE_NO_WINDOW_FLAG, 0, StrPtr(exeDir), VarPtr(si), VarPtr(pi))
+        SetEnvironmentVariableW StrPtr("TBRUN_OUT"), StrPtr(outFile)
+        Dim oldMode As Long = SetErrorMode(0)
+        Dim made As Long = CreateProcessW(StrPtr(Exe), VarPtr(cmdBytes(0)), 0, 0, 0, CREATE_SUSPENDED_FLAG Or CREATE_NO_WINDOW_FLAG, 0, StrPtr(exeDir), VarPtr(si), VarPtr(pi))
         Dim e As Long = Err.LastDllError
-        ExSetErrorMode oldMode
-        ExSetEnv StrPtr("TBRUN_OUT"), 0
+        SetErrorMode oldMode
+        SetEnvironmentVariableW StrPtr("TBRUN_OUT"), 0
         If made = 0 Then
             Why = "CreateProcessW failed for " & Exe & " (error " & CStr(e) & ")"
-            ExCloseDesktop hDesk
+            CloseDesktop hDesk
             If leased Then BrokerClient.ReleaseLease leaseId, lWhy
-            ExCloseHandle hJob
+            CloseHandle hJob
             Return False
         End If
-        If ExAssignJob(hJob, pi.hProcess) = 0 Then
+        If AssignProcessToJobObject(hJob, pi.hProcess) = 0 Then
             Why = "AssignProcessToJobObject failed (error " & CStr(Err.LastDllError) & ")"
             TerminateProcess pi.hProcess, 1
-            ExCloseHandle pi.hThread
-            ExCloseHandle pi.hProcess
-            ExCloseDesktop hDesk
+            CloseHandle pi.hThread
+            CloseHandle pi.hProcess
+            CloseDesktop hDesk
             If leased Then BrokerClient.ReleaseLease leaseId, lWhy
-            ExCloseHandle hJob
+            CloseHandle hJob
             Return False
         End If
         ' the lease is kept for as long as the exe runs (the process is suspended, so it has not ended yet)
@@ -248,22 +210,22 @@ Module ExeRun
             If Not BrokerClient.HoldLease(leaseId, pi.dwProcessId, lWhy) Then Session.AddNote "the broker did not take the hold on the exe: " & lWhy
         End If
         rStarted = True
-        Dim t0 As LongLong = ExTick()
+        Dim t0 As LongLong = GetTickCount64()
         rT0 = Proc.NowTicks()
-        ExResumeThread pi.hThread
-        ExCloseHandle pi.hThread
+        ResumeThread pi.hThread
+        CloseHandle pi.hThread
 
         ' the wait, in steps, closing boxes between them
         Dim seen() As LongPtr
         Dim seenCount As Long = 0
         ReDim seen(0)
         Do
-            If ExWait(pi.hProcess, WAIT_STEP_MS) = 0 Then Exit Do
+            If WaitForSingleObject(pi.hProcess, WAIT_STEP_MS) = 0 Then Exit Do
             CloseBoxes hDesk, seen, seenCount
-            If ExTick() - t0 >= TimeoutMs Then
+            If GetTickCount64() - t0 >= TimeoutMs Then
                 rTimedOut = True
-                ExTerminateJob hJob, 1
-                ExWait pi.hProcess, 5000
+                TerminateJobObject hJob, 1
+                WaitForSingleObject pi.hProcess, 5000
                 Exit Do
             End If
         Loop
@@ -272,25 +234,25 @@ Module ExeRun
         Dim ex As LongLong
         Dim kt As LongLong
         Dim ut As LongLong
-        ExGetProcessTimes pi.hProcess, created, ex, kt, ut
+        GetProcessTimes pi.hProcess, created, ex, kt, ut
         If Not rTimedOut Then
-            ExGetExitCode pi.hProcess, rExit
+            GetExitCodeProcess pi.hProcess, rExit
             ' a box may have opened in the last step
             CloseBoxes hDesk, seen, seenCount
             Dim tries As Long = 0
             Do
-                If ReadFault(Exe, created, CLng(ExTick() - t0)) Then Exit Do
+                If ReadFault(Exe, created, CLng(GetTickCount64() - t0)) Then Exit Do
                 If rExit >= 0 Or tries >= FAULT_RETRIES Then Exit Do
                 tries += 1
-                ExSleep FAULT_RETRY_MS
+                Sleep FAULT_RETRY_MS
             Loop
         End If
-        ExCloseHandle pi.hProcess
-        ExCloseDesktop hDesk
+        CloseHandle pi.hProcess
+        CloseDesktop hDesk
         If leased Then BrokerClient.ReleaseLease leaseId, lWhy
-        ExCloseHandle hJob
+        CloseHandle hJob
         ReadOutput outFile
-        ExDeleteFile StrPtr(outFile)
+        DeleteFileW StrPtr(outFile)
         Return True
     End Function
 
@@ -323,13 +285,13 @@ Module ExeRun
 
     Private Function ClassOf(ByVal hWnd As LongPtr) As String
         Dim s As String = Space$(256)
-        Dim n As Long = ExGetClassName(hWnd, StrPtr(s), 256)
+        Dim n As Long = GetClassNameW(hWnd, StrPtr(s), 256)
         Return Left$(s, n)
     End Function
 
     Private Function TextOf(ByVal hWnd As LongPtr) As String
         Dim s As String = Space$(4096)
-        Dim n As Long = ExGetWindowText(hWnd, StrPtr(s), 4096)
+        Dim n As Long = GetWindowTextW(hWnd, StrPtr(s), 4096)
         Return Left$(s, n)
     End Function
 
@@ -337,7 +299,7 @@ Module ExeRun
     ' once it is gone, since handles are reused.
     Private Sub CloseBoxes(ByVal hDesk As LongPtr, ByRef Seen() As LongPtr, ByRef SeenCount As Long)
         topCount = 0
-        ExEnumDesktopWindows hDesk, AddressOf EnumTopCb, 0
+        EnumDesktopWindows hDesk, AddressOf EnumTopCb, 0
         Dim fresh() As LongPtr
         Dim freshCount As Long = 0
         ReDim fresh(0)
@@ -357,20 +319,20 @@ Module ExeRun
                 If Seen(k) = tops(i) Then known = True
             Next
             If Not known Then
-                If ExIsWindowVisible(tops(i)) <> 0 And ClassOf(tops(i)) = "#32770" Then
+                If IsWindowVisible(tops(i)) <> 0 And ClassOf(tops(i)) = "#32770" Then
                     childText = ""
                     childFirst = 0
-                    ExEnumChildWindows tops(i), AddressOf EnumChildCb, 0
+                    EnumChildWindows tops(i), AddressOf EnumChildCb, 0
                     AddBox TextOf(tops(i)), childText
-                    Dim ok As LongPtr = ExGetDlgItem(tops(i), 1)
+                    Dim ok As LongPtr = GetDlgItem(tops(i), 1)
                     Dim btn As LongPtr = childFirst
                     If ok <> 0 Then
                         If ClassOf(ok) = "Button" Then btn = ok
                     End If
                     If btn <> 0 Then
-                        ExPostMessage btn, &HF5, 0, 0
+                        PostMessageW btn, &HF5, 0, 0
                     Else
-                        ExPostMessage tops(i), &H10, 0, 0
+                        PostMessageW tops(i), &H10, 0, 0
                     End If
                     ReDim Preserve Seen(SeenCount)
                     Seen(SeenCount) = tops(i)
@@ -407,7 +369,7 @@ Module ExeRun
     Private Function ReadFault(ByVal ExePath As String, ByVal Created As LongLong, ByVal ElapsedMs As Long) As Boolean
         Dim q As String = "*[System[Provider[@Name='Application Error'] and (EventID=1000) and TimeCreated[timediff(@SystemTime) <= " & CStr(ElapsedMs + 5000) & "]]]"
         Dim ch As String = "Application"
-        Dim hRes As LongPtr = ExEvtQuery(0, StrPtr(ch), StrPtr(q), &H1 Or &H100)
+        Dim hRes As LongPtr = EvtQuery(0, StrPtr(ch), StrPtr(q), &H1 Or &H100)
         If hRes = 0 Then Return False
         Dim want As String = LCase$(ExePath)
         Dim found As Boolean = False
@@ -418,25 +380,25 @@ Module ExeRun
             got = 0
             ' 3000 ms: a short wait (100 ms was tried) times out before the first record of a busy log, which ends the
             ' loop as if the log held no more; the end of the results returns at once
-            If ExEvtNext(hRes, 1, hEvt, 3000, 0, got) = 0 Then Exit Do
+            If EvtNext(hRes, 1, hEvt, 3000, 0, got) = 0 Then Exit Do
             If got = 0 Then Exit Do
             Dim used As Long = 0
             Dim props As Long = 0
-            ExEvtRender 0, hEvt, 1, 0, 0, used, props
+            EvtRender 0, hEvt, 1, 0, 0, used, props
             If used > 0 Then
                 Dim buf() As Byte
                 ReDim buf(used - 1)
-                If ExEvtRender(0, hEvt, 1, used, VarPtr(buf(0)), used, props) <> 0 Then
+                If EvtRender(0, hEvt, 1, used, VarPtr(buf(0)), used, props) <> 0 Then
                     Dim xml As String
                     xml = buf
                     xml = Left$(xml, used \ 2)
                     If EventMatches(xml, want, Created) Then found = True
                 End If
             End If
-            ExEvtClose hEvt
+            EvtClose hEvt
             If found Then Exit Do
         Loop
-        ExEvtClose hRes
+        EvtClose hRes
         Return found
     End Function
 
@@ -454,7 +416,7 @@ Module ExeRun
         st(6) = CInt(Mid$(stamp, 18, 2))
         st(7) = CInt(Mid$(stamp, 21, 3))
         Dim ft As LongLong
-        If ExSystemTimeToFileTime(VarPtr(st(0)), ft) = 0 Then Return False
+        If SystemTimeToFileTime(VarPtr(st(0)), ft) = 0 Then Return False
         If ft < Created Then Return False
         Dim data() As String
         Dim n As Long = 0
@@ -529,7 +491,7 @@ Module ExeRun
         Dim got As Long
         Do While done < Count
             got = 0
-            If ExReadFile(H, VarPtr(Buf(Offset)) + done, Count - done, got, 0) = 0 Then Return False
+            If ReadFile(H, VarPtr(Buf(Offset)) + done, Count - done, got, 0) = 0 Then Return False
             If got = 0 Then Return False
             done += got
         Loop
@@ -542,20 +504,20 @@ Module ExeRun
     Private Function ReadEnds(ByVal Path As String, ByVal HeadMax As Long, ByVal TailMax As Long, ByRef Data() As Byte, ByRef Size As Long, ByRef Dropped As LongLong, ByRef Why As String) As Boolean
         Dropped = 0
         Size = 0
-        Dim h As LongPtr = ExCreateFile(StrPtr(Path), &H80000000, 3, 0, 3, &H80, 0)
+        Dim h As LongPtr = CreateFileW(StrPtr(Path), &H80000000, 3, 0, 3, &H80, 0)
         If h = -1 Then
             Why = "cannot open " & Path & " (error " & CStr(Err.LastDllError) & ")"
             Return False
         End If
         Dim total As LongLong
-        If ExGetFileSizeEx(h, total) = 0 Then
+        If GetFileSizeEx(h, total) = 0 Then
             Why = "cannot read the size of " & Path
-            ExCloseHandle h
+            CloseHandle h
             Return False
         End If
         If total <= 0 Then
             Why = Path & " is empty"
-            ExCloseHandle h
+            CloseHandle h
             Return False
         End If
         If total <= CLngLng(HeadMax) + CLngLng(TailMax) Then
@@ -563,11 +525,11 @@ Module ExeRun
             ReDim Data(Size - 1)
             If Not ReadExactly(h, Data, 0, Size) Then
                 Why = "cannot read " & Path
-                ExCloseHandle h
+                CloseHandle h
                 Size = 0
                 Return False
             End If
-            ExCloseHandle h
+            CloseHandle h
             Return True
         End If
         Dim head() As Byte
@@ -575,9 +537,9 @@ Module ExeRun
         ReDim head(HeadMax - 1)
         ReDim tail(TailMax - 1)
         Dim ok As Boolean = ReadExactly(h, head, 0, HeadMax)
-        If ok Then ok = (ExSetFilePointerEx(h, total - TailMax, 0, 0) <> 0)
+        If ok Then ok = (SetFilePointerEx(h, total - TailMax, 0, 0) <> 0)
         If ok Then ok = ReadExactly(h, tail, 0, TailMax)
-        ExCloseHandle h
+        CloseHandle h
         If Not ok Then
             Why = "cannot read " & Path
             Return False

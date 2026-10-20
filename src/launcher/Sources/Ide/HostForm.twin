@@ -10,11 +10,6 @@ Class HostForm
     ' WINDOW-MAXIMIZED / WINDOW-NORMAL (the maximize button), WINDOW-CLOSE (closing the
     ' window asks the page, which saves or asks and then calls Exit).
 
-    Private Declare PtrSafe Function IsUserAnAdmin Lib "shell32" () As Long
-    Private Declare PtrSafe Function RegGetValueW Lib "advapi32" (ByVal hkey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByRef pdwType As Long, ByRef pvData As Long, ByRef pcbData As Long) As Long
-    Private Declare PtrSafe Function ReleaseCapture Lib "user32" () As Long
-    Private Declare PtrSafe Function SendMessageW Lib "user32" (ByVal hWnd As LongPtr, ByVal Msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
-
     Private Const HKEY_CURRENT_USER As LongPtr = &H80000001
     Private Const RRF_RT_REG_DWORD As Long = &H10
     Private Const WM_NCLBUTTONDOWN As Long = &HA1
@@ -285,7 +280,7 @@ Class HostForm
         Dim size As Long = 4
         Dim subKey As String = "SOFTWARE\Microsoft\Accessibility"
         Dim valueName As String = "TextScaleFactor"
-        If RegGetValueW(HKEY_CURRENT_USER, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_DWORD, t, v, size) = 0 And v > 0 Then Return v
+        If RegGetValueW(HKEY_CURRENT_USER, StrPtr(subKey), StrPtr(valueName), RRF_RT_REG_DWORD, VarPtr(t), VarPtr(v), VarPtr(size)) = 0 And v > 0 Then Return v
         Return 100
     End Function
 

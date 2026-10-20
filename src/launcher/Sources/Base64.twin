@@ -14,11 +14,6 @@ Module Base64
     Private Const CRYPT_STRING_BASE64 As Long = 1
     Private Const CRYPT_STRING_NOCRLF As Long = &H40000000
 
-    Private Declare PtrSafe Function CryptBinaryToStringA Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
-    Private Declare PtrSafe Function CryptBinaryToStringW Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
-    Private Declare PtrSafe Function CryptStringToBinaryA Lib "crypt32" (ByVal pszString As LongPtr, ByVal cchString As Long, ByVal dwFlags As Long, ByVal pbBinary As LongPtr, ByRef pcbBinary As Long, ByRef pdwSkip As Long, ByRef pdwFlags As Long) As Long
-    Private Declare PtrSafe Function CryptStringToBinaryW Lib "crypt32" (ByVal pszString As LongPtr, ByVal cchString As Long, ByVal dwFlags As Long, ByVal pbBinary As LongPtr, ByRef pcbBinary As Long, ByRef pdwSkip As Long, ByRef pdwFlags As Long) As Long
-
     Public Function EncodeToBytes(ByRef data() As Byte) As Byte()
         Dim n As Long = Count(data)
         If n = 0 Then Return NoBytes()

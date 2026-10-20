@@ -7,6 +7,12 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 15.0 (contract 15), 2026-10-20
+
+### Changed
+
+- Internal: the Win32 declares of tblaunch moved to one shared module, `Win32.twin`; no change in behaviour.
+
 ## 14.0 (contract 14), 2026-10-20
 
 ### Changed

@@ -23,22 +23,6 @@ Module ChildErr
         bInheritHandle As Long
     End Type
 
-    Private Declare PtrSafe Function CeCreatePipe Lib "kernel32" Alias "CreatePipe" (ByRef hReadPipe As LongPtr, ByRef hWritePipe As LongPtr, ByVal lpPipeAttributes As LongPtr, ByVal nSize As Long) As Long
-    Private Declare PtrSafe Function CeSetHandleInformation Lib "kernel32" Alias "SetHandleInformation" (ByVal hObject As LongPtr, ByVal dwMask As Long, ByVal dwFlags As Long) As Long
-    Private Declare PtrSafe Function CeCreateThread Lib "kernel32" Alias "CreateThread" (ByVal lpThreadAttributes As LongPtr, ByVal dwStackSize As LongPtr, ByVal lpStartAddress As LongPtr, ByVal lpParameter As LongPtr, ByVal dwCreationFlags As Long, ByRef lpThreadId As Long) As LongPtr
-    Private Declare PtrSafe Function CeCloseHandle Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
-    Private Declare PtrSafe Function CeWait Lib "kernel32" Alias "WaitForSingleObject" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
-    Private Declare PtrSafe Function CeCancelSynchronousIo Lib "kernel32" Alias "CancelSynchronousIo" (ByVal hThread As LongPtr) As Long
-    Private Declare PtrSafe Function CePeekNamedPipe Lib "kernel32" Alias "PeekNamedPipe" (ByVal hNamedPipe As LongPtr, ByVal lpBuffer As LongPtr, ByVal nBufferSize As Long, ByVal lpBytesRead As LongPtr, ByRef lpTotalBytesAvail As Long, ByVal lpBytesLeftThisMessage As LongPtr) As Long
-    Private Declare PtrSafe Function CeGetModuleHandle Lib "kernel32" Alias "GetModuleHandleW" (ByVal lpModuleName As LongPtr) As LongPtr
-    Private Declare PtrSafe Function CeGetProcessHeap Lib "kernel32" Alias "GetProcessHeap" () As LongPtr
-    Private Declare PtrSafe Function CeHeapAlloc Lib "kernel32" Alias "HeapAlloc" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
-    Private Declare PtrSafe Sub CeInitCs Lib "kernel32" Alias "InitializeCriticalSection" (ByVal lpCriticalSection As LongPtr)
-    Private Declare PtrSafe Sub CeEnterCs Lib "kernel32" Alias "EnterCriticalSection" (ByVal lpCriticalSection As LongPtr)
-    Private Declare PtrSafe Sub CeLeaveCs Lib "kernel32" Alias "LeaveCriticalSection" (ByVal lpCriticalSection As LongPtr)
-    Private Declare PtrSafe Sub CeSleep Lib "kernel32" Alias "Sleep" (ByVal dwMilliseconds As Long)
-    Private Declare PtrSafe Function CeMultiByteToWideChar Lib "kernel32" Alias "MultiByteToWideChar" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
-
     Private Delegate Function CeFileProc (ByVal h As LongPtr, ByVal buf As LongPtr, ByVal n As Long, ByVal done As LongPtr, ByVal ov As LongPtr) As Long
     Private Delegate Sub CePtrSub (ByVal p As LongPtr)
     Private Delegate Sub CeMoveProc (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
@@ -85,21 +69,21 @@ Module ChildErr
         Finish 0
         hWrite = 0
         If Not resolved Then
-            Dim k32 As LongPtr = CeGetModuleHandle(StrPtr("kernel32.dll"))
+            Dim k32 As LongPtr = GetModuleHandleW(StrPtr("kernel32.dll"))
             R_ReadFile = GetProcAddress(k32, "ReadFile")
             R_WriteFile = GetProcAddress(k32, "WriteFile")
             R_Enter = GetProcAddress(k32, "EnterCriticalSection")
             R_Leave = GetProcAddress(k32, "LeaveCriticalSection")
             R_Move = GetProcAddress(k32, "RtlMoveMemory")
-            Dim heap As LongPtr = CeGetProcessHeap()
-            csBlock = CeHeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
-            ring = CeHeapAlloc(heap, HEAP_ZERO_MEMORY, TAIL_BYTES)
-            readBuf = CeHeapAlloc(heap, HEAP_ZERO_MEMORY, READ_BYTES)
+            Dim heap As LongPtr = GetProcessHeap()
+            csBlock = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+            ring = HeapAlloc(heap, HEAP_ZERO_MEMORY, TAIL_BYTES)
+            readBuf = HeapAlloc(heap, HEAP_ZERO_MEMORY, READ_BYTES)
             If csBlock = 0 Or ring = 0 Or readBuf = 0 Then
                 Why = "the standard error buffers could not be allocated"
                 Return False
             End If
-            CeInitCs csBlock
+            InitializeCriticalSection csBlock
             resolved = True
         End If
         ringPos = 0
@@ -122,14 +106,14 @@ Module ChildErr
         sa.nLength = LenB(sa)
         sa.bInheritHandle = 1
         Dim w As LongPtr
-        If CeCreatePipe(hRead, w, VarPtr(sa), READ_BYTES) = 0 Then
+        If CreatePipe(hRead, w, VarPtr(sa), READ_BYTES) = 0 Then
             Why = "CreatePipe for the compiler's standard error failed (error " & CStr(Err.LastDllError) & ")"
             hRead = 0
             CloseFile
             Return False
         End If
         ' only the write end goes to the child (HANDLE_FLAG_INHERIT is 1)
-        CeSetHandleInformation hRead, 1, 0
+        SetHandleInformation hRead, 1, 0
         hWrite = w
         Return True
     End Function
@@ -138,7 +122,7 @@ Module ChildErr
     ' the thread could not be made: the caller ends the child then.
     Public Function StartDrain(ByRef Why As String) As Boolean
         Dim tid As Long
-        hThread = CeCreateThread(0, 0, AddressOf Drain, 0, 0, tid)
+        hThread = CreateThread(0, 0, AddressOf Drain, 0, 0, tid)
         If hThread = 0 Then
             Why = "CreateThread for the compiler's standard error failed (error " & CStr(Err.LastDllError) & ")"
             Return False
@@ -201,17 +185,17 @@ Module ChildErr
         Dim b As Long
         Dim quiet As Long = 0
         Do
-            If CeWait(hThread, 0) = 0 Then Exit Sub
+            If WaitForSingleObject(hThread, 0) = 0 Then Exit Sub
             avail = 0
-            If CePeekNamedPipe(hRead, 0, 0, 0, avail, 0) = 0 Then Exit Sub
-            CeEnterCs csBlock
+            If PeekNamedPipe(hRead, 0, 0, 0, avail, 0) = 0 Then Exit Sub
+            EnterCriticalSection csBlock
             b = busy
-            CeLeaveCs csBlock
+            LeaveCriticalSection csBlock
             ' twice in a row, 10 ms apart, so that a read that has just returned is not missed
             If avail = 0 And b = 0 Then quiet += 1 Else quiet = 0
             If quiet >= 2 Then Exit Sub
             If waited >= MaxMs Then Exit Sub
-            CeSleep 10
+            Sleep 10
             waited += 10
         Loop
     End Sub
@@ -221,10 +205,10 @@ Module ChildErr
         If Not resolved Then Return 0
         Dim lo As Long
         Dim hi As Long
-        CeEnterCs csBlock
+        EnterCriticalSection csBlock
         lo = totalLo
         hi = totalHi
-        CeLeaveCs csBlock
+        LeaveCriticalSection csBlock
         Dim t As LongLong = CLngLng(hi) * (CLngLng(&H7FFFFFFF) * 2 + 2)
         If lo < 0 Then t = t + CLngLng(lo) + (CLngLng(&H7FFFFFFF) * 2 + 2) Else t = t + lo
         Return t
@@ -236,7 +220,7 @@ Module ChildErr
         If Not resolved Then Return ""
         Dim bytes() As Byte
         Dim n As Long
-        CeEnterCs csBlock
+        EnterCriticalSection csBlock
         n = ringFill
         If n > 0 Then
             ReDim bytes(0 To n - 1)
@@ -246,7 +230,7 @@ Module ChildErr
             RtlMoveMemory VarPtr(bytes(0)), ring + start, first
             If n > first Then RtlMoveMemory VarPtr(bytes(first)), ring, n - first
         End If
-        CeLeaveCs csBlock
+        LeaveCriticalSection csBlock
         If n = 0 Then Return ""
         Dim i As Long = 0
         If n = TAIL_BYTES Then
@@ -256,10 +240,10 @@ Module ChildErr
             Loop
         End If
         If i >= n Then Return ""
-        Dim chars As Long = CeMultiByteToWideChar(CP_UTF8, 0, VarPtr(bytes(i)), n - i, 0, 0)
+        Dim chars As Long = MultiByteToWideChar(CP_UTF8, 0, VarPtr(bytes(i)), n - i, 0, 0)
         If chars <= 0 Then Return ""
         Dim s As String = String$(chars, vbNullChar)
-        CeMultiByteToWideChar CP_UTF8, 0, VarPtr(bytes(i)), n - i, StrPtr(s), chars
+        MultiByteToWideChar CP_UTF8, 0, VarPtr(bytes(i)), n - i, StrPtr(s), chars
         Return s
     End Function
 
@@ -282,11 +266,11 @@ Module ChildErr
     ' that every write end is closed); then cancels its read, and closes what is left. Safe to call twice.
     Public Sub Finish(ByVal WaitMs As Long)
         If hThread <> 0 Then
-            If CeWait(hThread, WaitMs) <> 0 Then
-                CeCancelSynchronousIo hThread
-                If CeWait(hThread, 1000) <> 0 Then
+            If WaitForSingleObject(hThread, WaitMs) <> 0 Then
+                CancelSynchronousIo hThread
+                If WaitForSingleObject(hThread, 1000) <> 0 Then
                     ' still in a read nothing ends: the handles it uses are left open, and it ends with the process
-                    CeCloseHandle hThread
+                    CloseHandle hThread
                     hThread = 0
                     hRead = 0
                     hFile = 0
@@ -294,17 +278,17 @@ Module ChildErr
                     Exit Sub
                 End If
             End If
-            CeCloseHandle hThread
+            CloseHandle hThread
             hThread = 0
             ended = True
         End If
-        If hRead <> 0 Then CeCloseHandle hRead
+        If hRead <> 0 Then CloseHandle hRead
         hRead = 0
         CloseFile
     End Sub
 
     Private Sub CloseFile()
-        If hFile <> 0 Then CeCloseHandle hFile
+        If hFile <> 0 Then CloseHandle hFile
         hFile = 0
     End Sub
 

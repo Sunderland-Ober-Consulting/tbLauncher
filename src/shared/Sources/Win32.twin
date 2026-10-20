@@ -1,4 +1,4 @@
-' Win32 declarations shared by tbprobe and tblaunch. build.mjs copies this
+' Win32 declarations shared by tbprobe, tblaunch and webview-ide's probe 4 (experiments/webview-ide/probe4). build.mjs copies this
 ' file into each target's tree; edit it here, never in a target.
 '
 ' A Declare is bound on its first call, so a declaration a target never calls
@@ -161,5 +161,135 @@ Module Win32
         Dim n As Long = GetModuleFileNameW(0, StrPtr(buf), MAX_PATH_W)
         Return Left$(buf, n)
     End Function
+
+    ' ---- advapi32 ----
+
+    Public Declare PtrSafe Function RegGetValueW Lib "advapi32" (ByVal hkey As LongPtr, ByVal lpSubKey As LongPtr, ByVal lpValue As LongPtr, ByVal dwFlags As Long, ByVal pdwType As LongPtr, ByVal pvData As LongPtr, ByVal pcbData As LongPtr) As Long
+
+    ' ---- bcrypt ----
+
+    Public Declare PtrSafe Function BCryptCloseAlgorithmProvider Lib "bcrypt" (ByVal hAlgorithm As LongPtr, ByVal dwFlags As Long) As Long
+    Public Declare PtrSafe Function BCryptGenRandom Lib "bcrypt" (ByVal hAlgorithm As LongPtr, ByVal pbBuffer As LongPtr, ByVal cbBuffer As Long, ByVal dwFlags As Long) As Long
+    Public Declare PtrSafe Function BCryptHash Lib "bcrypt" (ByVal hAlgorithm As LongPtr, ByVal pbSecret As LongPtr, ByVal cbSecret As Long, ByVal pbInput As LongPtr, ByVal cbInput As Long, ByVal pbOutput As LongPtr, ByVal cbOutput As Long) As Long
+    Public Declare PtrSafe Function BCryptOpenAlgorithmProvider Lib "bcrypt" (ByRef phAlgorithm As LongPtr, ByVal pszAlgId As LongPtr, ByVal pszImplementation As LongPtr, ByVal dwFlags As Long) As Long
+
+    ' ---- comctl32 ----
+
+    Public Declare PtrSafe Function DefSubclassProc Lib "comctl32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Public Declare PtrSafe Function SetWindowSubclass Lib "comctl32" (ByVal hWnd As LongPtr, ByVal pfnSubclass As LongPtr, ByVal uIdSubclass As LongPtr, ByVal dwRefData As LongPtr) As Long
+
+    ' ---- comdlg32 ----
+
+    Public Declare PtrSafe Function GetOpenFileNameW Lib "comdlg32" (ByVal ofn As LongPtr) As Long
+    Public Declare PtrSafe Function GetSaveFileNameW Lib "comdlg32" (ByVal ofn As LongPtr) As Long
+
+    ' ---- crypt32 ----
+
+    Public Declare PtrSafe Function CryptBinaryToStringA Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
+    Public Declare PtrSafe Function CryptBinaryToStringW Lib "crypt32" (ByVal pbBinary As LongPtr, ByVal cbBinary As Long, ByVal dwFlags As Long, ByVal pszString As LongPtr, ByRef pcchString As Long) As Long
+    Public Declare PtrSafe Function CryptStringToBinaryA Lib "crypt32" (ByVal pszString As LongPtr, ByVal cchString As Long, ByVal dwFlags As Long, ByVal pbBinary As LongPtr, ByRef pcbBinary As Long, ByRef pdwSkip As Long, ByRef pdwFlags As Long) As Long
+    Public Declare PtrSafe Function CryptStringToBinaryW Lib "crypt32" (ByVal pszString As LongPtr, ByVal cchString As Long, ByVal dwFlags As Long, ByVal pbBinary As LongPtr, ByRef pcbBinary As Long, ByRef pdwSkip As Long, ByRef pdwFlags As Long) As Long
+
+    ' ---- kernel32 ----
+
+    Public Declare PtrSafe Function CancelSynchronousIo Lib "kernel32" (ByVal hThread As LongPtr) As Long
+    Public Declare PtrSafe Function CopyFileW Lib "kernel32" (ByVal lpExistingFileName As LongPtr, ByVal lpNewFileName As LongPtr, ByVal bFailIfExists As Long) As Long
+    Public Declare PtrSafe Function CreateDirectoryW Lib "kernel32" (ByVal lpPathName As LongPtr, ByVal lpSecurityAttributes As LongPtr) As Long
+    Public Declare PtrSafe Function CreatePipe Lib "kernel32" (ByRef hReadPipe As LongPtr, ByRef hWritePipe As LongPtr, ByVal lpPipeAttributes As LongPtr, ByVal nSize As Long) As Long
+    Public Declare PtrSafe Function CreateThread Lib "kernel32" (ByVal lpThreadAttributes As LongPtr, ByVal dwStackSize As LongPtr, ByVal lpStartAddress As LongPtr, ByVal lpParameter As LongPtr, ByVal dwCreationFlags As Long, ByRef lpThreadId As Long) As LongPtr
+    Public Declare PtrSafe Function DeleteFileW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
+    Public Declare PtrSafe Sub EnterCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Public Declare PtrSafe Function ExpandEnvironmentStringsW Lib "kernel32" (ByVal lpSrc As LongPtr, ByVal lpDst As LongPtr, ByVal nSize As Long) As Long
+    Public Declare PtrSafe Function GetFileTime Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpCreationTime As LongPtr, ByVal lpLastAccessTime As LongPtr, ByRef lpLastWriteTime As LongLong) As Long
+    Public Declare PtrSafe Sub GetLocalTime Lib "kernel32" (ByVal lpSystemTime As LongPtr)
+    Public Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
+    Public Declare PtrSafe Function GetProcessHeap Lib "kernel32" () As LongPtr
+    Public Declare PtrSafe Function GetProcessTimes Lib "kernel32" (ByVal hProcess As LongPtr, ByRef lpCreation As LongLong, ByRef lpExit As LongLong, ByRef lpKernel As LongLong, ByRef lpUser As LongLong) As Long
+    Public Declare PtrSafe Function GetTempPathW Lib "kernel32" (ByVal nBufferLength As Long, ByVal lpBuffer As LongPtr) As Long
+    Public Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+    Public Declare PtrSafe Function HeapAlloc Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
+    Public Declare PtrSafe Sub InitializeCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Public Declare PtrSafe Function IsProcessInJob Lib "kernel32" (ByVal hProcess As LongPtr, ByVal hJob As LongPtr, ByRef Result As Long) As Long
+    Public Declare PtrSafe Sub LeaveCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Public Declare PtrSafe Function MoveFileExW Lib "kernel32" (ByVal lpExistingFileName As LongPtr, ByVal lpNewFileName As LongPtr, ByVal dwFlags As Long) As Long
+    Public Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
+    Public Declare PtrSafe Function OpenProcess Lib "kernel32" (ByVal dwDesiredAccess As Long, ByVal bInheritHandle As Long, ByVal dwProcessId As Long) As LongPtr
+    Public Declare PtrSafe Function PeekNamedPipe Lib "kernel32" (ByVal hNamedPipe As LongPtr, ByVal lpBuffer As LongPtr, ByVal nBufferSize As Long, ByVal lpBytesRead As LongPtr, ByRef lpTotalBytesAvail As Long, ByVal lpBytesLeftThisMessage As LongPtr) As Long
+    Public Declare PtrSafe Function QueryInformationJobObject Lib "kernel32" (ByVal hJob As LongPtr, ByVal InfoClass As Long, ByVal lpInfo As LongPtr, ByVal cbInfo As Long, ByVal lpReturnLength As LongPtr) As Long
+    Public Declare PtrSafe Function RemoveDirectoryW Lib "kernel32" (ByVal lpPathName As LongPtr) As Long
+    Public Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Public Declare PtrSafe Function SetEnvironmentVariableW Lib "kernel32" (ByVal lpName As LongPtr, ByVal lpValue As LongPtr) As Long
+    Public Declare PtrSafe Function SetErrorMode Lib "kernel32" (ByVal uMode As Long) As Long
+    Public Declare PtrSafe Function SetFilePointerEx Lib "kernel32" (ByVal hFile As LongPtr, ByVal liDistanceToMove As LongLong, ByVal lpNewFilePointer As LongPtr, ByVal dwMoveMethod As Long) As Long
+    Public Declare PtrSafe Function SetHandleInformation Lib "kernel32" (ByVal hObject As LongPtr, ByVal dwMask As Long, ByVal dwFlags As Long) As Long
+    Public Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+    Public Declare PtrSafe Function SystemTimeToFileTime Lib "kernel32" (ByVal lpSystemTime As LongPtr, ByRef lpFileTime As LongLong) As Long
+    Public Declare PtrSafe Function WaitNamedPipeW Lib "kernel32" (ByVal lpNamedPipeName As LongPtr, ByVal nTimeOut As Long) As Long
+
+    ' ---- ntdll ----
+
+    Public Declare PtrSafe Function RtlCompareMemory Lib "ntdll" (ByVal Source1 As LongPtr, ByVal Source2 As LongPtr, ByVal Length As LongPtr) As LongPtr
+
+    ' ---- ole32 ----
+
+    Public Declare PtrSafe Function CoCreateGuid Lib "ole32" (ByVal pguid As LongPtr) As Long
+    Public Declare PtrSafe Sub CoTaskMemFree Lib "ole32" (ByVal pv As LongPtr)
+
+    ' ---- shell32 ----
+
+    Public Declare PtrSafe Function IsUserAnAdmin Lib "shell32" () As Long
+    Public Declare PtrSafe Function SHBrowseForFolderW Lib "shell32" (ByVal bi As LongPtr) As LongPtr
+    Public Declare PtrSafe Function SHCreateDirectoryExW Lib "shell32" (ByVal hwnd As LongPtr, ByVal pszPath As LongPtr, ByVal psa As LongPtr) As Long
+    Public Declare PtrSafe Function SHGetPathFromIDListW Lib "shell32" (ByVal pidl As LongPtr, ByVal pszPath As LongPtr) As Long
+
+    ' ---- user32 ----
+
+    Public Declare PtrSafe Function CloseDesktop Lib "user32" (ByVal hDesktop As LongPtr) As Long
+    Public Declare PtrSafe Function CreateDesktopW Lib "user32" (ByVal lpszDesktop As LongPtr, ByVal lpszDevice As LongPtr, ByVal pDevmode As LongPtr, ByVal dwFlags As Long, ByVal dwDesiredAccess As Long, ByVal lpsa As LongPtr) As LongPtr
+    Public Declare PtrSafe Function CreateWindowExW Lib "user32" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal X As Long, ByVal Y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
+    Public Declare PtrSafe Function DefWindowProcW Lib "user32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Public Declare PtrSafe Function DispatchMessageW Lib "user32" (ByVal lpMsg As LongPtr) As LongPtr
+    Public Declare PtrSafe Function EnumChildWindows Lib "user32" (ByVal hWndParent As LongPtr, ByVal lpfn As LongPtr, ByVal lParam As LongPtr) As Long
+    Public Declare PtrSafe Function EnumDesktopWindows Lib "user32" (ByVal hDesktop As LongPtr, ByVal lpfn As LongPtr, ByVal lParam As LongPtr) As Long
+    Public Declare PtrSafe Function GetClassNameW Lib "user32" (ByVal hWnd As LongPtr, ByVal lpClassName As LongPtr, ByVal nMaxCount As Long) As Long
+    Public Declare PtrSafe Function GetDlgItem Lib "user32" (ByVal hDlg As LongPtr, ByVal nIDDlgItem As Long) As LongPtr
+    Public Declare PtrSafe Function GetMessageW Lib "user32" (ByVal lpMsg As LongPtr, ByVal hWnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long) As Long
+    Public Declare PtrSafe Function GetWindowTextW Lib "user32" (ByVal hWnd As LongPtr, ByVal lpString As LongPtr, ByVal nMaxCount As Long) As Long
+    Public Declare PtrSafe Function IsWindowVisible Lib "user32" (ByVal hWnd As LongPtr) As Long
+    Public Declare PtrSafe Function IsZoomed Lib "user32" (ByVal hWnd As LongPtr) As Long
+    Public Declare PtrSafe Function KillTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr) As Long
+    Public Declare PtrSafe Function OpenDesktopW Lib "user32" (ByVal lpszDesktop As LongPtr, ByVal dwFlags As Long, ByVal fInherit As Long, ByVal dwDesiredAccess As Long) As LongPtr
+    Public Declare PtrSafe Function PostMessageW Lib "user32" (ByVal hWnd As LongPtr, ByVal Msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
+    Public Declare PtrSafe Sub PostQuitMessage Lib "user32" (ByVal nExitCode As Long)
+    Public Declare PtrSafe Function RegisterClassExW Lib "user32" (ByVal lpwcx As LongPtr) As Long
+    Public Declare PtrSafe Function ReleaseCapture Lib "user32" () As Long
+    Public Declare PtrSafe Function SendMessageW Lib "user32" (ByVal hWnd As LongPtr, ByVal Msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Public Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Public Declare PtrSafe Function SetWindowPos Lib "user32" (ByVal hWnd As LongPtr, ByVal hWndInsertAfter As LongPtr, ByVal X As Long, ByVal Y As Long, ByVal cx As Long, ByVal cy As Long, ByVal uFlags As Long) As Long
+    Public Declare PtrSafe Function TranslateMessage Lib "user32" (ByVal lpMsg As LongPtr) As Long
+
+    ' ---- wevtapi ----
+
+    Public Declare PtrSafe Function EvtClose Lib "wevtapi" (ByVal Obj As LongPtr) As Long
+    Public Declare PtrSafe Function EvtNext Lib "wevtapi" (ByVal ResultSet As LongPtr, ByVal EventsSize As Long, ByRef Events As LongPtr, ByVal Timeout As Long, ByVal Flags As Long, ByRef Returned As Long) As Long
+    Public Declare PtrSafe Function EvtQuery Lib "wevtapi" (ByVal Session As LongPtr, ByVal Path As LongPtr, ByVal Query As LongPtr, ByVal Flags As Long) As LongPtr
+    Public Declare PtrSafe Function EvtRender Lib "wevtapi" (ByVal Context As LongPtr, ByVal Fragment As LongPtr, ByVal Flags As Long, ByVal BufferSize As Long, ByVal Buffer As LongPtr, ByRef BufferUsed As Long, ByRef PropertyCount As Long) As Long
+
+    ' ---- ws2_32 ----
+
+    Public Declare PtrSafe Function accept Lib "ws2_32" (ByVal s As LongPtr, ByVal lpAddr As LongPtr, ByVal lpAddrLen As LongPtr) As LongPtr
+    Public Declare PtrSafe Function bind Lib "ws2_32" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByVal cbName As Long) As Long
+    Public Declare PtrSafe Function closesocket Lib "ws2_32" (ByVal s As LongPtr) As Long
+    Public Declare PtrSafe Function connect Lib "ws2_32" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByVal cbName As Long) As Long
+    Public Declare PtrSafe Function getsockname Lib "ws2_32" (ByVal s As LongPtr, ByVal lpName As LongPtr, ByRef namelen As Long) As Long
+    Public Declare PtrSafe Function listen Lib "ws2_32" (ByVal s As LongPtr, ByVal backlog As Long) As Long
+    Public Declare PtrSafe Function recv Lib "ws2_32" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
+    Public Declare PtrSafe Function send Lib "ws2_32" (ByVal s As LongPtr, ByVal lpBuf As LongPtr, ByVal cb As Long, ByVal flags As Long) As Long
+    Public Declare PtrSafe Function setsockopt Lib "ws2_32" (ByVal s As LongPtr, ByVal level As Long, ByVal optname As Long, ByVal lpVal As LongPtr, ByVal cbVal As Long) As Long
+    Public Declare PtrSafe Function shutdown Lib "ws2_32" (ByVal s As LongPtr, ByVal how As Long) As Long
+    Public Declare PtrSafe Function socket Lib "ws2_32" (ByVal af As Long, ByVal stype As Long, ByVal protocol As Long) As LongPtr
+    Public Declare PtrSafe Function WSAAsyncSelect Lib "ws2_32" (ByVal s As LongPtr, ByVal hWnd As LongPtr, ByVal wMsg As Long, ByVal lEvent As Long) As Long
+    Public Declare PtrSafe Function WSAGetLastError Lib "ws2_32" () As Long
+    Public Declare PtrSafe Function WSAStartup Lib "ws2_32" (ByVal wVersionRequested As Long, ByVal lpWSAData As LongPtr) As Long
 
 End Module

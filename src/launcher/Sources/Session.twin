@@ -167,12 +167,6 @@ Module Session
 
     Private Const FILE_ATTRIBUTE_DIR As Long = &H10
 
-    Private Declare PtrSafe Function SsCreateDirectory Lib "kernel32" Alias "CreateDirectoryW" (ByVal lpPathName As LongPtr, ByVal lpSecurityAttributes As LongPtr) As Long
-    Private Declare PtrSafe Function SsRemoveDirectory Lib "kernel32" Alias "RemoveDirectoryW" (ByVal lpPathName As LongPtr) As Long
-    Private Declare PtrSafe Function SsDeleteFile Lib "kernel32" Alias "DeleteFileW" (ByVal lpFileName As LongPtr) As Long
-    Private Declare PtrSafe Function SsSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
-    Private Declare PtrSafe Function SsKillTimer Lib "user32" Alias "KillTimer" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
-
     ' ---- the options and the result ---------------------------------------------------
 
     Private oTimeoutMs As Long
@@ -442,7 +436,7 @@ Module Session
         settling = False
         crashText = ""
         ' a timer the previous Compile left running would fire in this one's stages
-        If crashTimer <> 0 Then SsKillTimer 0, crashTimer
+        If crashTimer <> 0 Then KillTimer 0, crashTimer
         crashTimer = 0
         lvOn = Harness.LivenessOn()
         lvRule = ""
@@ -453,7 +447,7 @@ Module Session
         lvCrashArmed = False
         lvCrashT0 = 0
         lvLastOut = 0
-        If lvTimer <> 0 Then SsKillTimer 0, lvTimer
+        If lvTimer <> 0 Then KillTimer 0, lvTimer
         lvTimer = 0
         lvStopEvent = ""
         lvStopText = ""
@@ -717,12 +711,12 @@ Module Session
             p = workDir & "\" & subs(i)
             If i = 1 Then
                 ' the work folder itself first
-                If SsCreateDirectory(StrPtr(workDir), 0) = 0 Then
+                If CreateDirectoryW(StrPtr(workDir), 0) = 0 Then
                     Why = "cannot create " & workDir & " (error " & CStr(Err.LastDllError) & ")"
                     Return False
                 End If
             End If
-            If SsCreateDirectory(StrPtr(p), 0) = 0 Then
+            If CreateDirectoryW(StrPtr(p), 0) = 0 Then
                 Why = "cannot create " & p & " (error " & CStr(Err.LastDllError) & ")"
                 RemoveTree workDir, 0
                 Return False
@@ -765,11 +759,11 @@ Module Session
                 If isDir(i) Then
                     RemoveTree child, Depth + 1
                 Else
-                    SsDeleteFile StrPtr(child)
+                    DeleteFileW StrPtr(child)
                 End If
             Next
         End If
-        SsRemoveDirectory StrPtr(Dir)
+        RemoveDirectoryW StrPtr(Dir)
     End Sub
 
     ' ================================================================================
@@ -1447,7 +1441,7 @@ Oops:
         If Not IsCrashEvent(Body, Text) Then Exit Sub
         lvCrashArmed = True
         lvCrashT0 = lvLastOut
-        lvTimer = SsSetTimer(0, 0, LV_TICK_MS, AddressOf LvTimerProc)
+        lvTimer = SetTimer(0, 0, LV_TICK_MS, AddressOf LvTimerProc)
         If Trace.IsOn() Then Trace.Log "liveness R1: a crash line; the stage ends after " & CStr(LV_DRAIN_MS) & " ms with no further output"
     End Sub
 
@@ -1472,7 +1466,7 @@ Oops:
 
     Private Sub LvStopTimer()
         If lvTimer <> 0 Then
-            SsKillTimer 0, lvTimer
+            KillTimer 0, lvTimer
             lvTimer = 0
         End If
     End Sub
@@ -1499,12 +1493,12 @@ Oops:
     Private Sub LvTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
         On Error GoTo Oops
         If phase = PH_END Or rFailed Or Not lvCrashArmed Or (phase = PH_BUILD And bCrashed) Then
-            SsKillTimer 0, TimerId
+            KillTimer 0, TimerId
             If TimerId = lvTimer Then lvTimer = 0
             Exit Sub
         End If
         If ElapsedMs(lvLastOut) < LV_DRAIN_MS Then Exit Sub
-        SsKillTimer 0, TimerId
+        KillTimer 0, TimerId
         If TimerId = lvTimer Then lvTimer = 0
         LvFire "R1", ElapsedMs(lvCrashT0), "crash line", "", ""
         If phase = PH_BUILD Then
@@ -1538,12 +1532,12 @@ Oops:
 
     Private Sub StartCrashTimer()
         If crashTimer <> 0 Then Exit Sub
-        crashTimer = SsSetTimer(0, 0, CRASH_GRACE_MS, AddressOf CrashTimerProc)
+        crashTimer = SetTimer(0, 0, CRASH_GRACE_MS, AddressOf CrashTimerProc)
     End Sub
 
     Private Sub StopCrashTimer()
         If crashTimer = 0 Then Exit Sub
-        SsKillTimer 0, crashTimer
+        KillTimer 0, crashTimer
         crashTimer = 0
     End Sub
 
@@ -1553,7 +1547,7 @@ Oops:
     ' line (a NATIVE EXCEPTION one included) is the message, with exit 5.
     Private Sub CrashTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
         On Error GoTo Oops
-        SsKillTimer 0, TimerId
+        KillTimer 0, TimerId
         ' a message KillTimer did not take back: the timer it was for has been stopped
         If TimerId <> crashTimer Then Exit Sub
         crashTimer = 0
@@ -1909,7 +1903,7 @@ Oops:
     ' Makes the --out folder when it is missing (its parent must exist): the compiler is not asked to.
     Public Function PrepareOut(ByRef Why As String) As Boolean
         If Len(oOutDir) = 0 Then Return True
-        If SsCreateDirectory(StrPtr(oOutDir), 0) <> 0 Then Return True
+        If CreateDirectoryW(StrPtr(oOutDir), 0) <> 0 Then Return True
         Dim e As Long = Err.LastDllError
         If e = SS_ERROR_ALREADY_EXISTS Then Return True
         Why = "cannot create the --out folder " & oOutDir & " (error " & CStr(e) & ")"

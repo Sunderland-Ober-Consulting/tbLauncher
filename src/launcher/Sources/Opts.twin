@@ -52,8 +52,6 @@ Module Opts
         ChildStderr As String       ' --child-stderr: the file the started process's standard error is written to (ChildErr); "" when not given
     End Type
 
-    Private Declare PtrSafe Function OptCoCreateGuid Lib "ole32" Alias "CoCreateGuid" (ByVal pguid As LongPtr) As Long
-
     Private Function VerbName(ByVal Verb As Long) As String
         Select Case Verb
             Case VERB_COMPILE
@@ -318,7 +316,7 @@ Module Opts
     ' A new GUID as the compiler writes project.id: {8-4-4-4-12} in capitals.
     Private Function NewGuid() As String
         Dim b(0 To 15) As Byte
-        OptCoCreateGuid VarPtr(b(0))
+        CoCreateGuid VarPtr(b(0))
         Return "{" & Hex2(b(3)) & Hex2(b(2)) & Hex2(b(1)) & Hex2(b(0)) & "-" & Hex2(b(5)) & Hex2(b(4)) & "-" & Hex2(b(7)) & Hex2(b(6)) & "-" & Hex2(b(8)) & Hex2(b(9)) & "-" & Hex2(b(10)) & Hex2(b(11)) & Hex2(b(12)) & Hex2(b(13)) & Hex2(b(14)) & Hex2(b(15)) & "}"
     End Function
 

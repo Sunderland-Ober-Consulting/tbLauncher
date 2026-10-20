@@ -1011,7 +1011,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 14.
+A build that reports none is version 1. The newest is 15.
+
+### Version 15 (2026-10-20)
+
+The Win32 declares move, from the refactor session (`plan/PLAN-refactor.md`; commits 9c1a9ec and 961eb51). **No change
+to the contract.** Changes from version 14:
+
+- **Internal, no change in behaviour:** the Win32 declares of tblaunch are Public in `src/shared/Sources/Win32.twin`
+  under their API names (94 added, 20 already there); `Clock.twin` keeps its two, for `tests/rules`. Structs and
+  `RegGetValueW`'s out parameters are passed by `VarPtr`. A module-private declare with the same name as a public one
+  shadows it in its own module only. Checked against 14.0 with every check the same
+  (`experiments/refactor/w2-*.log`, the list in `experiments/refactor/w2-checks-resume.md`).
+- **tblaunch is 15.0** (`--version --json` has `"version":"15.0"`, the exe's file version is 15.0.0.0), and
+  `contractVersion` is 15. Nothing else changes.
 
 ### Version 14 (2026-10-20)
 

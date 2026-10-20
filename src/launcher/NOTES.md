@@ -105,6 +105,9 @@ builds; `twinBASIC_win64.exe` had not run as a compiler before (src/probe/NOTES.
   run time), `LenB(Of LongPtr)`, `Err.LastDllError` right after a Declare, hex literals of 8 digits as
   negative Longs, `Return` in Functions, one-line `If a Then b: c`.
 - A twinBASIC bug was **not** met.
+- **Win32 declares (since contract 15)** live in `src/shared/Sources/Win32.twin` under their API names; `Clock.twin` keeps
+  its two for `tests/rules`. A new declare goes there. A module-private declare with the same name shadows the public
+  one in its own module only, as impexp's and the broker's modules and Relay's `Listen` do.
 - BETA 996a and 997 were unpacked on the Desktop today. `findIde` (and so build.mjs, tbbuild, and
   tblaunch's own default) now takes **997** when nothing is pinned; everything here is pinned to 995
   with `TB_IDE`. 996a is not a candidate (letters after the digits), as in `findIde`.
@@ -977,8 +980,8 @@ tblaunch build <project> [--arch ...] [--out <dir>] [--no-register] [--llvm] [--
 |---|---|
 | `Sources/Session.twin` | `oLlvm`; `SetBuild(..., Llvm)`; `LlvmRefusal`; `SendMassage` (never empty with `--llvm`; `SetMember "compiler.debugOptions"` then `"compiler.buildOptions"` = `"+llvm"`, after the `--out` / `--no-register` keys, as tbbuild's stage orders them: the value replaces any existing one, a key absent goes at the end); `RunBuild` (the refusal, right after the `licence result` mark and before doBuild); **`SClose` in `PH_BUILD`** (below) with `bCloseText`; `FinishBuild` (`bCloseText` as the message when the log has no failure line) |
 | `Sources/BuildCmd.twin`, `Sources/Launcher.twin` | the `--llvm` option, header comment, usage line and help paragraph |
-| `phase3/2a-lib.mjs` | `cacheServers()`, `guardCache(label)` (lists `twinBASIC_win64.exe` with `--cache=1`; one not under `%TEMP%\lr-2a-*` stops the run, exit 2, unused and not ended), `diffBytes` |
-| `phase3/2a-llvm-check.mjs` | the spot check (`node phase3/2a-llvm-check.mjs [--only <regex>] [--out <json>]`, about 10 min for all 9 entries) |
+| `phase3/2a-lib.mjs` | `cacheServers()`, `guardCache(label)` (lists `twinBASIC_win64.exe` with `--cache=1`; one not under `%TEMP%\lr-2a-*` stops the run, exit 2, unused and not ended) |
+| `phase3/2a-llvm-check.mjs` | retired (it could not pass: two reproducers were removed from the docs repo, and the cache-server lease outlives a run by design); `phase2/json-same.mjs --llvm` replaces it |
 | `phase3/2a-cache-probe.mjs` | the cache-server probe (E1-E4 below, about 3 min) |
 
 ### The licence refusal (shown by reading; never run, the licence was not touched)
@@ -987,7 +990,7 @@ tblaunch build <project> [--arch ...] [--out <dir>] [--no-register] [--llvm] [--
 ### The crash path (found by the bug pairs; fixed)
 `bugs/filed/array-const-paramarray-codegen-error` and `lset-long-codegen-error` fail a plain build with `[LINKER] compilation (codegen) error`; under `--llvm` the log is `[BUILD] Starting...`, `LLVM compilation error in 'Startup.Main': a feature used in your code is not yet supported with the LLVM compiler.` (twice), then **`NATIVE EXCEPTION: ACCESS_VIOLATION`** (the compiler crashes ~0.1 s later and its connections close ~0.95 s after that; `--trace` showed every line arriving as a `build output`). tbbuild's message is the **first** failure line (the LLVM one). Before the fix `SClose` answered a connection that closed in `PH_BUILD` with `sFail 5, <the NATIVE EXCEPTION line>` and never read the log: the right exit, the wrong line, an empty `buildLog`. Now `SClose` sets `bCloseText`, runs `FinishBuild` (the log decides: a success line wins, else the first failure line), sets `rFailed` (as `sFail` did, so nothing later changes the result) and stops the loop; the connection text is the message only when the log holds no failure line. `failed:true` stays in `--json` in this case. tbbuild's console also holds three lines the IDE page writes after a crash (`[IDE] auto-activated TRACE-MODE...`, `[IDE] NOTE...`, `restarting from MEMORY ...`); a client with no page cannot see them, and the check does not compare them.
 
-### Spot check (`phase3/2a-llvm-check.mjs`, TB_IDE = the 997 install; tbbuild `--build --llvm --json` on one lane, port 9980; tblaunch one at a time; an install copy each; the cache servers listed before every LLVM run)
+### Spot check (`phase3/2a-llvm-check.mjs`, retired; `phase2/json-same.mjs --llvm` replaces it; TB_IDE = the 997 install; tbbuild `--build --llvm --json` on one lane, port 9980; tblaunch one at a time; an install copy each; the cache servers listed before every LLVM run)
 First full run, on the binary before the crash fix (`2a-llvm-check-run-997.log`, `-result-997.json`): **7 of 9 agree** (the two crash bugs differed as above); controls 6 differ, 2 not applicable, 0 failed. After the fix the three bug pairs again (`2a-llvm-check-bugs-run-997.log`): **3 of 3 agree, 3 controls differ**. The other six were not re-run on the final binary: the change is in the connection-close path, which they do not reach (their builds ended on a reply). Together: every pair agrees, every control that can differ does.
 
 | pair | exit both | built / log | control (the same project, plain) |
@@ -2747,5 +2750,5 @@ before win64; it wrote no handoff. Its files are kept as a record in `phase3/r22
 
 **Cleanup:** `%TEMP%` `lr-r29a*` (except `lr-r29a-oracle\`) and `lr-r30a*` folders removed; no process of mine left (the only twinBASIC-related one is the shared `tbbroker`). Two `tblaunch-exe-*.txt` files of other sessions remain in `%TEMP%`.
 
-**Left (for a fresh agent):** (1) the owner decides on a new LLVM win32 expect file (`3-run-check --llvm --exe --arch win32 --write-expect phase3/llvm-exe-win32-1010.expect.json`, 25 new and 1 gone as above; never edited here); (2) `corpus-build-mode.mjs` is the main session's; (3) `2a-llvm-check.mjs` still fails for its two removed reproducers and the cache lease outliving the run; (4) the compile verb checks no licence and `--compiler-options ""` is refused like every empty option.
+**Left (for a fresh agent):** (1) the owner decides on a new LLVM win32 expect file (`3-run-check --llvm --exe --arch win32 --write-expect phase3/llvm-exe-win32-1010.expect.json`, 25 new and 1 gone as above; never edited here); (2) `corpus-build-mode.mjs` is the main session's; (3) `2a-llvm-check.mjs` failed for its two removed reproducers and the cache lease outliving the run, so it was retired (`phase2/json-same.mjs --llvm` replaces it); (4) the compile verb checks no licence and `--compiler-options ""` is refused like every empty option.
 

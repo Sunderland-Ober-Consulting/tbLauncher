@@ -23,9 +23,6 @@ Module WsCheck
     Private Const Q As String = """"
     Private Const MAX_SIZE As Long = 16777216
 
-    Private Declare PtrSafe Function RtlCompareMemory Lib "ntdll" (ByVal Source1 As LongPtr, ByVal Source2 As LongPtr, ByVal Length As LongPtr) As LongPtr
-    Private Declare PtrSafe Function ErSetTimer Lib "user32" Alias "SetTimer" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
-
     Private Type Planned
         Kind As Long
         Size As Long
@@ -604,10 +601,10 @@ Module WsCheck
                 WebSocket.RaiseInWindowProc
                 finished = WebSocket.Run(5000)
             Case "timer"
-                t = ErSetTimer(0, 0, 100, AddressOf ErrTimerProc)
+                t = SetTimer(0, 0, 100, AddressOf ErrTimerProc)
                 finished = WebSocket.Run(5000)
             Case "timer-bare"
-                t = ErSetTimer(0, 0, 100, AddressOf ErrTimerBare)
+                t = SetTimer(0, 0, 100, AddressOf ErrTimerBare)
                 finished = WebSocket.Run(5000)
             Case "compile"
                 WebSocket.RaiseInWindowProc
