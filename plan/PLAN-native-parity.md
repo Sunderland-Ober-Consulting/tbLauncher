@@ -33,7 +33,24 @@ These override the sections below where they disagree.
    sources unpacked in process (impexp's reader, contract 8). tbrun takes only a folder, so the `.twinproj` form is
    an extra; with a folder, everything is as tbrun's. This replaces step 4's "refused in v1".
 
-Questions 4, 5 and 8 below are not decided; the main session's recommendations: 4 restart-and-replay only on a
+4. **crashFiles: trace mode always** (the user, 2026-10-20, after the r51a probe): every compile, build and run sends
+   trace mode 1 in PreInitialize, and `crashFiles` comes from the `>>>` thread of the dump in the first crash's
+   NATIVE EXCEPTION output; no second compiler. On BETA 1010 no `ParsingFileStart` text appears, and the one
+   compile-phase crash left (`generic-array-type-argument-crash`) is named in 6 of 6 runs, where tbbuild names none
+   (`experiments/r51a/REPORT.md`). Trace mode is first timed on the whole compile corpus and 3-run-check against
+   plain; `--compiler-trace` (r51a) becomes an off-switch only if trace mode costs anything. This replaces step 5's
+   Design below. **Done on tbLaunch `45b55f2`, checked in `experiments/r51b/`**: trace mode costs 25-30 ms (about 5%)
+   of launch to diagnostics on the 32 win32 samples, in both pairs of runs, and nothing visible in 3-run-check's wall
+   time, so **`--no-compiler-trace` stays**, public. The exit-4 message is the NATIVE EXCEPTION line alone, plus
+   `\nlast parsing: <files>` when the dump names any; `crashFiles` is in every run of `--json` (`[]` when none); a
+   build-phase crash gets none. A run-time crash in a test case (`connection-point-null-pointer-crash`,
+   `udt-array-element-method-call-crash`) prints the same with and without trace.
+
+8. **Exit-5 message: tblaunch's stays** (the user, 2026-10-20: "It's our internal tool."): the lines before
+   `[BUILD] failed` joined with ` | `, as CONTRACT documents; no `failureLines`. Step 6's message bullets are dropped;
+   the docs side's tblaunch backend takes what it needs from the native JSON.
+
+Question 5 below is not decided; the main session's recommendations: 4 restart-and-replay only on a
 crash; 5 tblaunch's TB5074 is right; 6 a folder and a `.twinproj`; 8 keep tblaunch's messages (the reproducers'
 patterns match both forms).
 

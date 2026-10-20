@@ -221,6 +221,14 @@ compiler went away". `native-exception`: instead of sending doBuild, tblaunch wr
 the compiler up with its connections open: the build ends by itself after `CRASH_GRACE_MS` (2 s) with exit 5 and that line as the
 message. Any other value is ignored. Both are driven by `phase3/1c-a-endbuild.mjs`.
 
+**The crash dump (contract 17; `experiments/r51a`, `r51b`).** With TRACE-MODE (PreInitialize's first field 1, the default since
+17; `--no-compiler-trace` sends 0) the compiler writes, after a compile-phase `NATIVE EXCEPTION` line, a dump of its threads
+inside the same `output` event's text: lines separated by CR LF, so the text is one string and not several events. The
+crashing thread's line starts `>>>`: `>>> thread NNNN: <stage>, <file>; module <m>; line <n>` (a thread with no file has no
+`, <file>` part). BETA 1010 prints no `ParsingFileStart` line. `Session.CrashDump` takes `<file>` of each `>>>` line (unique,
+first appearance) for `crashFiles`; `CrashFirstLine` keeps the message to the first line. A build-phase crash goes through
+`BuildOutput` and gives no `crashFiles`.
+
 ### Checks (`phase2/ws-check.mjs`, all through launchOnDesktop; the compiler part on a private copy of the install)
 
 - **echo** (`ws` server), sizes 0, 1, 125, 126, 127, 65535, 65536, 1 MiB, 4 MiB, text and binary, byte for byte, one

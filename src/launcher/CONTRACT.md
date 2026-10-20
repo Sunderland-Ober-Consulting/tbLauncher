@@ -112,6 +112,7 @@ Compiles with no IDE. Source: `LaunchCmd.twin`, `Session.twin`.
 | `--ide` | path | see 1 | the install's `twinBASIC.exe` |
 | `--json` | none | off | one line of JSON in place of the text (section 3) |
 | `--community` | none | off | PreInitialize is sent an empty licence key (section 6.2) |
+| `--no-compiler-trace` | none | off | version 17. PreInitialize's first field is 0 in place of 1: the compiler starts without TRACE-MODE, as up to version 16. Diagnostics come about 25 to 30 ms (about 5%) sooner on a small project, and a crash gives no `crashFiles` (section 6.1, step 7). `build` and `run` take it too |
 | `--compile-timeout` | seconds, decimals allowed | 10 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
 | `--compiler-options` | string | none | sets `compiler.debugOptions` and `compiler.buildOptions` to the string, replacing the project's values (section 6.5). tbrun's option and spelling. `compile` takes it though it builds nothing, and checks no licence |
 | `--harness` | file | none | reads the shared harness file (section 2.6) |
@@ -146,6 +147,11 @@ standard error` or `; no line that is not blank on its standard error`. tblaunch
 and up to 200 ms for its standard error to be read. E.g. `the compiler crashed: 0001 19:26:14.857 NATIVE EXCEPTION:
 ACCESS_VIOLATION ... (the root connection closed (code 1006; the compiler exited with code 999; nothing on its standard
 error))`. The compiler of BETA 1010 writes nothing on standard error, crashing or not (it exits with 999 after a crash).
+
+**The message of a crash** (version 17): `the compiler crashed: ` and the `NATIVE EXCEPTION` line alone (the first line of
+the output text, at most 160 characters; the dump of every thread that trace mode adds to the text is not in it), then the
+suffixes above (`(liveness rule R1)`, or the closed connection), then, when `crashFiles` is not empty, a line feed and
+`last parsing: <a>, <b>` (tbbuild's form). Before version 17 the message ended at the exception line and its suffixes.
 
 ### 2.2 `build <project>`
 
@@ -555,23 +561,27 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   waits for ever), `tb.events(since)`, `tb.seq()`, `tb.on(f)` (f is called with each event from now on; it returns
   a function that stops it) and `tb.poll(check, {timeout, interval})` are the bootstrap's JavaScript over them.
 - **`tb.page` (version 16)** is helpers for a browser page, any page: JavaScript over `tb.cdp`, `tb.evaluate` and
-  `tb.poll`, with nothing of twinBASIC in them. Members: `setViewport({width, height, scale})`, `rect(selector)`
-  (`{x, y, width, height}`, or null for no match or a zero size), `waitForSelector(selector, {timeout, interval})`,
-  `snap(rect)` (a rectangle rounded out to device pixels), `click(x, y, {button, count, modifiers})` and
-  `click(selector)`, `mouseMove(x, y)`, `parkMouse()`, `key(name, {ctrl, shift, alt})`, `type(text)`, `frames(n)`
-  (resolves after n animation frames), `addStyle(css, {id})` (into the document and every shadow root, once for each
-  id), `quiet()` (no animation, transition or caret), `text()` (the page's visible text, shadow roots and shown text
-  boxes included) and `captureScreenshot(path, {clip, selector, snap, format, stable})` (base64; writes `path` under
-  `--out` when given; `stable` captures until two captures in a row are equal).
+  `tb.poll`, with nothing of twinBASIC in them. Members: `setViewport({width, height, scale})` (`scale` 1 when not
+  given), `rect(selector)` (`{x, y, width, height}`, or null for no match or a zero size),
+  `waitForSelector(selector, {timeout, interval})`, `snap(rect)` (a rectangle rounded out to device pixels),
+  `click(x, y, {button, count, ctrl, shift, alt, meta})` and `click(selector, {...the same})` (the centre of the
+  selector's element; it throws when nothing shown matches), `mouseMove(x, y)`, `parkMouse()`,
+  `key(name, {ctrl, shift, alt, meta})`, `type(text)`, `frames(n)` (resolves after n animation frames),
+  `addStyle(css, {id})` (into the document and every shadow root, once for each id), `quiet()` (no animation,
+  transition or caret), `text()` (the page's visible text, shadow roots and shown text boxes included) and
+  `captureScreenshot(path, {clip, selector, snap, format, stable})` or `captureScreenshot({clip, ...})` (base64;
+  writes `path` under `--out` when given; it throws when `selector` matches nothing shown; `stable` captures until two
+  captures in a row are equal and throws if none are within 5.5 s).
 - **`tb.ide` (version 16)** is helpers for the twinBASIC IDE's page. Its names are contract; what each does follows the
   IDE build the script runs against, since it uses the page's own globals and classes. Members: `command(id)`,
-  `theme()` and `theme('dark' | 'light')`, `menu(name, item)`, `menuItems()`, `closeMenus()`, `dialogs()` (each
+  `theme()` and `theme('dark' | 'light')`, `menu(name, item, {close})` (`close` true when not given),
+  `menuItems({sub})`, `closeMenus()`, `dialogs()` (each
   dialog's `title`, `text`, `x`, `y`, `width` and `height`, the top one last), `waitDialog(title, {timeout})`,
-  `closeDialog(caption)`, `resetUi()`, `settled({since, timeout})` (`tb.waitFor('settled', ...)`, rejected at once in
-  Safe Mode), `problems()`, `target()`, `setTarget(name)`, `projectName()`, `openProject(path, {timeout})`,
+  `closeDialog(caption)`, `resetUi()`, `settled({since, timeout})` (`tb.waitFor('settled', ...)`; it checks the target
+  every 100 ms and rejects once the target is `nocompile`, Safe Mode), `problems()`, `target()`, `setTarget(name)`, `projectName()`, `openProject(path, {timeout})`,
   `closeProject({timeout})`, `editorTabs()`, `closeTabs({keep, discard})`, `openFile(file, {line, column})` and
   `revealed({timeout})`.
-- `tb.page` and `tb.ide` only add to `tb`: no member of version 13 is removed or changed, and no helper has a
+- `tb.page` and `tb.ide` only add to `tb`: no member of an earlier version is removed or changed, and no helper has a
   top-level alias on `tb`.
 - With `--script` the IDE's WebView2 (and the runner's) gets the browser arguments `--force-device-scale-factor=1
   --disable-lcd-text`, so that the page's pixels are the same on every machine, as the docs repo's `shoot_docs.mjs`
@@ -714,6 +724,7 @@ prints the `--exe` note there.
 | `notes` | string[] | observations that are not failures (unchecked beta, `--community`, no key, no broker desktop, a project not wrapped, ...) |
 | `dialogs` | array | always `[]` (there is no IDE page to open a box) |
 | `leftover` | string[] | text received after the last expected message: zero or one string |
+| `crashFiles` | string[] | always present, after `leftover` (version 17); `[]` when none. The files of the `>>>` (crashing thread) lines of the dump that the compiler writes after a `NATIVE EXCEPTION` line in the compile phase, in trace mode: unique, in order of first appearance, e.g. `["/GenericArrayTypeArgumentCrash/Sources/Startup.twin"]`. A crash in the build phase gives none, and so does `--no-compiler-trace` |
 | `failed` | true | exactly when `exit` is 2 or more. It does not mean that tblaunch failed: it is also true for 6 (the exe misbehaved, the run did not) and 7 (a test case failed). Before version 14 it was missing for some: `run --exe`'s 6, and a `run` that its run phase ended with 2, 3 or 4. |
 | `exited` | object | when the compiler exited after Shutdown: `{code}`, the raw exit code as a signed number (as in version 6; `compiler.exitCode` is the unsigned one, and also for an exit without Shutdown) |
 | `liveness` | object | when a liveness rule ended a stage (section 5.1; never with `--liveness off`): `{rule, ms, baseline}` and, for R2, `event` and, when the event has one, `text`. `rule` is `"R1"`, `"R2"` or `"R6"`; `ms` is whole milliseconds from `baseline` (`"crash line"`, `"Executing line"`, `"success line"`) to the verdict (R1, R6) or to the event (R2); e.g. `{"rule":"R2","ms":2,"baseline":"Executing line","event":"stopped_at_error","text":"Invalid procedure call or argument"}`. From version 6 |
@@ -879,7 +890,10 @@ null; the exit code and `message` say why it ended. `handshake.to` equals `load.
    stub writes after the 42 bytes (its banner) is left in the pipe.
 7. The channels are `ws://127.0.0.1:<port>/<key>/root`, then `fs`, `language`, `debugger` on the
    ports Initialize returns. The message sequence is the IDE page's (`PROTOCOL-verified.md`,
-   `PROTOCOL-client.md`).
+   `PROTOCOL-client.md`). PreInitialize's body is `<trace>,1,10000,1,<licence key>`: `<trace>` is 1 from version 17
+   (TRACE-MODE, which makes the compiler write a dump of its threads after a `NATIVE EXCEPTION` line: CR LF lines in
+   the one output text, the crashing thread's marked `>>>`, as `thread NNNN: <stage>, <file>; module <m>; line <n>`),
+   and 0 with `--no-compiler-trace` and in versions up to 16.
 8. At the end, Shutdown (request 9) is sent and the job is closed.
 
 ### 6.2 The licence key
@@ -981,11 +995,7 @@ leaves this section.
 Plan: `plan/PLAN-native-parity.md` (steps 0 to 6, the regression set at its end); the owner's
 decisions at its top apply: no `--settle-quiet` (a compile that never publishes stays exit 3), no
 `--shape` (tblaunch's JSON is the contract and the docs tools build their own result objects from
-it). Still planned there, under the names tbbuild and tbrun use:
-
-| Item | Meaning |
-|---|---|
-| `crashFiles` | the files the compiler was parsing when it crashed, in the JSON, named as tbbuild names them |
+it). `crashFiles` was planned here and exists since version 17 (section 3.2). Nothing else is listed as planned.
 
 Not planned, structurally IDE-only: `--keep`, `--show`, `--hide`, `--port`, `dialogs` from a page.
 
@@ -1030,7 +1040,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 16.
+A build that reports none is version 1. The newest is 17.
+
+### Version 17 (2026-10-20)
+
+`compile`, `build` and `run` start the compiler in TRACE-MODE, and a compile-phase crash names the files it was
+parsing. Native parity step 5 (`plan/PLAN-native-parity.md` decisions 4 and 8; `experiments/r51a`, `r51b`; commits
+8c16652 and 45b55f2). Changes from version 16:
+
+- **Changed:** PreInitialize's first field is 1 (TRACE-MODE), not 0. Diagnostics come about 25 to 30 ms later on a
+  small project. `--no-compiler-trace` restores version 16's 0.
+- **Added** (section 3.2): `crashFiles`, a string array in every run object, after `leftover`: the files of the dump's
+  `>>>` lines, `[]` when none (always for a build-phase crash, and with `--no-compiler-trace`).
+- **Added** (section 2.1): `--no-compiler-trace`, on `compile`, `build` and `run`.
+- **Changed** (section 2.1): the exit-4 message is `the compiler crashed: ` and the `NATIVE EXCEPTION` line alone (the
+  dump that trace mode adds is not in it), the suffixes as before, then `\nlast parsing: <a>, <b>` when `crashFiles` is
+  not empty. Exit 5's message is unchanged (decision 8).
+- **tblaunch is 17.0** (`--version --json` has `"version":"17.0"`, the exe's file version is 17.0.0.0), and
+  `contractVersion` is 17. Nothing else changes.
 
 ### Version 16 (2026-10-20)
 

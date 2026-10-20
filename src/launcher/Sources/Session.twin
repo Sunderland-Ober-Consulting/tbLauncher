@@ -59,6 +59,7 @@ Module Session
     Private oOptionName As String        ' the option that gave oOptions, for a message: --llvm or --compiler-options
     Private oLlvm As Boolean             ' oOptions has +llvm as a word (Opts.HasLlvmWord)
     Private oProjectId As String         ' --project-id: project.id is set to it in request 24's answer; "" leaves the project's
+    Private oNoCompilerTrace As Boolean  ' --no-compiler-trace (provisional): PreInitialize's first field is 0 in place of 1 (TRACE-MODE)
     Private oCommunity As Boolean        ' --community: PreInitialize is sent an empty licence key, whatever IDESettings holds
     Private bStage As Long               ' what the build waits for now, one of BS_*
     Private Const BS_LICENCE As Long = 0     ' the licence result (root push 250)
@@ -263,6 +264,8 @@ Module Session
     Private settling As Boolean          ' the settle window is being waited for: StageCheck does not end the loop
     Private crashText As String          ' the first NATIVE EXCEPTION line outside the build (the load or the compile)
     Private crashTimer As LongPtr        ' running for CRASH_GRACE_MS after a NATIVE EXCEPTION line (StartCrashTimer)
+    Private crashFiles() As String       ' crashFiles: the files of the dump's ">>>" thread lines (trace mode), in order of first appearance
+    Private crashFileCount As Long
 
     ' ================================================================================
     ' Compile
@@ -435,6 +438,7 @@ Module Session
         CompileDone.ClearRule
         settling = False
         crashText = ""
+        crashFileCount = 0
         ' a timer the previous Compile left running would fire in this one's stages
         If crashTimer <> 0 Then KillTimer 0, crashTimer
         crashTimer = 0
@@ -576,7 +580,7 @@ Module Session
             If rFailed Then Exit Sub
             If Not ok And Not CompileDone.IsDone() Then
                 If Len(crashText) > 0 Then
-                    sFail 4, "the compiler crashed: " & crashText
+                    sFail 4, "the compiler crashed: " & crashText & CrashFilesText()
                 ElseIf oRun Or oTests Then
                     ' tbrun's exit: 3 is its "no output", so an unsettled compile is 2 (contract 2.3)
                     sFail 2, NeverSettledMessage()
@@ -618,7 +622,7 @@ Module Session
         BuildRows
         If Len(crashText) > 0 Then
             rExit = 4
-            rMessage = "the compiler crashed: " & crashText
+            rMessage = "the compiler crashed: " & crashText & CrashFilesText()
             rFailed = True
         ElseIf rCounts(0) > 0 Then
             rExit = 1
@@ -953,7 +957,7 @@ Module Session
             Mark "root connected"
             waitingFor = "PreInitialize's reply"
             ' PreInitialize: dpi * 96, then "<trace>,<llvmThreads>,<slowMs>,<keepCache>,<licenceKey>"
-            Dim b() As Byte = Codec.StringToUtf8("0,1,10000,1," & licence)
+            Dim b() As Byte = Codec.StringToUtf8(IIf(oNoCompilerTrace, "0", "1") & ",1,10000,1," & licence)
             SendRoot 22, shI32Raw, 144, 0, noBytes, b, RK_PREINIT
         Else
             auxOpened += 1
@@ -1028,7 +1032,7 @@ Oops:
         If rFailed Then Exit Sub   ' the first failure is the message (sFail); a later close adds nothing
         Dim msg As String = "the " & Codec.ChannelName(ch) & " connection closed (code " & CStr(Code) & "; " & CompilerEnding() & ")"
         If Len(crashText) > 0 Then
-            sFail 4, "the compiler crashed: " & crashText & " (" & msg & ")"
+            sFail 4, "the compiler crashed: " & crashText & " (" & msg & ")" & CrashFilesText()
         Else
             sFail 4, msg & ": the compiler went away during the load or the compile"
         End If
@@ -1384,10 +1388,11 @@ Oops:
                 BuildOutput o.StrValue, evTime, asHtml
                 Exit Sub
             End If
+            If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 Or Len(crashText) > 0 Then CrashDump o.StrValue
             If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 And Len(crashText) = 0 Then
                 ' The compiler runs user code and the compile in one process: a crash is in the
                 ' console and the sockets close a moment later. The compile gets 2 s to finish anyway.
-                crashText = Left$(ConsoleText.CleanText(o.StrValue), 160)
+                crashText = Left$(ConsoleText.CleanText(CrashFirstLine(o.StrValue)), 160)
                 If Len(crashText) = 0 Then crashText = "NATIVE EXCEPTION"
                 StartCrashTimer
             End If
@@ -1482,6 +1487,85 @@ Oops:
         If Trace.IsOn() Then Trace.Log "liveness: rule " & Rule & " ended the stage, " & CStr(Ms) & " ms after the " & Baseline
     End Sub
 
+    ' The first line of a crash's output text. With trace mode the text holds the dump of every compiler thread after the
+    ' NATIVE EXCEPTION line, its lines separated by CR LF (r51a); the message is that first line alone, as without trace.
+    Private Function CrashFirstLine(ByVal Text As String) As String
+        Dim i As Long = 1
+        Dim n As Long = Len(Text)
+        Dim j As Long
+        Do While i <= n
+            j = i
+            Do While j <= n
+                If Mid$(Text, j, 1) = vbCr Or Mid$(Text, j, 1) = vbLf Then Exit Do
+                j += 1
+            Loop
+            If Len(Trim$(Mid$(Text, i, j - i))) > 0 Then Return Mid$(Text, i, j - i)
+            i = j + 1
+        Loop
+        Return Text
+    End Function
+
+    ' crashFiles: a dump line "   >>> thread NNNN: <stage>, <file>; module <m>; line <n>" (the crashing thread, marked by >>>)
+    ' gives <file>; one with no file part ("thread 000A: <stage>") gives none. Files are unique, in order of first appearance.
+    Private Sub CrashDump(ByVal Text As String)
+        Dim lines() As String = Split(Replace(Text, vbCr, ""), vbLf)
+        Dim k As Long
+        Dim ln As String
+        Dim p As Long
+        Dim q As Long
+        Dim f As String
+        Dim j As Long
+        Dim dup As Boolean
+        For k = 0 To UBound(lines)
+            ln = Trim$(ConsoleText.PlainText(lines(k)))
+            If Left$(ln, 3) = ">>>" Then
+                p = InStr(ln, ", ")
+                If p > 0 Then
+                    f = Mid$(ln, p + 2)
+                    q = InStr(f, ";")
+                    If q > 0 Then f = Left$(f, q - 1)
+                    f = Trim$(f)
+                    If Len(f) > 0 Then
+                        dup = False
+                        For j = 0 To crashFileCount - 1
+                            If crashFiles(j) = f Then dup = True
+                        Next
+                        If Not dup Then
+                            If crashFileCount = 0 Then ReDim crashFiles(7)
+                            If crashFileCount > UBound(crashFiles) Then ReDim Preserve crashFiles(crashFileCount * 2)
+                            crashFiles(crashFileCount) = f
+                            crashFileCount += 1
+                        End If
+                    End If
+                End If
+            End If
+        Next
+    End Sub
+
+    ' a line feed and "last parsing: a, b" (tbbuild's form) for the end of an exit-4 message, when the dump named files.
+    Private Function CrashFilesText() As String
+        If crashFileCount = 0 Then Return ""
+        Dim b As New JsonBuf
+        Dim i As Long
+        For i = 0 To crashFileCount - 1
+            If i > 0 Then b.Append ", "
+            b.Append crashFiles(i)
+        Next
+        Return vbLf & "last parsing: " & b.Value()
+    End Function
+
+    Private Function CrashFilesJson() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append "["
+        For i = 0 To crashFileCount - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(crashFiles(i))
+        Next
+        b.Append "]"
+        Return b.Value()
+    End Function
+
     ' " (liveness rule Rn)" after a message, when that rule ended the stage.
     Private Function LvSuffix(ByVal Rule As String) As String
         If lvRule = Rule Then Return " (liveness rule " & Rule & ")"
@@ -1507,7 +1591,7 @@ Oops:
         Else
             Dim t As String = crashText
             If Len(t) = 0 Then t = "NATIVE EXCEPTION"
-            sFail 4, "the compiler crashed: " & t & LvSuffix("R1")
+            sFail 4, "the compiler crashed: " & t & LvSuffix("R1") & CrashFilesText()
         End If
         Exit Sub
 Oops:
@@ -1557,7 +1641,7 @@ Oops:
             If inRun Then WebSocket.StopLoop
             Exit Sub
         End If
-        sFail 4, "the compiler crashed: " & crashText
+        sFail 4, "the compiler crashed: " & crashText & CrashFilesText()
         Exit Sub
 Oops:
         Guard.Die "the crash timer procedure (Session.twin)"
@@ -1805,6 +1889,7 @@ Oops:
             b.Append Json.Quote(noteList(i))
         Next
         b.Append "],""dialogs"":[],""leftover"":[" & IIf(Len(rLeftover) > 0, Json.Quote(rLeftover), "") & "]"
+        b.Append ",""crashFiles"":" & CrashFilesJson()
         If ExitCode >= 2 Then b.Append ",""failed"":true"
         If rExited Then b.Append ",""exited"":{""code"":" & CStr(rExitCode) & "}"
         If cp.Pid <> 0 Then
@@ -1861,6 +1946,10 @@ Oops:
     ' stages them; RunBuild refuses it, before doBuild, on a licence that does not allow LLVM (LlvmRefusal).
     ' --community (compile, build, run): PreInitialize gets an empty licence key, as on a machine with none, so the
     ' run is a Community edition one, as the IDE page decides it (RunBuild). The registry is only ever read.
+    Public Sub SetNoCompilerTrace(ByVal Off As Boolean)
+        oNoCompilerTrace = Off
+    End Sub
+
     Public Sub SetCommunity(ByVal Community As Boolean)
         oCommunity = Community
     End Sub

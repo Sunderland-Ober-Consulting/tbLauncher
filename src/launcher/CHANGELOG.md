@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 17.0 (contract 17), 2026-10-20
+
+### Added
+
+- `crashFiles` in every run object of `--json`, after `leftover`: the files the compiler was parsing when it crashed
+  in the compile phase, unique, in order of first appearance; `[]` when none.
+- `--no-compiler-trace` for `compile`, `build` and `run`: starts the compiler without TRACE-MODE. Diagnostics come
+  about 5% (25 to 30 ms) sooner on a small project, and a crash names no file.
+
+### Changed
+
+- `compile`, `build` and `run` start the compiler in TRACE-MODE by default, so that a crash can name its files.
+- The message of exit 4 is `the compiler crashed: ` and the `NATIVE EXCEPTION` line alone, as before and without the
+  thread dump that trace mode adds, then (when `crashFiles` is not empty) a line feed and `last parsing: <files>`.
+
 ## 16.0 (contract 16), 2026-10-20
 
 ### Added

@@ -33,6 +33,7 @@ Module Opts
         DoImport As Boolean
         DoOverwrite As Boolean
         Community As Boolean
+        NoCompilerTrace As Boolean
         NoRegister As Boolean
         Llvm As Boolean
         NoCacheServer As Boolean
@@ -69,6 +70,8 @@ Module Opts
                 O.AsJson = True
             Case "--community"
                 O.Community = True
+            Case "--no-compiler-trace"
+                O.NoCompilerTrace = True
             Case "--import"
                 O.DoImport = True
             Case "--overwrite"

@@ -128,6 +128,8 @@ Options:
 - --community
   runs as the Community edition: the compiler gets an empty licence key, as on a machine with none; the registry is
   only read, never changed
+- --no-compiler-trace
+  starts the compiler without TRACE-MODE: diagnostics come about 5% sooner, and a crash names no file in crashFiles
 - --compiler-options <s>
   sets compiler.debugOptions and compiler.buildOptions to <s>, in place of the project's values (compile checks no
   licence; see build --help for LLVM)

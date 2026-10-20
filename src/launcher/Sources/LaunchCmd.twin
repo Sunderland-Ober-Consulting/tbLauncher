@@ -111,6 +111,7 @@ Module LaunchCmd
         If Len(O.TraceArg) > 0 Then Trace.Enable Install.FullPath(O.TraceArg)
         Container.SetImport O.DoImport, O.DoOverwrite
         Session.SetCommunity O.Community
+        Session.SetNoCompilerTrace O.NoCompilerTrace
         If Verb >= VERB_BUILD Then
             If O.DoTests Then
                 Session.SetBuild False, "", O.NoRegister
