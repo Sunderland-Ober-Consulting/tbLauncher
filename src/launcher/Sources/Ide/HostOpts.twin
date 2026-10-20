@@ -35,7 +35,8 @@
 '
 ' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
 ' start (no install, the page server, the WebView2); 2 a mistake in the command line. With --script: the code the
-' script passes to tb.exit (0 when it returns without calling it), 1 when it throws, 3 when --exit-after comes first.
+' script passes to tb.exit (0 when it returns without calling it), 1 when it throws or the runner fails, 3 when
+' --exit-after comes first, 4 when the page ends the IDE first (its Exit).
 Module HostOpts
 
     Public Project As String

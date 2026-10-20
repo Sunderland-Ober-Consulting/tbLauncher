@@ -554,6 +554,25 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 - `tb.waitFor(kind, {since, timeout, test})` (since: an index into the events, by default from now on; no timeout
   waits for ever), `tb.events(since)`, `tb.seq()`, `tb.on(f)` (f is called with each event from now on; it returns
   a function that stops it) and `tb.poll(check, {timeout, interval})` are the bootstrap's JavaScript over them.
+- **`tb.page` (version 16)** is helpers for a browser page, any page: JavaScript over `tb.cdp`, `tb.evaluate` and
+  `tb.poll`, with nothing of twinBASIC in them. Members: `setViewport({width, height, scale})`, `rect(selector)`
+  (`{x, y, width, height}`, or null for no match or a zero size), `waitForSelector(selector, {timeout, interval})`,
+  `snap(rect)` (a rectangle rounded out to device pixels), `click(x, y, {button, count, modifiers})` and
+  `click(selector)`, `mouseMove(x, y)`, `parkMouse()`, `key(name, {ctrl, shift, alt})`, `type(text)`, `frames(n)`
+  (resolves after n animation frames), `addStyle(css, {id})` (into the document and every shadow root, once for each
+  id), `quiet()` (no animation, transition or caret), `text()` (the page's visible text, shadow roots and shown text
+  boxes included) and `captureScreenshot(path, {clip, selector, snap, format, stable})` (base64; writes `path` under
+  `--out` when given; `stable` captures until two captures in a row are equal).
+- **`tb.ide` (version 16)** is helpers for the twinBASIC IDE's page. Its names are contract; what each does follows the
+  IDE build the script runs against, since it uses the page's own globals and classes. Members: `command(id)`,
+  `theme()` and `theme('dark' | 'light')`, `menu(name, item)`, `menuItems()`, `closeMenus()`, `dialogs()` (each
+  dialog's `title`, `text`, `x`, `y`, `width` and `height`, the top one last), `waitDialog(title, {timeout})`,
+  `closeDialog(caption)`, `resetUi()`, `settled({since, timeout})` (`tb.waitFor('settled', ...)`, rejected at once in
+  Safe Mode), `problems()`, `target()`, `setTarget(name)`, `projectName()`, `openProject(path, {timeout})`,
+  `closeProject({timeout})`, `editorTabs()`, `closeTabs({keep, discard})`, `openFile(file, {line, column})` and
+  `revealed({timeout})`.
+- `tb.page` and `tb.ide` only add to `tb`: no member of version 13 is removed or changed, and no helper has a
+  top-level alias on `tb`.
 - With `--script` the IDE's WebView2 (and the runner's) gets the browser arguments `--force-device-scale-factor=1
   --disable-lcd-text`, so that the page's pixels are the same on every machine, as the docs repo's `shoot_docs.mjs`
   starts the shipped IDE. The pictures are byte-identical to the shipped IDE's
@@ -1011,7 +1030,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 15.
+A build that reports none is version 1. The newest is 16.
+
+### Version 16 (2026-10-20)
+
+`tblaunch ide --script` gains `tb.page` and `tb.ide`, and the relay times a compile round's settle by when the
+compiler's messages arrive. From the webview-ide session (`plan/PLAN-webview-ide.md` sections 25 and 26; commits
+3e9be7e, a61dc6e and 6cab73a, rebased on version 15 as cf881f5). Changes from version 15:
+
+- **Added** (section 2.8): `tb.page`, JavaScript helpers for a browser page, and `tb.ide`, helpers for the IDE's page
+  (`tb.ide.dialogs()` gives each dialog's `x` and `y` too). Both only add to `tb`; nothing is removed and there are
+  no top-level aliases. They are JavaScript in the runner's bootstrap: no new host operation.
+- **Fixed:** in `tblaunch ide`'s relay, a compile round's settle is timed by when the compiler's message batches
+  arrive (`RelayEventTicks`), not by when the event model reads them. Under load a burst of messages was split into an
+  extra round (`experiments/webview-ide/s10/burst-stress.sh` failed 2 of 16 runs before and 0 of 40 after).
+- **Internal:** `HostOpts.twin`'s header lists `--script`'s exit codes.
+- **tblaunch is 16.0** (`--version --json` has `"version":"16.0"`, the exe's file version is 16.0.0.0), and
+  `contractVersion` is 16. Nothing else changes.
 
 ### Version 15 (2026-10-20)
 

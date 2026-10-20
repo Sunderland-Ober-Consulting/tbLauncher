@@ -10,7 +10,13 @@ Mode, then Close Project and the target set back), made the check set parallel (
 stopped the relay settling a dead compiler's round; the ninth measured the capture loop (every picture final at its
 first capture; one shadow pixel wobbles below the DOM), shortened it (glyphs 165 s to 15 s), and ran s4b-suite alone
 after the parallel set: **the whole check set passes, all 552 pictures byte-identical** (`s8-tests2`). The tenth (2026-10-20) ported s4b-suite to the runner's events and made launcher-re 21's stage 5
-review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; the work to take up is Next item 0.
+review fixes (`s9-tests`: all pass, 195 s). The eleventh (2026-10-20, after contract 13 landed) found why s4b-suite's
+burst failed now and then and fixed it (plan 25: the settle timed by the batches' arrivals), surveyed the shoot_docs
+setups left, built `tb.page`/`tb.ide` (plan 26, the user's design) and rebased the branch on contract 14. The twelfth
+(2026-10-20) ran the check set on the rebased build (`s12-tests`, passes) and ported the survey's tier 1 but sample6
+(plan 27: code, sample9, project, splash, settings-symbols, settings-fusion, 23 pictures, all in checks.sh; check set
+`s13-tests3` passes), and stopped at sample6, which needs shoot_docs's annotation. Start a new session from this
+file; the work to take up is Next item 0: the user's word on annotation, then the next setups.
 
 ## Read first
 
@@ -31,12 +37,33 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
    - Section 0: the answer in brief. Section 12: the long-term goal, the user's decisions, the stages (12.6).
    - Sections 13-20: stages 1-4b. **Section 21:** stage 5's design and probe 5. **Section 22: stage 5 as built**,
      the checks, the no-project pictures and the oracle; its last part, the pictures that need a project, the other
-     menus and `tb.require`. **Section 23: stage 6's first step**, one IDE and many projects.
+     menus and `tb.require`. **Section 23: stage 6's first step**, one IDE and many projects. **Section 27:** shoot_docs's setups, first batch.
 3. **The contract:** `src/launcher/CONTRACT.md` 2.8 (`ide`, the relay), 2.9 (`decode`), Version 11. **The runner's
    contract is a draft** (version N: the next after launcher-re 21's 12, 13 or 14 as it lands beside the refactor
    session's usage-help rewrite): `webview-ide-runner-contract-draft.md` in the shared notes.
 
-## State (2026-10-19, end of session)
+## State (2026-10-20, the twelfth session; the items below are older unless dated)
+
+- **(2026-10-20, the thirteenth session)** Annotation skipped (user's word). **Plan 28: projects-start
+  (`2b3c83f`), projects-refs (`73a913f`), community (`1b8990a`), codelens (`cef9f16`), fix `3ca5dd9`**, each in
+  checks.sh; build `out/s14-build1`, check set `s14-tests3`. Its 3-run-check failure was the collision below, not the
+  branch. **Open: community's status bar is 24 or 25 px per run (the shipped IDE too)**, so its pictures are 48 or 50
+  px high and its comparison flakes; it needs a fix (force or wait for 25 px) or a looser comparison.
+  - **launcher-re 21 reviewed the src part** (`webview-ide-src-for-15.diff` in the shared notes): LAND, no blockers.
+    It writes the CONTRACT bullets and CHANGELOG 16.0 lines itself (Added tb.page/tb.ide, Fixed the settle). It asked
+    whether the re-entered EventsAfterSend ever logged: never, in 63 logs, so it stays as is with its log line.
+  - **The refactor's Win32 move (refactor `374dfeb..961eb51`) is reviewed: OK.** No name clashes. Trial rebase:
+    branch `wv-on15-trial`, worktree `.claude/wv15` (a short path: the scratchpad's is too long for git). One
+    conflict, `RelayEvents.StartTimer` (keep `If Ms < 1` and use `SetTimer`). Build `on15-build2`, check set
+    `wv15/experiments/webview-ide/on15-tests2`: all pass but community's flake (3-run-check and ck-np-tblaunch64
+    rerun alone: pass). **Order:** the refactor lands as 15, this branch rebases onto main (the same conflict), runs
+    the check set, and sends the tip to launcher-re 21, which lands it as 16. Remove `.claude/wv15` and
+    `wv-on15-trial` then.
+  - **Done: rebased on main `f79b759` (contract 15, tblaunch 15.0 installed)**, with the same conflict. The old tip
+    is kept as `webview-ide-pre16`. Build `out/s16-build1`, check set `s16-tests1`: all pass. Probe 4 passes 21/21
+    on win32 and win64. The pictures differ only by the known causes (wobble, the splash's corner, community's
+    status bar), plus two that passed when rerun alone: the settings-symbols oracle, and codelens on tblaunch,
+    where `CheckScale` printed `">"`. **Sent to launcher-re 21 to land as 16.**
 
 - **Branch `webview-ide`**, worktree `.claude/launcher-re-webview`, **rebased on main `d86316e`** (contract 12,
   2026-10-19 night; clean, no source overlap). Nothing is pushed. Over main: stage 5 (`a620189` .. `6385aaf`,
@@ -51,10 +78,10 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
   to the rebased tip. Check `git branch --show-current` before committing.
 - **After the rebase the `.sh` files are CRLF in the working tree; they were made LF again and must not be committed
   that way** (`git status` shows them modified): commit by path, never `-a`.
-- **12.0 is installed** (contract 12, launcher-re 21), in the main worktree `.claude/launcher-re/out/launcher/`; build
-  with it. Stage 4b is in 12.0.
-- **Builds:** `out/s7-build1` (the rebase alone), `s7-build2` (+ the console), `s7-build3` (+ the relay fix: the
-  current one).
+- **14.0 is installed** (contract 14, 2026-10-20 night: tblaunch.exe d48af183, tblaunch64.exe 866b61f4; 13.0 before, with
+  stage 5), in the main worktree `.claude/launcher-re/out/launcher/`; build with it. Stage 4b is in 12.0.
+- **Builds:** `out/s10-build1` (main `f0c1104`, 13.0), **`s10-build3` (+ the settle fix, plan 25: the current
+  one; check set `s10-tests3`)**; `s10-build2` was the first try, worse.
 - **Stage 4b and its review** (plan 20, its last part): launcher-re 21 reviewed `d369d56`; the fixes are `19a35e1`
   (send before the event model; handlers that stop the model, never the relay; the followed compiler ends when it
   dies; the console line buffer scanned once and capped), `2ae660d` and `0672eec` (a dying compiler is checked by its
@@ -151,23 +178,74 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
 - (2026-10-20) **s4b-suite is ported to the runner's events** (done, plan 24). A compiler started ahead of time is
   wanted, later. The capture loop goes to shoot_docs (tbdocs-10, with the deferred BETA 1010 retake). launcher-re 21
   reviews stage 5 (the user asked whether another session could: it is the one that asked for it).
+- (2026-10-20, later) The burst race first, then **conveniences in `tb`: add, remove nothing; layered namespaces
+  (`tb.page`, `tb.ide`), no top-level aliases**; the rarer helpers wait until a script uses them.
+- (2026-10-20, the thirteenth session) **Annotation is skipped for now**: sample6 waits. Port the tier-2 setups that
+  need neither annotation nor compositing (projects-start, projects-refs, community, codelens, then sample's and
+  settings' plain shots), one per commit. (Asked: port shot-annotate as is, or load the docs repo's file, or skip.)
 
 ## Next
 
-0. **Stage 5 is approved: "land" (launcher-re 21, 2026-10-20), as contract 13.** The branch is rebased on main
-   `b27b1aa` (launcher-re 20's s4 step 4a: linux/ and CROSS-RESUME.md only; no conflict), and the tip with this
-   RESUME was sent with the final CHANGELOG lines (the draft's section 9). **`src/launcher` is frozen on this branch
-   until 13 is on main**: JS, scripts, plan and logs may go on, in commits after that tip. launcher-re 21 writes the
-   landing commit on top (CONTRACT 2.8 from the draft, Versions 13, CHANGELOG 13.0, the `--script` usage lines, the
-   version), then `build.mjs --check-install`; main's fast-forward and the install are at the user's word. It says
-   when 13 is on main: then rebase on it (or the branch is main).
+0. **First on resumption: ask the user about annotation** (plan 27). The first batch is done: `s12-tests` passed on
+   `s12-build1`; code (`e02e44f`), sample9 (`200fd95`), project (`d6a6e82`), splash (`d7b8203`), settings-symbols
+   (`dbc63e9`, the wait fixed in `da39a71`/`d9f01a3`), settings-fusion (`16504bf`), each `s5/<setup>.js` in checks.sh;
+   build **`out/s13-build2`** (the branch's sources), check set **`s13-tests3`: all pass, 586 of 594 pictures
+   byte-identical**, the other 8 the raster wobble (1-3 levels, the shipped IDE too: About, IDE Options, the splash
+   light, Panel Layouts) or what shows behind a dialog's edge (the splash's corner). **Stopped at sample6**: 2 of its 3
+   pictures are shoot_docs's `annotatedPanelShot`s. Porting annotation (lib/shot-annotate.mjs) or compositing is the
+   user's decision; without it, tier 2's setups that need neither come next (survey: sample's non-annotated shots,
+   community, projects-start, projects-refs, codelens...), one per commit as below.
+   - `checks.sh`'s comparisons now say how many differing pictures are within 3 levels (plan 27): read that before
+     calling a difference real.
+   - Not done: the user name is scrubbed as the folder after `\Users\` (a script cannot read os.userInfo).
+   - The instructions the batch followed, for the next batch:
+   2. **Port the first shoot_docs setups to the runner, on `tb.page`/`tb.ide`** (Next 4, first batch). Take them in
+      the ranked order of `webview-ide-setups-survey.md` in the shared notes: tier 1 first (`code`, `sample9`,
+      `splash`, the `project` dialogs, `settings-symbols`, `settings-fusion`, `sample6`), **one setup per commit**.
+      For each:
+      - Stage its project as shoot_docs does (a `--setup` in `s5/stage-sample.mjs`).
+      - Write `s5/<setup>.js`, which takes its pictures dark and light (shoot-lib's `menuShot`/`shootAll` pattern).
+      - Run it on both exes (`run-tbide.mjs`) and against the shipped IDE (`s5/node-tb.mjs`). Require byte-identical
+        pictures against the shipped IDE's; the docs files are BETA 1005's and may differ by 1-3 levels.
+      - Add it to `s5/checks.sh`, its comparisons beside the others'.
+
+      What a setup needs and tb-std lacks (panels, editor text, the console) goes into `tb-std.js`, layered (`tb.page`
+      or `tb.ide`, no top-level aliases), then re-splice. **Stop and report at the first setup that needs shoot_docs's
+      annotation or compositing**: porting those is a decision for the user. Done for the batch: each setup in
+      checks.sh, a full check set passing, a plan section, and RESUME updated.
+   - **`tb.page` and `tb.ide` are built** (plan 26; the draft `webview-ide-tb-api-draft.md`, approved by the user):
+     `s5/tb-std.js`, spliced into the bootstrap at `// @TB-STD@` and run by node-tb.mjs too; links.js, events.js,
+     s6/switch.js on it, shoot-lib and switch-lib wrap it; check set `s11-tests2` passes (build `out/s11-build1`).
+     **Edit `tb-std.js`, then re-splice** (`splice-bootstrap.py`, as for the bootstrap). launcher-re 21 reviews the
+     settle fix (plan 25) and this, and words CONTRACT 2.8 for them; the setups need not wait for it.
+   - **Rebased on main `374dfeb` (contract 14, 2026-10-20 night; clean)**, at launcher-re 21's word: refactor's help
+     rewrite, `--json`'s exit/failed, ConsoleStore out of Session, `Clock.twin` (NowTicks, TicksToUs; Proc forwards
+     to it). The branch's Relay and RelayEvents now call `Clock` directly. **tblaunch 14.0 is installed**; build with
+     it: `out/s12-build1` (check set `s12-tests` passes), then `out/s13-build2` (plan 27's tb-std: `tb.page.text`,
+     `tb.ide.dialogs`' x/y; `s13-tests3` passes).
+   - **To land:** 3be3c0c (HostOpts header), the settle fix and the Clock calls (Relay.twin, RelayEvents.twin), and
+     f0ec8c8's src part (Runner.twin, generated; 16553f9 before the rebase; re-spliced by plan 27's tb-std) are not on main: send launcher-re 21 the src part when it should land
+     (it asked: "send me the src part when you want it landed"), with the check set's logs.
+   - **The ide usage text is now `Resources/HELP/usage.md`'s ide section** (`ide --help` prints only it); a change to
+     it goes there, not into Launcher.twin or IdeCmd.
+   - Reviews of this branch use `git show`/`git diff`, not a checkout here.
+   - **The settle fix (plan 25) is on the branch, not on main**: `Sources/Ide/Relay.twin` and `RelayEvents.twin`
+     only (`CompileDone` unchanged). launcher-re 21 reviews it before it lands, with or before the conveniences.
+   - The shoot_docs setups left, ranked: `webview-ide-setups-survey.md` in the shared notes (Next 4).
 1. **Later, by the owner's word (2026-10-20):** a compiler started ahead of time (plan 24: about 333 ms a switch,
    0.7 s at the start); wanted, not now. Not exercised by a check yet: the relay's orphan paths and `modelStopped`.
 2. **SVG shots:** shoot_docs's `--svg` is not ported (`s5/shoot-lib.js` takes PNG only); with Next 4.
-3. **When the refactor session's `refactor` branch lands** (after contract 12): CompileDone reads the time from a new
-   `Sources/Clock.twin` (NowTicks, TicksToUs) in place of Proc; no public member of CompileDone or BuildLogRule
-   changed. Expect nothing to break in the relay; rebuild and rerun `s5/checks.sh`. Its `tests/rules/` (`node
-   tests/rules/run.mjs`, 26 cases) can serve as the rules' reference.
+3. **The refactor landed in contract 14** (main `374dfeb`): `Sources/Clock.twin` holds NowTicks and TicksToUs (the
+   branch's relay code calls it); its `tests/rules/` (`node tests/rules/run.mjs`, 26 cases) can serve as the rules'
+   reference.
+   - **Coming from the refactor session (2026-10-20, advance notice, nothing edited yet):** tblaunch's own Win32
+     declares move into `src/shared/Sources/Win32.twin` as `Public Declare` under the APIs' real names (160 declares,
+     22 files, Ide/ included; struct pointers `ByVal As LongPtr` with VarPtr). Tcp.twin's Winsock declares move too
+     (Tcp.twin:274 calls `Win32.connect`). Answered: no conflict; it removes probe 4's SetTimer/KillTimer lines
+     (`probe4/Sources/ProbeTimer.twin`) in its commit; it sends the Tcp.twin and Ide/ diffs for review. **When they
+     come:** review them against this branch too (its RelayEvents.twin has `RevSetTimer`/`RevKillTimer`, Relay.twin
+     and HostOpts.twin differ from main: expect a conflict, rebase this branch onto it), build, run probe 4
+     (`run-probe4.mjs`, Tcp.twin changed) and the check set.
 4. **More shoot_docs setups on the runner, one at a time** (plan 12.6, stage 6's last part): the survey,
    `webview-ide-shoot-survey.md` in the shared notes, has their code; `s5/stage-sample.mjs` knows `sample`,
    `code-chapter` and `debugging`; the helpers are in `s5/shoot-lib.js`.
@@ -197,7 +275,7 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
   <file>]` runs the same script against the shipped IDE (`waitFor('settled')` is the docs repo's `waitForCompile`).
   `node experiments/webview-ide/s5/png-diff.mjs <a> <b> [--mark <dir>]`.
 - **A docs project for a script:** `node experiments/webview-ide/s5/stage-sample.mjs <work> [--setup
-  sample|code-chapter|debugging]` prints `<work>\project.twinproj` (stage one per run: the IDE may write beside it).
+  sample|code|sample<n>|helpdemo|settings-<variant>|code-chapter|debugging]` prints `<work>\project.twinproj` (stage one per run: the IDE may write beside it).
 - **Switching projects in a script** (`s6/switch.js`): stage each project with `stage-sample.mjs`, pass the first on
   the command line and the others' folders with `--read`; library folders too (`--read <s5>`: a script reads only
   under its folder, `--out` and `--read`). `tb.answerDialog(<path with backslashes>)`, then a real click on File >
@@ -219,6 +297,11 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
   (`run-probe4.mjs`) only when `Tcp.twin` changes.
 
 ## Lessons (keep)
+
+- **Never run two check sets at once** (two worktrees included): they share `%TEMP%`'s `lr-wv-run-ide` IDE copy and
+  `tbbuild-tmp-N`. A collision left a copy without its marker, and 3-run-check refused it ("not an IDE copy this
+  module made") until the copy was removed. The oracles failed under the doubled load too. The runs within one set
+  in parallel are fine.
 
 - **`WebView.Create` fires before `Form_Load`.** Parse options in whichever comes first (`HostOpts.Parse` is
   idempotent).
@@ -263,9 +346,18 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
   warns, and a `s/\\/\//g` typed inline lost its quoting once and passed an empty project.
 - **A still page's in-process captures are byte-stable from the first** (plan 24): wait on the DOM before the
   capture, never rest after it. The one exception is a shadow pixel of two submenus, below the DOM.
+- **The raster wobble** (plan 27): About and IDE Options move by 1-3 levels while still, with no change in the page
+  (no DOM, shadow DOM, image or canvas change), in the shipped IDE too; and a dialog at a fractional position holds
+  a 1-pixel sliver of the page behind it. Neither is the host's; checks.sh counts the first.
+- **A dialog quiet for 500 ms is not filled in under load** (plan 27): wait for its content (settingsShot's
+  `ready`), and read the IDE's main.js for what it writes while it waits ("..." in `.referencesListColSymbolInner`).
 - **Git-bash rewrites path-like arguments and environment values** (`a,D:/x;...` became a mangled Windows path
   list): pass paths to node as separate arguments.
-- **Known races, not regressions:** json-same's `buildPush` in "run probe no-wrap json"; compile-check's reference
+- **The relay's rules time a message by its batch's arrival** (`Relay.RelayEventTicks`), never by when the event
+  model reads it: under load the model can be 180 ms behind within one batch (plan 25). `s10/burst-stress.sh` finds
+  a timing race the check set meets once in a few runs.
+- **Known races, not regressions:** json-same's `buildPush` in "run probe no-wrap json" (and once, `s10-tests`,
+  `stoppedExecution` 1 against 2 in "run probe json"); compile-check's reference
   exiting 4 now and then; 3-run-check's `FileSystemTools.md#17` "Permission denied" when another tblaunch run shares
   the machine. Rerun once before calling a difference real.
 
@@ -279,6 +371,9 @@ review fixes (`s9-tests`: all pass, 195 s). Start a new session from this file; 
 
 ## Others
 
+- **The previous webview-ide session** ([Study: tblaunch hosting the IDE pane via WebView2](#local_07a537a5-1581-4720-b703-5f5bb27ff7a6),
+  `local_07a537a5-1581-4720-b703-5f5bb27ff7a6`): sessions one to eleven of this work, ending 2026-10-20 night with the
+  settle fix, `tb.page`/`tb.ide` and the rebase on 14. Its transcript has the reasoning behind plan 25 and 26.
 - **launcher-re 21** (`local_b78034dc-9e31-4e6b-aa9d-904748eab4f3`): the tbLaunch session, which started this one.
   It edits CONTRACT.md, reviews, installs tblaunch and moves main.
 - **tblaunch-refactor-design** (`local_fec3eca4-b3a6-40bb-88e1-d1b43aad73e3`): the refactor session (R7-R10 on main).

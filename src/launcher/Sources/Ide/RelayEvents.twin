@@ -6,7 +6,8 @@
 ' use, so that all three agree:
 '   CompileDone   the fs tree (fs DownloadFolderStructure's reply), compilationStarted (debugger), each file's
 '                 textDocument/publishDiagnostics (language); done once every source has published since the latest
-'                 start, settled once SETTLE_MS pass with no further publish (and never once the followed
+'                 start, settled once SETTLE_MS pass with no further publish, timed by the batches' arrivals
+'                 (Relay.RelayEventTicks), not by when this module reads them (and never once the followed
 '                 compiler's connections have all closed: a compiler that dies before its settle does not settle);
 '   BuildLogRule  the console lines (debugger output events) between the page's doBuild request and its response.
 ' The events go to the log ("ev" lines), the oracle being the same run's --wire log read with tblaunch decode
@@ -65,6 +66,7 @@ Module RelayEvents
     Private trSettled As Boolean
     Private trRounds As Long          ' settle checks of this round
     Private trTimer As LongPtr
+    Private trQuietFrom As LongLong   ' the arrival of the publish that made the round done, or of its latest late one
     Private trOrphanTimer As LongPtr  ' the followed relay has no connection open: is its compiler still running?
     Private trOrphanChecks As Long
     Private trKeptFull As Boolean     ' the kept publishes reached MAX_KEPT_PUBS this round (logged once)
@@ -464,6 +466,7 @@ Module RelayEvents
 
     Private Sub Started(ByVal Pid As Long, ByVal IdText As String)
         Dim i As Long
+        SettleIfQuiet
         If trSettled Then
             ' a new compile: the rule starts afresh, with the tree and what was published since the settle
             StopTimer
@@ -497,8 +500,11 @@ Module RelayEvents
         End If
         RevLog Pid, "publishDiagnostics " & u.StrValue & " (" & CStr(nd) & " diagnostic(s))"
         If Not Tracked Then Exit Sub
+        SettleIfQuiet
         If trSettled Then KeepPublish Pid, u.StrValue, p
+        Dim wasDone As Boolean = CompileDone.IsDone() And Not trSettled
         CompileDone.NotePublished u.StrValue, p
+        If wasDone Then trQuietFrom = Relay.RelayEventTicks()
         Check Pid
     End Sub
 
@@ -539,8 +545,16 @@ Module RelayEvents
         RevLog Pid, "compile done (round " & CStr(trRound) & "): " & CStr(CompileDone.SourceCount()) & " source(s) published since compilationStarted " & LatestStart() & "; " & ProblemsText()
         Runner.RunRelayEvent "done", Pid, RoundMembers()
         trRounds = 0
-        StartTimer CompileDone.SETTLE_MS
+        trQuietFrom = Relay.RelayEventTicks()
+        StartTimer CompileDone.SETTLE_MS - QuietMs(Clock.NowTicks())
     End Sub
+
+    ' The settle's quiet time at At (Clock.NowTicks): since the arrival of the publish that made the round done, or of
+    ' its latest late one. Arrivals, not the times this module reads them: the event model may take a while over one
+    ' batch (the runner's posts), and the page had the batch whole when it arrived.
+    Private Function QuietMs(ByVal At As LongLong) As Long
+        Return CLng(Clock.TicksToUs(At - trQuietFrom) \ 1000)
+    End Function
 
     Private Function LatestStart() As String
         If CompileDone.StartCount() = 0 Then Return "none"
@@ -581,6 +595,7 @@ Module RelayEvents
 
     Private Sub StartTimer(ByVal Ms As Long)
         StopTimer
+        If Ms < 1 Then Ms = 1
         trTimer = SetTimer(0, 0, Ms, AddressOf SettleTick)
     End Sub
 
@@ -595,13 +610,10 @@ Module RelayEvents
         trTimer = 0
         On Error GoTo Failed
         If revOff Or trRelay < 0 Or Not CompileDone.IsDone() Then Exit Sub
-        Dim quiet As Long = CompileDone.SettleQuietMs()
+        Dim quiet As Long = QuietMs(Clock.NowTicks())
         trRounds += 1
         If quiet >= CompileDone.SETTLE_MS Then
-            trSettled = True
-            trKeptCount = 0
-            RevLog trPid, "compile settled (round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
-            Runner.RunRelayEvent "settled", trPid, RoundMembers()
+            Settle
         ElseIf trRounds >= CompileDone.SETTLE_MAX_ROUNDS Then
             trSettled = True
             trKeptCount = 0
@@ -613,6 +625,24 @@ Module RelayEvents
         Exit Sub
     Failed:
         RevStop "the settle check"
+    End Sub
+
+    ' A start or a publish that arrived once the settle's quiet time had passed comes after the settle, though the timer
+    ' has not run yet (a busy thread serves WM_TIMER late): settle first, so the round does not depend on the timer's
+    ' lag. With no settle timer running (the followed relay's connections all closed) nothing settles.
+    Private Sub SettleIfQuiet()
+        If trTimer = 0 Or trSettled Then Exit Sub
+        If Not CompileDone.IsDone() Then Exit Sub
+        If QuietMs(Relay.RelayEventTicks()) < CompileDone.SETTLE_MS Then Exit Sub
+        StopTimer
+        Settle
+    End Sub
+
+    Private Sub Settle()
+        trSettled = True
+        trKeptCount = 0
+        RevLog trPid, "compile settled (round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
+        Runner.RunRelayEvent "settled", trPid, RoundMembers()
     End Sub
 
     ' ================================================================================

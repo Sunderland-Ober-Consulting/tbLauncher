@@ -7,6 +7,20 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 16.0 (contract 16), 2026-10-20
+
+### Added
+
+- `tblaunch ide --script`: `tb.page`, helpers for a browser page (rect, click, key, type, frames, addStyle, text,
+  captureScreenshot and more), and `tb.ide`, helpers for the IDE's page (commands, theme, menus, dialogs, settled,
+  open and close project, editor tabs). They add to `tb` and remove nothing. `tb.ide.dialogs()` gives each dialog's
+  position too.
+
+### Fixed
+
+- In `tblaunch ide`'s relay, a compile round's settle is timed by when the compiler's messages arrive, not by when
+  they are read. Under load a burst of messages was split into an extra round.
+
 ## 15.0 (contract 15), 2026-10-20
 
 ### Changed

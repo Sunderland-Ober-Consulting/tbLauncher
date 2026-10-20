@@ -1719,3 +1719,175 @@ connection) and `modelStopped`.
 **The check set on `s9-build1`** (the review fixes; logs `experiments/webview-ide/s9-tests`): everything passes,
 552 of 552 pictures byte-identical, s4b-suite 0 failures inside the parallel set, ck-edges both exes; **195 s** for the
 whole set (504 s in `s8-tests2`).
+
+## 25. The settle timed by arrivals (2026-10-20)
+
+**After contract 13 landed** (main `f0c1104`, build `out/s10-build1`), the check set (logs `s10-tests`, 275 s) passed
+but two: json-same's "run probe json" (`stoppedExecution` 1 against 2; 24/24 on the rerun, `s10-rerun`) and
+s4b-suite's **burst32**, which had failed the same way in `s7-tests3`: the live relay logged 3 compile rounds where
+events-check, applying the same rule to the run's `--wire` capture, read 4 (round 1 settled with 57 late publishes
+live, 12 by the capture). The suite now waits on events, so its old timers were not the cause.
+
+**`s10/burst-stress.sh <build> <tag> <N> [J]`** runs the burst scenario N times, J at once, both exes in turn, each
+checked by events-check: on `s10-build1` **2 of 16 failed** (`bs-old`).
+
+**The cause.** Relay sends a batch of whole compiler frames to the page, then hands its messages to the event model
+(`EventsAfterSend`). The model's rule took its times from `CompileDone`, that is `Proc.NowTicks()` when it read each
+message, while the capture's oracle times each message by its batch's `--wire` line. Under load the model can take a
+while over one batch: in `bs-new-3` round 1's three publishes came in one batch (one capture line, the page had them
+together), and the model read the first at 9001.5 ms and the other two at 9181.5 ms (the runner's posts to its
+WebView2, 8 IDEs on the machine). Done was 180 ms late, so the quiet time to the next compilationStarted (193 ms by
+the capture) was 12 ms live: no settle, and the round ran on. The `WM_TIMER` behind the settle is served late under
+load too. (`EC_TIMELINE=1 node events-check.mjs ...` prints the capture's timeline as the rule reads it.)
+- A first fix, settling on the next start or publish once the quiet time had passed but still timed by
+  `CompileDone.SettleQuietMs`, made it worse (`s10-build2`, `bs-new`: 6 of 16): it is the times, not the timer.
+
+**The fix** (`Sources/Ide/Relay.twin`, `Sources/Ide/RelayEvents.twin`; `CompileDone` unchanged, Session's settle as
+it was):
+- Relay stamps each compiler batch (`Proc.NowTicks()`) as its `--wire` line is written, and gives it to the event
+  model for each of the batch's messages: `RelayEventTicks()` (a page message: when it is read).
+- RelayEvents keeps the settle's quiet time itself (`trQuietFrom`: the arrival of the message that made the round
+  done, or of its latest late publish; `QuietMs`). The settle timer starts with what is left of SETTLE_MS, and a
+  start or a publish that arrives once the quiet time has passed settles the round first (`SettleIfQuiet`), so the
+  timer's lag does not move a round either.
+- A probe: Relay logs "the event model entered again" / "compiler bytes forwarded inside the event model" if a
+  runner post ever pumps messages into the relay while the model reads a batch (its batch queue is the module's).
+  None in 40 stress runs.
+
+**Results** (`s10-build3`): `bs-b3` **0 of 16**, `bs-b3b` **0 of 24**; the check set (`s10-tests3`, 283 s): smoke,
+self-test, ide-refusals both exes, harness-defaults, compile-check, json-same 24/24, 3-run-check, s4b-suite 0
+failures, events, links, the console probe, ck-edges; every picture comparison byte-identical but the Panel Layouts
+and Keyboard Shortcuts shadow pixel (x = width-2, y = 276, by 1; section 24's wobble below the DOM), 3 of 28
+submenu comparisons this time.
+
+## 26. `tb.page` and `tb.ide` (2026-10-20)
+
+The user's word: conveniences in `tb`, nothing removed, **layered namespaces and no top-level aliases**, the rarer
+helpers when a script needs them. The draft (`webview-ide-tb-api-draft.md` in the shared notes) was approved as it is.
+
+**Built** (JavaScript only, no host op): `experiments/webview-ide/s5/tb-std.js` (381 lines), a function body over
+`tb`.
+- `splice-bootstrap.py` replaces the bootstrap's `// @TB-STD@` line with it, wrapped `((tb) => { ... })(tb);`, so it
+  is in `Runner.RunBootstrapHtml` (Runner.twin, generated) and runs before the script. `s5/node-tb.mjs` runs the same
+  file over its own `tb`, so a script on them runs unchanged against the shipped IDE.
+- **`tb.page`**: `setViewport({width, height, scale})`, `rect(sel)`, `waitForSelector(sel)`, `snap(rect)` (out to
+  device pixels, inside the viewport), `mouseMove`, `parkMouse()`, `click(x, y | sel, {button, count, ctrl...})`,
+  `key(name, {ctrl, shift, alt, meta})` (Escape, Enter, Tab, arrows, F1-F12, letters, digits...), `type(text)`,
+  `frames(n)`, `addStyle(css, {id})`, `quiet()`, `captureScreenshot(path?, {clip | selector, snap, format,
+  stable})`.
+- **`tb.ide`**: `command(id)`, `theme()`/`theme('dark' | 'light')`, `menu(name[, item])`, `menuItems({sub})`,
+  `closeMenus()`, `dialogs()` (`{title, text, width, height}`), `waitDialog(title)`, `closeDialog(caption)`,
+  `resetUi()`, `target()`, `setTarget(name)`, `projectName()`, `settled({since, timeout})` (rejects in Safe Mode),
+  `problems()`, `closeProject()`, `openProject(path)` (`answerDialog` and File > Open Project; `{settled}` or
+  `{safeMode}`), `editorTabs()`, `closeTabs({keep, discard})`, `openFile(file, {line, column})`, `revealed()`.
+
+**Proof:** `s5/links.js` on them (227 lines to 86, 35 of them shoot_docs's PAGE_DEFAULTS), `s5/events.js`
+(`tb.ide.settled`, `command`, `problems`), `s6/switch.js` (`closeProject`, `openProject`, `closeTabs`, 76 to 56);
+shoot-lib's generic helpers are one-line wrappers over them (173 lines out), and switch-lib's open, close, target and
+dialogs are `tb.ide`'s. Build `out/s11-build1`. The check set: `s11-tests` all but `ck-crash-tblaunch64` (exit 1: the
+File menu did not open 5 s after leaving Safe Mode, while the page restarted its compiler for the target set back;
+that run reached Safe Mode after 1 crash in 4.9 s, not the usual 3); **`s11-tests2` (226 s) everything passes**,
+crash.js exit 3 on both exes; 552 picture comparisons byte-identical but the shadow pixel (1 a run, Panel Layouts).
+
+**For launcher-re 21:** CONTRACT 2.8 names `tb`'s members; the proposal is that `tb.page` is contract as the
+primitives are, and `tb.ide` in its names, its behaviour following the IDE build it runs against.
+
+## 27. shoot_docs's setups on the runner, first batch (2026-10-20)
+
+The user's word (2026-10-20 night): the survey's tier 1 (`webview-ide-setups-survey.md`), one setup per commit, each
+on `tb.page`/`tb.ide`, byte-identical to the shipped IDE's pictures, and a stop at the first setup that needs
+shoot_docs's annotation or compositing.
+
+**Ported** (each `s5/<setup>.js`, staged by `s5/stage-sample.mjs --setup <setup>`, in `s5/checks.sh` with its oracle
+and comparison):
+
+| Setup | Commit | Script | Stage | Pictures | Against the shipped IDE's | Against the docs files |
+|---|---|---|---|---|---|---|
+| code | `e02e44f` | code.js | `code` (sample + test/shots/code) | 6 | 6 identical, both exes | 0 (text 1 level; the toolbar's icons up to 41: redrawn since BETA 1005) |
+| sample9 | `200fd95` | sample9.js | `sample9` (the install's Sample 9, exported) | 2 | 2 identical | 0 (1 level) |
+| project | `d6a6e82` | project.js | `helpdemo` (test/addin/helpdemo) | 9 | identical, but for the raster wobble (below) | 2 (llvmdoc2) |
+| splash | `d7b8203` | splash.js | `helpdemo` | 2 | 2 identical | 0 (up to 11) |
+| settings-symbols | `dbc63e9` | settings-symbols.js | `settings-symbols` | 2 | 2 identical | 0 (up to 34) |
+| settings-fusion | `16504bf` | settings-fusion.js | `settings-fusion` | 2 | 2 identical | 2 |
+
+**Stopped at sample6:** two of its three pictures (`ccGridButtonImage`, `22660f54-...`) are `annotatedPanelShot`s,
+drawn over with shoot_docs's annotation (lib/shot-annotate.mjs). Porting annotation is the user's decision.
+
+**What was added** (JavaScript only; Runner.twin re-spliced):
+- `tb.page.text()`: the page's visible text, shadow roots and shown text boxes included (shoot_docs's `textOf`).
+- `tb.ide.dialogs()` gives `x` and `y` too (a dialog's box, for its picture).
+- shoot-lib: `atSize`, `toolbarRect`, `editorPanelRect`, `buildConfiguration` (the toolbar's list changed as a person
+  does, a change event even for the same value, which restarts the compiler), `codeLines` (shoot_docs's, `bare`,
+  without annotation, anchors or hover), `SAMPLE_FILE`; the dialogs' `TOP_MODAL`, `dialogStill`, `dialogBackgrounds`,
+  `dialogShot`, `inDialog`, the tooltip replica (`tooltipOn`, `tooltipShotTake`), `prepareProject`, `DEMO_FILE`;
+  Project Settings' `settingPart`, `nameUserAsUser`, `settingsShot`, `LIBRARY_REFERENCES`; `shootAll` takes `once`
+  shots in the dark pass only (the services tooltip: shoot_docs keeps no light file of it, its light picture being
+  the dark one).
+- `nameUserAsUser` scrubs the folder after `\Users\` where shoot_docs scrubs `os.userInfo().username` anywhere: a
+  script cannot read the user name. Same pictures here.
+- stage-sample: `code`, `sample<n>` (Lane.exportSample), `helpdemo`, `settings-<variant>` (startSettings, the form
+  taken out but for webview2).
+
+**The raster wobble** (`s6/dialog-settle.js`): About (scaled to fit, `transform: scale(0.982)`) and IDE Options
+(both on a 40 px box-shadow) change by 1 to 3 levels while still, in the shipped IDE as under tblaunch: IDE Options is
+one picture at 180 ms after its blur, another from 340 ms to 2.2 s, a third by 4.2 s, the same in two runs, and About
+flips now and then. Nothing in the page changes meanwhile (no DOM or shadow DOM mutation, no image load, no 2D canvas
+draw), and a fresh render (`captureBeyondViewport`) moves the same way: it is below the page, as plan 24's shadow
+pixel, only larger. Two runs of the shipped IDE differ from each other so. `checks.sh`'s comparisons now say how
+many of the differing pictures are within 3 levels; such a difference is counted, not a failure of the host. A
+deterministic picture of these two would need the compositor's settling, not the page's (open).
+
+**What shows behind a dialog's edge:** a dialog at a fractional position puts a 1-pixel sliver of the page behind it
+into the clip (snapOut rounds out): LibrarySymbols' top row and the splash's bottom-left corner pixels (4 of them, by
+up to 28) change between runs, on either side, with what the page behind shows. Seen only in the full set, never
+alone; also shoot_docs's.
+
+**The settings dialog under load** (`da39a71` and the fix after it): in the full set tblaunch64 and then the shipped
+IDE took LibrarySymbols before the compiler had answered (OLE Automation's symbol "...", the Forms package still
+"WinNativeForms Package"): 500 ms of quiet is not enough there, in shoot_docs too. `settingsShot` takes `ready`;
+`referencesAnswered` waits until no `.referencesListColSymbolInner` reads "..." (the page writes that until its
+`librarySymbolRequest` is answered; the first try looked at `.referencesListColSymbolOverride`, the override line).
+
+**The check set** (build `out/s13-build2`, the branch's sources): `s12-tests` first (on `s12-build1`, before the
+batch: all pass, 549 of 552 identical, the 3 others the Panel Layouts shadow pixel); `s13-tests` (the settings dialog
+half filled in, and 3-run-check's "Folder already exists" under %TEMP%, crash.js on tblaunch64 "the program would
+not end": both known races, passing on the rerun); **`s13-tests3` (300 s): everything passes**, crash.js exit 3 on
+both exes; **586 of 594 picture comparisons byte-identical**, 7 of the other 8 within 3 levels (Panel Layouts' shadow
+pixel 4, About 2, the splash light 1) and the splash's 4 corner pixels.
+
+## 28. shoot_docs's setups on the runner, second batch (2026-10-20)
+
+The user's word (2026-10-20): annotation is skipped for now (sample6 waits); port projects-start, projects-refs,
+community and codelens, one setup per commit, byte-identical to the shipped IDE's pictures. None needs annotation or
+compositing, and none needed anything new in `tb.page`/`tb.ide` or shoot-lib: **nothing was added to tb-std.js or
+shoot-lib.js** (no re-splice; build `out/s14-build1` is the branch's sources).
+
+| Setup | Commit | Script | Stage | Pictures | Against the shipped IDE's | Against the docs files |
+|---|---|---|---|---|---|---|
+| projects-start | `2b3c83f` | projects-start.js | none | 2 (Failed_To_Load) | 2 identical, both exes | 0 (2 levels: BETA 1005's) |
+| projects-refs | `73a913f` | projects-refs.js | `projects-refs` | 2 (References_Detail) | 2 identical (see the flake below) | 0 (up to 34: redrawn since BETA 1005) |
+| community | `1b8990a` | community.js | `helpdemo` | 4 (Licence_CommunityEdition, Services_Limited) | 4 identical, but for the status bar flake below | 4 when the status bar is 25 px |
+| codelens | `cef9f16` | codelens.js | `codelens` | 4 | 4 identical, both exes | 0 (text 1 level) |
+
+stage-sample gained `projects`, `projects-refs` (shoot_docs's stageProjects: the template icon as AppIcon.ico,
+project.exportPath a tool folder, and for refs Microsoft Scripting Runtime's symbol SR and a missing Charts Library)
+and `codelens` (the fixture as it is). Notes: projects-refs waits for Project Settings to open by itself and cancels
+it; community scrubs the user name as plan 27's `nameUserAsUser` does (its `clearUserFromConsole` looks for
+`\Users\` in the page text: a script cannot read the user name), and its restart is a real click on `#restartIcon`
+retried until `g_CurrentCompilerProcessId` changes (one tblaunch64 run saw no restart in 60 s: the click came to
+nothing); its Services_Limited holds the page's `fs.connect` as shoot_docs does (`3ca5dd9`).
+
+**Two flakes, both below the host** (the shipped IDE has them too):
+- **The status bar is 24 or 25 px high, random per run and sticky for it** (y 854+24 or 853+25; six IDEs started at
+  once gave 25, one alone 24; a viewport change does not undo it). The community badge pictures are 300x48 or
+  300x50, the docs files 50. One run's three IDEs can disagree (`s14-tests3`: the shipped IDE 24, both exes 25), and
+  checks.sh then reports community's 4 pictures per exe different. Open: the comparison could ignore a size
+  difference of this kind, or the page's layout be settled to one state.
+- projects-refs: in one run of tblaunch64 (`s14-tests2`) the library list was taken with "..." in the symbol column
+  though `referencesAnswered` was true; the next run was identical to the shipped IDE's. A stronger wait (no row reads
+  "...") never became true, even in the shipped IDE, so it was not kept.
+
+**The check set** (build `out/s14-build1`; logs `s14-tests`, `s14-tests2`, `s14-tests3`, the last the one to read):
+everything passes but 3-run-check (the known IDE-copy race); picture comparisons 603 of 622 byte-identical: community's
+8 (the status bar flake), the splash's 2 corner pixels, and 9 within 3 levels (the raster wobble: Panel Layouts'
+pixel, About, IDE Options).

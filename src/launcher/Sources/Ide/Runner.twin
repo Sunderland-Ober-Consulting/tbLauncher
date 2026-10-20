@@ -463,6 +463,413 @@ Module Runner
         b.Append "      }" & vbLf
         b.Append "    }," & vbLf
         b.Append "  };" & vbLf
+        b.Append "  // tb.page and tb.ide: tb-std.js" & vbLf
+        b.Append "  ((tb) => {" & vbLf
+        b.Append "// tb.page and tb.ide: conveniences over the runner's primitives (plan/PLAN-webview-ide.md section 26; the draft is" & vbLf
+        b.Append "// webview-ide-tb-api-draft.md in the shared notes). JavaScript only, over tb.cdp, tb.evaluate, tb.poll, tb.sleep," & vbLf
+        b.Append "// tb.writeFile, tb.answerDialog and the events: no host op of its own." & vbLf
+        b.Append "//   tb.page  a browser page, any page: CDP and the DOM, nothing of twinBASIC." & vbLf
+        b.Append "//   tb.ide   the twinBASIC IDE page: its globals and classes, which can change between IDE builds." & vbLf
+        b.Append "// A function body over `tb`: splice-bootstrap.py wraps it into the runner's bootstrap (""// @TB-STD@"" there), and" & vbLf
+        b.Append "// s5/node-tb.mjs runs it as new Function(""tb"", ...) on its own tb, so a script runs the same against the shipped IDE." & vbLf
+        b.Append "// It removes nothing: every primitive stays as it was." & vbLf
+        b.Append "" & vbLf
+        b.Append "const json = JSON.stringify;" & vbLf
+        b.Append "// the viewport setViewport set (parkMouse and captureScreenshot's snap use it), else the page's own" & vbLf
+        b.Append "let viewport = null;" & vbLf
+        b.Append "const size = async () => viewport || tb.evaluate('({ width: innerWidth, height: innerHeight, scale: devicePixelRatio })');" & vbLf
+        b.Append "" & vbLf
+        b.Append "// ---- tb.page ----------------------------------------------------------------------------------------------------" & vbLf
+        b.Append "" & vbLf
+        b.Append "const KEYS = {" & vbLf
+        b.Append "  Escape: 27, Enter: 13, Tab: 9, Backspace: 8, Delete: 46, Insert: 45, Space: 32, Home: 36, End: 35," & vbLf
+        b.Append "  PageUp: 33, PageDown: 34, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40," & vbLf
+        b.Append "};" & vbLf
+        b.Append "// a key's {key, code, windowsVirtualKeyCode}: the names above, F1-F12, a letter or a digit" & vbLf
+        b.Append "function keyOf(name) {" & vbLf
+        b.Append "  if (KEYS[name] !== undefined) return { key: name === 'Space' ? ' ' : name, code: name, vk: KEYS[name] };" & vbLf
+        b.Append "  const f = /^F([1-9]|1[0-2])$/.exec(name);" & vbLf
+        b.Append "  if (f) return { key: name, code: name, vk: 111 + Number(f[1]) };" & vbLf
+        b.Append "  if (/^[A-Za-z]$/.test(name)) return { key: name, code: 'Key' + name.toUpperCase(), vk: name.toUpperCase().charCodeAt(0) };" & vbLf
+        b.Append "  if (/^[0-9]$/.test(name)) return { key: name, code: 'Digit' + name, vk: name.charCodeAt(0) };" & vbLf
+        b.Append "  throw new Error(`tb.page.key: no key named ${json(name)}`);" & vbLf
+        b.Append "}" & vbLf
+        b.Append "const modifierBits = (m = {}) => (m.alt ? 1 : 0) | (m.ctrl ? 2 : 0) | (m.meta ? 4 : 0) | (m.shift ? 8 : 0);" & vbLf
+        b.Append "const RECT_JS = (sel) => `(() => {" & vbLf
+        b.Append "  const e = document.querySelector(${json(sel)});" & vbLf
+        b.Append "  if (!e) return null;" & vbLf
+        b.Append "  const r = e.getBoundingClientRect();" & vbLf
+        b.Append "  return r.width && r.height ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;" & vbLf
+        b.Append "})()`;" & vbLf
+        b.Append "const QUIET_CSS =" & vbLf
+        b.Append "  '*,*::before,*::after{animation:none !important;transition:none !important;caret-color:transparent !important;scroll-behavior:auto !important}' +" & vbLf
+        b.Append "  '.monaco-editor .cursors-layer{visibility:hidden !important}';" & vbLf
+        b.Append "const CAPTURE_BUDGET_MS = 5500;" & vbLf
+        b.Append "const VISIBLE_TEXT_JS = `(() => {" & vbLf
+        b.Append "  const out = [];" & vbLf
+        b.Append "  const take = (e) => { if (e.innerText) out.push(e.innerText); };" & vbLf
+        b.Append "  const values = (root) => {" & vbLf
+        b.Append "    for (const e of root.querySelectorAll(""input, textarea"")) if (e.value && e.getBoundingClientRect().width) out.push(e.value);" & vbLf
+        b.Append "  };" & vbLf
+        b.Append "  const walk = (root) => {" & vbLf
+        b.Append "    for (const e of root.querySelectorAll(""*"")) {" & vbLf
+        b.Append "      if (e.shadowRoot) {" & vbLf
+        b.Append "        for (const k of e.shadowRoot.children) take(k);" & vbLf
+        b.Append "        values(e.shadowRoot);" & vbLf
+        b.Append "        walk(e.shadowRoot);" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "  };" & vbLf
+        b.Append "  take(document.body);" & vbLf
+        b.Append "  values(document);" & vbLf
+        b.Append "  walk(document);" & vbLf
+        b.Append "  return out.join(""\\n"");" & vbLf
+        b.Append "})()`;" & vbLf
+        b.Append "" & vbLf
+        b.Append "const page = {" & vbLf
+        b.Append "  // Emulation.setDeviceMetricsOverride, not a phone" & vbLf
+        b.Append "  async setViewport({ width, height, scale = 1 }) {" & vbLf
+        b.Append "    await tb.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });" & vbLf
+        b.Append "    viewport = { width, height, scale };" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // {x, y, width, height} of the first element matching a selector, or null (none, or no size)" & vbLf
+        b.Append "  rect: (selector) => tb.evaluate(RECT_JS(selector))," & vbLf
+        b.Append "  // the rect once there, or null after timeout ms" & vbLf
+        b.Append "  waitForSelector: (selector, { timeout = 10000, interval = 100 } = {}) => tb.poll(() => page.rect(selector), { timeout, interval })," & vbLf
+        b.Append "  // a rect rounded out to whole device pixels, inside the viewport" & vbLf
+        b.Append "  async snap(r) {" & vbLf
+        b.Append "    const v = await size();" & vbLf
+        b.Append "    const s = v.scale || 1;" & vbLf
+        b.Append "    const x0 = Math.max(0, Math.floor(r.x * s) / s);" & vbLf
+        b.Append "    const y0 = Math.max(0, Math.floor(r.y * s) / s);" & vbLf
+        b.Append "    const x1 = Math.min(v.width, Math.ceil((r.x + r.width) * s) / s);" & vbLf
+        b.Append "    const y1 = Math.min(v.height, Math.ceil((r.y + r.height) * s) / s);" & vbLf
+        b.Append "    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  mouseMove: (x, y) => tb.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })," & vbLf
+        b.Append "  // the mouse to the bottom-left corner, off anything that reacts to a hover" & vbLf
+        b.Append "  async parkMouse() {" & vbLf
+        b.Append "    const v = await size();" & vbLf
+        b.Append "    await page.mouseMove(2, v.height - 10);" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // a real click (CDP input: a DOM .click() does nothing on the IDE's controls), at a point or a selector's centre" & vbLf
+        b.Append "  async click(x, y, options) {" & vbLf
+        b.Append "    if (typeof x === 'string') {" & vbLf
+        b.Append "      const r = await page.rect(x);" & vbLf
+        b.Append "      if (!r) throw new Error(`tb.page.click: nothing shown matches ${json(x)}`);" & vbLf
+        b.Append "      options = y;" & vbLf
+        b.Append "      x = r.x + r.width / 2;" & vbLf
+        b.Append "      y = r.y + r.height / 2;" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    const { button = 'left', count = 1, ...mods } = options || {};" & vbLf
+        b.Append "    const modifiers = modifierBits(mods);" & vbLf
+        b.Append "    await tb.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });" & vbLf
+        b.Append "    for (const type of ['mousePressed', 'mouseReleased']) await tb.cdp('Input.dispatchMouseEvent', { type, x, y, button, clickCount: count, modifiers });" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // a key pressed and let go: Escape, Enter, Tab, F5, ArrowDown, a letter...; {ctrl, shift, alt, meta}" & vbLf
+        b.Append "  async key(name, mods = {}) {" & vbLf
+        b.Append "    const k = keyOf(name);" & vbLf
+        b.Append "    const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk, modifiers: modifierBits(mods) };" & vbLf
+        b.Append "    await tb.cdp('Input.dispatchKeyEvent', { ...base, type: 'rawKeyDown' });" & vbLf
+        b.Append "    await tb.cdp('Input.dispatchKeyEvent', { ...base, type: 'keyUp' });" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // text where the focus is, as an input method gives it" & vbLf
+        b.Append "  type: (text) => tb.cdp('Input.insertText', { text })," & vbLf
+        b.Append "  // after n animation frames" & vbLf
+        b.Append "  frames: (n = 2) =>" & vbLf
+        b.Append "    tb.evaluate(`new Promise((done) => { let n = ${Number(n)}; const f = () => (--n > 0 ? requestAnimationFrame(f) : done(true)); requestAnimationFrame(f); })`, { awaitPromise: true })," & vbLf
+        b.Append "  // a stylesheet into the document and every shadow root, once per id" & vbLf
+        b.Append "  addStyle: (css, { id = 'tbStyle' } = {}) =>" & vbLf
+        b.Append "    tb.evaluate(`(() => {" & vbLf
+        b.Append "  const css = ${json(css)};" & vbLf
+        b.Append "  const add = (root) => {" & vbLf
+        b.Append "    if (root.querySelector(${json('#' + id)})) return;" & vbLf
+        b.Append "    const s = document.createElement(""style"");" & vbLf
+        b.Append "    s.id = ${json(id)};" & vbLf
+        b.Append "    s.textContent = css;" & vbLf
+        b.Append "    (root.head || root).appendChild(s);" & vbLf
+        b.Append "  };" & vbLf
+        b.Append "  const walk = (root) => {" & vbLf
+        b.Append "    add(root);" & vbLf
+        b.Append "    for (const e of root.querySelectorAll(""*"")) if (e.shadowRoot) walk(e.shadowRoot);" & vbLf
+        b.Append "  };" & vbLf
+        b.Append "  walk(document);" & vbLf
+        b.Append "})()`)," & vbLf
+        b.Append "  // no animation, transition, smooth scroll or caret" & vbLf
+        b.Append "  quiet: () => page.addStyle(QUIET_CSS, { id: 'tbShotQuiet' })," & vbLf
+        b.Append "  // the visible text: the document's and each shadow root's innerText (which leaves out what is not drawn), and the" & vbLf
+        b.Append "  // values of shown text boxes, which innerText leaves out" & vbLf
+        b.Append "  text: () => tb.evaluate(VISIBLE_TEXT_JS)," & vbLf
+        b.Append "  // Page.captureScreenshot: the base64; written to path (under --out) when one is given. clip {x, y, width, height}" & vbLf
+        b.Append "  // or selector (its rect); snap rounds the clip out to device pixels; stable captures back to back until two agree" & vbLf
+        b.Append "  // (a still page's in-process captures are byte-stable from the first: plan 24), throwing after 5.5 s." & vbLf
+        b.Append "  async captureScreenshot(path, { clip = null, selector = null, snap = false, format = 'png', stable = false } = {}) {" & vbLf
+        b.Append "    if (path && typeof path === 'object') return page.captureScreenshot(null, path);" & vbLf
+        b.Append "    if (selector) {" & vbLf
+        b.Append "      clip = await page.rect(selector);" & vbLf
+        b.Append "      if (!clip) throw new Error(`tb.page.captureScreenshot: nothing shown matches ${json(selector)}`);" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    if (clip && snap) clip = await page.snap(clip);" & vbLf
+        b.Append "    const params = { format };" & vbLf
+        b.Append "    if (clip) params.clip = { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 };" & vbLf
+        b.Append "    let data = (await tb.cdp('Page.captureScreenshot', params)).data;" & vbLf
+        b.Append "    if (stable) {" & vbLf
+        b.Append "      const t0 = Date.now();" & vbLf
+        b.Append "      for (;;) {" & vbLf
+        b.Append "        const next = (await tb.cdp('Page.captureScreenshot', params)).data;" & vbLf
+        b.Append "        if (next === data) break;" & vbLf
+        b.Append "        if (Date.now() - t0 >= CAPTURE_BUDGET_MS) throw new Error('tb.page.captureScreenshot: the page kept changing: no two captures in a row were equal');" & vbLf
+        b.Append "        data = next;" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    if (path) await tb.writeFile(path, data, 'base64');" & vbLf
+        b.Append "    return data;" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "};" & vbLf
+        b.Append "" & vbLf
+        b.Append "// ---- tb.ide -----------------------------------------------------------------------------------------------------" & vbLf
+        b.Append "" & vbLf
+        b.Append "const TOP_MENUS = {" & vbLf
+        b.Append "  File: 'rootMenuFile', Edit: 'rootMenuEdit', View: 'rootMenuView', Project: 'rootMenuProject', Format: 'rootMenuFormat'," & vbLf
+        b.Append "  Debug: 'rootMenuDebug', Run: 'rootMenuRun', Tools: 'rootMenuTools', 'Add-Ins': 'rootMenuAddins', Window: 'rootMenuWindows'," & vbLf
+        b.Append "  Help: 'rootMenuHelp'," & vbLf
+        b.Append "};" & vbLf
+        b.Append "const THEME_COMMAND = { dark: 'tbTheme_SwitchToDarkMode', light: 'tbTheme_SwitchToLightMode' };" & vbLf
+        b.Append "const IS_DARK_JS = `(() => {" & vbLf
+        b.Append "  const p = document.createElement(""div"");" & vbLf
+        b.Append "  p.style.background = ""var(--themeGeneralPanelBackColor)"";" & vbLf
+        b.Append "  document.body.appendChild(p);" & vbLf
+        b.Append "  const [r, g, b] = getComputedStyle(p).backgroundColor.match(/\\d+/g).map(Number);" & vbLf
+        b.Append "  p.remove();" & vbLf
+        b.Append "  return 0.299 * r + 0.587 * g + 0.114 * b < 128;" & vbLf
+        b.Append "})()`;" & vbLf
+        b.Append "const LOADED_JS = 'document.fonts.status === ""loaded"" && [...document.images].every((i) => i.complete)';" & vbLf
+        b.Append "const BOX_JS = 'const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };';" & vbLf
+        b.Append "const REVEAL_LEFT_JS = `typeof revealedLineTime !== ""number"" || !revealedLineTime ? 0" & vbLf
+        b.Append "  : Math.max(0, 700 - (performance.now() - revealedLineTime))`;" & vbLf
+        b.Append "const shown = (since) => tb.events(since).filter((m) => m.event !== 'ev' && m.event !== 'console').map((m) => m.event + (m.why ? `(${m.why})` : ''));" & vbLf
+        b.Append "const centre = (r) => page.click(r.x + r.width / 2, r.y + r.height / 2);" & vbLf
+        b.Append "" & vbLf
+        b.Append "const ide = {" & vbLf
+        b.Append "  // executeIdeCommand(id): any command of the IDE's, by its id" & vbLf
+        b.Append "  command: (id) => tb.evaluate(`executeIdeCommand(${json(id)})`)," & vbLf
+        b.Append "  // 'dark' or 'light'; with one, switch to it and wait for the page's fonts and images and two frames" & vbLf
+        b.Append "  async theme(want) {" & vbLf
+        b.Append "    const dark = await tb.evaluate(IS_DARK_JS);" & vbLf
+        b.Append "    if (want === undefined) return dark ? 'dark' : 'light';" & vbLf
+        b.Append "    if (!THEME_COMMAND[want]) throw new Error(`tb.ide.theme: no theme ${json(want)}`);" & vbLf
+        b.Append "    if (dark === (want === 'dark')) return want;" & vbLf
+        b.Append "    await ide.command(THEME_COMMAND[want]);" & vbLf
+        b.Append "    if (!(await tb.poll(async () => (await tb.evaluate(IS_DARK_JS)) === (want === 'dark'), { timeout: 10000, interval: 200 }))) {" & vbLf
+        b.Append "      throw new Error(`the IDE did not switch to the ${want} theme`);" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    if (!(await tb.poll(() => tb.evaluate(LOADED_JS), { timeout: 10000, interval: 100 }))) throw new Error(`the page's images did not load in the ${want} theme`);" & vbLf
+        b.Append "    await page.frames();" & vbLf
+        b.Append "    return want;" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "" & vbLf
+        b.Append "  // the open menu's items, {tag, text, x, y, width, height}; {sub: true} the open submenu's" & vbLf
+        b.Append "  menuItems: ({ sub = false } = {}) =>" & vbLf
+        b.Append "    tb.evaluate(`(() => [...document.querySelectorAll(${json(sub ? '#contextMenuSUB > *' : '#contextMenu > *')})].map((e) => {" & vbLf
+        b.Append "    const r = e.getBoundingClientRect();" & vbLf
+        b.Append "    return { tag: e.tagName, text: e.innerText.trim(), x: r.x, y: r.y, width: r.width, height: r.height };" & vbLf
+        b.Append "  }))()`)," & vbLf
+        b.Append "  // Escape while a menu is open, then the mouse parked" & vbLf
+        b.Append "  async closeMenus() {" & vbLf
+        b.Append "    if (await page.rect('#contextMenu')) {" & vbLf
+        b.Append "      await page.key('Escape');" & vbLf
+        b.Append "      await tb.poll(async () => (await ide.menuItems()).length === 0, { timeout: 2000, interval: 50 });" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    await page.parkMouse();" & vbLf
+        b.Append "    await page.frames();" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // a top menu opened by a real click (the others closed first unless {close: false}): the menu's rect; with an" & vbLf
+        b.Append "  // item (the start of its text), that item clicked" & vbLf
+        b.Append "  async menu(name, item = null, { close = true } = {}) {" & vbLf
+        b.Append "    if (item && typeof item === 'object') return ide.menu(name, null, item);" & vbLf
+        b.Append "    if (close) await ide.closeMenus();" & vbLf
+        b.Append "    if (!TOP_MENUS[name]) throw new Error(`tb.ide.menu: no top menu ${json(name)}`);" & vbLf
+        b.Append "    const r = await page.rect(`#${TOP_MENUS[name]}`);" & vbLf
+        b.Append "    if (!r) throw new Error(`there is no ${name} menu`);" & vbLf
+        b.Append "    await centre(r);" & vbLf
+        b.Append "    if (!(await tb.poll(async () => (await ide.menuItems()).length > 0, { timeout: 5000, interval: 50 }))) throw new Error(`the ${name} menu did not open`);" & vbLf
+        b.Append "    await page.frames();" & vbLf
+        b.Append "    if (item === null) return page.rect('#contextMenu');" & vbLf
+        b.Append "    const it = (await ide.menuItems()).find((i) => i.text.startsWith(item));" & vbLf
+        b.Append "    if (!it) throw new Error(`the ${name} menu has no ${item}`);" & vbLf
+        b.Append "    await centre(it);" & vbLf
+        b.Append "    return it;" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "" & vbLf
+        b.Append "  // the page's own modal dialogs, shown ones only, top last: {title, text, x, y, width, height}" & vbLf
+        b.Append "  dialogs: () =>" & vbLf
+        b.Append "    tb.evaluate(`(() => [...document.querySelectorAll("".modalDialogContainer"")].map((m) => {" & vbLf
+        b.Append "    const r = m.getBoundingClientRect();" & vbLf
+        b.Append "    const bar = m.querySelector("".modalTitleBar"");" & vbLf
+        b.Append "    return { title: bar ? bar.innerText.trim() : """", text: m.innerText.replace(/\\s+/g, "" "").trim(), x: r.x, y: r.y, width: r.width, height: r.height };" & vbLf
+        b.Append "  }).filter((m) => m.width && m.height))()`)," & vbLf
+        b.Append "  // the top dialog whose title contains `title`, once shown, or null after timeout ms" & vbLf
+        b.Append "  waitDialog: (title, { timeout = 10000 } = {}) =>" & vbLf
+        b.Append "    tb.poll(async () => (await ide.dialogs()).filter((m) => m.title.includes(title)).pop() ?? null, { timeout, interval: 150 })," & vbLf
+        b.Append "  // the top dialog's button reading `caption`, clicked, and the dialog gone" & vbLf
+        b.Append "  async closeDialog(caption) {" & vbLf
+        b.Append "    const before = (await ide.dialogs()).length;" & vbLf
+        b.Append "    if (!before) return;" & vbLf
+        b.Append "    const p = await tb.evaluate(`(() => {" & vbLf
+        b.Append "    const ms = [...document.querySelectorAll("".modalDialogContainer"")].filter((m) => m.getBoundingClientRect().width);" & vbLf
+        b.Append "    const m = ms[ms.length - 1];" & vbLf
+        b.Append "    if (!m) return null;" & vbLf
+        b.Append "    const area = (e) => e.getBoundingClientRect().width * e.getBoundingClientRect().height;" & vbLf
+        b.Append "    const e = [...m.querySelectorAll("".msgBoxButton"")]" & vbLf
+        b.Append "      .filter((e) => e.textContent.trim() === ${json(caption)} && e.getBoundingClientRect().width)" & vbLf
+        b.Append "      .sort((a, b) => area(a) - area(b))[0];" & vbLf
+        b.Append "    if (!e) return null;" & vbLf
+        b.Append "    const r = e.getBoundingClientRect();" & vbLf
+        b.Append "    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };" & vbLf
+        b.Append "  })()`);" & vbLf
+        b.Append "    if (!p) throw new Error(`nothing in the top dialog reads ""${caption}""`);" & vbLf
+        b.Append "    await page.click(p.x, p.y);" & vbLf
+        b.Append "    if (!(await tb.poll(async () => (await ide.dialogs()).length < before, { timeout: 5000, interval: 100 }))) {" & vbLf
+        b.Append "      throw new Error(`the dialog did not close on ""${caption}""`);" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    await page.frames();" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // menus closed, dialogs closed with Escape, the mouse parked" & vbLf
+        b.Append "  async resetUi() {" & vbLf
+        b.Append "    await ide.closeMenus();" & vbLf
+        b.Append "    for (let n = (await ide.dialogs()).length; n > 0; n--) {" & vbLf
+        b.Append "      await page.key('Escape');" & vbLf
+        b.Append "      await tb.poll(async () => (await ide.dialogs()).length < n, { timeout: 2000, interval: 50 });" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    await page.parkMouse();" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "" & vbLf
+        b.Append "  // the build target (the toolbar's list: win32, win64, nocompile in Safe Mode...); setTarget as the list does" & vbLf
+        b.Append "  target: () => tb.evaluate('buildConfigSelector.value')," & vbLf
+        b.Append "  setTarget: (name) =>" & vbLf
+        b.Append "    tb.evaluate(`(() => {" & vbLf
+        b.Append "      const s = buildConfigSelector;" & vbLf
+        b.Append "      if (s.value !== ${json(name)}) { s.value = ${json(name)}; s.dispatchEvent(new Event(""change"")); }" & vbLf
+        b.Append "      return s.value;" & vbLf
+        b.Append "    })()`)," & vbLf
+        b.Append "  // the open project's name, or null" & vbLf
+        b.Append "  projectName: () => tb.evaluate('(() => { const r = fs.tree.rootFolder.entries; const k = Object.keys(r); return k.length ? r[k[0]].name : null; })()')," & vbLf
+        b.Append "  // the next settled event (since a tb.seq(), else from now); rejected once the page is in Safe Mode, where no compile" & vbLf
+        b.Append "  // settles" & vbLf
+        b.Append "  settled({ since, timeout = 60000 } = {}) {" & vbLf
+        b.Append "    const from = since === undefined ? tb.seq() : since;" & vbLf
+        b.Append "    let over = false;" & vbLf
+        b.Append "    const safe = (async () => {" & vbLf
+        b.Append "      while (!over) {" & vbLf
+        b.Append "        if ((await ide.target()) === 'nocompile') throw new Error('no settled event: the IDE is in Safe Mode');" & vbLf
+        b.Append "        await tb.sleep(100);" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "    })();" & vbLf
+        b.Append "    const s = tb.waitFor('settled', { since: from, timeout });" & vbLf
+        b.Append "    return Promise.race([s, safe]).finally(() => {" & vbLf
+        b.Append "      over = true;" & vbLf
+        b.Append "      safe.catch(() => {});" & vbLf
+        b.Append "    });" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // the latest settled event's {round, problems, files}, or null" & vbLf
+        b.Append "  problems() {" & vbLf
+        b.Append "    const s = tb.events().filter((m) => m.event === 'settled').pop();" & vbLf
+        b.Append "    return s ? { round: s.round, problems: s.problems, files: s.files } : null;" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // File > Close Project, the compiler's end, and no project open: {ms, events}" & vbLf
+        b.Append "  async closeProject({ timeout = 10000 } = {}) {" & vbLf
+        b.Append "    await ide.resetUi();" & vbLf
+        b.Append "    const since = tb.seq();" & vbLf
+        b.Append "    const t = Date.now();" & vbLf
+        b.Append "    await ide.menu('File', 'Close Project');" & vbLf
+        b.Append "    await tb.waitFor('compilerEnded', { since, timeout });" & vbLf
+        b.Append "    if (!(await tb.poll(async () => (await ide.projectName()) === null, { timeout, interval: 50 }))) throw new Error('Close Project left a project open');" & vbLf
+        b.Append "    return { ms: Date.now() - t, events: shown(since) };" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // File > Open Project with the host's file dialog answered by `path` (a .twinproj, backslashes or not), until its" & vbLf
+        b.Append "  // compile settles or the page goes to Safe Mode: {settled, ms, events, project} or {safeMode: true, ms, events," & vbLf
+        b.Append "  // project}" & vbLf
+        b.Append "  async openProject(path, { timeout = 60000 } = {}) {" & vbLf
+        b.Append "    await ide.resetUi();" & vbLf
+        b.Append "    const since = tb.seq();" & vbLf
+        b.Append "    const t = Date.now();" & vbLf
+        b.Append "    await tb.answerDialog(path.replace(/\//g, '\\'));" & vbLf
+        b.Append "    await ide.menu('File', 'Open Project');" & vbLf
+        b.Append "    const r = await tb.poll(" & vbLf
+        b.Append "      async () => {" & vbLf
+        b.Append "        const s = tb.events(since).find((m) => m.event === 'settled');" & vbLf
+        b.Append "        if (s) return { settled: s };" & vbLf
+        b.Append "        if ((await ide.target()) === 'nocompile') return { safeMode: true };" & vbLf
+        b.Append "        return null;" & vbLf
+        b.Append "      }," & vbLf
+        b.Append "      { timeout, interval: 100 }," & vbLf
+        b.Append "    );" & vbLf
+        b.Append "    if (!r) throw new Error(`${path}: neither settled nor Safe Mode ${timeout} ms after Open Project; events ${shown(since).join(' ')}`);" & vbLf
+        b.Append "    r.ms = Date.now() - t;" & vbLf
+        b.Append "    r.events = shown(since);" & vbLf
+        b.Append "    r.project = await ide.projectName();" & vbLf
+        b.Append "    return r;" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "" & vbLf
+        b.Append "  // the editor's tabs: {name, tab, close} (rects)" & vbLf
+        b.Append "  editorTabs: () =>" & vbLf
+        b.Append "    tb.evaluate(`(() => [...document.querySelectorAll("".tabItem"")].map((t) => {" & vbLf
+        b.Append "    ${BOX_JS}" & vbLf
+        b.Append "    return { name: t.querySelector("".tabItemText"").textContent.trim(), tab: box(t), close: box(t.querySelector("".tabItemIconRight"")) };" & vbLf
+        b.Append "  }).filter((t) => t.tab.width))()`)," & vbLf
+        b.Append "  // closes the tabs whose names are not in keep, each by a real click on its close icon; with discard, a tab that" & vbLf
+        b.Append "  // asks whether to save is closed with Discard Changes" & vbLf
+        b.Append "  async closeTabs({ keep = [], discard = false } = {}) {" & vbLf
+        b.Append "    for (let n = 0; n < 20; n++) {" & vbLf
+        b.Append "      const tabs = await ide.editorTabs();" & vbLf
+        b.Append "      const t = tabs.find((x) => !keep.includes(x.name));" & vbLf
+        b.Append "      if (!t) return;" & vbLf
+        b.Append "      await centre(t.close);" & vbLf
+        b.Append "      const closed = async () => (await ide.editorTabs()).length < tabs.length;" & vbLf
+        b.Append "      const asked = async () => (await ide.dialogs()).some((m) => m.title === 'twinBASIC');" & vbLf
+        b.Append "      await tb.poll(async () => (await closed()) || (discard && (await asked())), { timeout: 3000, interval: 50 });" & vbLf
+        b.Append "      if (discard && !(await closed()) && (await asked())) {" & vbLf
+        b.Append "        await ide.closeDialog('Discard Changes');" & vbLf
+        b.Append "        await tb.poll(closed, { timeout: 3000, interval: 50 });" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "    const left = (await ide.editorTabs()).map((t) => t.name);" & vbLf
+        b.Append "    const top = (await ide.dialogs()).pop();" & vbLf
+        b.Append "    throw new Error(`the editor's tabs would not close: ${left.join(', ')}${top ? `; a dialog: ${top.text}` : ''}`);" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // a file of the project in the code editor, the cursor at {line, column}, as Find in Files opens one; once the" & vbLf
+        b.Append "  // page has done revealing the line (its 700 ms)" & vbLf
+        b.Append "  async openFile(file, { line = 1, column = 1 } = {}) {" & vbLf
+        b.Append "    const uri = file.startsWith('twinbasic:') ? file : `twinbasic:${file}`;" & vbLf
+        b.Append "    const r = await tb.evaluate(" & vbLf
+        b.Append "      `new Promise((resolve) => {" & vbLf
+        b.Append "    const node = fs.tree.resolvePath(${json(uri)});" & vbLf
+        b.Append "    if (!node) return resolve(""missing"");" & vbLf
+        b.Append "    setTimeout(() => resolve(""timeout""), 10000);" & vbLf
+        b.Append "    openEditors.openFile(node, false, false, false, ${Number(line)}, ${Number(column)}, undefined," & vbLf
+        b.Append "                         () => resolve(""open""));" & vbLf
+        b.Append "  })`," & vbLf
+        b.Append "      { awaitPromise: true }," & vbLf
+        b.Append "    );" & vbLf
+        b.Append "    if (r === 'missing') throw new Error(`the project has no file ${file}`);" & vbLf
+        b.Append "    if (r !== 'open') throw new Error(`the IDE did not report ${file} open within 10 s`);" & vbLf
+        b.Append "    if (!(await ide.revealed())) throw new Error(`the IDE was still revealing lines 10 s later, so the cursor could still move: ${file} at ${line}:${column}`);" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "  // true once the code editor has done revealing a line (the cursor stays put), false after timeout ms" & vbLf
+        b.Append "  async revealed({ timeout = 10000 } = {}) {" & vbLf
+        b.Append "    const until = Date.now() + timeout;" & vbLf
+        b.Append "    for (;;) {" & vbLf
+        b.Append "      const left = await tb.evaluate(REVEAL_LEFT_JS);" & vbLf
+        b.Append "      if (!left) return true;" & vbLf
+        b.Append "      if (Date.now() >= until) return false;" & vbLf
+        b.Append "      await tb.sleep(left + 50);" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "  }," & vbLf
+        b.Append "};" & vbLf
+        b.Append "" & vbLf
+        b.Append "tb.page = page;" & vbLf
+        b.Append "tb.ide = ide;" & vbLf
+        b.Append "  })(tb);" & vbLf
         b.Append "  const run = async (s) => {" & vbLf
         b.Append "    tb.script = s.file;" & vbLf
         b.Append "    tb.out = s.out;" & vbLf
