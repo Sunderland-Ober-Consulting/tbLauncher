@@ -83,6 +83,8 @@ Test and diagnostic aids:
   checks the handling of an error nothing handles
 - versiontest <name>...
   checks the reading of a version from a compiler thread's name
+- rowordertest <file>
+  checks the order of the rows of files that share a base name
 
 An error nothing handles ends the run with exit 2 and its message on standard error, never in a box. CONTRACT.md,
 beside tblaunch's sources, describes every verb, option, exit code and --json field.
@@ -105,7 +107,8 @@ usage: tblaunch compile <project> [<options>]
 
 Compiles the project with no IDE: starts the compiler stub the project's settings call for and plays the IDE page's
 part over the compiler's WebSockets. Prints the rows and the counts as tbbuild does, or with --json one line of JSON
-(CONTRACT.md section 3).
+(CONTRACT.md section 3). The rows are in the problems panel's order, except that files sharing a base name (a package
+embedded twice) are in the order of their full names, as tbbuild and tbrun list them.
 
 <project> is a packed .twinproj file or an exported project folder, the folder that holds Settings. A folder is
 packed in memory as impexp import packs it and loaded as if it were the file <parent>\<folder name>.twinproj, which
@@ -550,6 +553,16 @@ usage: tblaunch versiontest <thread name>...
 A test aid: prints, for each compiler thread name, one line {"text":...,"version":...,"beta":...,"checked":...,
 "note":...}: the version the version gate reads from it, its beta, whether this tblaunch was checked against that
 beta, and the note a run would give. Every argument is a name, --help too: tblaunch help versiontest prints this.
+
+## rowordertest
+
+```
+usage: tblaunch rowordertest <file>
+```
+
+A test aid: the file is a JSON array of cases, each an array of diagnostic rows. Prints one line per case,
+{"files":[...],"rows":[...]}: the file each row names (null for a row of another shape) and the rows as compile
+lists them, files of one base name in the order of their full names (contract version 20).
 
 ## --version
 

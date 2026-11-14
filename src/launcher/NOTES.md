@@ -2782,7 +2782,7 @@ pinned case on either architecture, and `package_tests.mjs` picks the architectu
   `arch`; `phase3/np4-fixture-package` embeds `Packages/Np4BadPackage`, which reports TB5079 at line 6 on both
   architectures and at line 9 on win64 alone (`#If Win64`), and np4's fixture section runs it whole, by `--only`, as text,
   and against the exact lines on each architecture; its refusals section has a malformed package case.
-- **Open: WinReg win64's compile project, row order.** WinReg embeds WinDevLib twice (`/Packages/WinDevLib/` and
+- **Closed by contract 20 (below): WinReg win64's compile project, row order.** WinReg embeds WinDevLib twice (`/Packages/WinDevLib/` and
   `/Packages/WinReg/Packages/WinDevLib/`), so two files share each base name (`wdAPIComCtl.twin` and two others). tblaunch
   now has tbrun's 16 rows (18.0 had none: every row of the project came with compile 0), but the two copies of a name
   come in the other order, in 3 of 3 runs of tblaunch and 2 of 2 of tbrun: tbrun the nested copy first, tblaunch the
@@ -2793,3 +2793,39 @@ pinned case on either architecture, and `package_tests.mjs` picks the architectu
   `c.wire`, would show it). WinReg win32 agrees.
 - The build: tBLaunch.json's includes and the scripts' `../../scripts` need the checkout two folders below the docs repo
   (`.claude/launcher-re-<name>`); a Claude Code worktree under `.claude/launcher-re/.claude/worktrees/` builds nothing.
+
+## Files of one base name by full name (contract 20)
+
+(2026-11-14, branch `tie-1042`, BETA 1042, prefix `lr-t42`.) The owner chose one tie rule for both tools: keep the
+problems panel's order, but order a run of consecutive files with the same base name by full name. The docs repo has
+it on `staging` as `orderSameNamedFiles` (`scripts/lib/tb-ide.mjs`, commit 96104fc5; `WIP.Harness.md`, "Files of one
+base name are listed in the order of their full names"), applied to every compile's rows in `compileOutcome`.
+
+- **The port.** `ConsoleText.OrderSameNamedFiles` runs over the finished rows at the end of `Session.BuildRows`, the
+  only place rows are made, so `compile`, `build`, `run` and `run --tests`' judging all get it. It is a port of the
+  JavaScript, not a change to `BuildRows`' own insertion (the panel's `addSubNode` order, which stays): a row's file is
+  read as `ROW_FILE_RE` reads it (`ConsoleText.RowFile`: `^\{[A-Z0-9]+\} (\S.*?) \[\d+,\d+\]: `, with JavaScript's
+  `\S`, `.` and `\d`), consecutive rows of one file are a group, a run of groups whose base names are equal (exactly,
+  as the docs repo compares them) is sorted by file with `Json.CompareUnits` (UTF-16 code units, as `<` on strings),
+  stably (insertion sort), and a row of another shape is a group of its own that ends a run.
+- **The test**, `phase2/row-order-check.mjs`: the docs repo's own test cases, WinReg-like runs in both arrival orders,
+  row shapes `ROW_FILE_RE` does and does not read (lower-case label, two spaces, tab, NBSP, a line terminator in the
+  path, a full-width digit, two positions), names that differ in case only, a name past U+FFFF against one below it
+  (code units, not code points), and 400 random cases (88 of the 416 are reordered by the rule). They go to the new
+  test verb `tblaunch rowordertest <file>` in one run, and each case's files must be `ROW_FILE_RE`'s and its rows
+  `orderSameNamedFiles`' (imported from the docs repo; the regex is read out of the file's text, and a changed
+  definition fails the check). **416 of 416 agree**, `tblaunch.exe` and `tblaunch64.exe` (3,080 rows).
+- **np4 on WinReg** (`--section packages --only "^WinReg "`, build 20.0 in `build20/launcher/`): win32 and win64
+  compile projects **agree** (exit 0, 4 cases each; rows compared in order). **The 19.0 install agrees too now** on
+  win64 (`phase3/np4-t42-winreg-19.0.log`): the full-name rule puts `/WinReg/Packages/WinDevLib/...` before
+  `/WinReg/Packages/WinReg/Packages/WinDevLib/...`, which is the order tblaunch's session already received, so the
+  docs repo's change alone closed today's difference. Contract 20 makes tblaunch's order independent of which publish
+  comes first, which the check above shows and WinReg cannot.
+- **Generics** win32 and win64 compile projects pass (10 cases each). **tbRegExp**: alone at `--jobs 1`, 6 of 6 checks
+  pass (whole runs, 32 cases, and `--only` on both architectures; `phase3/np4-t42-regexp-rerun.log`). In the first run,
+  beside a 4-job tbbuild oracle, win32 failed (tblaunch exit 7, 8 of 32 cases, against tbrun 0) and win64 passed on its
+  retry: the load failures the contract 19 notes describe, not the rows (unit cases do not depend on them).
+- **Not done in the docs repo's rule, noted for its owner:** base names are compared exactly, while the panel's own
+  order is by lower-cased base name, so two files whose names differ in case only (`F.twin`, `f.twin`) tie in the
+  panel and are not reordered by either tool: their order would still be the arrival order. No project in the
+  corpora has such a pair; tblaunch keeps the docs repo's rule as it is.

@@ -1,6 +1,7 @@
 ' ConsoleText.twin: how the IDE page reads text, as Session uses it. The DEBUGGER CONSOLE's lines (an output event's
 ' HTML as its textContent, PlainText; JavaScript's notion of white space, JsTrim), the problems panel's rows
-' (CleanText, SeverityLabel, LineAndColumn, UriBaseName, CountOf), and tbbuild's rules for a build log's lines
+' (CleanText, SeverityLabel, LineAndColumn, UriBaseName, CountOf; tbrun's and tbbuild's tie rule for files of one base
+' name, OrderSameNamedFiles, with RowFile), and tbbuild's rules for a build log's lines
 ' (IsFailureLine, IsLlvmRefusalLine; contract 2.2). Every procedure is a function of its arguments: no state.
 Module ConsoleText
 
@@ -250,5 +251,158 @@ Module ConsoleText
     Public Function UriBaseName(ByVal Uri As String) As String
         Return Mid$(Uri, InStrRev(Uri, "/") + 1)
     End Function
+
+    ' ================================================================================
+    ' Files of one base name in the order of their full names (contract version 20)
+    ' ================================================================================
+
+    ' The file a panel row names, as the docs repo's ROW_FILE_RE reads it (scripts/lib/tb-ide.mjs):
+    ' /^\{[A-Z0-9]+\} (\S.*?) \[\d+,\d+\]: /, the text between the label and the first position that follows it.
+    ' False for a row of another shape. JavaScript's \S is not IsJsSpace, its . is no line terminator, its \d is 0-9.
+    Public Function RowFile(ByVal Row As String, ByRef File As String) As Boolean
+        File = ""
+        Dim n As Long = Len(Row)
+        If n < 2 Then Return False
+        If Mid$(Row, 1, 1) <> "{" Then Return False
+        Dim p As Long = 2
+        Dim c As Long
+        Do While p <= n
+            c = AscW(Mid$(Row, p, 1)) And &HFFFF&
+            If Not ((c >= 65 And c <= 90) Or (c >= 48 And c <= 57)) Then Exit Do
+            p += 1
+        Loop
+        If p = 2 Or p > n Then Return False
+        If Mid$(Row, p, 1) <> "}" Then Return False
+        If Mid$(Row, p + 1, 1) <> " " Then Return False
+        Dim s As Long = p + 2
+        If s > n Then Return False
+        If IsJsSpace(AscW(Mid$(Row, s, 1)) And &HFFFF&) Then Return False
+        Dim e As Long = s
+        Do
+            If PositionAt(Row, e + 1) Then
+                File = Mid$(Row, s, e - s + 1)
+                Return True
+            End If
+            e += 1
+            If e > n Then Return False
+            c = AscW(Mid$(Row, e, 1)) And &HFFFF&
+            If c = 10 Or c = 13 Or c = &H2028& Or c = &H2029& Then Return False
+        Loop
+    End Function
+
+    ' Whether Row holds " [<digits>,<digits>]: " from position At.
+    Private Function PositionAt(ByVal Row As String, ByVal At As Long) As Boolean
+        Dim n As Long = Len(Row)
+        If Mid$(Row, At, 2) <> " [" Then Return False
+        Dim p As Long = At + 2
+        Dim part As Long
+        Dim digits As Long
+        Dim c As Long
+        For part = 1 To 2
+            digits = 0
+            Do While p <= n
+                c = AscW(Mid$(Row, p, 1)) And &HFFFF&
+                If c < 48 Or c > 57 Then Exit Do
+                digits += 1
+                p += 1
+            Loop
+            If digits = 0 Then Return False
+            If part = 1 Then
+                If Mid$(Row, p, 1) <> "," Then Return False
+                p += 1
+            End If
+        Next
+        Return Mid$(Row, p, 3) = "]: "
+    End Function
+
+    ' The rows with every run of files that share a base name in the order of their full names: the docs repo's
+    ' orderSameNamedFiles (scripts/lib/tb-ide.mjs), which tbrun and tbbuild apply to every compile's rows. The
+    ' problems panel lists files by base name and puts a file whose name it already holds before it (addSubNode), so
+    ' two files of one name (WinReg embeds WinDevLib twice) come in the order their diagnostics arrived, which differs
+    ' between the IDE and tblaunch. Consecutive rows that name one file are a group; a run of consecutive groups whose
+    ' files share a base name (compared exactly, as the docs repo does) is sorted by file, a plain code-unit comparison,
+    ' stably, as Array.prototype.sort is; each group's rows stay together and in order. A row of another shape is a
+    ' group of its own and in no run. Every other row keeps its place. Rows(0 .. Count - 1) is reordered in place.
+    Public Sub OrderSameNamedFiles(ByRef Rows() As String, ByVal Count As Long)
+        If Count < 2 Then Exit Sub
+        Dim gFile() As String
+        Dim gBase() As String
+        Dim gHas() As Boolean
+        Dim gStart() As Long
+        Dim gLen() As Long
+        ReDim gFile(Count - 1)
+        ReDim gBase(Count - 1)
+        ReDim gHas(Count - 1)
+        ReDim gStart(Count - 1)
+        ReDim gLen(Count - 1)
+        Dim ng As Long = 0
+        Dim i As Long
+        Dim f As String
+        Dim has As Boolean
+        Dim joined As Boolean
+        For i = 0 To Count - 1
+            has = RowFile(Rows(i), f)
+            joined = False
+            If ng > 0 And has Then
+                If gHas(ng - 1) Then
+                    If Json.CompareUnits(gFile(ng - 1), f) = 0 Then
+                        gLen(ng - 1) += 1
+                        joined = True
+                    End If
+                End If
+            End If
+            If Not joined Then
+                gHas(ng) = has
+                gFile(ng) = f
+                If has Then gBase(ng) = UriBaseName(f) Else gBase(ng) = ""
+                gStart(ng) = i
+                gLen(ng) = 1
+                ng += 1
+            End If
+        Next
+        Dim order() As Long
+        ReDim order(ng - 1)
+        For i = 0 To ng - 1
+            order(i) = i
+        Next
+        Dim j As Long
+        Dim k As Long
+        Dim m As Long
+        Dim cur As Long
+        i = 0
+        Do While i < ng
+            j = i + 1
+            If gHas(i) Then
+                Do While j < ng
+                    If Not gHas(j) Then Exit Do
+                    If Json.CompareUnits(gBase(j), gBase(i)) <> 0 Then Exit Do
+                    j += 1
+                Loop
+            End If
+            For k = i + 1 To j - 1
+                cur = order(k)
+                m = k - 1
+                Do While m >= i
+                    If Json.CompareUnits(gFile(order(m)), gFile(cur)) <= 0 Then Exit Do
+                    order(m + 1) = order(m)
+                    m -= 1
+                Loop
+                order(m + 1) = cur
+            Next
+            i = j
+        Loop
+        Dim sorted() As String
+        ReDim sorted(Count - 1)
+        Dim n As Long = 0
+        For i = 0 To ng - 1
+            For k = gStart(order(i)) To gStart(order(i)) + gLen(order(i)) - 1
+                sorted(n) = Rows(k)
+                n += 1
+            Next
+        Next
+        For i = 0 To Count - 1
+            Rows(i) = sorted(i)
+        Next
+    End Sub
 
 End Module

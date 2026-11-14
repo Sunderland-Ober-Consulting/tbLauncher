@@ -681,4 +681,79 @@ Oops:
         Return 0
     End Function
 
+    ' ================================================================================
+    ' rowordertest: the tie rule for files of one base name (ConsoleText.OrderSameNamedFiles)
+    ' ================================================================================
+
+    ' rowordertest <file>: the file is a JSON array of cases, each an array of rows (strings). One JSON line per case,
+    ' {"files":[...],"rows":[...]}: the file each row names (RowFile; null for a row of another shape) and the rows
+    ' after OrderSameNamedFiles. phase2/row-order-check.mjs compares them with the docs repo's own functions.
+    Public Function CmdRowOrderTest(ByRef args() As String) As Long
+        If UBound(args) >= 2 Then
+            If args(2) = "--help" Or args(2) = "-h" Then
+                Out Launcher.Usage(args(1))
+                Return 0
+            End If
+        End If
+        If UBound(args) <> 2 Then
+            ErrOut "tblaunch: rowordertest takes one file, a JSON array of arrays of rows"
+            Return 2
+        End If
+        Dim data() As Byte
+        Dim size As Long
+        Dim why As String
+        If Not Container.ReadAll(args(2), data, size, why) Then
+            ErrOut "tblaunch: rowordertest: " & why
+            Return 2
+        End If
+        Dim text As String = Codec.Utf8ToString(data)
+        If Len(text) > 0 Then
+            If AscW(Left$(text, 1)) = -257 Then text = Mid$(text, 2)
+        End If
+        Dim doc As JsonValue
+        If Not Json.TryParse(text, doc, why) Then
+            ErrOut "tblaunch: rowordertest: " & args(2) & " is not JSON: " & why
+            Return 2
+        End If
+        If doc.Kind <> jkArray Then
+            ErrOut "tblaunch: rowordertest: " & args(2) & " is not a JSON array"
+            Return 2
+        End If
+        Dim c As Long
+        Dim i As Long
+        Dim cs As JsonValue
+        Dim rows() As String
+        Dim n As Long
+        Dim f As String
+        Dim files As String
+        Dim line As String
+        For c = 0 To doc.Count - 1
+            Set cs = doc.ItemAt(c)
+            If cs.Kind <> jkArray Then
+                ErrOut "tblaunch: rowordertest: case " & CStr(c) & " is not an array"
+                Return 2
+            End If
+            n = cs.Count
+            files = ""
+            If n > 0 Then ReDim rows(n - 1)
+            For i = 0 To n - 1
+                If cs.ItemAt(i).Kind <> jkString Then
+                    ErrOut "tblaunch: rowordertest: case " & CStr(c) & ", row " & CStr(i) & " is not a string"
+                    Return 2
+                End If
+                rows(i) = cs.ItemAt(i).StrValue
+                If i > 0 Then files = files & ","
+                If ConsoleText.RowFile(rows(i), f) Then files = files & Fmt.JsonQuote(f) Else files = files & "null"
+            Next
+            ConsoleText.OrderSameNamedFiles rows, n
+            line = "{" & Q & "files" & Q & ":[" & files & "]," & Q & "rows" & Q & ":["
+            For i = 0 To n - 1
+                If i > 0 Then line = line & ","
+                line = line & Fmt.JsonQuote(rows(i))
+            Next
+            Out line & "]}"
+        Next
+        Return 0
+    End Function
+
 End Module

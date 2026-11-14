@@ -1680,7 +1680,10 @@ Oops:
     ' tbbuild's rows: {SEVERITY} <path> [line,col]: <TBnnnn message>, as the problems panel shows them.
     ' The panel keeps a file's diagnostics in the order the compiler published them and sorts the files
     ' by their lower-cased base name, a file with an equal name going in before the existing one; the
-    ' counts are the compiler's own, from the files the panel has a node for.
+    ' counts are the compiler's own, from the files the panel has a node for. That tie depends on which
+    ' publish came first, which differs between the IDE and tblaunch, so the rows then take tbrun's and
+    ' tbbuild's rule (contract version 20, ConsoleText.OrderSameNamedFiles): files of one base name in
+    ' the order of their full names, every other row in the panel's order.
     Private Sub BuildRows()
         Dim ordered() As String
         Dim nOrdered As Long = 0
@@ -1778,6 +1781,7 @@ Oops:
                 End If
             Next
         Next
+        ConsoleText.OrderSameNamedFiles rRows, rRowCount
         For i = 0 To 3
             If seen(i) <> rCounts(i) Then
                 sNote "rows by severity " & CStr(seen(0)) & "/" & CStr(seen(1)) & "/" & CStr(seen(2)) & "/" & CStr(seen(3)) & " disagree with the compiler's counts " & CStr(rCounts(0)) & "/" & CStr(rCounts(1)) & "/" & CStr(rCounts(2)) & "/" & CStr(rCounts(3))

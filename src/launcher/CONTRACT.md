@@ -127,6 +127,14 @@ Compiles with no IDE. Source: `LaunchCmd.twin`, `Session.twin`.
 The rows and counts are the problems panel's: each file's latest diagnostics, from whichever compile published them
 (version 19). A later `compilationStarted` does not forget a file's rows: the page keeps them on the file's node, and an
 embedded package that the compiler loads from its cache publishes once, at load, and not for the next compile.
+The rows are in the panel's order (files by lower-cased base name, each file's rows in the compiler's order), except
+that a run of consecutive files with the same base name is in the order of their full names (the row's path,
+`/<project>/...`, compared code unit by code unit), each file's rows together and in order (version 20): the panel puts a file whose name
+it already holds before it, so their order would be the order their publishes arrived, which differs between the IDE
+and tblaunch. It is the docs repo's rule (`orderSameNamedFiles`, `scripts/lib/tb-ide.mjs`), which `tbrun` and
+`tbbuild` apply to every compile's rows, read the same way: a row's file is the text between its `{LABEL} ` and the
+first ` [line,column]: ` after it, base names are compared exactly, and a row of another shape stays where it is and
+ends a run. Source: `ConsoleText.OrderSameNamedFiles`.
 
 Text output on standard output: the diagnostic rows, one per line; then
 `--- E error(s), W warning(s), H hint(s), I info`; then
@@ -409,6 +417,7 @@ Named only; their output is not a contract.
 | `wsexit <project> ...` | starts the compiler, sends request 9 (Shutdown), prints the times; exit 0 if the compiler exited with 0 |
 | `errtest <main\|raise\|wndproc\|timer\|timer-bare\|compile>` | exercises the handling of an unhandled error in the named place |
 | `versiontest <thread name>...` | exercises the reading of a version from a compiler thread name |
+| `rowordertest <file>` | version 20: the file is a JSON array of cases, each an array of rows; prints one line per case, `{"files","rows"}`: the file each row names (null for a row of another shape) and the rows in the order section 2.1 gives them. Starts no compiler. `phase2/row-order-check.mjs` compares it with the docs repo's own functions |
 
 ### 2.6 Shared harness settings and per-phase options
 
@@ -743,7 +752,7 @@ prints the `--exe` note there.
 | `fileCount` | number | when the file tree was read |
 | `compilationStarts` | array | the ids of the `compilationStarted` events, in order |
 | `sourcesPublished` | number | when the compile finished |
-| `rows` | string[] | when the compile finished: the diagnostic rows, as tbbuild prints them |
+| `rows` | string[] | when the compile finished: the diagnostic rows, as tbbuild prints them, in the order section 2.1 gives (files of one base name by full name, version 20) |
 | `counts` | number[4] | when the compile finished: errors, warnings, hints, info |
 | `stageMarks` | array | `[{stage, ms, at}]`: for each stage of the table in `Session.StageJson`, its duration and its end from the launch (null when a mark was not reached). Stages: launch to the 42-byte handshake; root connect; PreInitialize; Initialize; LoadProject (incl. packages), with a line for the packages' first request to last reply; AllProjectsLoaded; fs/language/debugger connect; fs tree; StartCompiler to compile done; three totals (from the launch, from the start, from the handshake, to compile done) |
 | `marks` | array | `[{name, ms}]`, `ms` from the start of the command, at most 31. Names, in the order they occur: `settings read, stub chosen`, `launch`, `handshake`, `root connected`, `PreInit reply`, `Initialize reply`, `LoadProject reply`, `AllProjectsLoaded reply`, `fs, language, debugger connected`, `StartCompiler reply`, `fs tree read`, `StartCompiler sent`, `compile done`, `licence result`, `doBuild sent`, `doBuild reply` (when the reply came), `build done`, `run done`, and for `run --tests` `tests done` |
@@ -1070,7 +1079,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 19.
+A build that reports none is version 1. The newest is 20.
+
+### Version 20 (2026-11-14)
+
+The rows of files that share a base name are in the order of their full names, as the docs repo's `tbrun` and
+`tbbuild` list them since its commit 96104fc5 (`orderSameNamedFiles` in `scripts/lib/tb-ide.mjs`). Asked for by the
+owner, who chose one tie rule for both tools: WinReg embeds WinDevLib twice, so its win64 compile project has two files
+of each of three names, and `phase3/np4-tests-check.mjs` found them in opposite orders, steadily (tbrun the nested copy
+first, tblaunch the top-level one), because the panel's tie is the order the publishes arrived, which differs between
+the IDE and tblaunch. Changes from version 19:
+
+- **Changed** (sections 2.1 and 3.2): `rows`, and the text output's rows, of `compile`, `build` and `run`: a run of
+  consecutive files with the same base name is in the order of their full names, each file's rows together and in
+  order; every other row keeps the panel's order. Version 19 lists such files in the order their diagnostics arrived.
+  Counts are unchanged.
+- **Added** (section 2.5): the test verb `rowordertest <file>`.
+- **tblaunch is 20.0** (`--version --json` has `"version":"20.0"`, the exe's file version is 20.0.0.0), and
+  `contractVersion` is 20. No option and no exit code changes.
 
 ### Version 19 (2026-11-14)
 

@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 20.0 (contract 20), 2026-11-14
+
+### Changed
+
+- The diagnostics of `compile`, `build` and `run` list the files that share a base name in the order of their full
+  names, as `tbrun` and `tbbuild` now do. Two such files (WinReg embeds WinDevLib twice, so it has two
+  `wdAPIComCtl.twin`) came in the order their diagnostics arrived, which is not the IDE's order, so the rows of
+  WinReg's win64 compile project differed from tbrun's in order. Every other row keeps its place.
+
+### Added
+
+- The test verb `rowordertest <file>`, which shows that rule on rows read from a file.
+
 ## 19.0 (contract 19), 2026-11-14
 
 ### Added
