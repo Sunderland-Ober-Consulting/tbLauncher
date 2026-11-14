@@ -52,7 +52,7 @@ tblaunch <verb> [arguments] [options]
 tblaunch --help | -h | help
 tblaunch help <verb>
 tblaunch <verb> --help
-tblaunch --version [--json] [--harness <file>] [--liveness on|off] [per-phase timeout options]
+tblaunch --version [--json] [--harness <file> [--package <name>]] [--liveness on|off] [per-phase timeout options]
 ```
 
 `tblaunch --version` prints the contract version (section 2.6, the integer in the Versions section's
@@ -116,6 +116,7 @@ Compiles with no IDE. Source: `LaunchCmd.twin`, `Session.twin`.
 | `--compile-timeout` | seconds, decimals allowed | 10 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
 | `--compiler-options` | string | none | sets `compiler.debugOptions` and `compiler.buildOptions` to the string, replacing the project's values (section 6.5). tbrun's option and spelling. `compile` takes it though it builds nothing, and checks no licence |
 | `--harness` | file | none | reads the shared harness file (section 2.6) |
+| `--package` | name | none | version 18. The package the project's samples or tests are of, named as the harness file names it: its entry in the file's `packageTimeouts` applies (section 2.6). Needs `--harness`. `build`, `run` and `--version` take it too |
 | `--liveness` | `on` \| `off` | `on` | the liveness rules of section 5.1 (`TB_LIVENESS`; section 2.6). `off`: every phase waits as in version 5. `build` and `run` take it too |
 | `--stub` | command line | none | starts this command line in place of `"<stub>" --compiler=0` (section 6.6), e.g. a debugger or a host around the stub. Version 7 |
 | `--child-stderr` | file | none | writes all of the started process's standard error to the file (section 6.1, step 4). Version 7 |
@@ -399,17 +400,31 @@ Named only; their output is not a contract.
 Applies to `compile`, `build`, `run` and `--version` through one option table, `Harness.TakeOption`. The settings are those of the docs repo's
 `test/harness.json`, whose format, stages and values are `test/harness.md`; tblaunch reads the timeouts.
 
-- **`--harness <file>`** reads the file. tblaunch refuses it (exit 2, before a compiler starts) when
-  it has no `version`, a `version` greater than 1 (the version this tblaunch reads) or that is not a
-  whole number from 1, a top-level key other than `version`, `exclusions` and `timeouts`, a key of
-  `timeouts` other than the nine below and `projectOpen`, or a timeout that is not a number in range.
-  `exclusions` (its inside is not read) and `projectOpen` are known and ignored: they are the
-  documentation tools'. Without `--harness` the built-in defaults apply; they are kept equal to the
-  file's (`phase2/harness-defaults-check.mjs` compares them with the file on the docs repo's
-  `staging` and exits 1 on a difference).
+- **`--harness <file>`** reads the file, of version 1 or 2 (version 18; up to version 17, 1 only).
+  tblaunch refuses it (exit 2, before a compiler starts) when it has no `version`, a `version` greater
+  than 2 (the newest this tblaunch reads) or that is not a whole number from 1, a top-level key other
+  than `version`, `exclusions`, `timeouts` and (version 2) `packageTimeouts`, a key of `timeouts`
+  other than the nine below and `projectOpen`, a timeout that is not a number in range, or a
+  `packageTimeouts` that the next item refuses. `exclusions` (its inside is not read) and
+  `projectOpen` are known and ignored: they are the documentation tools'. Without `--harness` the
+  built-in defaults apply; they are kept equal to the file's (`phase2/harness-defaults-check.mjs`
+  compares them with the file on the docs repo's `staging`, checks that tblaunch takes that file, and
+  exits 1 on a difference).
+- **`packageTimeouts`** (file version 2, tblaunch version 18) gives a package limits of its own: an
+  object keyed by package, named as `exclusions` names it (a contributed package's TWINSERV name, or
+  a sample template's name), each entry a non-empty object of some of the five phases that have an
+  option (`compile`, `build`, `compilerRun`, `compilerRunQuiet`, `exeRun`), each a number of seconds
+  greater than 0 (at least 0.001, at most 999999; `compilerRunQuiet` too). Every entry is checked,
+  and any other key, an empty entry, a value out of range, or the key in a file of version 1, is
+  exit 2. **`--package <name>`** says which entry applies: the one whose key is the name, compared
+  exactly (case too); a name with no entry applies none, and is not refused. `--package` without
+  `--harness` is exit 2 (`tblaunch: --package needs --harness ...`). tblaunch does not decide what a
+  run's package is: the caller that runs a package's samples or tests passes it (the docs repo's
+  `test/harness.md`, "Per-package timeouts"; `phase3/3-run-check.mjs` passes each batch's).
 - **Per-phase options and variables**, in seconds, decimals allowed (`0.25`; at least 0.001, at most
   999999; `compilerRunQuiet` may be 0). The value of a phase is, in this order of precedence: its
-  option, its variable, the file's `timeouts` entry, the built-in default. An empty variable is unset.
+  option, its variable, the `--package`'s entry in the file's `packageTimeouts`, the file's `timeouts`
+  entry, the built-in default. An empty variable is unset.
 
   | Phase | Option | Variable | Default |
   |---|---|---|---|
@@ -788,7 +803,7 @@ answer in time. The diagnostics of the compile are the run object's `rows`.
 Each stage runs between two events. The stage names are those of the docs repo's `test/harness.md`
 (`handshake`, `load`, `setup`, `compile`, `licence`, `build`, `compilerRun`, `compilerRunQuiet`,
 `exeRun`), which also holds the agreed values. The limits are those of section 2.6: the default
-below, replaced by the `--harness` file, then a variable, then an option. Where the events differ
+below, replaced by the `--harness` file's `timeouts`, then the `--package`'s entry in its `packageTimeouts`, then a variable, then an option. Where the events differ
 from that page, section 8 lists it.
 
 | Stage | From | To | Default | Set by | On expiry | Liveness rule (5.1) |
@@ -1040,7 +1055,25 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 17.
+A build that reports none is version 1. The newest is 18.
+
+### Version 18 (2026-11-14)
+
+tblaunch reads version 2 of the docs repo's `test/harness.json` and applies a package's entry in its
+`packageTimeouts`. Asked for by the owner: the docs repo made the file version 2 (its commit f7d8a44f) for
+Generics, whose compile cases settle 8.0 to 9.1 s after the project opens on BETA 1042, against the 10 s compile
+limit. Changes from version 17:
+
+- **Changed** (section 2.6): `--harness` takes a file of version 1 or 2. Version 17 refuses version 2 (exit 2).
+- **Added** (section 2.6): the file's `packageTimeouts`, checked as the docs repo's `test/harness.md` says; refused
+  in a file of version 1.
+- **Added** (sections 2.1 and 2.6): `--package <name>` on `compile`, `build`, `run` and `--version`: the entry of
+  that package applies, under a variable and an option and over the file's `timeouts`. It needs `--harness`.
+- **Changed** (`phase3/3-run-check.mjs`, not tblaunch): the run check reads a file of version 1 or 2, and runs each
+  batch with `--harness <the file it read> --package <the batch's package>`, so it needs tblaunch 18; its result
+  file records each batch's `package` and the `timeouts` tblaunch applied.
+- **tblaunch is 18.0** (`--version --json` has `"version":"18.0"`, the exe's file version is 18.0.0.0), and
+  `contractVersion` is 18. No `--json` field and no exit code changes.
 
 ### Version 17 (2026-10-20)
 

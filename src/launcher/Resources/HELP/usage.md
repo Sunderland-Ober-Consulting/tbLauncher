@@ -136,8 +136,11 @@ Options:
 - --compile-timeout <s>
   the limit on the compile, in seconds (default 10; alias --timeout)
 - --harness <file>
-  reads the phases' limits from the file (the docs repo's test/harness.json format, version 1; a missing or newer
-  version, or an unknown key, is exit 2)
+  reads the phases' limits from the file (the docs repo's test/harness.json format, version 1 or 2; a missing or
+  newer version, or an unknown key, is exit 2)
+- --package <name>
+  the package the project's samples or tests are of, as the file names it: its entry in the file's packageTimeouts
+  (version 2) applies, if it has one. Needs --harness
 - --liveness on|off
   whether events may end a stage before its limit (default on; variable TB_LIVENESS)
 - --import [--overwrite]
@@ -158,7 +161,8 @@ Limits. Every phase has one, in seconds, decimals allowed: handshake, load, setu
 compilerRun and exeRun 10 each, compilerRunQuiet 8. The options --compile-timeout, --build-timeout,
 --compiler-run-timeout, --compiler-run-quiet and --exe-run-timeout, and the variables TB_COMPILE_TIMEOUT,
 TB_BUILD_TIMEOUT, TB_COMPILER_RUN_TIMEOUT, TB_COMPILER_RUN_QUIET and TB_EXE_RUN_TIMEOUT, change one: an option wins
-over a variable, a variable over --harness, the file over the default. --run-timeout sets --compiler-run-timeout
+over a variable, a variable over the --package's entry in the --harness file, the entry over the file's timeouts,
+the file over the default. --run-timeout sets --compiler-run-timeout
 and --exe-run-timeout both. tblaunch --version --json prints the limits in force (CONTRACT.md section 2.6).
 
 Liveness. With it on, events end a stage before its limit: a crash line ends it 250 ms after the last output (R1),
@@ -548,8 +552,8 @@ beta, and the note a run would give. Every argument is a name, --help too: tblau
 ## --version
 
 ```
-usage: tblaunch --version [--json] [--harness <file>] [--liveness on|off]
-                          [<per-phase limit options>]
+usage: tblaunch --version [--json] [--harness <file> [--package <name>]]
+                          [--liveness on|off] [<per-phase limit options>]
 ```
 
 Prints the contract version ({contract}) alone on a line. With --json it prints one line,

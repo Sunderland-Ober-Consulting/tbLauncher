@@ -470,6 +470,12 @@ way (names on the first crash, performance cost unmeasured): measure its compile
 
 ## 6. Result shapes, messages and the remaining exit-code differences (M)
 
+**Closed 2026-10-20 with no change to tblaunch.** Under decisions 2 and 8 step 6 is only the fields tblaunch lacks,
+and a survey of every docs-side caller found none: each field a caller reads has an equivalent in CONTRACT 3.2-3.5
+(`crashFiles` since 17; `built`, `buildLog`, `run.erased`, `run.timedOut` were already there). The map for a docs-side
+tblaunch backend, with the exit-code differences (all documented as intended), is
+[native-parity-step6-map.md](native-parity-step6-map.md). The Design and Test below are superseded.
+
 ### Facts
 
 - The docs callers read two different objects. `compileProject`'s return value (in process: `check_examples`,

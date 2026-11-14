@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 18.0 (contract 18), 2026-11-14
+
+### Added
+
+- `--package <name>` for `compile`, `build`, `run` and `--version`: the package a project's samples or tests are
+  of. Its entry in the `--harness` file's `packageTimeouts` sets its limits, under an option or a variable and over
+  the file's `timeouts`. A package with no entry gets none. It needs `--harness`.
+
+### Changed
+
+- `--harness` reads version 2 of the docs repo's `test/harness.json` as well as version 1. Version 2 adds
+  `packageTimeouts`: per-package limits for `compile`, `build`, `compilerRun`, `compilerRunQuiet` and `exeRun`, each
+  more than 0 seconds. Every entry is checked. An unknown key, an empty entry, a value out of range, or
+  `packageTimeouts` in a version 1 file, is exit 2, as before for the rest of the file.
+
 ## 17.0 (contract 17), 2026-10-20
 
 ### Added

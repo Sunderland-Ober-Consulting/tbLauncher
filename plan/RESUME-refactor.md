@@ -12,7 +12,67 @@ The worktree is `.claude/launcher-re-refactor` (branch `refactor`); launcher-re'
 
 ## State
 
-- **2026-10-20, fourth session. Start here.** C's checks passed (c1 against 12.0, `experiments/refactor/c1-*.log`,
+- **2026-10-20, fifth session. Start here.** The Win32 move's checks are all done and the same as 14.0 (8-14, the
+  timing rerun 89.3 s against 88.5 s, probe 4 21/21 win32 and win64 with a fresh WebView2Package copy;
+  `experiments/refactor/w2-checks-resume.md`). The commit is reworded (the user's word) and is now **9c1a9ec**, and
+  probe 4's is **961eb51** (the hashes 2f6c833 and 5588531 below are the old ones). The diffs are in the notes folder
+  (`refactor-win32-declares.diff`, and `-webview.diff` for Tcp.twin, Ide/, probe4 and Win32.twin). They were sent to
+  launcher-re 21 to land (as 15, after its Sonnet review) and to webview-ide to review (and to run its s5/checks.sh).
+  webview-ide approved it (no clashes; a trial rebase of its branch onto 961eb51 had one conflict in RelayEvents.StartTimer,
+  which it resolved, and its check set passed; it warns that two check sets at once collide in %TEMP%). That was relayed
+  to launcher-re 21. **Landed as contract 15** (main f79b759: 9c1a9ec, 961eb51, landing 499437f; tblaunch 15.0
+  installed; its review found no issues), and launcher-re 20 was told about `collect.mjs`. Contract 16 (webview-ide's)
+  landed on main 9edf45b, tblaunch 16.0 installed; the backup branches are deleted, at the user's word. Contract 17
+  (native parity step 5: TRACE-MODE by default, `--no-compiler-trace`, `crashFiles` in every `--json` run object, the
+  exit-4 message) landed on main 5ee7476, tblaunch 17.0 installed, and `refactor` is rebased onto it (the user's word,
+  no backup branch). launcher-re 21 is doing native parity step 6 in Session.ResultJson on tbLaunch (this session said nothing of its own is there): **tell launcher-re 21 before
+  touching Session.twin**. Nothing is in progress here; launcher-re 21's two notes on C remain candidates. Left in %TEMP%: `lr-rfw-ws` and `lr-js-copy-39128`;
+  in the worktree: `experiments/webview-ide/out/w2-*` and `w2-p4-*`, `w2-chain*.done`.
+
+- **2026-10-20, end of the fourth session. Start here.** Contract 14 (the help rewrite, A, B, C) is on launcher-re
+  main 374dfeb, installed as tblaunch 14.0 (landing commit 3324f73 by launcher-re 21, with NOTES for ConsoleStore);
+  `refactor` was fast-forwarded to it. **In progress: the Win32 declares** (the user's choice, after C), two commits
+  on `refactor` over 374dfeb, nothing sent for review yet:
+  - **2f6c833** (message says "not checked"): tblaunch's Private Declares in 21 files under `src/launcher/Sources`
+    (Ide/ included) are `Public Declare PtrSafe` in `src/shared/Sources/Win32.twin`, under the API's real name, in
+    one `' ---- <lib> ----` section per library at the end of the module: 94 APIs added, 20 already there (their
+    signatures agreed), 202 call sites renamed, all in the declaring files. `experiments/refactor/win32-move.mjs` did
+    it (dry run by default, `--write`; an override table and a QUALIFY table); `experiments/refactor/win32-inventory.md`
+    is the survey (every Declare, the duplicates, the clashes). Decisions: struct parameters are `ByVal ... As LongPtr`
+    and callers pass `VarPtr` (BrokerClient's CreateProcessW, ConsoleStore's GetLocalTime, HostDialogs'
+    GetOpenFileNameW, GetSaveFileNameW and SHBrowseForFolderW; every field of those Types is a number or a pointer,
+    and the Types stay Private); RegGetValueW's pdwType, pvData and pcbData are LongPtr (HostForm passes VarPtr of
+    all three, PageInputs of pcbData); Tcp.twin calls `Win32.connect` (the public `WebSocket.Connect` has the same
+    name); **Clock.twin keeps its two Private Declares**, because `tests/rules` compiles it without Win32.twin (its
+    comment says it depends on nothing). Left alone: the impexp and broker modules tBLaunch.json includes from the
+    docs repo, ChildErr's Delegates and `R_*` pointers, the Declares inside Pack.twin's generated TbRun text. The
+    launcher and tbprobe build (`experiments/refactor/out-w2`), `--self-test` 20/20 both.
+  - **5588531**: probe 4's ProbeTimer.twin loses its Public SetTimer/KillTimer (Win32.twin's now), at webview-ide's
+    word, in this branch.
+  - **Checks on out-w2 against 14.0** (logs `experiments/refactor/w2-*.log`; what was run and what is left, with the
+    exact commands and references: **`experiments/refactor/w2-checks-resume.md`**): run-checks all the same as
+    reference (handshake 55/55, compile-check, json-same 24/24, demo the same, endbuild, folder 348/348, 3-run 1137/1137
+    plain and `--raw`, self-test 20/20 four exes), folder-check full 630/630, ws-check 379/379, exit-check 18/18,
+    rules 26/26, usage-check 16 both, s4b-suite 0 failures. Folder-check's timing section 98.1 s against 87.5 s for
+    14.0: run it again on a quiet machine, both builds one after the other, before calling it load. **Not run yet**:
+    np4 fixture, reset-check, ide-refusals both exes, smoke both exes, container-check, test-verbs-same, decode-check,
+    impexp parity (`IMPEXP_EXE`), json-same `--llvm`, probe 4 (`run-probe4.mjs`, after copying WebView2Package; see
+    the rules below). Left behind by the checks: `%TEMP%\lr-rfw-ws`, 95 `experiments/webview-ide/out/w2-*` folders,
+    `experiments/refactor/w2-chainA.done`.
+  - **Next:** finish the checks (the agent brief under ## Next, started first); reword 2f6c833's
+    message with the results (the commit is below 5588531: `GIT_SEQUENCE_EDITOR="sed -i 's/^pick 2f6c833/edit
+    2f6c833/'" git rebase -i 374dfeb`, then `git commit --amend -m ...`, `git rebase --continue`); then send the diff:
+    to webview-ide (Tcp.twin and the Ide/ files; it reviews them against its branch too, runs probe 4 and its
+    `s5/checks.sh` on the build, and rebases its own RelayEvents/Relay/HostOpts work onto ours), and the whole diff to
+    launcher-re 21, who lands it (no contract change expected; its version and CHANGELOG are its own). After it lands,
+    tell launcher-re 20, which then fixes `linux/tblaunch-api/collect.mjs` (it already fails on main: stale
+    `Sources/Broker`, no recursion into `Ide/`).
+  - launcher-re 21's optional notes on C, for a later commit: each added line is trimmed twice (TakeOutput's
+    Executing test and Session's loop; TakeOutput could report "an Executing line was added"), and the Trace line's
+    IIf evaluates PlainText on both branches.
+  - The branches `refactor-before-rebase-0672eec`, `-12` and `-13` can go: deleting them is the user's call.
+
+- **2026-10-20, fourth session, earlier.** C's checks passed (c1 against 12.0, `experiments/refactor/c1-*.log`,
   every result the same as rb3's or rb1's; folder-check 348/348) and C's commit is reworded (no longer WIP). rb3's
   np4 "main thread is busy" failures are load: at `--jobs 1` one case of TBMANLIB_Dialog win64 failed on rb3, and
   the installed 12.0 failed it the same way (`rb3-np4-retry.log`, `r12-np4-retry.log`); np4's fixture section 31/31
@@ -28,7 +88,7 @@ The worktree is `.claude/launcher-re-refactor` (branch `refactor`); launcher-re'
   the landing as 14 (its Versions entry, CHANGELOG lines, version 14.0, the install: launcher-re 21's), then the
   Win32 declares (below). Delete `refactor-before-rebase-0672eec`, `-12` and `-13` once the work lands.
 
-- **2026-10-19, end of the third session. Start here.** Contract 12 landed (main d86316e, tblaunch 12.0 installed in
+- **2026-10-19, end of the third session.** Contract 12 landed (main d86316e, tblaunch 12.0 installed in
   `../launcher-re/out/launcher`). `refactor` is rebased onto d86316e (the user's word, given in this session); the
   tip before that rebase is branch `refactor-before-rebase-12` (and the one before the 0672eec rebase
   `refactor-before-rebase-0672eec`): delete both once the work lands. Two conflicts, both resolved: Launcher.twin's
@@ -177,11 +237,30 @@ The worktree is `.claude/launcher-re-refactor` (branch `refactor`); launcher-re'
 
 ## Next
 
-Nothing is asked for. These are the candidates; the user chooses:
+**First action of a new session: restart the interrupted check agent** (the user's word: the checks on the Win32
+move were stopped only to change sessions). Confirm nothing from the old run is still going (no process whose
+command line has `out-w2` or `lr-rfw`), then start one Sonnet agent in the background (Agent tool, `model:
+"sonnet"`, `run_in_background: true`) with this brief, and wait for its report:
 
-1. (Done 2026-10-19: Session's two crash timers are one, PLAN-refactor.md section 5.)
-2. A periodic full round on whichever install first carries R10: the exe, win64 and LLVM modes of 3-run-check,
-   and json-same `--llvm`. That round is launcher-re 21's to run; offer it rather than run it.
+> You finish a check set for the tblaunch refactor in the worktree
+> D:\OCP\wc\twinBASIC-documentation\.claude\launcher-re-refactor (branch `refactor`); run every command from its
+> root. Read `experiments/refactor/w2-checks-resume.md` first: checks 1-7 are done, and it gives the exact command
+> and the reference result of each check not yet run (8 np4 fixture, 9 reset-check, 10 ide-refusals both exes, 11
+> smoke both exes, 12 container-check, test-verbs-same and decode-check, 13 impexp parity from the docs repo root,
+> 14 json-same `--llvm`). Also rerun folder-check's timing section on both builds, one after the other (98.1 s new
+> against 87.5 s old under load). NEW = experiments/refactor/out-w2/launcher (commit 2f6c833), OLD =
+> ../launcher-re/out/launcher (tblaunch 14.0); `LR_PREFIX=lr-rfw`; logs `experiments/refactor/w2-<name>.log`. Do
+> not edit sources, commit, push or stash; never heredoc-write a file; end only processes you started, by pid,
+> never by image name; pass no timeout option to the check tools. **Do not poll** (the user has objected to it):
+> run checks one at a time, start each long one (or a chain of them) as a background Bash command with its output
+> in its log, then end your turn and let the completion notification wake you; read each log once, after it ends,
+> with grep or tail. Any difference from the reference: rerun that check once alone and say whether it repeats.
+> Update w2-checks-resume.md as you go. Report under 300 words: check, w2 result, reference, same or differs.
+
+Then probe 4 (this session runs it, or webview-ide does when it gets the diff; see the rules below for
+WebView2Package and the run name), and the steps under State's first bullet ("Next"). Candidates the user may
+choose later: launcher-re 21's two notes on C; a periodic full round (the exe, win64 and LLVM modes of 3-run-check),
+which is launcher-re 21's to run.
 
 ## Rules that came out of this session
 
@@ -199,7 +278,8 @@ Nothing is asked for. These are the candidates; the user chooses:
     and text, `--exe`, a failing build (Sample 23), refusals, through both exes, times, pids, ports and the console's
     clock masked; `--llvm` adds 12 LLVM builds and a run (a licence that allows LLVM; no other LLVM build on the
     machine meanwhile), among them four docs reproducers whose LLVM build is refused. It replaces
-    `phase3/2a-llvm-check.mjs`, which no longer runs (the docs repo retired its projects; launcher-re retires it).
+    `phase3/2a-llvm-check.mjs`, which no longer runs (the docs repo retired its projects) and which launcher-re 21
+    retired on tbLaunch on 2026-10-20.
     A case that differs once in `state` (the LLVM cache server's) or `buildPush` and not on the second run is timing.
   - `phase2/compile-check.mjs --tblaunch <exe>`; `experiments/r39a/demo.mjs --tblaunch <exe>` on both builds
     (compare case, liveness, exit and rule; times differ); `LR_TBLAUNCH=<exe> node phase3/1c-a-endbuild.mjs`;

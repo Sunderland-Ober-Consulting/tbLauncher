@@ -47,8 +47,11 @@ file; the work to take up is Next item 0: the user's word on annotation, then th
 - **(2026-10-20, the thirteenth session)** Annotation skipped (user's word). **Plan 28: projects-start
   (`2b3c83f`), projects-refs (`73a913f`), community (`1b8990a`), codelens (`cef9f16`), fix `3ca5dd9`**, each in
   checks.sh; build `out/s14-build1`, check set `s14-tests3`. Its 3-run-check failure was the collision below, not the
-  branch. **Open: community's status bar is 24 or 25 px per run (the shipped IDE too)**, so its pictures are 48 or 50
-  px high and its comparison flakes; it needs a fix (force or wait for 25 px) or a looser comparison.
+  branch. Community's status bar laid out 24 or 25 px per run (the shipped IDE too): **fixed by the user's word,
+  `8bc3d41`**, community.js forces the badges to 25 px and logs their own height. Seven tblaunch and three shipped-IDE
+  probe runs (`s5/statusbar-probe.js`) all gave 25, so the 24 px case comes after community's restart.
+  - **(2026-10-20) The setups are paused by the user's word.** Ask what comes next. Still waiting: annotation
+    (sample6), sample's and settings' plain shots, tier 3.
   - **launcher-re 21 reviewed the src part** (`webview-ide-src-for-15.diff` in the shared notes): LAND, no blockers.
     It writes the CONTRACT bullets and CHANGELOG 16.0 lines itself (Added tb.page/tb.ide, Fixed the settle). It asked
     whether the re-entered EventsAfterSend ever logged: never, in 63 logs, so it stays as is with its log line.
@@ -63,7 +66,17 @@ file; the work to take up is Next item 0: the user's word on annotation, then th
     is kept as `webview-ide-pre16`. Build `out/s16-build1`, check set `s16-tests1`: all pass. Probe 4 passes 21/21
     on win32 and win64. The pictures differ only by the known causes (wobble, the splash's corner, community's
     status bar), plus two that passed when rerun alone: the settings-symbols oracle, and codelens on tblaunch,
-    where `CheckScale` printed `">"`. **Sent to launcher-re 21 to land as 16.**
+    where `CheckScale` printed `">"`. **Landed as contract 16** (main `9edf45b`, tblaunch 16.0 installed; the branch
+    is all on main). CONTRACT 2.8's tb.page/tb.ide bullets were reviewed: `click`'s options are flat
+    (`{button, count, ctrl, shift, alt, meta}`, not `modifiers`), and smaller gaps were sent to launcher-re 21.
+    Build with 16.0 from here.
+  - **Contract 17 is on main (`5ee7476`, tblaunch 17.0 installed):** the compiler starts in TRACE-MODE by default for
+    compile/build/run (`--no-compiler-trace`). launcher-re 21 expects no change to `tblaunch ide`'s compiler.
+    **Done (2026-10-20, the fourteenth session):** rebased on main `5ee7476` (clean; checks.sh came out CRLF again,
+    made LF, not committed), build `out/s17-build1` with 17.0, check set `s17-tests1` (269 s): all pass, nothing
+    moved. 619 of 622 picture comparisons byte-identical; the 3 others the known causes (Panel Layouts' shadow
+    pixel twice on tblaunch64, the splash's corner once). Reported to launcher-re 21. The setups stay paused: ask
+    the user what comes next.
 
 - **Branch `webview-ide`**, worktree `.claude/launcher-re-webview`, **rebased on main `d86316e`** (contract 12,
   2026-10-19 night; clean, no source overlap). Nothing is pushed. Over main: stage 5 (`a620189` .. `6385aaf`,

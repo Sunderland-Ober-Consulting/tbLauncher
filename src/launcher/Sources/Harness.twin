@@ -5,25 +5,28 @@
 ' the aliases --timeout (= --compile-timeout) and --run-timeout (= --compiler-run-timeout and --exe-run-timeout).
 ' Each is in seconds, decimals allowed. The value of a phase is, in this order of precedence: its option, its
 ' variable (TB_COMPILE_TIMEOUT, TB_BUILD_TIMEOUT, TB_COMPILER_RUN_TIMEOUT, TB_COMPILER_RUN_QUIET,
-' TB_EXE_RUN_TIMEOUT), the "timeouts" of the --harness file, the built-in default. The built-in defaults are
-' those of the docs repo's test/harness.json (phase2/harness-defaults-check.mjs compares them).
+' TB_EXE_RUN_TIMEOUT), the entry of the --package in the --harness file's "packageTimeouts" (contract 18), the
+' "timeouts" of the --harness file, the built-in default. The built-in defaults are those of the docs repo's
+' test/harness.json (phase2/harness-defaults-check.mjs compares them).
 ' handshake, load, setup and licence have no option and no variable, only the file and the default.
 '
-' The file (version 1): {"version":1,"exclusions":{...},"timeouts":{...}}. A reader refuses (exit 2) a file with
-' no version or a newer one, and a key it does not know at the top and in "timeouts". "exclusions" and
-' "timeouts"."projectOpen" are known and ignored (they are the documentation tools'); the inside of
-' "exclusions" is not read.
+' The file (version 1 or 2): {"version":2,"exclusions":{...},"timeouts":{...},"packageTimeouts":{...}}. A reader
+' refuses (exit 2) a file with no version or a newer one, and a key it does not know at the top, in "timeouts" and
+' in a package's entry. "exclusions" and "timeouts"."projectOpen" are known and ignored (they are the documentation
+' tools'); the inside of "exclusions" is not read. "packageTimeouts" (version 2 only) is keyed by package, each entry
+' a non-empty object of some of the five phases a person can override, each a number of seconds greater than 0; every
+' entry is checked, and only the one named by --package is applied. --package needs --harness.
 '
 ' --liveness on|off (contract 6; variable TB_LIVENESS, the option winning; default on) is in the same table: with
 ' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 17
+    Public Const CONTRACT_VERSION As Long = 18
     ' The version a person reads: <contract>.<n>, n counting the installs within that contract. It is set by hand, with
     ' the project's version in Settings (versionMajor.versionMinor.0.0) and a section of CHANGELOG.md; build.mjs refuses
     ' an install where the three disagree, or where the sources changed and this did not (CONTRACT.md section 9).
-    Public Const TBLAUNCH_VERSION As String = "17.0"
-    Public Const FILE_VERSION As Long = 1
+    Public Const TBLAUNCH_VERSION As String = "18.0"
+    Public Const FILE_VERSION As Long = 2
 
     Public Const HP_HANDSHAKE As Long = 0
     Public Const HP_LOAD As Long = 1
@@ -41,6 +44,7 @@ Module Harness
     Private mInit As Boolean
     Private oOpt(0 To 8) As String
     Private oFile As String
+    Private oPackage As String           ' --package, "" when not given (contract 18)
     Private oLiveness As String          ' --liveness, "" when not given
     Private mLiveness As Boolean = True  ' the effective value (Resolve)
 
@@ -216,6 +220,8 @@ Module Harness
         Dim k As Long
         r = Launcher.TakeOption(args, i, "--harness", oFile)
         If r <> 0 Then Return r
+        r = Launcher.TakeOption(args, i, "--package", oPackage)
+        If r <> 0 Then Return r
         r = Launcher.TakeOption(args, i, "--liveness", oLiveness)
         If r <> 0 Then Return r
         For k = 0 To HP_LAST
@@ -235,20 +241,27 @@ Module Harness
         Return r
     End Function
 
-    ' Works out every phase's value from the file, the variables and the options. False (exit 2) with the message
-    ' printed when any of them is refused.
+    ' Works out every phase's value from the file, the --package's entry in it, the variables and the options. False
+    ' (exit 2) with the message printed when any of them is refused.
     Public Function Resolve() As Boolean
         Dim k As Long
         Dim have(0 To 8) As Boolean
         Dim fileMs(0 To 8) As Long
+        Dim pkgHave(0 To 8) As Boolean
+        Dim pkgMs(0 To 8) As Long
         Dim ev As String
         Init
+        If Len(oPackage) > 0 And Len(oFile) = 0 Then
+            ErrOut "tblaunch: --package needs --harness (the package's limits are in the file's ""packageTimeouts"")"
+            Return False
+        End If
         If Len(oFile) > 0 Then
-            If Not LoadFile(Install.FullPath(oFile), have, fileMs) Then Return False
+            If Not LoadFile(Install.FullPath(oFile), have, fileMs, pkgHave, pkgMs) Then Return False
         End If
         For k = 0 To HP_LAST
             mMs(k) = DefaultMs(k)
             If have(k) Then mMs(k) = fileMs(k)
+            If pkgHave(k) Then mMs(k) = pkgMs(k)
             If Len(VarOf(k)) > 0 Then
                 ev = Environ$(VarOf(k))
                 If Len(ev) > 0 Then
@@ -327,7 +340,77 @@ Module Harness
 
     ' ---- the file --------------------------------------------------------------------------
 
-    Private Function LoadFile(ByVal Path As String, ByRef Have() As Boolean, ByRef FileMs() As Long) As Boolean
+    ' The phase a package's entry may set (one with an option and a variable), or -1.
+    Private Function PackagePhase(ByVal Key As String) As Long
+        Dim k As Long
+        For k = 0 To HP_LAST
+            If Len(OptionOf(k)) > 0 Then
+                If StrComp(Key, KeyOf(k), vbBinaryCompare) = 0 Then Return k
+            End If
+        Next
+        Return -1
+    End Function
+
+    ' "packageTimeouts" (version 2): every entry is checked; the one named by --package fills PkgHave and PkgMs.
+    Private Function LoadPackages(ByVal Entries As JsonValue, ByVal Path As String, ByRef PkgHave() As Boolean, ByRef PkgMs() As Long) As Boolean
+        Dim j As Long
+        Dim m As Long
+        Dim k As Long
+        Dim v As Long
+        Dim pkg As String
+        Dim key As String
+        Dim entry As JsonValue
+        Dim item As JsonValue
+        Dim chosen As Boolean
+        Dim loc As String
+        If Entries.Kind <> jkObject Then
+            ErrOut "tblaunch: --harness: ""packageTimeouts"" in " & Path & " is not an object keyed by package"
+            Return False
+        End If
+        For j = 0 To Entries.Count - 1
+            pkg = Entries.KeyAt(j)
+            Set entry = Entries.ItemAt(j)
+            If entry.Kind <> jkObject Then
+                ErrOut "tblaunch: --harness: ""packageTimeouts." & pkg & """ in " & Path & " is not an object keyed by phase"
+                Return False
+            End If
+            If entry.Count = 0 Then
+                ErrOut "tblaunch: --harness: ""packageTimeouts." & pkg & """ in " & Path & " is empty"
+                Return False
+            End If
+            chosen = Len(oPackage) > 0 And StrComp(pkg, oPackage, vbBinaryCompare) = 0
+            For m = 0 To entry.Count - 1
+                key = entry.KeyAt(m)
+                Set item = entry.ItemAt(m)
+                loc = "packageTimeouts." & pkg & "." & key
+                k = PackagePhase(key)
+                If k < 0 Then
+                    ErrOut "tblaunch: --harness: unknown key """ & loc & """ in " & Path & " (a package sets only compile, build, compilerRun, compilerRunQuiet and exeRun)"
+                    Return False
+                End If
+                If item.Kind <> jkNumber Then
+                    ErrOut "tblaunch: --harness: """ & loc & """ in " & Path & " is not a number"
+                    Return False
+                End If
+                If item.DblValue <= 0 Then
+                    ErrOut "tblaunch: " & loc & " of " & Path & " is greater than 0 seconds, not " & Json.DoubleText(item.DblValue)
+                    Return False
+                End If
+                If Not CheckSeconds(item.DblValue, loc & " of " & Path, k, v) Then Return False
+                If v < 1 Then
+                    ErrOut "tblaunch: " & loc & " of " & Path & " is at least 0.001 seconds, not " & Json.DoubleText(item.DblValue)
+                    Return False
+                End If
+                If chosen Then
+                    PkgMs(k) = v
+                    PkgHave(k) = True
+                End If
+            Next
+        Next
+        Return True
+    End Function
+
+    Private Function LoadFile(ByVal Path As String, ByRef Have() As Boolean, ByRef FileMs() As Long, ByRef PkgHave() As Boolean, ByRef PkgMs() As Long) As Boolean
         Dim data() As Byte
         Dim size As Long
         Dim why As String
@@ -413,6 +496,12 @@ Module Harness
                             Have(k) = True
                         End If
                     Next
+                Case "packageTimeouts"
+                    If ver.IntValue < 2 Then
+                        ErrOut "tblaunch: --harness: ""packageTimeouts"" in " & Path & " is not in version " & CStr(ver.IntValue) & " (it came in version 2)"
+                        Return False
+                    End If
+                    If Not LoadPackages(doc.ItemAt(i), Path, PkgHave, PkgMs) Then Return False
                 Case Else
                     ErrOut "tblaunch: --harness: unknown key """ & key & """ in " & Path
                     Return False
@@ -423,7 +512,7 @@ Module Harness
 
     ' ---- tblaunch --version ------------------------------------------------------------------
 
-    ' tblaunch --version [--json] [--harness <file>] [per-phase options]: the contract version, alone on a line
+    ' tblaunch --version [--json] [--harness <file> [--package <name>]] [per-phase options]: the contract version, alone on a line
     ' (text), or {"contractVersion":N,"version":"N.n","timeouts":{...},"liveness":true} with tblaunch's version, the
     ' effective timeouts, in seconds, and whether the liveness rules are on (--liveness, TB_LIVENESS).
     Public Function CmdVersion(ByRef args() As String) As Long
