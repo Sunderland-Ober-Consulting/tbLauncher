@@ -2760,3 +2760,36 @@ before win64; it wrote no handoff. Its files are kept as a record in `phase3/r22
 
 **Left (for a fresh agent):** (1) the owner decides on a new LLVM win32 expect file (`3-run-check --llvm --exe --arch win32 --write-expect phase3/llvm-exe-win32-1010.expect.json`, 25 new and 1 gone as above; never edited here); (2) `corpus-build-mode.mjs` is the main session's; (3) `2a-llvm-check.mjs` failed for its two removed reproducers and the cache lease outliving the run, so it was retired (`phase2/json-same.mjs --llvm` replaces it); (4) the compile verb checks no licence and `--compiler-options ""` is refused like every empty option.
 
+## Package cases, and a file's rows across compiles (contract 19)
+
+(2026-11-14, branch `pkg-case`, BETA 1042.) `run --tests` reads tbrun's package case,
+`' CASE <Name>: [win32 | win64] package TBnnnn <file>:<line>` (`Tests.MatchPackageCase`, a port of
+`PACKAGE_CASE_RE`; `Tests.UnderPackage`, of `underPackage`). The architecture is kept and not used: tbrun judges a
+pinned case on either architecture, and `package_tests.mjs` picks the architecture by `--only`.
+
+- **The finder alone was not enough.** With it, Generics' compile project gave 10 cases and failed the six package ones
+  with `got none`: tblaunch's rows had no WinDevLib row at all. The trace showed why: WinDevLib (nested,
+  `/<Project>/Packages/Generics/Packages/WinDevLibImpl/Packages/WinDevLib/Sources/`) publishes its three files once,
+  around compile 0 (one publish before its `compilationStarted`, two after), and compile 1 publishes only the project's
+  and Generics' own files. `CompileDone.NoteStarted` emptied the publishes at the second start, so those rows were
+  gone. The page keeps them: in `ide/main.js` `event_textDocument_publishDiagnostics` stores a publish on the file's
+  tree node (`cachedDiagnostics`) and `event_compilationStarted` clears nothing. So a later start now only marks every
+  file not fresh (`cdPubFresh`); the done rule waits for every source to be fresh, and the rows and counts are every
+  file's latest publish. `sourcesPublished` counts the fresh files, as before.
+- **Line numbers** are compared as text, without leading zeros (`DigitsText`), on both sides: tbrun compares
+  `Number(...)`, which is the same for whole numbers up to 2^53, and prints the number, so `006` prints `6`.
+- Checks: `tools/tests-drift-check.mjs` has 30 package-form lines (`PackageCases.twin`) and compares `inPackage` and
+  `arch`; `phase3/np4-fixture-package` embeds `Packages/Np4BadPackage`, which reports TB5079 at line 6 on both
+  architectures and at line 9 on win64 alone (`#If Win64`), and np4's fixture section runs it whole, by `--only`, as text,
+  and against the exact lines on each architecture; its refusals section has a malformed package case.
+- **Open: WinReg win64's compile project, row order.** WinReg embeds WinDevLib twice (`/Packages/WinDevLib/` and
+  `/Packages/WinReg/Packages/WinDevLib/`), so two files share each base name (`wdAPIComCtl.twin` and two others). tblaunch
+  now has tbrun's 16 rows (18.0 had none: every row of the project came with compile 0), but the two copies of a name
+  come in the other order, in 3 of 3 runs of tblaunch and 2 of 2 of tbrun: tbrun the nested copy first, tblaunch the
+  top-level one. The tie rule is the page's (`addSubNode` on the panel's root goes on `while (name > existing)`, so an
+  equal name goes in before the existing one), and tblaunch's session gets the nested copy's publish first, so in the
+  IDE the top-level copy's must come first, or the page drops it (a publish for a file not yet in its tree is dropped,
+  `if (o)`) and receives it again later. Not found: the IDE's own order of those publishes (the docs repo's wire,
+  `c.wire`, would show it). WinReg win32 agrees.
+- The build: tBLaunch.json's includes and the scripts' `../../scripts` need the checkout two folders below the docs repo
+  (`.claude/launcher-re-<name>`); a Claude Code worktree under `.claude/launcher-re/.claude/worktrees/` builds nothing.

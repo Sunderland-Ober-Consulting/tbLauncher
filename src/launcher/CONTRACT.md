@@ -124,6 +124,10 @@ Compiles with no IDE. Source: `LaunchCmd.twin`, `Session.twin`.
 | `--import` | none | off | with a folder: writes the packed project to `<parent>\<folder name>.twinproj` before any compiler starts. An identical file there is left; a different one is exit 2 unless `--overwrite` |
 | `--overwrite` | none | off | needs `--import`, else exit 2. With a `.twinproj`, `--import` and `--overwrite` write nothing |
 
+The rows and counts are the problems panel's: each file's latest diagnostics, from whichever compile published them
+(version 19). A later `compilationStarted` does not forget a file's rows: the page keeps them on the file's node, and an
+embedded package that the compiler loads from its cache publishes once, at load, and not for the next compile.
+
 Text output on standard output: the diagnostic rows, one per line; then
 `--- E error(s), W warning(s), H hint(s), I info`; then
 `compile done: X ms after the launch, Y ms after the start`. On standard error: the failure
@@ -317,6 +321,17 @@ Exit codes (tbrun's where they apply):
     `TBnnnn[, TBnnnn...]` in any case. It passes when the compile's diagnostics on that line (the rows of `rows`, matched
     on the file under `Sources` in lower case and the line) hold each code named, an error of any code (`error`), or no row
     at all (`none`). The detail of a failure is `expected <what> on <file> line <n>, got <codes or none>`.
+  - A **package case** (version 19) is a compile case that names a row of an embedded package, for a package that does
+    not compile: a line that ends in a comment `' CASE <Name>: [win32 | win64] package TBnnnn <file>:<line>`, the
+    keywords and the code in any case, one code, `<file>` of letters, digits, `_`, `.`, `/` and `-`. It passes when a
+    row at `<line>` (a number: `006` is 6) of a file whose path after the first `/Packages/<folder>/Sources/` in it is
+    `<file>`, in lower case, holds the code: in any embedded package, at any depth (Generics' WinDevLib is
+    `/<Project>/Packages/Generics/Packages/WinDevLibImpl/Packages/WinDevLib/Sources/wdGDIP.twin`, `wdGDIP.twin`). A row
+    of the project's own sources never matches one. Its detail is the compile case's, with `<file>` as written. `win32`
+    or `win64` says which architecture the case holds for, and changes nothing here: tbrun and tblaunch judge it on
+    either, and the caller runs it on that one by `--only` (the docs repo's `package_tests.mjs`). A line that does not
+    have the form (two codes, no line, a file with a `\` or a `:`) is no case and no refusal. `tests-list` gives a package
+    case `"inPackage":true`, and `"arch"` when it names one, as `findCases` does.
   - **Refusals (exit 2, a message on standard error, before a compiler starts; the install is looked for first, as in
     tbrun):** `tblaunch: --exe and --tests cannot be given together`; `tblaunch: --only needs --tests`; for a `[TestCase]`
     that is not on a Sub, is not in a `[TestFixture]` Module, is a Function or takes arguments,
@@ -1055,7 +1070,26 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 18.
+A build that reports none is version 1. The newest is 19.
+
+### Version 19 (2026-11-14)
+
+`run --tests` reads the compile case that names a row of an embedded package's own sources, as the docs repo's
+`tbrun --tests` does (its `scripts/lib/tb-tests.mjs`, `PACKAGE_CASE_RE`). Asked for by the owner: a package that does
+not compile (Generics on BETA 1042) has only a `compile/` project, whose cases name the rows of the package
+(`test/package-tests/README.md`), and `phase3/np4-tests-check.mjs` found tblaunch 18 judging 4 of Generics' 10 cases.
+Changes from version 18:
+
+- **Added** (section 2.3): the package case, `' CASE <Name>: [win32 | win64] package TBnnnn <file>:<line>`. Version 18
+  reads no such line: a project whose only cases are package cases is refused as having none (exit 2).
+- **Changed** (sections 2.1 and 3.2): `rows` and `counts` keep each file's latest diagnostics across a later
+  `compilationStarted`, as the problems panel does. Version 18 forgets every publish at the second start, so the rows
+  of an embedded package loaded from the compiler's cache (published once, at load) are missing: Generics' compile
+  project lost the WinDevLib TB0003 rows its six package cases name. The compile is still done when every source
+  has published since the latest start, and `sourcesPublished` still counts the files that have.
+- **Added** (`tests-list`): `inPackage` and `arch` on a package case.
+- **tblaunch is 19.0** (`--version --json` has `"version":"19.0"`, the exe's file version is 19.0.0.0), and
+  `contractVersion` is 19. No option and no exit code changes.
 
 ### Version 18 (2026-11-14)
 

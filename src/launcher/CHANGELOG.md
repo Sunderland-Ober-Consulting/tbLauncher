@@ -7,6 +7,22 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 19.0 (contract 19), 2026-11-14
+
+### Added
+
+- `run --tests` reads a compile case that names a row of an embedded package's own sources, for a package that does
+  not compile: `' CASE <Name>: package TB0003 wdGDIP.twin:3126`, optionally `win32 package` or `win64 package`. It
+  passes when the compiler reports that code at that line of a file with that path under a package's `Sources/`, in any
+  embedded package. It is judged as `tbrun --tests` judges it, on either architecture. `tests-list` shows such a case
+  with `"inPackage":true` and its `"arch"`.
+
+### Fixed
+
+- The diagnostics of `compile`, `build` and `run` keep a file's rows when a later compile does not publish it again, as
+  the IDE's problems panel does. An embedded package that the compiler loads from its cache publishes once, when the
+  project loads, so its rows were missing (WinDevLib's in a project that embeds Generics).
+
 ## 18.0 (contract 18), 2026-11-14
 
 ### Added

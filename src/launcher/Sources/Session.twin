@@ -1694,7 +1694,7 @@ Oops:
         Dim pd As JsonValue
         For i = 0 To CompileDone.PubCount() - 1
             u = CompileDone.PubUri(i)
-            rPublished = CompileDone.PubCount()
+            rPublished = CompileDone.FreshCount()
             If CompileDone.IsKnownFile(u) Then
                 Set pd = CompileDone.PubDoc(i)
                 Set diags = pd.Find("diagnostics")

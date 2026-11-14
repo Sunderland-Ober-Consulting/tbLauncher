@@ -11,7 +11,8 @@
 //      * bugs/*/src and bugs/filed/*/src: exported trees;
 //      * each bugs/*/<slug>.twinproj and bugs/filed/*/<slug>.twinproj: the packed form, against findCases over the project
 //        unpacked with impexp.mjs (decision 6 of plan/PLAN-native-parity.md).
-//    The lists must be equal: tests, compile cases (name, file, line, codes, anyError) and problems, in order.
+//    The lists must be equal: tests, compile cases (name, file, line, codes, anyError, and inPackage and arch for a package
+//    case, as findCases gives them) and problems, in order.
 // The docs repo is read, never written; the trees are staged in a temp folder, and tblaunch is started only through
 // runTblaunch (a private desktop). Exit codes: 0 equal, 1 a difference, 2 the check could not run.
 
@@ -79,7 +80,15 @@ function oracle(tree) {
   const c = findCases(twinFiles(tree));
   return {
     tests: c.tests.map((t) => ({ fixture: t.fixture, name: t.name, file: t.file, line: t.line })),
-    compiles: c.compiles.map((x) => ({ name: x.name, file: x.file, line: x.line, codes: x.codes, anyError: x.anyError })),
+    compiles: c.compiles.map((x) => ({
+      name: x.name,
+      file: x.file,
+      line: x.line,
+      codes: x.codes,
+      anyError: x.anyError,
+      ...(x.inPackage ? { inPackage: true } : {}),
+      ...(x.arch ? { arch: x.arch } : {}),
+    })),
     problems: c.problems,
   };
 }
@@ -190,6 +199,19 @@ const SYNTHETIC = {
     "x = 1 ' CASE A18 none", "x = 1 ' CASEA19: none", "x = 1 ' CASE A20 : none", "x = 1 ' CASE A-21: none", "x = 1 ' CASE Caf\u00e9: none",
     "x = 1 ' a ' CASE A22: none", "x = 1 ' CASE A23: none ' CASE A24: error", "x = 1 ' CASE A25: nonexyz", "x = 1 ' CASE A26: errors",
     "x = 1 ' CASE A27: TB5074" + NBSP, "x = 1 ' CASE A28: tb5074, Tb5075",
+  ],
+  // the package form (contract 19): PACKAGE_CASE_RE
+  "PackageCases.twin": [
+    "' CASE P1: package TB0003 wdGDIP.twin:3126", "'CASE P2:package	TB1	Libs/cThing.twin:21	", "' case P3: PACKAGE tb5001 a/b-c.d_e.twin:007 ",
+    "' CASE P4: win32 package TB1 x.twin:1", "' CASE P5: WIN64	package TB1 x.twin:2", "' CASE P6: win32package TB1 x.twin:3",
+    "' CASE P7: win16 package TB1 x.twin:4", "' CASE P8: win32 win64 package TB1 x.twin:5", "' CASE P9: package TB1, TB2 x.twin:6",
+    "' CASE P10: package TB1 x.twin", "' CASE P11: package TB1 x.twin:", "' CASE P12: package TB1 x.twin:7 trailing",
+    "' CASE P13: package TB x.twin:8", "' CASE P14: package TB1x.twin:9", "' CASE P15: packageTB1 x.twin:10",
+    "' CASE P16: package TB1 x y.twin:11", "' CASE P17: package TB1 c:/x.twin:12", "' CASE P18: package TB1 x.twin:0",
+    "' CASE P19: package TB1 x.twin:1234567890", "x = 1 ' CASE P20: package TB1 x.twin:13", "Rem ' CASE P21: package TB1 x.twin:14",
+    "' a ' CASE P22: package TB1 x.twin:15", "' CASE P23: package TB1 x.twin:16 ' CASE P24: package TB2 y.twin:17",
+    "' CASE P25: package TB1 Café.twin:18", "' CASE P26: package TB1 x.twin:19" + NBSP, "' CASE P27 : win64 package TB0003 x.twin:20",
+    "' CASE P28: package error x.twin:21", "' CASE P29: package none", "' CASE P30: package TB1 ./x\y.twin:22",
   ],
   "Whitespace.twin": [
     NBSP, "[TestFixture]" + NBSP, "Module M11", NBSP + "[TestCase]", "  Sub A()", "  End Sub", "End Module",

@@ -283,7 +283,9 @@ Options, besides build's and compile's (tblaunch build --help, tblaunch compile 
   builds nothing and runs the project's test cases: each [TestCase] Sub without parameters in a [TestFixture]
   Module, in the compiler's test mode, and each compile case, a line ending in the comment ' CASE <Name>: <what>,
   <what> being TBnnnn codes separated by commas, error or none, judged by the compile's diagnostics on that
-  line. The cases are found before a
+  line; or ' CASE <Name>: [win32 | win64] package TBnnnn <file>:<line>, judged by the row at that line of that
+  file under an embedded package's Sources (win32 or win64 says where the case holds, and the case is judged on
+  either). The cases are found before a
   compiler starts. Prints PASS <name> or FAIL <name>: <detail> for each, compile cases first, then the diagnostics.
   A project with compile errors runs no Sub. Each case may run --compiler-run-timeout seconds; one still running
   then is "no answer", and the cases after it are "not run". Not with --exe. --json has run.tests in place of the
@@ -469,7 +471,7 @@ usage: tblaunch tests-list <project>
 
 A test aid: prints, as one line of JSON, the test cases run --tests finds in a project folder or a packed project:
 "tests" (fixture, name, file, line of each [TestCase]), "compiles" (name, file, line, codes, anyError of each
-compile case) and "problems". Starts no compiler.
+compile case, and inPackage and arch for a package case) and "problems". Starts no compiler.
 
 Exit codes:
 

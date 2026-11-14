@@ -5,7 +5,10 @@
 '   * a unit test: a parameterless Sub marked [TestCase] in a Module marked [TestFixture]. Session runs it with the debugger
 '     channel's `evaluate` request and `isTest` true (Session.RunTests);
 '   * a compile case: a line of source ending in a comment `' CASE <Name>: TB5074[, TB5075...]`, `' CASE <Name>: error`
-'     or `' CASE <Name>: none`. It is judged from the compile's diagnostic rows (JudgeCompile).
+'     or `' CASE <Name>: none`. It is judged from the compile's diagnostic rows (JudgeCompile). A package case (contract 19)
+'     names the row instead, `' CASE <Name>: [win32 | win64] package TB0003 Libs/cThing.twin:21`: one code at that line of a
+'     file under an embedded package's Sources/ folder. The architecture is recorded and not used: the caller runs a pinned
+'     case on its architecture alone (the docs repo's package_tests.mjs), as with tbrun.
 '
 ' The cases are found before any compiler starts, in pure text, so a project with none costs nothing. The scanner is
 ' hand-written where tb-tests.mjs has regular expressions; each routine says which. ASCII word characters (JavaScript's \w)
@@ -38,6 +41,10 @@ Module Tests
     Private cLine() As Long
     Private cCodes() As String       ' the codes, upper case, joined with ","; "" for none and for error
     Private cAnyError() As Boolean
+    Private cLineText() As String    ' the line as tbrun prints it (a Number): CStr(cLine), but for a package case whose number
+                                     ' has more than 9 digits, whose cLine is -2
+    Private cInPackage() As Boolean  ' a package case: cFile is a path under an embedded package's Sources/
+    Private cArch() As String        ' a package case's "win32" or "win64", in lower case; "" for none
 
     ' a [TestCase] the runner cannot call
     Private pCount As Long
@@ -108,6 +115,16 @@ Module Tests
 
     Public Function CompileAnyError(ByVal I As Long) As Boolean
         Return cAnyError(I)
+    End Function
+
+    ' A package case: CompileFile and CompileLine are a row of an embedded package's sources.
+    Public Function CompileInPackage(ByVal I As Long) As Boolean
+        Return cInPackage(I)
+    End Function
+
+    ' The one architecture a package case holds for, "win32" or "win64"; "" for any.
+    Public Function CompileArch(ByVal I As Long) As String
+        Return cArch(I)
     End Function
 
     Public Function ProblemCount() As Long
@@ -353,6 +370,78 @@ Module Tests
         Loop
     End Function
 
+    ' PACKAGE_CASE_RE: /'[ \t]*CASE[ \t]+(\w+)[ \t]*:[ \t]*(?:(win32|win64)[ \t]+)?package[ \t]+(TB\d+)[ \t]+([\w./-]+):(\d+)[ \t]*$/i,
+    ' tried at each apostrophe in turn. Arch is the second group as written ("" when absent), Code the third, File the fourth,
+    ' Digits the fifth.
+    Private Function MatchPackageCase(ByRef S As String, ByRef CaseName As String, ByRef Arch As String, ByRef Code As String, ByRef File As String, ByRef Digits As String) As Boolean
+        Dim p As Long = InStr(1, S, "'")
+        Do While p > 0
+            If TryPackageCaseAt(S, p + 1, CaseName, Arch, Code, File, Digits) Then Return True
+            p = InStr(p + 1, S, "'")
+        Loop
+        Return False
+    End Function
+
+    Private Function TryPackageCaseAt(ByRef S As String, ByVal P As Long, ByRef CaseName As String, ByRef Arch As String, ByRef Code As String, ByRef File As String, ByRef Digits As String) As Boolean
+        Dim e As Long
+        Dim q As Long
+        Dim d As Long
+        Dim f As Long
+        Dim c As Long
+        P = SkipBlanks(S, P)
+        If Not KeywordThenBlank(S, P, "case", e) Then Return False
+        Dim n As Long = WordLen(S, e)
+        If n = 0 Then Return False
+        CaseName = Mid$(S, e, n)
+        P = SkipBlanks(S, e + n)
+        If CodeAt(S, P) <> 58 Then Return False
+        P = SkipBlanks(S, P + 1)
+        ' (?:(win32|win64)[ \t]+)?: taken when it is there with blanks after it; without them the line must go on with
+        ' "package" at P, which it cannot
+        Arch = ""
+        If WordIs(S, P, "win32") Or WordIs(S, P, "win64") Then
+            q = SkipBlanks(S, P + 5)
+            If q > P + 5 Then
+                Arch = Mid$(S, P, 5)
+                P = q
+            End If
+        End If
+        If Not KeywordThenBlank(S, P, "package", e) Then Return False
+        ' TB\d+[ \t]+
+        If Not WordIs(S, e, "tb") Then Return False
+        d = DigitLen(S, e + 2)
+        If d = 0 Then Return False
+        Code = Mid$(S, e, 2 + d)
+        P = e + 2 + d
+        e = SkipBlanks(S, P)
+        If e = P Then Return False
+        ' [\w./-]+ holds no colon, so the colon must be the first character after the whole run
+        f = e
+        Do While f <= Len(S)
+            c = CodeAt(S, f)
+            If Not (IsWordCode(c) Or c = 46 Or c = 47 Or c = 45) Then Exit Do
+            f += 1
+        Loop
+        If f = e Then Return False
+        If CodeAt(S, f) <> 58 Then Return False
+        File = Mid$(S, e, f - e)
+        ' \d+[ \t]*$
+        d = DigitLen(S, f + 1)
+        If d = 0 Then Return False
+        If SkipBlanks(S, f + 1 + d) <= Len(S) Then Return False
+        Digits = Mid$(S, f + 1, d)
+        Return True
+    End Function
+
+    ' A run of digits as JavaScript's Number prints it, for a whole number up to 2^53: without its leading zeros, "0" for none.
+    Private Function DigitsText(ByVal Digits As String) As String
+        Dim i As Long = 1
+        Do While i < Len(Digits) And Mid$(Digits, i, 1) = "0"
+            i += 1
+        Loop
+        Return Mid$(Digits, i)
+    End Function
+
     ' ---- finding the cases (findCases) ------------------------------------------------------------------
 
     ' Adds the cases of one file. File is its name under Sources ("Tests/Probe.twin"). Files are added in the order the
@@ -373,6 +462,10 @@ Module Tests
         Dim args As String
         Dim caseName As String
         Dim what As String
+        Dim pkgArch As String
+        Dim pkgCode As String
+        Dim pkgFile As String
+        Dim pkgDigits As String
         Dim skip As Boolean
         Dim modName As String
         Dim kind As String
@@ -385,6 +478,7 @@ Module Tests
         For i = 0 To UBound(lines)
             raw = lines(i)
             If MatchCase(raw, caseName, what) Then AddCompile caseName, File, i + 1, what
+            If MatchPackageCase(raw, caseName, pkgArch, pkgCode, pkgFile, pkgDigits) Then AddPackageCase caseName, pkgArch, pkgCode, pkgFile, pkgDigits
             skip = IsComment(raw) Or Len(ConsoleText.JsTrim(raw)) = 0
             If Not skip Then
                 rest = raw
@@ -465,25 +559,55 @@ Module Tests
         tCount += 1
     End Sub
 
-    ' What is the third group of CASE_RE: none, error, or the codes. Codes are trimmed and put in upper case.
-    Private Sub AddCompile(ByVal CaseName As String, ByVal File As String, ByVal LineNo As Long, ByVal What As String)
+    ' Room for one more compile case at cCount.
+    Private Sub GrowCompiles()
         If cCount = 0 Then
             ReDim cName(15)
             ReDim cFile(15)
             ReDim cLine(15)
             ReDim cCodes(15)
             ReDim cAnyError(15)
+            ReDim cLineText(15)
+            ReDim cInPackage(15)
+            ReDim cArch(15)
         ElseIf cCount > UBound(cName) Then
             ReDim Preserve cName(cCount * 2 - 1)
             ReDim Preserve cFile(cCount * 2 - 1)
             ReDim Preserve cLine(cCount * 2 - 1)
             ReDim Preserve cCodes(cCount * 2 - 1)
             ReDim Preserve cAnyError(cCount * 2 - 1)
+            ReDim Preserve cLineText(cCount * 2 - 1)
+            ReDim Preserve cInPackage(cCount * 2 - 1)
+            ReDim Preserve cArch(cCount * 2 - 1)
         End If
+    End Sub
+
+    ' A package case, from PACKAGE_CASE_RE's groups: the code in upper case, the architecture in lower case, the line the
+    ' number the digits are (Number(pkg[5])).
+    Private Sub AddPackageCase(ByVal CaseName As String, ByVal Arch As String, ByVal Code As String, ByVal File As String, ByVal Digits As String)
+        GrowCompiles
+        Dim t As String = DigitsText(Digits)
+        cName(cCount) = CaseName
+        cFile(cCount) = File
+        If Len(t) > 9 Then cLine(cCount) = -2 Else cLine(cCount) = CLng(t)
+        cLineText(cCount) = t
+        cCodes(cCount) = UCase$(Code)
+        cAnyError(cCount) = False
+        cInPackage(cCount) = True
+        cArch(cCount) = LCase$(Arch)
+        cCount += 1
+    End Sub
+
+    ' What is the third group of CASE_RE: none, error, or the codes. Codes are trimmed and put in upper case.
+    Private Sub AddCompile(ByVal CaseName As String, ByVal File As String, ByVal LineNo As Long, ByVal What As String)
+        GrowCompiles
         Dim w As String = LCase$(What)
         cName(cCount) = CaseName
         cFile(cCount) = File
         cLine(cCount) = LineNo
+        cLineText(cCount) = CStr(LineNo)
+        cInPackage(cCount) = False
+        cArch(cCount) = ""
         cAnyError(cCount) = (w = "error")
         If w = "none" Or w = "error" Then
             cCodes(cCount) = ""
@@ -577,6 +701,9 @@ Module Tests
                     cLine(keep) = cLine(i)
                     cCodes(keep) = cCodes(i)
                     cAnyError(keep) = cAnyError(i)
+                    cLineText(keep) = cLineText(i)
+                    cInPackage(keep) = cInPackage(i)
+                    cArch(keep) = cArch(i)
                 End If
                 keep += 1
             End If
@@ -597,7 +724,8 @@ Module Tests
 
     ' ROW_RE: /^\{(\w+)\}[ \t]+(\S+)[ \t]+\[(\d+),\d+\]:[ \t]+(TB\d+)/ on a diagnostic row such as
     ' "{ERROR} /Project/Sources/Startup.twin [19,28]: TB5074 Cannot construct ...".
-    Private Function ParseRow(ByRef Row As String, ByRef Severity As String, ByRef RowFile As String, ByRef RowLine As Long, ByRef Code As String) As Boolean
+    ' RowLine is the line's digits as DigitsText gives them, compared as text with a case's (Number(m[3]) === line).
+    Private Function ParseRow(ByRef Row As String, ByRef Severity As String, ByRef RowFile As String, ByRef RowLine As String, ByRef Code As String) As Boolean
         If CodeAt(Row, 1) <> 123 Then Return False
         Dim n As Long = WordLen(Row, 2)
         If n = 0 Then Return False
@@ -619,7 +747,7 @@ Module Tests
         If CodeAt(Row, p) <> 91 Then Return False
         Dim d As Long = DigitLen(Row, p + 1)
         If d = 0 Then Return False
-        If d > 9 Then RowLine = -1 Else RowLine = CLng(Mid$(Row, p + 1, d))
+        RowLine = DigitsText(Mid$(Row, p + 1, d))
         p += 1 + d
         If CodeAt(Row, p) <> 44 Then Return False
         Dim d2 As Long = DigitLen(Row, p + 1)
@@ -647,13 +775,31 @@ Module Tests
         Return LCase$(Mid$(RowFile, s + 9))
     End Function
 
+    ' underPackage: the same under an embedded package's Sources/ folder, in any package and at any depth, "" for a file
+    ' elsewhere. /\/Packages\/[^/]+\/Sources\/(.+)$/i, tried at each "/packages/" in turn: the first with one folder name,
+    ' then "/sources/" and something after it, gives the path.
+    Private Function UnderPackage(ByRef RowFile As String) As String
+        Dim low As String = TextKit.LowerAscii(RowFile, False)
+        Dim p As Long = InStr(1, low, "/packages/")
+        Dim s As Long
+        Do While p > 0
+            s = InStr(p + 10, RowFile, "/")
+            If s > p + 10 Then
+                If Mid$(low, s, 9) = "/sources/" And Len(RowFile) >= s + 9 Then Return LCase$(Mid$(RowFile, s + 9))
+            End If
+            p = InStr(p + 1, low, "/packages/")
+        Loop
+        Return ""
+    End Function
+
     ' Whether compile case I passed, judged by the rows of the compile (Session's rows: "{ERROR} /Project/Sources/X.twin
     ' [3,5]: TB5074 ..."). Detail is "" for a pass, else "expected <what> on <file> line <n>, got <codes or none>".
     Public Function JudgeCompile(ByVal I As Long, ByRef Rows() As String, ByVal RowCount As Long, ByRef Detail As String) As Boolean
         Dim sev As String
         Dim rowFile As String
-        Dim rowLine As Long
+        Dim rowLine As String
         Dim code As String
+        Dim under As String
         Dim r As Long
         Dim here As String          ' the codes on the case's line, ","-joined, each once, in the order met
         Dim hereCount As Long = 0
@@ -661,7 +807,8 @@ Module Tests
         Dim want As String = LCase$(cFile(I))
         For r = 0 To RowCount - 1
             If ParseRow(Rows(r), sev, rowFile, rowLine, code) Then
-                If rowLine = cLine(I) And UnderSources(rowFile) = want Then
+                If cInPackage(I) Then under = UnderPackage(rowFile) Else under = UnderSources(rowFile)
+                If rowLine = cLineText(I) And under = want Then
                     If UCase$(sev) = "ERROR" Then anyErr = True
                     If InStr("," & here & ",", "," & UCase$(code) & ",") = 0 Then
                         If hereCount > 0 Then here = here & ","
@@ -694,7 +841,7 @@ Module Tests
         End If
         Dim got As String = "none"
         If hereCount > 0 Then got = Replace(here, ",", ", ")
-        Detail = "expected " & wanted & " on " & cFile(I) & " line " & CStr(cLine(I)) & ", got " & got
+        Detail = "expected " & wanted & " on " & cFile(I) & " line " & cLineText(I) & ", got " & got
         Return False
     End Function
 
@@ -933,7 +1080,7 @@ Oops:
         b.Append "],""compiles"":["
         For i = 0 To cCount - 1
             If i > 0 Then b.Append ","
-            b.Append "{""name"":" & Json.Quote(cName(i)) & ",""file"":" & Json.Quote(cFile(i)) & ",""line"":" & CStr(cLine(i)) & ",""codes"":["
+            b.Append "{""name"":" & Json.Quote(cName(i)) & ",""file"":" & Json.Quote(cFile(i)) & ",""line"":" & cLineText(i) & ",""codes"":["
             If Len(cCodes(i)) > 0 Then
                 codes = Split(cCodes(i), ",")
                 For k = 0 To UBound(codes)
@@ -941,7 +1088,11 @@ Oops:
                     b.Append Json.Quote(codes(k))
                 Next
             End If
-            b.Append "],""anyError"":" & IIf(cAnyError(i), "true", "false") & "}"
+            b.Append "],""anyError"":" & IIf(cAnyError(i), "true", "false")
+            ' findCases's own fields of a package case: inPackage, and arch when it names one
+            If cInPackage(i) Then b.Append ",""inPackage"":true"
+            If Len(cArch(i)) > 0 Then b.Append ",""arch"":" & Json.Quote(cArch(i))
+            b.Append "}"
         Next
         b.Append "],""problems"":["
         For i = 0 To pCount - 1

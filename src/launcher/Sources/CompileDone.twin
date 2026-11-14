@@ -2,7 +2,12 @@
 ' (the fs channel's folder tree, ReadTree) has published its diagnostics (the language channel's
 ' textDocument/publishDiagnostics, NotePublished) since the latest compilationStarted (the debugger channel's event,
 ' NoteStarted); after that, the settle window (SETTLE_MS, SettleQuietMs) waits for a late publish. The state is the
-' latest diagnostics of each file, which are the problems panel's rows (Session.BuildRows).
+' latest diagnostics of each file, which are the problems panel's rows (Session.BuildRows). A later compilationStarted
+' does not forget them (contract 19): the page keeps each file's latest publish on its tree node (main.js,
+' event_textDocument_publishDiagnostics sets cachedDiagnostics; event_compilationStarted clears nothing), and an
+' embedded package the compiler loaded from its cache publishes once, at load, and not for the next compile (Generics on
+' BETA 1042: WinDevLib's rows came with compile 0 and never again). Whether a file has published since the latest start,
+' which the rule waits for, is kept apart (cdPubFresh).
 '
 ' Session feeds it the events as they arrive and asks CheckDone after each; so can any other client of the compiler's
 ' sockets (webview-ide's relay, plan/PLAN-webview-ide.md section 15), so that both use one rule. Nothing here waits,
@@ -23,6 +28,7 @@ Module CompileDone
     Private cdFileCount As Long
     Private cdPubUri() As String
     Private cdPubDoc() As JsonValue
+    Private cdPubFresh() As Boolean        ' the file published since the latest compilationStarted
     Private cdPubCount As Long
     Private cdStartIds() As String
     Private cdStartCount As Long
@@ -109,10 +115,16 @@ Module CompileDone
         ' starts (id 1; id 0 is sent when the debugger socket attaches) had its three publishes read before its
         ' compilationStarted, the start then emptied them, and nothing more came (NOTES.md, "The flake").
         If cdIsDone Then Exit Sub
-        ' A later compile starts afresh. What was published before the first compilationStarted belongs
-        ' to that first compile: the two events travel on different sockets (language, debugger), and a
-        ' compile of a few milliseconds can have its publishes read first.
-        If cdHaveCompile Then cdPubCount = 0
+        ' A later compile waits for every source afresh, and the files keep their latest diagnostics, as the
+        ' page's do. What was published before the first compilationStarted belongs to that first compile: the
+        ' two events travel on different sockets (language, debugger), and a compile of a few milliseconds can
+        ' have its publishes read first.
+        If cdHaveCompile Then
+            Dim i As Long
+            For i = 0 To cdPubCount - 1
+                cdPubFresh(i) = False
+            Next
+        End If
         cdHaveCompile = True
         cdIsDone = False
     End Sub
@@ -129,24 +141,29 @@ Module CompileDone
             If cdPubCount = 0 Then
                 ReDim cdPubUri(15)
                 ReDim cdPubDoc(15)
+                ReDim cdPubFresh(15)
             ElseIf cdPubCount > UBound(cdPubUri) Then
                 ReDim Preserve cdPubUri(cdPubCount * 2 - 1)
                 ReDim Preserve cdPubDoc(cdPubCount * 2 - 1)
+                ReDim Preserve cdPubFresh(cdPubCount * 2 - 1)
             End If
             cdPubUri(cdPubCount) = Uri
             Set cdPubDoc(cdPubCount) = Parms
+            cdPubFresh(cdPubCount) = True
             cdPubCount += 1
         Else
             Set cdPubDoc(at) = Parms
+            cdPubFresh(at) = True
         End If
     End Sub
 
-    ' True once, when the compile has just become done: there is a compile and a tree, and every source has published.
+    ' True once, when the compile has just become done: there is a compile and a tree, and every source has published
+    ' since the latest compilationStarted.
     Public Function CheckDone() As Boolean
         If Not cdHaveCompile Or cdIsDone Or Not cdHaveTree Or cdSrcCount = 0 Then Return False
         Dim i As Long
         For i = 0 To cdSrcCount - 1
-            If FindPub(cdSrcUri(i)) < 0 Then Return False
+            If Not IsFresh(cdSrcUri(i)) Then Return False
         Next
         cdIsDone = True
         cdDoneTicks = Clock.NowTicks()
@@ -172,7 +189,7 @@ Module CompileDone
                 Dim i As Long
                 Dim missing As String
                 For i = 0 To cdSrcCount - 1
-                    If FindPub(cdSrcUri(i)) < 0 Then missing = missing & " " & cdSrcUri(i)
+                    If Not IsFresh(cdSrcUri(i)) Then missing = missing & " " & cdSrcUri(i)
                 Next
                 If Len(missing) > 0 Then m = m & ", unpublished:" & missing
             End If
@@ -234,9 +251,27 @@ Module CompileDone
         Return cdStartIds(I)
     End Function
 
-    ' The files that published, in the order of their first publish, each with its latest params.
+    ' The files that published, in the order of their first publish, each with its latest params: those of an earlier
+    ' compile too, as the page keeps them.
     Public Function PubCount() As Long
         Return cdPubCount
+    End Function
+
+    ' How many files have published since the latest compilationStarted (with those read before the first).
+    Public Function FreshCount() As Long
+        Dim i As Long
+        Dim n As Long = 0
+        For i = 0 To cdPubCount - 1
+            If cdPubFresh(i) Then n += 1
+        Next
+        Return n
+    End Function
+
+    ' Whether the file has published since the latest compilationStarted.
+    Public Function IsFresh(ByVal Uri As String) As Boolean
+        Dim at As Long = FindPub(Uri)
+        If at < 0 Then Return False
+        Return cdPubFresh(at)
     End Function
 
     Public Function PubUri(ByVal I As Long) As String
