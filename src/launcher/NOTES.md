@@ -2829,3 +2829,232 @@ base name are listed in the order of their full names"), applied to every compil
   order is by lower-cased base name, so two files whose names differ in case only (`F.twin`, `f.twin`) tie in the
   panel and are not reordered by either tool: their order would still be the arrival order. No project in the
   corpora has such a pair; tblaunch keeps the docs repo's rule as it is.
+
+## BETA 1042 re-check, B1
+
+State, 2026-11-14, BETA 1042 (prefix `lr-t42`, `--ide` explicit; branch `tie-1042`, docs repo `staging` at 96104fc5).
+tblaunch 20.0 built from this checkout before the list change (`build20/launcher/tblaunch.exe`, sha1
+`bdde9b45c668de05a90ee2c3a024215660ddc2e5`; with `--out`, not installed), against a fresh 1042 tbbuild oracle:
+**408 pairs, 405 same, 3 explained, 0 unexplained.** compile-check: **10 of 10** (`phase2/compile-check-1042.log`).
+
+```
+LR_PREFIX=lr-t42 node phase2/cmp-corpus.mjs --refresh-oracle --skip-tblaunch --tblaunch build20/launcher/tblaunch.exe --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-jobs 4 --tl-jobs 4 --tb-port 0 --ide C:/Users/<user>/Desktop/twinBASIC_IDE_BETA_1042/twinBASIC.exe --work-name lr-t42-cc --cache phase2/cmp-corpus-oracle-1042.json --out phase2/cmp-corpus-results-1042-oracle.json   # 1,566 s, load 96%
+LR_PREFIX=lr-t42 node phase2/cmp-corpus.mjs --skip-oracle --tblaunch build20/launcher/tblaunch.exe <same corpus options> --tl-jobs 4 --tb-port 0 --work-name lr-t42-cc --cache phase2/cmp-corpus-oracle-1042.json --out phase2/cmp-corpus-results-1042.json   # 243 s
+```
+Logs: `phase2/cmp-corpus-oracle-run-1042.log`, `phase2/cmp-corpus-run-1042.log`; the six reruns `-oracle-run-1042-rerun.log`,
+`cmp-corpus-oracle-1042-rerun.json`, `-results-1042-oracle-rerun.json`.
+**The user name is replaced by `<user>`** in every log and JSON file of this re-check (a scrub after the runs). The
+oracle caches key their answers by the IDE's path, so `cmp-corpus-oracle-1042.json` and `-1042-build.json` name
+`C:\Users\<user>\Desktop\twinBASIC_IDE_BETA_1042\twinBASIC.exe`: a run that reuses them (`--skip-oracle`) needs that
+key renamed to the real path first, or it finds no answers.
+
+### The oracle
+- **`--tb-port 0` (new).** The first oracle run (`phase2/cmp-corpus-oracle-run-1042-fixedport.log`, stopped at 36 of 408)
+  had tbbuild exit 2 after about 61 s on every pair: `the IDE's settings were not made the defaults: the IDE wrote no
+  DevToolsActivePort in a minute` (`tb-defaults.mjs` checkDefaults). The docs repo's defaults hook finds the browser by
+  `EBWebView\DevToolsActivePort`, which the IDE writes only when WebView2 picks the port (`--remote-debugging-port=0`),
+  so `tbbuild --port N` fails on `staging` whatever N (9980-9983 and 9991 alone, nothing listening; the same project
+  without `--port` builds). A docs-repo defect, not edited there; the write-up is in the session notes. cmp-corpus and
+  build mode now take `--tb-port 0` (no `--port`, Windows picks), and so does `tests/codec/run.mjs` (`--port 0`).
+  (Retired: the docs repo fixed the defect, and the scripts take a fixed port again; see "Fixed ports again" below.)
+- **All 408 answers usable after six reruns.** Exit 0 or 1 for the compiled projects, exit 4 for
+  `generic-array-type-argument-crash` and `import-library-import-lib-crash` (both archs), exit 2 in 0.2-0.5 s for the
+  ten damaged or unreadable files (both archs). Six pairs failed in tbbuild under load (96%, another session's package
+  tests on the same machine): `restart-reverses-file-order` win32, `crash-placeholder-interface` win32, `dim-as-any`
+  win64, `waynesform-window-ignores-code` win64 (exit 2, `the IDE never exposed a debug port`, about 65 s), and
+  `date-double-overload` and `interface-extends-itself` win64 (exit 3, `did not settle within 10 s`). Rerun alone (2 jobs,
+  on a copy of the cache): exit 0, 1, 1, 0, 0, 0, each the same as the pair's other architecture; the six entries of
+  the main cache were replaced by those.
+- The corpus is **408 pairs** (1010: 274): the docs repo's `bugs/` gives 338 bug pairs (169 projects).
+
+### Totals
+| corpus | pairs | same | explained | unexplained |
+|---|---|---|---|---|
+| samples: 32, win32 and win64 | 64 | 64 | 0 | 0 |
+| bugs: 169 projects, win32 and win64 | 338 | 335 | 3 | 0 |
+| crash: the three recovered reproducers | 6 | 6 | 0 | 0 |
+
+Exit pairs (tblaunch / tbbuild): 0/0 362, 1/1 29, 2/2 10, 4/4 4, 3/0 2, 1/0 1. The three explained are the known
+ones, same causes as on 1005, 1007 and 1010: `filed/interface-extends-itself` win32 and win64 (tbbuild exit 0, tblaunch
+exit 3, no finished compile; `compilationStarted "00000001"`, nothing published after it) and `filed/static-ctor-args`
+win64 (tbbuild clean, tblaunch the one TB5074 row). No `EXPLAINED` entry added or edited.
+
+### Notes and timing
+- **398 of 408 pairs carry the expected note** `the compiler is twinBASIC v0.15.1042, BETA 1042, which this tblaunch was
+  not checked against (BETA 995, 997, 1005, 1007, 1010)...`, and no other note. The other ten are the damaged pairs
+  (refused before a compiler starts). The crash pairs read the version (no "was not read" note).
+- Timing pass, 32 samples win32 one at a time (load 63%, the machine shared): launch -> diagnostics median **716 ms**
+  (min 286, p90 1,332), handshake -> diagnostics 499 ms, wall 1,471 ms; tbbuild wall median 7,876 ms. 1010's was 532 ms
+  at 28% load; with the load more than twice as high, not read as a slowdown. Verdict pass: 4 lanes, 185 s, load 72%.
+- compile-check, 10 pairs win32 and win64 against `spike/headless.mjs`: 10 of 10 agree (exit, counts, rows, stub,
+  sources, project info, language JSON), launch -> done median 2,167 ms (loaded machine).
+
+## np4's text checks and the version notes (step 2 of tie-1042)
+
+`phase3/np4-tests-check.mjs`'s three text checks (`fixture text output`, `fixture-errors text output`, `fixture-package
+text output`) compare tblaunch's standard error without its two version notes (`CompilerVersion.NoteFor`: "was not
+checked against" and "version was not read", each matched whole, naming lib.mjs's `CHECKED_BETAS`), and a fourth check,
+`fixture text output: the version note`, wants exactly one note naming the install's beta when it is not in the list
+and none when it is. On BETA 1042 before the list change: **4 of 4** (`phase3/np4-t42-text-before3.log`); after it, with
+the build that lists 1042: **4 of 4** (`phase3/np4-t42-text-after3.log`, the note check "1042 is checked: none").
+- **A tblaunch defect found and fixed (20.0):** the text output printed all notes as one `ErrOut`, joined by CRLF, with
+  `tblaunch: note: ` before the first only, so a run with two notes (an early publish and the unchecked beta) gave the
+  version note as a bare line (`np4-t42-text-before2.log`). `LaunchCmd` now prefixes every note line, as contract 2.1
+  says; np4 takes the prefix as optional, so a 19.0 build is still read right.
+- **Intermittent, open:** the fixture-package run sometimes notes `publishDiagnostics for
+  twinbasic:/Np4FixturePackage/Packages/Np4BadPackage/Sources/Libs/Broken.twin arrived before compilationStarted (kept
+  for the first compile)` (contract 19's early publish), which tbrun never prints and is not a version note, so the
+  check then fails: 2 of 6 runs here. Under load (another IDE harness on the machine), `BasicCases.AccessViolation`
+  gave tblaunch `main thread is busy` once (`np4-t42-text-before2.log`), the known load failure.
+- **Environment, fixed at the user's request (2026-11-14):** after the build-mode corpus, every tbrun run printed "note:
+  the .twinproj association pointed into the temp folder when this run began..." on standard error, so all three text
+  checks failed on tbrun's side (`np4-t42-text-after.log`, `-after2.log`). `HKCU\Software\Classes\.twinproj\
+  twinBASIC.ProjectFile\ShellNew`'s `FileName` named a deleted lane copy (`%TEMP%\lr-t42-bm-copy-58580-3\...\projects\
+  _Standard EXE\projectName.twinproj`), and the docs repo's `repointAtInstall` (`scripts/lib/tb-registry.mjs`) rewrites
+  only `...\twinBASIC.exe` paths, so tbrun put it back in temp each time. Set to the install's own
+  `<Desktop>\twinBASIC_IDE_BETA_1042\projects\_Standard EXE\projectName.twinproj`; no value under the two association
+  keys names the temp folder now. A docs-repo defect, written up in the session notes.
+
+## BETA 1042 re-check, B2 and build-mode corpus
+
+State, 2026-11-14, BETA 1042 (prefixes `lr-t42-*`, one per check; `--ide` and `LR_TBLAUNCH` explicit). **Done; nothing
+left running.** Chain `phase3/t42-b2-chain.sh` (its first status file read every exit as 0, a `$(date)` before `$?`;
+fixed, and every verdict below is from the check's own log).
+
+**Changed (tracked):** `src/launcher/Sources/CompilerVersion.twin` (`CHECKED_BETAS` `"995,997,1005,1007,1010,1042"`,
+comment extended), `phase2/lib.mjs` (`CHECKED_BETAS` plus 1042), `phase2/ws-check.mjs` (a 1042 case: `COMPILER [Win32]
+v0.15.1042`, checked, no note), CONTRACT section 1 and Version 20, CHANGELOG 20.0, `tests/codec/run.mjs` (below). No
+other list of checked betas exists (grep over `*.twin`, `*.mjs`, `*.js`, `*.bat`).
+
+**Build.** `LR_PREFIX=lr-t42-build node build.mjs launcher --tblaunch <installed 19.0> --ide <1042> --out build20c`
+(2 built, 3.7 s; `phase2/build-t42-20c.log`). **`build20c/launcher/tblaunch.exe` sha1
+`8bbecd1e89264723d5a3f1dfdd0ec92ad0a0db07`, `tblaunch64.exe` `54a67d5f327666bb3fb965d7706abb91a3dddb73`.** Not installed:
+`out/launcher/` of the main checkout is still 19.0. row-order-check on it: 416 of 416.
+
+**Phase 2 checks with the new build** (`phase2/*-1042-rebuilt.log`; `build-fakestub.mjs` first, `build-fakestub-1042.log`):
+
+| check | result |
+|---|---|
+| compile-check | 10 of 10 pairs agree |
+| ws-check (`--runs 20`) | **531 of 531**; Sample 6: `compilerVersion 0.15.1042`, `notes []`, 20 of 20 runs |
+| spawn-matrix | all passed (to the 42 bytes: win32 median 192 ms, win64 205 ms) |
+| kill-check | all passed |
+| handshake-check | 55 of 55 |
+| flake-loop, 100 runs | 0 timeouts, 0 other, 137 s |
+| codec (`tests/codec/run.mjs --beta 1042 --port 0`) | PASS, failures 0, after a harness fix (below) |
+| folder-check | **746 of 746**; build section 36 pairs, 36 same; registry guard classes 40,756 -> 40,756, vba 13 -> 13, office 2,599 -> 2,599, 0 keys differ |
+| damaged pairs (`--only "damaged-project-modal-box\|export-refused-partial-write"`, `--trace-dir`) | 14 of 14 same |
+
+**codec, a stale harness (not 1042):** the stage copied `Json.twin`, `Base64.twin` and `Codec.twin` from the launcher's
+sources but not `src/shared/Sources/Win32.twin`, where their Win32 declares are since contract 15 (2026-10-20), so the
+test project did not compile (10 x TB5079: `RtlMoveMemory`, `CryptBinaryToString*`...). `run.mjs` now stages
+`Win32.twin` too, and takes `--port 0` (no `--port` for tbrun, the fixed-port defect of B1). Then: PASS.
+
+**Compile corpus with the new build** (`--skip-oracle` against B1's cache; `phase2/cmp-corpus-run-1042-b2.log`,
+`-results-1042-b2.json`): **408 pairs: 405 same, 3 explained, 0 unexplained** (samples 64/64, bugs 335 + 3 of 338, crash
+6/6), the same three as B1. **No "not checked against" note anywhere** (0 occurrences). Timing pass, 32 samples win32
+(46% load): launch -> diagnostics median 620 ms (B1, older build, 716 at 63%). 211 s.
+
+**Build-mode corpus** (`phase3/corpus-build-1042.{json,log}`, own cache `phase2/cmp-corpus-oracle-1042-build.json`, made in
+the same run with `--refresh-oracle`, 4 lanes a side, `--tb-port 0`, registry guard on; 2,167 s):
+`LR_PREFIX=lr-t42-bm node phase2/cmp-corpus.mjs --build --refresh-oracle --corpus samples,bugs,crash --sample-archs win32,win64 --bug-archs win32,win64 --tb-port 0 --ide <1042> --tblaunch build20c/launcher/tblaunch.exe --tb-jobs 4 --tl-jobs 4 --work-name lr-t42-bm --cache phase2/cmp-corpus-oracle-1042-build.json --out phase3/corpus-build-1042.json`
+- **As run: 408 pairs, 394 same, 4 explained, 10 unexplained, 0 not built, 0 not run** (samples 61/1/2, bugs 327/3/8,
+  crash 6/0/0). Exit pairs (tblaunch / tbbuild): 0/0 340, 5/5 22, 1/1 29, 2/2 10, 4/4 4, 3/5 2 (interface-extends-itself),
+  1/0 1 (static-ctor-args). **Registry: 96 guarded build checks, 0 with a difference under what a registration touches;
+  whole run classes 40,756 -> 40,756, vba 13 -> 13, office 2,599 -> 2,599, 0 protected.**
+- The 4 explained, by existing `EXPLAINED_BUILD` entries: interface-extends-itself win32 and win64, static-ctor-args win64,
+  and one size-unit sample.
+- **The 10 unexplained, rerun alone** (`phase3/corpus-build-1042-rerun.{json,log}`, `--refresh-oracle` on a copy of the
+  cache, 2 lanes): 1 same, 9 again. None is a tblaunch defect or a 1042 change; no `EXPLAINED_BUILD` entry was added:
+  1. **TRACE-MODE output in tblaunch's build log (5 pairs):** `activex-control-class-variable` win32 and win64 (13 lines
+     against tbbuild's 3: `Checking for AX licencing information for CLSID ...`), `constantfoldable-declare-crash` win32
+     and win64 and `static-seh-handler-not-run` win64 (the thread list after the native exception, `thread 000B:
+     CompilerIntellisenseEnd`...). Since contract 17 tblaunch starts the compiler in TRACE-MODE; the IDE turns it on only
+     after a native exception. Shown by A/B on win32 (`tblaunch build` with and without `--no-compiler-trace`, a scratch
+     script): activex 13 lines with, 3 without (tbbuild's 3); constantfoldable 12 with, 2 without (the existing entry's
+     case: tbbuild's 5 are those 2 plus the page's 3). The crash pairs' message also ends `(liveness rule R1)` (contract
+     6), so the 1007 entry's `pr.length === 1` no longer holds. In 1010's run activex was 3 / 3 lines and constantfoldable
+     explained. **Masked since (the owner's choice, 2026-11-15):** `compareBuild`
+     (`phase3/corpus-build-mode.mjs`) leaves out of tblaunch's log the AX licence-check lines and the thread list after a
+     NATIVE EXCEPTION line (`withoutTraceLines`), drops the page's post-crash lines from tbbuild's log in plain mode too
+     (`withoutPageLines`, LLVM mode's already), and the ` (liveness rule R<n>)` suffix from an exit-5 message.
+     `phase3/2e-rejudge.mjs` on this run: 399 same, 4 explained, 5 unexplained (the five became same, nothing else
+     changed); on the rerun 6 same, 4 unexplained.
+  2. **`_Standard EXE (+VBCCR)#(experimental)` win64:** tbbuild's log has `[PACKAGE CHECK] VBCCR18 1.8.0.96 -- v1.8... is
+     available` (the IDE page's package check), 2 of 2 runs. The 1007 entry's cause; its regex names the sample's old
+     name, `(plus VBCCR v1.8)`, which BETA 1042's projects folder renamed.
+  3. **`private-desktop-window-activation-delay` win32 and win64:** the built program's own output, timings of window
+     activation: tblaunch's run `2 made 2.01`, tbbuild's `0.01`, 2 of 2 runs. The reproducer's `repro.json` expects
+     `2 made 2.\d\d`, so tblaunch's run shows the defect it reproduces and tbbuild's IDE does not. New to the corpus
+     since 1010.
+  4. **`declare-dll-stack-not-checked` win32:** both exit 0, the same exe (25,088 bytes) and the same build log, but no
+     root push 236 (build complete) on tblaunch's side, 2 of 2 runs. The project's `[RunAfterBuild]` code corrupts the
+     stack in the compiler's process (`repro.json`: `Bad DLL definition. Stack corruption detected.`, then an access
+     violation), so the compiler does not get to the push. New to the corpus since 1010.
+  5. `Sample 4. MyVBEAddin` win64, one 512-byte unit (1,303,552 against 1,304,064): **same on the rerun**, the size
+     non-repeatability of Sample 15/19 and fastcall-delegate-stdcall.
+
+  **Judged total: 408 pairs, 395 same, 4 explained by entries, 9 explained here with evidence (no entry), 0 open**;
+  with the masks, 400 same (399 re-judged plus Sample 4 on its rerun), 4 explained by entries, 4 explained here. The
+  full corpus was not run a second time.
+- Timing pass (17 samples win32, 22% load): tblaunch build wall median 2,147 ms, launch -> built 1,692 ms; tbbuild
+  --build wall 10,946 ms. The run noted "the timing pass differed from the verdict pass" for Sample 7 Package win32 (not
+  chased).
+
+**Not done.** No LLVM build mode, no run checks (r17a's), no spike-samples, no second full build-mode run;
+`tblaunch64.exe` built and hashed but the corpora run `tblaunch.exe` (with `--arch`), as before. Not installed: an
+install of 20.0 (build.mjs without `--out`, into `out/launcher/`) is the owner's step.
+
+**Cleaned up.** The scripts removed their `lr-t42-*` lane folders; I removed by literal path `lr-t42-as-t42-assoc`,
+`-cc-40752` (the stopped first oracle), `-cc1c-copy-58800`, `-cc2c-copy-44856`, `-dmtrace`, `-hs-handshake`, `-kc-kill`,
+`-np4-np4-ide`, `-sm-matrix`, `-tr-t42-trace`, `-ws-ws` from `%TEMP%`; none is left and no process runs under such a
+path. `np4-tmp-00001` (np4's fixed folder) and `lr-p3c-built` (build mode's) are not prefixed and were left.
+`probe/run36.sock` and `run62.sock` were copied from the main checkout's `probe/` for the codec (gitignored).
+
+## Fixed ports again (port-fixed)
+
+State, 2026-11-15, BETA 1042, docs repo `staging` at `e7c5c27d`. The docs repo fixed `tbbuild --port N` and
+`tbrun --port N` in `5d4af2a3`: its defaults hook (`scripts/lib/tb-defaults.mjs`, `installDefaultsHook`) now asks
+`http://127.0.0.1:<port>/json/version` for the browser when the port is chosen, since WebView2 writes
+`EBWebView\DevToolsActivePort` only for port 0. So the way round it is gone: `--tb-port 0` is no longer a
+special value of `phase2/cmp-corpus.mjs` and `phase3/corpus-build-mode.mjs` (tbbuild always gets `--port <tb-port +
+lane>`, default 9960), nor `--port 0` of `tests/codec/run.mjs` (tbrun always gets `--port`, default 9970); each
+is as it was before `11b23913` and `f213a716`. Checked with the main checkout's `out/launcher/tblaunch.exe` (20.0, `eb869114...`), each port
+free before its run (`netstat`), from a worktree of this repository:
+
+| run | result |
+|---|---|
+| cmp-corpus plain, `--refresh-oracle --tb-port 9960`, `dim-as-any` both archs | 2 of 2 same; tbbuild 5.5 and 7.4 s |
+| cmp-corpus plain, `--refresh-oracle --tb-port 9960`, 12 pairs (`date-double-overload`, `interface-extends-itself`, `restart-reverses-file-order`, `generic-array-type-argument-crash`, `damaged-project-modal-box/empty` and `garbage`, both archs) | 10 same, 2 explained (`interface-extends-itself`, exit 3 against 0, the known difference), 0 unexplained; tbbuild phase 35 s |
+| cmp-corpus build mode, `--build --refresh-oracle --tb-port 9970`, 10 pairs (the above without `interface-extends-itself` and `garbage`, with `dim-as-any`) | 10 of 10 same; registry 0 keys differ |
+| `tests/codec/run.mjs --beta 1042 --port 9970 --no-fixture` | PASS, failures 0; tbrun exit 0 after 13.1 s |
+
+No tbbuild run took the old 60 s wait. The codec ran `--no-fixture` on a copy of the main checkout's
+`tests/codec/work/` fixture files (`fixture.bin`, `meta.json`, `node-*`, `b64*`; gitignored), since a worktree has none
+of the `probe/run*.sock` captures `make-fixture.mjs` reads. `phase3/t42-b2-chain.sh` is left as the record of the
+B2 run and still says `--tb-port 0` and `--port 0`: it would now give tbbuild's lanes ports 0 to 3, so do not rerun it as it
+is.
+
+## A build registers nothing by default (contract 21)
+
+State, 2026-12-07, BETA 1042. The owner asked for it after the docs session found the HKCU registrations of Samples
+4, 5 and 9 and the ActiveX Control template left by `experiments/r34a-liveness/corpus.mjs` (a build over every install
+sample without `--no-register`; fixed in `ed2098c1`), pointing at its deleted `%TEMP%\lr-r34a-out-<pid>` folder.
+`build` and `run` now pass `Not O.Register` to `Session.SetBuild`, so push 243 is answered with
+`project.dllRegisterAfterBuild` false unless `--register` is given; `--no-register` is accepted and changes nothing,
+and the two together are exit 2. `compile` never calls `SetBuild`, so its answer stays empty.
+
+Built with `node build.mjs launcher --out %TEMP%\lr-r53a-build` (BETA 1052 on the Desktop compiled it; not installed).
+Checks, logs in `experiments/r53a/`:
+
+| check | result |
+|---|---|
+| `phase2/register-default-check.mjs` (new), BETA 1042, tblaunch.exe and tblaunch64.exe | 6 of 6 each |
+| `tools/usage-check.mjs`, both exes | every check passed (17 sections) |
+| `--self-test`, both exes | 21/21 |
+
+The check's `register` case shows only that tblaunch leaves the key alone: Sample 1 (an exe) has no
+`project.dllRegisterAfterBuild` in the settings the compiler hands over. No ActiveX project was built. Not run: the
+headless set (handshake, compile-check, json-same, exit-check, 3-run). A plain build's answer is no longer empty; the
+checks that build without `--no-register` (json-same, exit-check, build-check) build only projects that register
+nothing, so their output is expected unchanged, but that is not yet shown.

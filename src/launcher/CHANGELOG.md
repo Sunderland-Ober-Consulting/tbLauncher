@@ -7,6 +7,20 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 21.0 (contract 21), 2026-12-07
+
+### Changed
+
+- `build` and `run` no longer register what they build. An ActiveX DLL or control, or an add-in, was registered under
+  HKCU as its project's settings say unless `--no-register` was given, and a script that forgot the option left
+  registrations behind that pointed at files it later deleted. Now a build registers nothing unless `--register` is
+  given. `--no-register` is still accepted and changes nothing.
+
+### Added
+
+- `--register` for `build` and `run`: register the project as its settings say, as builds did before 21.0. Given
+  together with `--no-register`, it is refused with exit 2.
+
 ## 20.0 (contract 20), 2026-11-14
 
 ### Changed
@@ -15,10 +29,16 @@ the record of each install.
   names, as `tbrun` and `tbbuild` now do. Two such files (WinReg embeds WinDevLib twice, so it has two
   `wdAPIComCtl.twin`) came in the order their diagnostics arrived, which is not the IDE's order, so the rows of
   WinReg's win64 compile project differed from tbrun's in order. Every other row keeps its place.
+- BETA 1042 is a checked beta: a run on it no longer notes that this tblaunch was not checked against it.
 
 ### Added
 
 - The test verb `rowordertest <file>`, which shows that rule on rows read from a file.
+
+### Fixed
+
+- The text output puts `tblaunch: note: ` before every note on standard error. A run with two notes printed the
+  second on a line of its own with no prefix.
 
 ## 19.0 (contract 19), 2026-11-14
 

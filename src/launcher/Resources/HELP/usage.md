@@ -206,8 +206,11 @@ Options, besides compile's (tblaunch compile --help):
 - --out <dir>
   builds to <dir>\${ProjectName}_${Architecture}.${FileExtension}, by setting project.buildPath in the settings the
   compiler gets
+- --register
+  registers an ActiveX project as its settings say (project.dllRegisterAfterBuild). Without it, tblaunch turns
+  project.dllRegisterAfterBuild off the same way as --out, so that no build registers anything
 - --no-register
-  turns project.dllRegisterAfterBuild off the same way, so that an ActiveX project is not registered by its build
+  the default; accepted, and changes nothing. Given with --register: refused
 - --llvm
   builds with LLVM: --compiler-options +llvm, as tbbuild --llvm does; the two together are refused
 - --project-id <guid|auto>

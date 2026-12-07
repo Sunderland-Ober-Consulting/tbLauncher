@@ -54,7 +54,7 @@ Module Session
 
     Private oBuild As Boolean            ' set by SetBuild: build after a clean compile
     Private oOutDir As String            ' --out: a full path, or ""
-    Private oNoRegister As Boolean       ' --no-register
+    Private oNoRegister As Boolean       ' build and run: True unless --register (contract 21); compile: False
     Private oOptions As String           ' --compiler-options (or +llvm for --llvm): compiler.buildOptions and compiler.debugOptions are set to it in request 24's answer; "" leaves the project's
     Private oOptionName As String        ' the option that gave oOptions, for a message: --llvm or --compiler-options
     Private oLlvm As Boolean             ' oOptions has +llvm as a word (Opts.HasLlvmWord)
@@ -1945,7 +1945,8 @@ Oops:
 
     ' The options of `build`, set before Compile. OutDir is a full path, or "" to build where the project's
     ' own settings say. NoRegister turns project.dllRegisterAfterBuild off in the settings the compiler hands
-    ' over (push 243), so that an ActiveX project is not registered by its build.
+    ' over (push 243), so that an ActiveX project is not registered by its build. It is True for every build and
+    ' run unless --register is given (contract 21; before it, only with --no-register).
     ' Llvm (--llvm) sets compiler.buildOptions and compiler.debugOptions to "+llvm" there too, as tbbuild --llvm
     ' stages them; RunBuild refuses it, before doBuild, on a licence that does not allow LLVM (LlvmRefusal).
     ' --community (compile, build, run): PreInitialize gets an empty licence key, as on a machine with none, so the
@@ -2003,13 +2004,14 @@ Oops:
         Return False
     End Function
 
-    ' The answer to push 243 (MassageSettings: [i32 flags][settings JSON]). Without --out and --no-register it
-    ' is empty and the project keeps its own settings, as for a compile. With either, the settings the compiler
-    ' handed over come back with project.buildPath and/or project.dllRegisterAfterBuild changed. The project
-    ' file is never written.
+    ' The answer to push 243 (MassageSettings: [i32 flags][settings JSON]). For a compile, and for a build or run
+    ' with --register and none of --out, --llvm, --compiler-options and --project-id, it is empty and the project
+    ' keeps its own settings. Otherwise the settings the compiler handed over come back with project.buildPath,
+    ' project.dllRegisterAfterBuild (false unless --register), the compiler options and/or project.id changed.
+    ' The project file is never written.
     Private Sub SendMassage(ByRef Payload() As Byte)
         If Len(oOutDir) = 0 And Not oNoRegister And Len(oOptions) = 0 And Len(oProjectId) = 0 Then
-            If Trace.IsOn() Then Trace.Log "massage out: empty (no --out, no --no-register, no --llvm, no --compiler-options, no --project-id)"
+            If Trace.IsOn() Then Trace.Log "massage out: empty (no --out, registration left to the project, no --llvm, no --compiler-options, no --project-id)"
             SendRoot 24, shI32Raw, 0, 0, noBytes, noBytes, RK_MASSAGE
             Exit Sub
         End If

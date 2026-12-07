@@ -100,7 +100,8 @@ Module LaunchCmd
             End If
             If Len(exeNote) > 0 Then ErrOut "tblaunch: " & exeNote
             If Len(Session.FailureMessage()) > 0 Then ErrOut "tblaunch: " & Session.FailureMessage()
-            If Len(Session.NoteText()) > 0 Then ErrOut "tblaunch: note: " & Session.NoteText()
+            ' each note on a line of its own, each with the prefix (contract 2.1; up to 19.0 only the first had it)
+            If Len(Session.NoteText()) > 0 Then ErrOut "tblaunch: note: " & Replace(Session.NoteText(), vbCrLf, vbCrLf & "tblaunch: note: ")
         End If
         Return code
     End Function
@@ -112,11 +113,12 @@ Module LaunchCmd
         Container.SetImport O.DoImport, O.DoOverwrite
         Session.SetCommunity O.Community
         Session.SetNoCompilerTrace O.NoCompilerTrace
+        ' a build registers nothing unless --register asks for the project's own setting (contract 21)
         If Verb >= VERB_BUILD Then
             If O.DoTests Then
-                Session.SetBuild False, "", O.NoRegister
+                Session.SetBuild False, "", Not O.Register
             Else
-                Session.SetBuild True, OutDir(O.OutArg), O.NoRegister
+                Session.SetBuild True, OutDir(O.OutArg), Not O.Register
             End If
         End If
         Session.SetCompilerOptions Opts.EffectiveOptions(O), Opts.OptionName(O)

@@ -34,7 +34,8 @@ Module Opts
         DoOverwrite As Boolean
         Community As Boolean
         NoCompilerTrace As Boolean
-        NoRegister As Boolean
+        NoRegister As Boolean   ' --no-register: the default since contract 21, kept so that callers need not change
+        Register As Boolean     ' --register: the project's own project.dllRegisterAfterBuild (contract 21)
         Llvm As Boolean
         NoCacheServer As Boolean
         CacheThreadsText As String
@@ -79,6 +80,9 @@ Module Opts
             Case "--no-register"
                 If Verb < VERB_BUILD Then Return False
                 O.NoRegister = True
+            Case "--register"
+                If Verb < VERB_BUILD Then Return False
+                O.Register = True
             Case "--llvm"
                 If Verb < VERB_BUILD Then Return False
                 O.Llvm = True
@@ -180,6 +184,10 @@ Module Opts
         End If
         If O.Llvm And Len(O.CompilerOptions) > 0 Then
             ErrOut "tblaunch: --llvm and --compiler-options cannot be given together"
+            Return PARSE_REFUSED
+        End If
+        If O.Register And O.NoRegister Then
+            ErrOut "tblaunch: --register and --no-register cannot be given together"
             Return PARSE_REFUSED
         End If
         If O.DoTests And O.DoExe Then

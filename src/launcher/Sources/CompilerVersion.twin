@@ -20,10 +20,11 @@ Module CompilerVersion
     ' transcripts and the corpus), 997 (Phase 3 step 0: part A's capture, part B's corpus and this
     ' program's own rebuild), 1005 (the 997 build against 1005's compiler, then this program's own
     ' rebuild), 1007 (the 1005 build against 1007's compiler, then this program's own rebuild), 1010 (the 1007
-    ' build against 1010's compiler, then this program's own rebuild). A
+    ' build against 1010's compiler, then this program's own rebuild), 1042 (the 20.0 build against 1042's
+    ' compiler, then this program's own rebuild; NOTES.md, "BETA 1042 re-check"). A
     ' beta is added after its re-check and not before; phase2/lib.mjs has the same list for the
     ' checks.
-    Private Const CHECKED_BETAS As String = "995,997,1005,1007,1010"
+    Private Const CHECKED_BETAS As String = "995,997,1005,1007,1010,1042"
     Private Const THREAD_PREFIX As String = "COMPILER "
 
     ' Why this compiler may not be used, or "" when it may. Ver is what FromThreadName gave ("" when nothing was read).

@@ -62,6 +62,8 @@ for (const f of readdirSync(path.join(here, "Sources"))) if (f.endsWith(".twin")
 // The three modules under test live in the launcher's own tree now (they moved there from tests/codec/Sources/).
 const launcherSources = path.resolve(here, "../../src/launcher/Sources");
 for (const f of ["Json.twin", "Base64.twin", "Codec.twin"]) copyFileSync(path.join(launcherSources, f), path.join(stage, "Sources", f));
+// Their Win32 declares are in src/shared/Sources/Win32.twin since contract 15 (tBLaunch.json includes it in tblaunch's build).
+copyFileSync(path.resolve(here, "../../src/shared/Sources/Win32.twin"), path.join(stage, "Sources", "Win32.twin"));
 const w = `${work}${path.sep}`;
 writeFileSync(
   path.join(stage, "Sources", "Job.twin"),

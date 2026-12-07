@@ -31,7 +31,7 @@ the compiler does. The gate has no switch:
 | before any process starts (`Proc.Launch`, via `DllVersion.Gate`) | the ASCII constant `{"compilerVersion":"0.15.NNNN"` in `<install>\bin\twinBASIC_win64.dll` (for a `twinBASIC_win64*` stub) or `twinBASIC_win32.dll` (all others) | a version below 1010, or none read, is refused: exit 2, no process started |
 | after the compile (`CompilerVersion.Refusal`, same rule) | the version in the name of the compiler's thread, from the reply to the debugger channel's `threads` request (`COMPILER [Win32] v0.15.1010`) | a clean compile or one with errors becomes exit 2; a crash or harness failure keeps its code and the refusal becomes a note |
 
-A beta not in the checked list (995, 997, 1005, 1007, 1010; `CompilerVersion.CHECKED_BETAS`) is
+A beta not in the checked list (995, 997, 1005, 1007, 1010, 1042; `CompilerVersion.CHECKED_BETAS`) is
 used, with a note: "which this tblaunch was not checked against". Notes never change an exit code.
 
 **Where it finds an install** (`Install.ResolveIde`, first that applies):
@@ -175,7 +175,8 @@ It takes every `compile` option, and:
 | Option | Value | Default | Meaning |
 |---|---|---|---|
 | `--out` | folder | the project's settings | sets `project.buildPath` to `<folder>\${ProjectName}_${Architecture}.${FileExtension}` in the settings the compiler hands over (root push 243, answered with request 24). The folder is created when missing (its parent must exist). The project file is never written |
-| `--no-register` | none | off | sets `project.dllRegisterAfterBuild` false the same way, so an ActiveX project is not registered by its build |
+| `--register` | none | off | the build registers an ActiveX project as its settings say (`project.dllRegisterAfterBuild`). **Without it, `build` and `run` set `project.dllRegisterAfterBuild` false the same way, so no build registers anything** (version 21; before it, only with `--no-register`) |
+| `--no-register` | none | on | the default since version 21: accepted, and changes nothing. Given together with `--register`: exit 2, `--register and --no-register cannot be given together`, before anything starts |
 | `--llvm` | none | off | shorthand for `--compiler-options +llvm`. Given together with `--compiler-options`: exit 2, `--llvm and --compiler-options cannot be given together` (tbrun's wording), before anything starts |
 | `--compiler-options` | string | none | as for `compile` (above), and the options decide LLVM: **LLVM is on when the string has `+llvm` as a word, in any case** (the character after it is not a letter, a digit or `_`; tbrun's `/\+llvm\b/i`). Then the build is refused with exit 2 before `doBuild` unless the licence is Professional or Ultimate (`licenceResult` 4 or 2); the licence is never changed. The message names the option given, `--llvm` or `--compiler-options`. `build` refuses only for the option string; `run` also for the project (section 2.3) |
 | `--project-id` | `<guid>` \| `auto` | none | sets `project.id` to a GUID in the same answer (section 6.5), so that builds of copies of one project made at the same time each have an id of their own (the filed defect `concurrent-builds-shared-temp`). A GUID is taken with or without braces, in any case, and sent braced in capitals; `auto` is a new random one (`CoCreateGuid`) for each process. Anything else: exit 2, `--project-id is a GUID such as {...}, or auto, not <value>`. Without it the project keeps its own id. Not on `compile` (an unknown option there) |
@@ -379,7 +380,7 @@ Exit codes (tbrun's where they apply):
   capture, `"run":{"tests":[{"name","pass","detail"[,"timedOut":true]}]}`; the diagnostics are `rows`. The `licence` phase
   and `compilerRun` (the first request sent to the last answer; absent with no unit case) are in `phases`, and the mark `tests done`
   is in `marks`.
-- `--out`, `--no-register`, `--raw`, `--max-output`, `--sentinel`, `--no-wrap` and `--expect-sentinel` are accepted and have
+- `--out`, `--register`, `--no-register`, `--raw`, `--max-output`, `--sentinel`, `--no-wrap` and `--expect-sentinel` are accepted and have
   no effect with `--tests` (tbrun has no such option; `--out` makes no folder). `--no-cache-server` and `--cache-threads`
   apply as for `run` (6.4).
 
@@ -968,10 +969,11 @@ a server inside its job); `--cache-threads` is the server's `--threads`. The JSO
 ### 6.5 The compiler's settings (root push 243)
 
 The compiler asks for the project's settings once, as the IDE page's "massage settings" hook (root push 243:
-`[i32 flags][settings JSON]`), and uses what it is answered (request 24). Without `--out`, `--no-register`,
-`--compiler-options`, `--llvm` and `--project-id` the answer is empty and the project keeps its own. With any of
-them the settings come back with: `project.buildPath` (`--out`), `project.dllRegisterAfterBuild` false
-(`--no-register`), `compiler.debugOptions` and `compiler.buildOptions` both set to the options string
+`[i32 flags][settings JSON]`), and uses what it is answered (request 24). For `compile`, and for `build` or `run`
+with `--register` and none of `--out`, `--compiler-options`, `--llvm` and `--project-id`, the answer is empty and the
+project keeps its own. Otherwise the settings come back with: `project.buildPath` (`--out`),
+`project.dllRegisterAfterBuild` false (every `build` and `run` without `--register`, version 21; up to version 20 only
+with `--no-register`), `compiler.debugOptions` and `compiler.buildOptions` both set to the options string
 (`--compiler-options`, or `+llvm` for `--llvm`) and `project.id` (`--project-id`); a key the settings lack goes
 at the end. The project file is never written. **The options reach the compile of a `[RunAfterBuild]` run**, not
 only the build: checked on BETA 1010 with `phase3/np1-probe`, whose procedure prints how many times
@@ -1079,7 +1081,22 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 20.
+A build that reports none is version 1. The newest is 21.
+
+### Version 21 (2026-12-07)
+
+A build registers nothing unless asked to. Asked for by the owner, after a measurement script
+(`experiments/r34a-liveness/corpus.mjs`) built every install sample without `--no-register` and left the COM classes,
+type libraries and Office and VBA editor add-in keys of Samples 4, 5 and 9 and the ActiveX Control template under
+HKCU, pointing at a temp folder it then deleted. Changes from version 20:
+
+- **Changed** (sections 2.2, 2.3 and 6.5): `build` and `run` set `project.dllRegisterAfterBuild` false in the answer to
+  root push 243 unless `--register` is given, so the answer is no longer empty for a plain `build` or `run`. Version 20
+  registers whatever the project's settings say unless `--no-register` is given. `compile` is unchanged.
+- **Added** (section 2.2): `--register`, which leaves `project.dllRegisterAfterBuild` to the project, as version 20 did
+  by default. `--no-register` is still accepted and changes nothing; the two together are exit 2.
+- **tblaunch is 21.0** (`--version --json` has `"version":"21.0"`, the exe's file version is 21.0.0.0), and
+  `contractVersion` is 21. No exit code changes.
 
 ### Version 20 (2026-11-14)
 
@@ -1095,6 +1112,12 @@ the IDE and tblaunch. Changes from version 19:
   order; every other row keeps the panel's order. Version 19 lists such files in the order their diagnostics arrived.
   Counts are unchanged.
 - **Added** (section 2.5): the test verb `rowordertest <file>`.
+- **Changed** (section 1): BETA 1042 is in the checked list, after its re-check (NOTES.md, "BETA 1042 re-check"), so a
+  compile on it has no "was not checked against" note.
+- **Fixed** (section 2.1): in the text output each note is a line `tblaunch: note: <note>`, as this section has said
+  since notes were printed. Version 19 and earlier print the notes as one text joined by CRLF with the prefix only on
+  the first, so a second note is a bare line (found by `phase3/np4-tests-check.mjs` on BETA 1042, where a run noted
+  an early publish and the unchecked beta).
 - **tblaunch is 20.0** (`--version --json` has `"version":"20.0"`, the exe's file version is 20.0.0.0), and
   `contractVersion` is 20. No option and no exit code changes.
 
