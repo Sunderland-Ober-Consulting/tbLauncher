@@ -1,0 +1,95 @@
+' A stand-in for a compiler stub, to try the paths of tblaunch's handshake that a
+' real compiler never takes. It ignores its arguments and does what the
+' FAKESTUB environment variable says, which it inherits from tblaunch:
+'
+'   good      after 200 ms, one write of the 42 bytes (port 12345, a valid key), then idle
+'   split     the 4 port bytes, 300 ms later the 38 key bytes, then idle
+'   idle      writes nothing and never ends
+'   short     10 bytes, then idle
+'   exit3     ends with exit code 3, writing nothing
+'   close     closes its stdout and idles
+'   badkey    42 bytes whose key is not a braced GUID in capitals, then idle
+'   badport   42 bytes whose port is 0, then idle
+'   bigport   42 bytes whose port is 70000, then idle
+'   banner    the 42 bytes and then 600 more, then idle
+Module FakeStub
+
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function CreateEventW Lib "kernel32" (ByVal a As LongPtr, ByVal b As Long, ByVal c As Long, ByVal d As LongPtr) As LongPtr
+    Private Declare PtrSafe Function WaitForSingleObject Lib "kernel32" (ByVal h As LongPtr, ByVal ms As Long) As Long
+
+    Private Const GOOD_KEY As String = "{12345678-1234-1234-1234-123456789ABC}"
+
+    Public Sub Main()
+        Dim mode As String = Environ$("FAKESTUB")
+        Dim out As LongPtr = GetStdHandle(-11)
+        Select Case mode
+            Case "good"
+                Pause 200
+                SendPort out, 12345
+                SendText out, GOOD_KEY
+                Idle
+            Case "split"
+                SendPort out, 12345
+                Pause 300
+                SendText out, GOOD_KEY
+                Idle
+            Case "short"
+                SendText out, "0123456789"
+                Idle
+            Case "exit3"
+                ExitProcess 3
+            Case "close"
+                CloseHandle out
+                Idle
+            Case "badkey"
+                SendPort out, 12345
+                SendText out, "{12345678-1234-1234-1234-123456789abc}"
+                Idle
+            Case "badport"
+                SendPort out, 0
+                SendText out, GOOD_KEY
+                Idle
+            Case "bigport"
+                SendPort out, 70000
+                SendText out, GOOD_KEY
+                Idle
+            Case "banner"
+                SendPort out, 12345
+                SendText out, GOOD_KEY
+                SendText out, String$(600, "x")
+                Idle
+            Case Else
+                Idle
+        End Select
+        ExitProcess 0
+    End Sub
+
+    Private Sub SendPort(ByVal hOut As LongPtr, ByVal Port As Long)
+        Dim b(0 To 3) As Byte
+        Dim done As Long
+        PutMem4 VarPtr(b(0)), Port
+        WriteFile hOut, VarPtr(b(0)), 4, done, 0
+    End Sub
+
+    Private Sub SendText(ByVal hOut As LongPtr, ByVal Text As String)
+        Dim b() As Byte = StrConv(Text, vbFromUnicode)
+        Dim done As Long
+        WriteFile hOut, VarPtr(b(0)), UBound(b) + 1, done, 0
+    End Sub
+
+    ' A wait on an event nothing sets: a timed wait, not a loop.
+    Private Sub Pause(ByVal Ms As Long)
+        Dim e As LongPtr = CreateEventW(0, 1, 0, 0)
+        WaitForSingleObject e, Ms
+        CloseHandle e
+    End Sub
+
+    Private Sub Idle()
+        Pause -1
+    End Sub
+
+End Module

@@ -1,0 +1,67 @@
+{
+  "project": "launcher-re",
+  "job": "tblaunch-landing",
+  "version": "0.10",
+  "params": { "beta": "1042" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/landing",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["node", "tools/broker-hold.mjs"],
+      "scope": "machine", "version": "broker-hold-1",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
+    { "name": "llvm-cache", "cwd": "..",
+      "run": ["node", "tools/llvm-hold.mjs", "{beta}", "4"],
+      "scope": "machine", "version": "lease-v6-t4",
+      "ready": { "line": "\"serverPid\"" }, "hold": 15,
+      "lanes": 4, "busy": "start" }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "self-test-32", "plain": true, "after": ["build"],
+      "run": ["cmd", "/c", "{jobdir}\\build\\launcher\\tblaunch.exe", "--self-test"] },
+    { "name": "self-test-64", "plain": true, "after": ["build"],
+      "run": ["cmd", "/c", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--self-test"] },
+    { "name": "usage-check-32", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "tools/usage-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "usage-check-64", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "tools/usage-check.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "rules", "plain": true, "cwd": "..",
+      "run": ["node", "tests/rules/run.mjs"] },
+
+    { "name": "smoke-32", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe" },
+      "run": ["node", "phase2/smoke.mjs"] },
+    { "name": "smoke-64", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch64.exe" },
+      "run": ["node", "phase2/smoke.mjs"] },
+    { "name": "ide-refusals-32", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "experiments/webview-ide/ide-refusals.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "ide-refusals-64", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "experiments/webview-ide/ide-refusals.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "register-default-32", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe" },
+      "run": ["node", "phase2/register-default-check.mjs"] },
+    { "name": "register-default-64", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch64.exe" },
+      "run": ["node", "phase2/register-default-check.mjs"] },
+
+    { "name": "handshake", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe" },
+      "run": ["node", "phase2/handshake-check.mjs"] },
+    { "name": "compile-check", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "phase2/compile-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "exit-check", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "phase2/exit-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "json-same", "plain": true, "after": ["build"], "cwd": "..", "uses": ["llvm-cache"],
+      "run": ["node", "phase2/json-same.mjs", "--old", "out\\launcher\\tblaunch.exe", "--new", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "3-run", "plain": true, "after": ["build"], "cwd": "..", "uses": ["llvm-cache"],
+      "run": ["node", "phase3/3-run-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+  ],
+  "sets": {
+    "quick": { "exclude": ["3-run", "json-same", "compile-check", "exit-check", "handshake"] }
+  }
+}

@@ -1,0 +1,75 @@
+' Unit cases: what a [TestCase] Sub can do. The expected result of each is in phase3/np4-tests-check.mjs.
+' A line below that is not a case but has the look of one is there to test the finder: a [TestCase] switched off, and a
+' Sub in a module that is not a fixture.
+[TestFixture]
+Module BasicCases
+
+    [TestCase]
+    Public Sub Passes()
+        Assert.Strict.AreEqual 3, 3
+    End Sub
+
+    [TestCase]
+    Public Sub FailsAreEqual()
+        Assert.Strict.AreEqual 3, 2
+    End Sub
+
+    [TestCase]
+    Public Sub IsInconclusive()
+        Assert.Strict.Inconclusive "not decided"
+    End Sub
+
+    [TestCase]
+    Public Sub RaisesError5()
+        Err.Raise 5
+    End Sub
+
+    [TestCase]
+    Public Sub AccessViolation()
+        Dim p As LongPtr
+        Dim v As Long
+        GetMem4 p, v
+    End Sub
+
+    [TestCase]
+    Public Sub AssertUnderResumeNext()
+        On Error Resume Next
+        Assert.Strict.AreEqual 1, 2
+    End Sub
+
+    [TestCase]
+    Public Sub PassesAfterTheOthers()
+        Assert.Strict.IsTrue True
+    End Sub
+
+    [TestCase(False)]
+    Public Sub SwitchedOff()
+        Assert.Strict.AreEqual 1, 2
+    End Sub
+
+    Public Sub NotACase()
+        Assert.Strict.AreEqual 1, 2
+    End Sub
+
+End Module
+
+[TestFixture]
+Public Module SecondFixture
+
+    [TestCase] Public Sub OnTheSameLine()
+        Assert.Strict.AreEqual "a", "a"
+    End Sub
+
+    [Description("two attributes on a line")] [TestCase]
+    Sub TwoAttributes()
+        Assert.Strict.AreEqual 1, 1
+    End Sub
+
+End Module
+
+Module NotAFixture
+
+    Public Sub Helper()
+    End Sub
+
+End Module

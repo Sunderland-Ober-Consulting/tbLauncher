@@ -1,0 +1,21 @@
+{
+	"configuration.inherits": "Defaults",
+	"project.buildPath": "${SourcePath}\\Build\\${ProjectName}_${Architecture}.${FileExtension}",
+	"project.buildType": "Standard EXE",
+	"project.description": "A stand-in for a compiler stub, to try tblaunch's handshake failures",
+	"project.exportPathIsV2": true,
+	"project.id": "{6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}",
+	"project.isConsoleApplication": true,
+	"project.name": "fakestub",
+	"project.optionExplicit": true,
+	"project.references": [],
+	"project.settingsVersion": 1,
+	"project.startupObject": "Sub Main",
+	"project.warnings": {
+		"errors": [],
+		"hints": [],
+		"ignored": [],
+		"info": []
+	},
+	"runtime.useUnicodeStandardLibrary": true
+}

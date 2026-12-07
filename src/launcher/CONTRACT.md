@@ -31,7 +31,7 @@ the compiler does. The gate has no switch:
 | before any process starts (`Proc.Launch`, via `DllVersion.Gate`) | the ASCII constant `{"compilerVersion":"0.15.NNNN"` in `<install>\bin\twinBASIC_win64.dll` (for a `twinBASIC_win64*` stub) or `twinBASIC_win32.dll` (all others) | a version below 1010, or none read, is refused: exit 2, no process started |
 | after the compile (`CompilerVersion.Refusal`, same rule) | the version in the name of the compiler's thread, from the reply to the debugger channel's `threads` request (`COMPILER [Win32] v0.15.1010`) | a clean compile or one with errors becomes exit 2; a crash or harness failure keeps its code and the refusal becomes a note |
 
-A beta not in the checked list (995, 997, 1005, 1007, 1010, 1042; `CompilerVersion.CHECKED_BETAS`) is
+A beta not in the checked list (995, 997, 1005, 1007, 1010, 1042, 1052; `CompilerVersion.CHECKED_BETAS`) is
 used, with a note: "which this tblaunch was not checked against". Notes never change an exit code.
 
 **Where it finds an install** (`Install.ResolveIde`, first that applies):
@@ -1081,7 +1081,16 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 21.
+A build that reports none is version 1. The newest is 22.
+
+### Version 22 (2026-12-07)
+
+BETA 1052 is checked. Asked for by the owner, who moves tblaunch to BETA 1052. Changes from version 21:
+
+- **Changed** (section 1): BETA 1052 is in the checked list, after its re-check (NOTES.md, "BETA 1052 re-check"), so a
+  compile on it has no "was not checked against" note.
+- **tblaunch is 22.0** (`--version --json` has `"version":"22.0"`, the exe's file version is 22.0.0.0), and
+  `contractVersion` is 22. No option and no exit code changes.
 
 ### Version 21 (2026-12-07)
 

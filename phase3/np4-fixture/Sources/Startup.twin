@@ -1,0 +1,8 @@
+' The fixture of phase3/np4-tests-check.mjs: a project with unit cases and compile cases, for run --tests (contract 12).
+' It compiles clean. phase3/np4-fixture-errors is the same with a compile error in it.
+Module Startup
+
+    Public Sub Main()
+    End Sub
+
+End Module

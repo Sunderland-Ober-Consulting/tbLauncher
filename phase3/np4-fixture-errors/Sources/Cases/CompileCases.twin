@@ -1,0 +1,12 @@
+' Compile cases for a project that does not compile.
+Module CompileCases
+
+    Private Sub Lines()
+        Dim a As Long
+        a = UndefinedName1  ' CASE Undefined_ExpectsError: error
+        a = UndefinedName2  ' CASE Undefined_ExpectsNone: none
+        Dim b As Long  ' CASE CleanLine_None: none
+        a = UndefinedName3  ' CASE Undefined_ExpectsWrongCode: TB4999
+    End Sub
+
+End Module

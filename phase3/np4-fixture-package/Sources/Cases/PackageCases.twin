@@ -1,0 +1,34 @@
+' Package cases (contract 19): each names a row of the embedded package's Packages/Np4BadPackage/Sources/Libs/Broken.twin,
+' which reports TB5079 at line 6 on both architectures and at line 9 on win64 alone (#If Win64). A pinned case (win32,
+' win64) is judged on either architecture, as tbrun judges it: the caller runs it on its own one.
+Module PackageCases
+
+    ' CASE PkgRow_Passes: package TB5079 Libs/Broken.twin:6
+    ' CASE PkgRow_AnyCaseAndZeros: package tb5079 LIBS/broken.TWIN:006
+    ' CASE PkgRow_WrongCode: package TB4999 Libs/Broken.twin:6
+    ' CASE PkgRow_CleanLine: package TB5079 Libs/Broken.twin:7
+    ' CASE PkgRow_NoSuchFile: package TB5079 Libs/Missing.twin:6
+    ' CASE PkgRow_WithoutItsFolder: package TB5079 Broken.twin:6
+    ' CASE PkgRow_PinnedWin64: win64 package TB5079 Libs/Broken.twin:9
+    ' CASE PkgRow_PinnedWin32: WIN32	package TB5079 Libs/Broken.twin:6
+    ' CASE PkgRow_TheProjectsOwnRow: package TB5079 Cases/PackageCases.twin:20
+    ' CASE PkgRow_TwoCodes: package TB5079, TB5080 Libs/Broken.twin:6
+    ' CASE PkgRow_NoLine: package TB5079 Libs/Broken.twin
+
+    Private Sub Own()
+        Dim a As Long
+        a = ProjectUndefinedName  ' CASE Own_Error: error
+        a = 1  ' CASE Own_PackageFormOnACodeLine: package TB5079 Libs/Broken.twin:6
+    End Sub
+
+End Module
+
+[TestFixture]
+Module PackageUnitCases
+
+    [TestCase]
+    Public Sub NotRun()
+        Assert.Strict.AreEqual 1, 1
+    End Sub
+
+End Module

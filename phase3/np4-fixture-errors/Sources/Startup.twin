@@ -1,0 +1,8 @@
+' The compile-error fixture of phase3/np4-tests-check.mjs: Sources/Cases/CompileCases.twin has lines that do not compile, so
+' run --tests judges the compile cases and reports every unit case "not run: the project has compile errors".
+Module Startup
+
+    Public Sub Main()
+    End Sub
+
+End Module

@@ -1,0 +1,24 @@
+' A case that never returns, and two after it. The compiler cannot cancel it, so run --tests reports it "no answer" at its
+' limit and the two after it "not run: Hang.Spins did not return". Last in the project's order on purpose.
+[TestFixture]
+Module Hang
+
+    [TestCase]
+    Public Sub Spins()
+        Dim n As Long
+        Do
+            n += 1
+        Loop
+    End Sub
+
+    [TestCase]
+    Public Sub AfterOne()
+        Assert.Strict.AreEqual 1, 1
+    End Sub
+
+    [TestCase]
+    Public Sub AfterTwo()
+        Assert.Strict.AreEqual 1, 1
+    End Sub
+
+End Module

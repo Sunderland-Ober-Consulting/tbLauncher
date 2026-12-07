@@ -1,0 +1,15 @@
+' Compile cases: a line ending in a ' CASE <Name>: <what> comment. This project compiles clean, so a case that expects an
+' error or a code fails here, and one that expects none passes; phase3/np4-fixture-errors has the other half.
+Module CompileCases
+
+    Private Sub Lines()
+        Dim a As Long  ' CASE CleanLine_None: none
+        Dim b As Long  ' CASE CleanLine_ExpectsCode: TB5074
+        Dim c As Long  ' CASE CleanLine_ExpectsTwoCodes: TB5074, TB5001
+        Dim d As Long  ' CASE CleanLine_ExpectsError: error
+        Dim e As Long  ' case lower_case_keyword: None
+        Dim f As Long  ' CASE NotACase: nonsense
+        Dim g As Long  ' CASE   Spaced   :   none
+    End Sub
+
+End Module

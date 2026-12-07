@@ -1,0 +1,14 @@
+[TestFixture]
+Module ErrorCases
+
+    [TestCase]
+    Public Sub One()
+        Assert.Strict.AreEqual 1, 1
+    End Sub
+
+    [TestCase]
+    Public Sub Two()
+        Assert.Strict.AreEqual 1, 1
+    End Sub
+
+End Module

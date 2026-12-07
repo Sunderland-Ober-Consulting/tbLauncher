@@ -1,0 +1,13 @@
+' A package that does not compile, embedded in phase3/np4-fixture-package: its package cases name these lines.
+Public Module Broken
+
+    Public Sub Lines()
+        Dim a As Long
+        a = PackageUndefinedName
+        Dim b As Long
+#If Win64 Then
+        a = OnlyOnWin64Undefined
+#End If
+    End Sub
+
+End Module

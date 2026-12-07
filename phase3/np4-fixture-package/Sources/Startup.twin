@@ -1,0 +1,8 @@
+' The package-case fixture of phase3/np4-tests-check.mjs (contract 19): it embeds Packages/Np4BadPackage, which does not
+' compile, and Sources/Cases/PackageCases.twin names rows of that package's sources.
+Module Startup
+
+    Public Sub Main()
+    End Sub
+
+End Module

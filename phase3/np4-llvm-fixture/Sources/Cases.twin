@@ -1,0 +1,23 @@
+' r46c: does a --tests run compile with LLVM when it is asked to? Each case reports a fact that differs between the two back ends
+' (the LLVM page of the docs: a Double '*' overflow raises no error under LLVM, and gives infinity).
+[TestFixture]
+Module LlvmCases
+
+    [TestCase]
+    Public Sub DoubleOverflowRaisesNothingUnderLlvm()
+        Dim d As Double = 1E+308
+        Dim e As Double = 10#
+        d = d * e
+        ' with LLVM no error was raised and we get here; without it the multiplication raises error 6
+    End Sub
+
+    [TestCase]
+    Public Sub DoubleOverflowRaisesError6WithoutLlvm()
+        Dim d As Double = 1E+308
+        Dim e As Double = 10#
+        On Error Resume Next
+        d = d * e
+        If Err.Number = 0 Then Err.Raise 5, , "no error was raised: LLVM code"
+    End Sub
+
+End Module

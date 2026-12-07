@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchOnDesktop } from "../../../scripts/lib/tb-ide.mjs";
 import { makeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
-import { buildNumber, findIde } from "../../../scripts/lib/tb-install.mjs";
+import { buildNumber, findIde, listIdes } from "../../../scripts/lib/tb-install.mjs";
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const LR = path.resolve(here, "..");
@@ -32,7 +32,7 @@ export function useTblaunch(exe) {
 }
 
 /** The twinBASIC builds the Phase 2 checks have been run on; a script refuses another unless --ide is given. */
-export const CHECKED_BETAS = ["995", "997", "1005", "1007", "1010", "1042"];
+export const CHECKED_BETAS = ["995", "997", "1005", "1007", "1010", "1042", "1052"];
 
 /**
  * The install to copy: $TB_IDE, else the newest on the Desktop (tb-install.mjs). One older than BETA 1010 is refused
@@ -41,7 +41,11 @@ export const CHECKED_BETAS = ["995", "997", "1005", "1007", "1010", "1042"];
  * here as it is there (the user: no constant); it is not a list of checked betas, which is CHECKED_BETAS.
  */
 export function installExe(explicit) {
-  const ide = findIde(explicit);
+  // TB_BETA=<n> (the job files under jobs/): the install of that BETA on the Desktop, after --ide and TB_IDE, so that a
+  // committed file names a build and never a path, which contains a user name
+  const beta = process.env.TB_BETA;
+  const ide = explicit || process.env.TB_IDE || !beta ? findIde(explicit) : (listIdes().find((i) => String(i.build) === beta)?.exe ?? null);
+  if (!ide && beta) throw new Error(`TB_BETA=${beta}: no twinBASIC_IDE_BETA_${beta} with a twinBASIC.exe on the Desktop`);
   if (!ide) throw new Error("no twinBASIC install of BETA 1010 or later: set TB_IDE or pass --ide");
   const build = buildNumber(ide);
   if (build !== null && build < 1010) {
