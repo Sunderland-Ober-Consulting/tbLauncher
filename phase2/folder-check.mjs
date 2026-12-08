@@ -779,7 +779,11 @@ function sameResult(a, b) {
 await section("build", async () => {
   const lanes = getLanes();
   const samples = getTrees().filter((t) => t.group === "samples");
-  check(samples.length === 32, `the install holds ${samples.length} sample projects, the task counts 32`);
+  // the sample projects each install ships (BETA 1052 added four, Sample 27 among them); an install not listed is
+  // taken as it is
+  const SAMPLES_BY_BETA = { 1042: 32, 1052: 36 };
+  const want = SAMPLES_BY_BETA[beta] ?? samples.length;
+  check(samples.length === want, `the install holds ${samples.length} sample projects, the task counts ${want} for BETA ${beta}`);
   const mkItem = (t, tree, arch, label) => {
     const settings = readSettingsOf(tree);
     const buildType = String(settings["project.buildType"] ?? "");

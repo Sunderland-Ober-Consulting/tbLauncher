@@ -38,6 +38,7 @@ Class HostForm
             Exit Sub
         End If
         HostOpts.LogLine "install " & HostState.IdeInstallDir
+        If HostOpts.DefaultSettings Then HostOpts.LogLine "default settings: the IDE's options and layouts read as a fresh install's"
         Me.Caption = "twinBASIC"
         HostFrame.Hook Me.hWnd
         PlaceWindow

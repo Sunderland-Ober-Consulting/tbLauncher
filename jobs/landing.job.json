@@ -2,13 +2,13 @@
   "project": "launcher-re",
   "job": "tblaunch-landing",
   "version": "0.10",
-  "params": { "beta": "1042" },
+  "params": { "beta": "1052" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/landing",
   "needs": [ { "tree": ".." } ],
   "services": [
     { "name": "tbbroker", "cwd": "..",
-      "run": ["node", "tools/broker-hold.mjs"],
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
       "scope": "machine", "version": "broker-hold-1",
       "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
     { "name": "llvm-cache", "cwd": "..",
@@ -29,6 +29,8 @@
       "run": ["node", "tools/usage-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
     { "name": "usage-check-64", "plain": true, "after": ["build"], "cwd": "..",
       "run": ["node", "tools/usage-check.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "default-settings", "plain": true, "cwd": "..",
+      "run": ["node", "tools/default-settings-check.mjs"] },
     { "name": "rules", "plain": true, "cwd": "..",
       "run": ["node", "tests/rules/run.mjs"] },
 
@@ -48,6 +50,9 @@
     { "name": "register-default-64", "plain": true, "after": ["build"], "cwd": "..",
       "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch64.exe" },
       "run": ["node", "phase2/register-default-check.mjs"] },
+
+    { "name": "harness-defaults", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "phase2/harness-defaults-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
 
     { "name": "handshake", "plain": true, "after": ["build"], "cwd": "..",
       "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe" },

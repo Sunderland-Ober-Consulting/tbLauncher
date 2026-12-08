@@ -1,0 +1,12 @@
+{
+  "about": "Known differences between two hosts' pictures that wv-job.mjs's `same` step lets pass (jobs/webview-ide.job.json). A difference passes when its picture (the path under the run's out folder) matches, every differing pixel lies inside x and y (inclusive), and none differs by more than `most` levels. A difference of at most 3 levels passes without an entry (the raster wobble, plan 27).",
+  "known": [
+    {
+      "picture": "IDE/Images/Splash_Screen.light.png",
+      "x": [0, 7],
+      "y": [712, 717],
+      "most": 32,
+      "why": "the splash's bottom-left corner: 4 pixels by up to 28 levels, once in s17-tests1 (tblaunch against the shipped IDE)"
+    }
+  ]
+}

@@ -842,7 +842,45 @@ Module Tests
         Dim got As String = "none"
         If hereCount > 0 Then got = Replace(here, ",", ", ")
         Detail = "expected " & wanted & " on " & cFile(I) & " line " & cLineText(I) & ", got " & got
+        If hereCount = 0 And wanted <> "none" Then Detail = Detail & NearestRows(I, Rows, RowCount)
         Return False
+    End Function
+
+    ' What to say of a case that expects a row where the compiler reported none (contract 22; tbrun's nearestRows, the
+    ' docs repo's scripts/lib/tb-tests.mjs since its 25e3ed6d): a case that names its file wrongly otherwise reads as a
+    ' defect that is gone. A row on that line of a file with the same name in another folder is named with the path the
+    ' case has to give; else the first four rows the compiler reported in the case's own half (the project's sources, or
+    ' a package's), and how many more. "" when that half has no row.
+    Private Function NearestRows(ByVal I As Long, ByRef Rows() As String, ByVal RowCount As Long) As String
+        Const SHOWN As Long = 4
+        Dim sev As String
+        Dim rowFile As String
+        Dim rowLine As String
+        Dim code As String
+        Dim under As String
+        Dim want As String = LCase$(cFile(I))
+        Dim wantBase As String = Mid$(want, InStrRev(want, "/") + 1)
+        Dim list As String
+        Dim n As Long = 0
+        Dim r As Long
+        For r = 0 To RowCount - 1
+            If ParseRow(Rows(r), sev, rowFile, rowLine, code) Then
+                If cInPackage(I) Then under = UnderPackage(rowFile) Else under = UnderSources(rowFile)
+                If Len(under) > 0 Then
+                    If rowLine = cLineText(I) And under <> want And Mid$(under, InStrRev(under, "/") + 1) = wantBase Then
+                        Return "; " & UCase$(code) & " is on that line of " & under & ": name the file by its path under Sources"
+                    End If
+                    If n < SHOWN Then
+                        If n > 0 Then list = list & ", "
+                        list = list & UCase$(code) & " " & under & ":" & rowLine
+                    End If
+                    n += 1
+                End If
+            End If
+        Next
+        If n = 0 Then Return ""
+        If n > SHOWN Then list = list & " and " & CStr(n - SHOWN) & " more"
+        Return "; the compiler reported " & list
     End Function
 
     ' ---- a case's line (caseLine) -----------------------------------------------------------------------

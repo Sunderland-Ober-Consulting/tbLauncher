@@ -3058,3 +3058,52 @@ The check's `register` case shows only that tblaunch leaves the key alone: Sampl
 headless set (handshake, compile-check, json-same, exit-check, 3-run). A plain build's answer is no longer empty; the
 checks that build without `--no-register` (json-same, exit-check, build-check) build only projects that register
 nothing, so their output is expected unchanged, but that is not yet shown.
+
+## BETA 1052 re-check (contract 22)
+
+State, 2026-12-07, BETA 1052, docs repo `staging` as it stood that evening. The owner moves tblaunch to 1052. **The
+first re-check run under Drover and Warden**: `jobs/beta-recheck.job.json`, `--param beta=1052`, its sets `b1` and
+`b2`, every process in a job of the machine's Warden beside other projects' jobs; logs in `out/drover/beta-recheck/`,
+results and oracle caches in `out/recheck/1052/` (gitignored: the caches are keyed by the install's path). The job
+replaces `phase3/t42-b2-chain.sh` and 1042's hand-typed B1.
+
+**B1** (the 21.0 code, before the list change; 940 s): the tbbuild oracle, 4 lanes, ports 9960-9963, 742 s at 82% load.
+**All 416 answers usable on the first try** (exit 0 373, 1 29, 2 10 for the damaged files, 4 4 for the crash
+reproducers); 1042 needed six reruns under load. Corpus: **416 pairs, 413 same, 3 explained, 0 unexplained** (samples
+72/72: BETA 1052 ships 36 samples, 1042 32; bugs 335 + 3 of 338; crash 6/6), the same three as on every beta since 1005;
+every pair carries the "not checked against" note. compile-check 10 of 10.
+
+**The list change** (`db5a2607`): `CompilerVersion.CHECKED_BETAS`, `phase2/lib.mjs`, a ws-check case, CONTRACT section 1
+and Version 22, CHANGELOG 22.0. No other list exists (grep over `*.twin`, `*.mjs`, `*.js`, `*.bat`, `*.json`).
+
+**B2** (the 22.0 build; 2,929 s):
+
+| check | result |
+|---|---|
+| row-order-check | 416 of 416 |
+| compile-check | 10 of 10 |
+| ws-check (`--runs 20`) | 533 of 533; Sample 6 `compilerVersion 0.15.1052`, 20 of 20 |
+| spawn-matrix, kill-check | all passed |
+| handshake-check | 55 of 55 |
+| flake-loop, 100 runs | 0 timeouts, 0 other |
+| codec (`--beta 1052 --port 9970`) | PASS, failures 0 |
+| folder-check | 764 of 765, then **765 of 765**: its count of the install's samples was 32, now per BETA (36 for 1052) |
+| corpus, `--skip-oracle` against B1's cache | **416 pairs, 413 same, 3 explained, 0 unexplained**; no "not checked against" note |
+| build-mode corpus (own oracle, ports 9980-9983, registry guard) | 402 same, 6 explained, 8 unexplained; registry: 112 guarded builds, 0 differences under what a registration touches |
+| np4 text checks | 3 of 4, then 4 of 4 after the port below; the known intermittent early-publish note in 1 of 3 runs (1042: 2 of 6) |
+
+- **np4 found a gap in tblaunch, fixed in 22.0:** since the docs repo's 25e3ed6d (2026-11-18), tbrun's failing compile
+  case adds which path to name or which rows the compiler reported (`nearestRows`); tblaunch's did not. Ported as
+  `Tests.NearestRows`.
+- **The build-mode corpus's 8 unexplained, each a cause met before:** the IDE page's `[PACKAGE CHECK]` line in tbbuild's
+  log (`_Standard EXE (+VBCCR)` win64 as on 1042, and the new Sample 27's `VBA_JSON` on both archs);
+  `private-desktop-window-activation-delay` win32 and win64 (tblaunch's run shows the delay it reproduces, as on 1042);
+  `declare-dll-stack-not-checked` win32 (no root push 236, as on 1042); `declare-fastcall-static-binding-32bit` win32
+  (new to the corpus since 1042: its `[RunAfterBuild]` code crashes the compiler's process, `repro.json` expects the
+  access violation, so no push 236, the same family); Sample 1b win32, 512 bytes, the known size non-repeatability.
+  No `EXPLAINED_BUILD` entry was added; the full corpus was not run a second time.
+
+**What running under Drover changed in the tools:** `TB_BETA=<n>` names the install (`phase2/lib.mjs`), and counts as
+an explicit choice in every unchecked-BETA refusal, as `--ide` does, so no committed file names a path.
+
+**Not done:** no LLVM build mode, no run checks (r17a's), no spike-samples, no second full build-mode run, as on 1042.

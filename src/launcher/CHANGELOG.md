@@ -7,11 +7,22 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 23.0 (contract 23), 2026-12-08
+
+### Added
+
+- `tblaunch ide --default-settings`: the IDE's own options, panel layouts, keyboard groups and the like read as a
+  fresh install's, whatever the installed IDE saved, and none of them is written. The docs repo's tools give the
+  shipped IDE the same settings, so a test can compare tblaunch's IDE with theirs. The licence and every other part of
+  the IDE's state read as before.
+
 ## 22.0 (contract 22), 2026-12-07
 
 ### Changed
 
 - BETA 1052 is a checked beta: a run on it no longer notes that this tblaunch was not checked against it.
+- `run --tests`: a compile case that expected a row and found none on its line now says, as tbrun does, which path to
+  name when the row is on that line of a file of the same name elsewhere, or else which rows the compiler did report.
 
 ## 21.0 (contract 21), 2026-12-07
 

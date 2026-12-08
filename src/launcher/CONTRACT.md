@@ -329,7 +329,11 @@ Exit codes (tbrun's where they apply):
   - A **compile case** is a line that ends in a comment `' CASE <Name>: <what>`, `<what>` being `none`, `error` or
     `TBnnnn[, TBnnnn...]` in any case. It passes when the compile's diagnostics on that line (the rows of `rows`, matched
     on the file under `Sources` in lower case and the line) hold each code named, an error of any code (`error`), or no row
-    at all (`none`). The detail of a failure is `expected <what> on <file> line <n>, got <codes or none>`.
+    at all (`none`). The detail of a failure is `expected <what> on <file> line <n>, got <codes or none>`. Since version
+    22, when nothing was on that line and the case wanted a row, tbrun's hint follows: `; <code> is on that line of
+    <path>: name the file by its path under Sources` for a row on that line of a file of the same name in another
+    folder, else `; the compiler reported <code> <path>:<line>, ...` with the first four rows of the case's own half
+    (the project's sources, or a package's) and ` and <n> more`, or nothing when that half has none.
   - A **package case** (version 19) is a compile case that names a row of an embedded package, for a package that does
     not compile: a line that ends in a comment `' CASE <Name>: [win32 | win64] package TBnnnn <file>:<line>`, the
     keywords and the code in any case, one code, `<file>` of letters, digits, `_`, `.`, `/` and `-`. It passes when a
@@ -501,7 +505,7 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
 
 ### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13)
 
-`tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>] [--log <file>]
+`tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
 [--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64]`
 
@@ -556,7 +560,9 @@ shows it.
   starting it) and neither option is given, `ide` is refused with exit 2 before anything starts. A person at a
   console may use the shipped IDE's state.
 - This repository's runners pass both (`experiments/webview-ide/run-tbide.mjs` and `compare-start.mjs`:
-  `--settings tbide-test --no-save`).
+  `--settings tbide-test --no-save`). `run-tbide.mjs` also passes `--default-settings` (version 23): without it the
+  IDE read the user's own options, while the docs repo's tools give the shipped IDE that `run-tbide`'s pictures are
+  compared with a fresh install's.
 
 **The runner (`--script`, version 13).** `--script <file.js>` runs a test script that drives the page, and ends the
 run with the script's own exit code. It is how tests and the screenshot tools use `tblaunch ide`, with no remote
@@ -637,6 +643,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
 | `--no-save` | No IDE state is written |
+| `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
 | `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either |
@@ -1081,7 +1088,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 22.
+A build that reports none is version 1. The newest is 23.
+
+### Version 23 (2026-12-08)
+
+`tblaunch ide --default-settings`. Asked for by the owner, after the webview-ide check set under Drover found
+`tblaunch ide`'s test runs reading the user's own IDE options (`--settings tbide-test` falls back to `twinBASIC_IDE`,
+and no `tbide-test` store exists), while the shipped IDE they are compared with runs on the docs repo's defaults: the
+scripts' reset of two options restarted the compiler, which lost the Locals node's expanded state and put the licence
+key back. Changes from version 22:
+
+- **Added** (section 2.8): `--default-settings`, the option table's row. No other option and no exit code changes.
+- **tblaunch is 23.0** (`--version --json` has `"version":"23.0"`, the exe's file version is 23.0.0.0), and
+  `contractVersion` is 23.
 
 ### Version 22 (2026-12-07)
 
@@ -1089,6 +1108,10 @@ BETA 1052 is checked. Asked for by the owner, who moves tblaunch to BETA 1052. C
 
 - **Changed** (section 1): BETA 1052 is in the checked list, after its re-check (NOTES.md, "BETA 1052 re-check"), so a
   compile on it has no "was not checked against" note.
+- **Changed** (section 2.3, `run --tests`): a compile case that wanted a row and found none on its line says, as tbrun
+  has said since the docs repo's commit 25e3ed6d, which path to name or which rows the compiler did report. Found by
+  `phase3/np4-tests-check.mjs`'s fixture-package text check in the re-check: tbrun's line had the hint and tblaunch's
+  did not. Version 21 gives the detail without it.
 - **tblaunch is 22.0** (`--version --json` has `"version":"22.0"`, the exe's file version is 22.0.0.0), and
   `contractVersion` is 22. No option and no exit code changes.
 

@@ -1,0 +1,330 @@
+// The steps of jobs/webview-ide.job.json, the webview-ide check set under Drover (s5/checks.sh's checks, and
+// s4b-suite.sh's scenarios, one plain process each). Each step judges itself and exits 0 or 1; s5/checks.sh and
+// s4b-suite.sh stay for a run by hand.
+//
+//   LR_WV_OUT=<folder> TB_BETA=<n> node experiments/webview-ide/wv-job.mjs <step> ...
+//
+// Every run's files go under LR_WV_OUT (run-tbide.mjs and s6/crash-inject.mjs read it too): the job empties it first
+// (`prepare`) and leaves it for a look afterwards. Each step's own log is LR_WV_OUT/<name>.txt, and its output is
+// also on standard output, for Drover's log. Every project a run opens is staged or packed for that run alone, so no
+// two runs share a file. The install is TB_BETA's (TB_IDE is set from it for the docs repo's tools).
+//
+// Steps:
+//   prepare                         LR_WV_OUT emptied
+//   run <name> <exe> <secs> <script> [--stage <key>=<setup>]... [--pack <key>=<folder>]... [--slow <key>] [--inject]
+//       [--expect script|edges] [-- <tblaunch ide arguments>]
+//                                   run-tbide.mjs with --script (under s5/), --out <name>-out, --size 1280x880.
+//                                   --stage: s5/stage-sample.mjs's <setup> into <name>-<key>; --pack: a project
+//                                   folder (from the repository's root) packed into <name>-<key>; --slow: s6/make-slow
+//                                   with 8000 procedures; in the arguments @key is that project's file, @key:dir its
+//                                   folder, and @E, @S5, @DOCS, @OUT the folders. --inject: s6/crash-inject.mjs
+//                                   beside it. Passes (script) when the script ran to its own end: the runner logged
+//                                   `script exit <n>`, the exit code is n, and nothing ended it first (a throw, a
+//                                   runner failure, --exit-after, the page's Exit, the hard cap). A script's code is
+//                                   the count of pictures that differ from the docs files, which the docs move: the
+//                                   comparisons with the shipped IDE (`same`) judge the pictures. With --inject also
+//                                   Safe Mode after the click and at least one compiler ended. --expect edges:
+//                                   s6/runner-edges.js's end, exit 1 on the crashed page and its 5 checks ok.
+//   oracle <name> <script> [--stage|--pack <key>=...]... [-- <node-tb arguments>]
+//                                   s5/node-tb.mjs, the same script against the shipped IDE, --out <name>, its
+//                                   --read folders from the job file (@DOCS, @S5); passes when the script ran to its
+//                                   own end
+//   s4b <name> <exe> <scenario> <project> [--page] [--no-relay] [-- <tblaunch ide arguments>]
+//                                   s4b/scenario.js on its own pack of <project> (hello, diag, run, crash, exit or
+//                                   form), with --wire, then events-check.mjs (--page: with the page's console as
+//                                   well); passes when the scenario ended with exit 0 (4 for build) and the events
+//                                   agree. --no-relay: no wire and no events-check
+//   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
+//   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
+//                                   at least one was compared and each is byte-identical, differs by at most 3
+//                                   levels (the raster wobble, plan 27), or is a known difference of known-diffs.json
+//                                   (its picture, inside its box, by at most its levels); a size difference fails.
+//                                   Differing pixels are marked in magenta under <name>-marks
+//   console <name> <a> <b>          s6/console-probe's line in two runs, the same but for stderr
+//
+// Exit codes: 0 passed, 1 failed, 2 a mistake in the command line or the setup.
+import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
+import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const E = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(E, "../..");
+const DOCS = path.resolve(ROOT, "../../docs");
+const S5 = path.join(E, "s5");
+
+function usage(why) {
+  console.error(`wv-job: ${why}`);
+  process.exit(2);
+}
+if (!process.env.LR_WV_OUT) usage("LR_WV_OUT is not set");
+const OUT = path.resolve(process.env.LR_WV_OUT);
+const beta = process.env.TB_BETA;
+const install = beta ? listIdes().find((i) => String(i.build) === beta) : listIdes()[0];
+if (!install) usage(`no install of BETA ${beta ?? "(any)"} on the Desktop`);
+const env = { ...process.env, TB_IDE: install.exe };
+
+const [step, ...rest] = process.argv.slice(2);
+const dd = rest.indexOf("--");
+const own = dd < 0 ? rest : rest.slice(0, dd);
+const pass = dd < 0 ? [] : rest.slice(dd + 1);
+const many = (flag) => own.flatMap((a, i) => (a === flag ? [own[i + 1]] : []));
+const has = (flag) => own.includes(flag);
+const opt = (flag) => (has(flag) ? own[own.indexOf(flag) + 1] : null);
+const flagged = new Set(["--stage", "--pack", "--slow", "--expect"]);
+const positional = own.filter((a, i) => !a.startsWith("--") && !flagged.has(own[i - 1]));
+
+let logFile = null;
+const say = (s) => {
+  console.log(s);
+  if (logFile) appendFileSync(logFile, `${s}\n`);
+};
+function verdict(ok, what) {
+  say(`${ok ? "PASS" : "FAIL"}: ${what}`);
+  process.exit(ok ? 0 : 1);
+}
+// a child's output to the step's log and to standard output; resolves to {code, text}
+function child(cmd, args, { file, options = {} } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn(cmd, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...options });
+    let text = "";
+    const take = (b) => {
+      const s = b.toString("utf8");
+      text += s;
+      process.stdout.write(s);
+      if (file) appendFileSync(file, s);
+    };
+    p.stdout.on("data", take);
+    p.stderr.on("data", take);
+    p.on("close", (code) => resolve({ code, text }));
+  });
+}
+function nodeOut(args) {
+  const r = spawnSync(process.execPath, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  if (r.status !== 0) {
+    say(`${args[0]} failed (exit ${r.status}): ${r.stderr.trim()}`);
+    process.exit(2);
+  }
+  return r.stdout.trim().split(/\r?\n/).pop();
+}
+
+// the projects of one run, each in a folder of its own: {key: file}
+function projects(name, exe) {
+  const files = {};
+  for (const s of many("--stage")) {
+    const [key, setup] = s.split("=");
+    files[key] = nodeOut([path.join(S5, "stage-sample.mjs"), path.join(OUT, `${name}-${key}`), "--setup", setup, "--tblaunch", exe]);
+  }
+  for (const s of many("--pack")) {
+    const [key, folder] = s.split("=");
+    files[key] = packProject(exe, path.resolve(ROOT, folder), path.join(OUT, `${name}-${key}`), `${path.basename(folder)}.twinproj`);
+  }
+  for (const key of many("--slow"))
+    files[key] = nodeOut([path.join(E, "s6", "make-slow.mjs"), path.join(OUT, `${name}-${key}`), "--procs", "8000", "--tblaunch", exe]);
+  return files;
+}
+function packProject(exe, folder, dir, file) {
+  mkdirSync(dir, { recursive: true });
+  const to = path.join(dir, file);
+  const r = spawnSync(exe, ["pack", folder, to], { env, encoding: "utf8", windowsHide: true });
+  if (r.status !== 0 || !existsSync(to)) {
+    say(`pack ${folder} failed (exit ${r.status}): ${(r.stderr ?? "").trim()}`);
+    process.exit(2);
+  }
+  return to;
+}
+function fill(args, files) {
+  const dirs = { E, S5, DOCS, OUT };
+  // a whole argument @name or @name:dir (not braces: Drover fills those in the job file itself)
+  return args.map((a) => {
+    const m = /^@(\w+)(:dir)?$/.exec(a);
+    if (!m) return a;
+    const [, key, dir] = m;
+    if (dirs[key] && !dir) return dirs[key];
+    if (!files[key]) usage(`${a}: no project or folder of that name`);
+    return dir ? path.dirname(files[key]) : files[key];
+  });
+}
+// what ended the run, from the runner's log lines; null when the script ran to its own end with code n
+function ending(text, n) {
+  const script = /^\s*[\d.]+ script exit (-?\d+)\s*$/m.exec(text);
+  if (!script) return "no `script exit` line: the script did not end";
+  for (const [re, why] of [
+    [/ script failed: /, "the script threw"],
+    [/ tblaunch ide: /, "the runner failed"],
+    [/--exit-after reached/, "--exit-after came first"],
+    [/the page exited before the script ended/, "the page's Exit came first"],
+    [/^hard cap /m, "the runner's hard cap ended it"],
+  ])
+    if (re.test(text)) return why;
+  if (Number(script[1]) !== n) return `exit ${n} but \`script exit ${script[1]}\``;
+  return null;
+}
+const exitOf = (text) => Number(/^exit (-?\d+) after/m.exec(text)?.[1] ?? Number.NaN);
+
+async function runTbide(name, exe, secs, args, file = logFile) {
+  return child(process.execPath, [path.join(E, "run-tbide.mjs"), name, "--secs", String(secs), "--tblaunch", exe, "--", ...args], { file });
+}
+
+const steps = {
+  prepare() {
+    rmSync(OUT, { recursive: true, force: true });
+    mkdirSync(OUT, { recursive: true });
+    console.log(`emptied ${OUT}`);
+  },
+
+  async run() {
+    const [name, exe, secs, script] = positional;
+    if (!script) usage("run <name> <exe> <secs> <script> ...");
+    logFile = path.join(OUT, `${name}.txt`);
+    const files = projects(name, exe);
+    const out = path.join(OUT, `${name}-out`);
+    const args = ["--size", "1280x880", "--script", path.resolve(S5, script), "--out", out, ...fill(pass, files)];
+    let inject = null;
+    if (has("--inject")) {
+      const file = path.join(OUT, `${name}-inject.txt`);
+      inject = child(process.execPath, [path.join(E, "s6", "crash-inject.mjs"), name, "--secs", "900"], { file });
+    }
+    const r = await runTbide(name, exe, secs, args);
+    const code = exitOf(r.text);
+    if (opt("--expect") === "edges") {
+      const ok = new Set(r.text.match(/script: ok: .*/g) ?? []).size;
+      const crashed = code === 1 && /process failed \(the render process exited\)/.test(r.text);
+      verdict(crashed && ok === 5, `${name}: exit ${code} on the crashed page (1 wanted), ${ok} checks ok (5 wanted)`);
+    }
+    const why = ending(r.text, code);
+    if (why) verdict(false, `${name}: ${why} (exit ${code})`);
+    if (inject) {
+      const i = await inject;
+      const ended = Number(/(\d+) compiler\(s\) ended/.exec(i.text)?.[1] ?? 0);
+      const safe = /Safe Mode \d+ ms after the click/.exec(r.text)?.[0];
+      verdict(i.code === 0 && ended > 0 && !!safe, `${name}: exit ${code}; ${safe ?? "no Safe Mode after the click"}; the injector exit ${i.code}, ${ended} compiler(s) ended`);
+    }
+    verdict(true, `${name}: the script ran to its end, exit ${code}`);
+  },
+
+  async oracle() {
+    const [name, script] = positional;
+    if (!script) usage("oracle <name> <script> ...");
+    logFile = path.join(OUT, `${name}.txt`);
+    // its projects are packed by the installed tblaunch (out/launcher), the shipped IDE's side having none of its own
+    const files = projects(name, path.join(ROOT, "out", "launcher", "tblaunch.exe"));
+    // the job file gives the --read folders, in the order the script reads tb.readDirs (as checks.sh gave them)
+    const r = await child(process.execPath, [path.join(S5, "node-tb.mjs"), path.resolve(S5, script), "--out", path.join(OUT, name), ...fill(pass, files)], { file: logFile });
+    const last = /^[\d.]+ exit (-?\d+)\s*$/m.exec(r.text);
+    const threw = / script failed: /.test(r.text);
+    verdict(!!last && !threw && Number(last[1]) === r.code, `${name}: ${threw ? "the script threw" : last ? `the script ran to its end, exit ${r.code}` : `no exit line (exit ${r.code})`}`);
+  },
+
+  async s4b() {
+    const [name, exe, scenario, project] = positional;
+    if (!project) usage("s4b <name> <exe> <scenario> <project> ...");
+    logFile = path.join(OUT, `${name}.txt`);
+    const dir = path.join(OUT, `${name}-proj`);
+    const sources = { diag: "experiments/webview-ide/diag-proj", run: "experiments/webview-ide/run-proj", crash: "experiments/webview-ide/crash-proj", exit: "experiments/webview-ide/exit-proj", form: "repro-r1/proj-form/src" };
+    let proj;
+    if (project === "hello") {
+      // the install's Sample 1, as s4b-suite.sh's out/hello/HelloWorld.twinproj was
+      mkdirSync(dir, { recursive: true });
+      proj = path.join(dir, "HelloWorld.twinproj");
+      copyFileSync(path.join(path.dirname(install.exe), "projects", "Sample 1.    HelloWorld", "projectName.twinproj"), proj);
+    } else if (sources[project]) proj = packProject(exe, path.join(ROOT, sources[project]), dir, `${project}.twinproj`);
+    else usage(`no project ${project}`);
+    const out = path.join(OUT, `${name}-out`);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, "scenario"), `${scenario}\n`);
+    const wire = path.join(OUT, `${name}-wire.sock`);
+    const relay = !has("--no-relay");
+    const args = ["--size", "1280x880", ...pass, ...(relay ? ["--wire", wire] : []), "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, proj];
+    // the run's output in a file of its own: events-check reads it (the page's console), and the step's log grows
+    const runOut = path.join(OUT, `${name}.out`);
+    const r = await runTbide(name, exe, 60, args, runOut);
+    const code = exitOf(r.text);
+    // a built project ends the IDE from the page (--buildAndExit): exit 4, the page exited before the script ended
+    const exitOk = code === 0 || (code === 4 && scenario === "build");
+    if (!relay) verdict(exitOk, `${name}: ${scenario} with no relay, exit ${code}`);
+    const check = await child(process.execPath, [path.join(E, "events-check.mjs"), path.join(OUT, name, "tbide.log"), wire, ...(has("--page") ? [runOut] : [])], { file: logFile });
+    verdict(exitOk && check.code === 0, `${name}: ${scenario}, exit ${code}; events-check exit ${check.code}`);
+  },
+
+  "shots-equal"() {
+    const [name, a, b] = positional;
+    logFile = path.join(OUT, `${name}.txt`);
+    const [x, y] = [a, b].map((r) => path.join(OUT, `${r}-out`, "shot.png"));
+    const same = existsSync(x) && existsSync(y) && readFileSync(x).equals(readFileSync(y));
+    verdict(same, `${name}: ${same ? `byte-identical (${statSync(x).size} bytes)` : "the shots differ, or one is missing"}`);
+  },
+
+  same() {
+    const [name, a, b] = positional;
+    logFile = path.join(OUT, `${name}.txt`);
+    const known = JSON.parse(readFileSync(path.join(E, "known-diffs.json"), "utf8")).known;
+    const [A, B] = [a, b].map((d) => path.join(OUT, d));
+    if (!existsSync(A) || !existsSync(B)) verdict(false, `${name}: ${existsSync(A) ? b : a} is missing`);
+    const walk = (d) => readdirSync(d).flatMap((n) => (statSync(path.join(d, n)).isDirectory() ? walk(path.join(d, n)) : [path.join(d, n)]));
+    let compared = 0, bad = 0;
+    const counts = { same: 0, wobble: 0, known: 0 };
+    for (const f of walk(A).filter((f) => f.endsWith(".png"))) {
+      const rel = path.relative(A, f).replace(/\\/g, "/");
+      const g = path.join(B, rel);
+      if (!existsSync(g)) continue;
+      compared++;
+      const x = readFileSync(f), y = readFileSync(g);
+      if (x.equals(y)) {
+        counts.same++;
+        continue;
+      }
+      const P = decodePng(x), Q = decodePng(y);
+      if (P.width !== Q.width || P.height !== Q.height) {
+        bad++;
+        say(`size  ${rel}: ${P.width}x${P.height}, ${Q.width}x${Q.height}`);
+        continue;
+      }
+      let n = 0, most = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+      const m = Buffer.from(P.rgba);
+      for (let i = 0; i < P.rgba.length; i += 4) {
+        let d = 0;
+        for (let k = 0; k < 4; k++) d = Math.max(d, Math.abs(P.rgba[i + k] - Q.rgba[i + k]));
+        if (!d) continue;
+        n++;
+        most = Math.max(most, d);
+        const px = (i / 4) % P.width, py = Math.floor(i / 4 / P.width);
+        x0 = Math.min(x0, px), y0 = Math.min(y0, py), x1 = Math.max(x1, px), y1 = Math.max(y1, py);
+        m[i] = 255, m[i + 1] = 0, m[i + 2] = 255, m[i + 3] = 255;
+      }
+      const what = `${rel}: ${n} pixel(s) differ, by at most ${most}, in x ${x0}-${x1}, y ${y0}-${y1}`;
+      const k = known.find((k) => k.picture === rel && x0 >= k.x[0] && x1 <= k.x[1] && y0 >= k.y[0] && y1 <= k.y[1] && most <= k.most);
+      if (n === 0 || most <= 3) {
+        counts.wobble++;
+        say(`wobble  ${what}`);
+      } else if (k) {
+        counts.known++;
+        say(`known  ${what} (${k.why})`);
+      } else {
+        bad++;
+        say(`DIFF  ${what}`);
+        const o = path.join(OUT, `${name}-marks`, rel);
+        mkdirSync(path.dirname(o), { recursive: true });
+        writeFileSync(o, encodePng({ width: P.width, height: P.height, rgba: m }));
+      }
+    }
+    verdict(compared > 0 && bad === 0, `${name}: ${compared} compared: ${counts.same} same, ${counts.wobble} within 3 levels, ${counts.known} known, ${bad} not`);
+  },
+
+  console() {
+    const [name, a, b] = positional;
+    logFile = path.join(OUT, `${name}.txt`);
+    // the line but for stderr: a pipe in the shipped IDE, the NUL device under tblaunch ide
+    const line = (r) => {
+      const f = path.join(OUT, r, "probe.txt");
+      return existsSync(f) ? readFileSync(f, "utf8").trim().replace(/^[\d:.]*/, "").replace(/ std\(in,out,err\)=[\d,]*/, "") : "";
+    };
+    const [x, y] = [line(a), line(b)];
+    verdict(!!y && x === y, `${name}: ${x === y ? `as the shipped IDE's: ${x}` : `DIFFERS: ${x || "(none)"} / the shipped IDE: ${y || "(none)"}`}`);
+  },
+};
+
+if (!steps[step]) usage(`no step ${step ?? "(none)"}; steps: ${Object.keys(steps).join(", ")}`);
+await steps[step]();

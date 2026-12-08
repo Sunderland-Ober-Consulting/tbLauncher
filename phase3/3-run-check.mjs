@@ -391,6 +391,10 @@ function selectRunUnits(fences) {
       continue;
     }
     if (!fence.flags.has(MARKER) || fence.keys.has("inert")) continue;
+    // `arch=` (the docs repo's fence key): a run sample whose architectures leave out this run's is not run here, as
+    // check_examples' splitArches leaves one that names only win64 out of its win32 runs (its page shows the 64-bit
+    // output: Data-Types/Double.md's double-text-win64 prints "0" for -0 on win32)
+    if (!fencesLib.archesOf(fence).includes(values.arch)) continue;
     const inferred = classify(fence.content);
     const stated = fence.keys.get("slot");
     let slot = stated ?? inferred.slot;
@@ -932,6 +936,16 @@ async function solve(batch, label) {
     // under --no-bisect, what the batch printed before it failed still judges the samples that ran
     const captured = values.exe ? x.obj?.exe?.lines : x.obj?.run?.output;
     if (values["no-bisect"] && captured?.length) return judge(x.staged, x.obj, x.why);
+    // errors only inside an embedded package (Generics on BETA 1052: six TB0003 in WinDevLib): nothing was built, and
+    // check_examples counts such samples as not run ("compiled clean, but its project had errors elsewhere"), not as
+    // findings. tbrun stops the same way, exit 1 with the same rows.
+    const errorRows = (x.obj?.rows ?? []).filter((r) => typeof r === "string" && /^\{ERROR\}/i.test(r));
+    if (x.code === 1 && errorRows.length && errorRows.every((r) => /^\{ERROR\} \/[^/]+\/Packages\//i.test(r))) {
+      notes.push(`${label} (${batch.project}) not run: its ${errorRows.length} error(s) are all inside an embedded package`);
+      stats.unrun += x.staged.runs.length;
+      for (const f of x.staged.runs) unrunIds.add(f.id);
+      return;
+    }
     stats.unrun += x.staged.runs.length;
     for (const f of x.staged.runs) addFinding(f, "its batch could not be run", x.why, buildMeta(batch.project, x.why));
     return;

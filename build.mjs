@@ -166,6 +166,12 @@ if (opts.values.help) {
   console.log(USAGE);
   process.exit(0);
 }
+// --jobs not a whole number made no lane, built nothing and still said every target built, exit 0 (a job file's
+// --jobs "@n", 2026-12-08)
+if (!/^[1-9]\d*$/.test(opts.values.jobs)) {
+  console.error(`--jobs needs a whole number of 1 or more, not ${JSON.stringify(opts.values.jobs)}\n${USAGE}`);
+  process.exit(2);
+}
 const outRoot = path.resolve(opts.values.out ?? path.join(here, "out"));
 const srcRoot = path.resolve(opts.values.src ?? path.join(here, "src"));
 const names = opts.positionals.length ? opts.positionals : DEFAULT_TARGETS;

@@ -7,6 +7,11 @@
 ' With --settings <app>, reads look in <app> first and then in twinBASIC_IDE, and
 ' writes go to <app> only. --no-save drops every write. LicenceKey is read from
 ' twinBASIC_IDE and never written: the launcher never edits a licence.
+'
+' With --default-settings (contract 23) the keys of IDESettings that say how the IDE looks and behaves (DefaultAnswer)
+' read as a fresh install's, whatever any store holds, and their writes are dropped: the docs repo's tools give the
+' shipped IDE the same (scripts/lib/tb-defaults.mjs, BLANKED_KEYS), and a test compares its pictures with theirs.
+' Every other key, the licence's included, reads as without it.
 Module IdeSettings
 
     Public Const SHIPPED_APP As String = "twinBASIC_IDE"
@@ -17,10 +22,44 @@ Module IdeSettings
         Return SHIPPED_APP
     End Function
 
+    ' --default-settings: True for a key that reads as a fresh install's, with that answer in Answer. The docs repo's
+    ' BLANKED_KEYS, key for key and answer for answer (tools/default-settings-check.mjs compares the two lists): GENERAL
+    ' and GENERAL2 are "{}" because "" is the first run's mark (the page opens its Options dialog and goes no further);
+    ' ALLOWERRORREPORTINGV3 says no, so that a test IDE's native exceptions are not reported to the developers;
+    ' BF_2026_1 says BETA 1052's Black Friday box was seen, a modal box over the page otherwise.
+    Public Function DefaultAnswer(ByVal Key As String, ByRef Answer As String) As Boolean
+        Select Case Key
+            ' -- the keys (default-settings-check reads the lines between these two markers) --
+            Case "GENERAL": Answer = "{}"
+            Case "GENERAL2": Answer = "{}"
+            Case "LAYOUT": Answer = ""
+            Case "LAYOUTv2": Answer = ""
+            Case "CUSTOM_PANEL_LAYOUTS": Answer = ""
+            Case "ACTIVE_PANEL_LAYOUT_NAME": Answer = ""
+            Case "CUSTOM_KEYBOARD_SHORTCUT_GROUPS": Answer = ""
+            Case "ACTIVE_KEYBOARD_SHORTCUT_GROUPS": Answer = ""
+            Case "WEBPANEL_SETTINGS": Answer = ""
+            Case "FORMS_windowsPalette": Answer = ""
+            Case "FORMS_propertiesAlphabetic": Answer = ""
+            Case "targetArchitectureMemory": Answer = ""
+            Case "OBJECT_BROWSER": Answer = ""
+            Case "NEWFRONTPAGE": Answer = ""
+            Case "ALLOWERRORREPORTINGV3": Answer = "DISAGREED_TOOLS"
+            Case "BF_2026_1": Answer = "1"
+            ' -- end of the keys --
+            Case Else
+                Return False
+        End Select
+        Return True
+    End Function
+
     Public Function GetS(ByVal Section As String, ByVal Key As String) As String
         On Error Resume Next
         Dim v As String
         If Section = "IDESettings" And Key = "LicenceKey" Then Return GetSetting(SHIPPED_APP, Section, Key, "")
+        If Section = "IDESettings" And HostOpts.DefaultSettings Then
+            If DefaultAnswer(Key, v) Then Return v
+        End If
         If Len(HostOpts.SettingsApp) > 0 Then
             v = GetSetting(HostOpts.SettingsApp, Section, Key, vbNullChar)
             If v <> vbNullChar Then Return v
@@ -33,6 +72,13 @@ Module IdeSettings
         If Section = "IDESettings" And Key = "LicenceKey" Then
             HostOpts.LogLine "  (not written: the launcher never writes the licence key)"
             Return False
+        End If
+        If Section = "IDESettings" And HostOpts.DefaultSettings Then
+            Dim unused As String
+            If DefaultAnswer(Key, unused) Then
+                HostOpts.LogLine "  (not written: --default-settings)"
+                Return False
+            End If
         End If
         If HostOpts.NoSave Then Return False
         On Error Resume Next

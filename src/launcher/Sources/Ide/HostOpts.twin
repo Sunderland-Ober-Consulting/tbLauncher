@@ -1,6 +1,6 @@
 ' tblaunch ide's command line and its log.
 '
-'   tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--udf <dir>]
+'   tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>]
 '         [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>]
 '         [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...]
 '
@@ -15,7 +15,9 @@
 ' IDE on the user's desktop). --ide finds the install as tblaunch does (else TB_IDE, else the newest
 ' install on the Desktop). --settings keeps the IDE state under another GetSetting
 ' app: reads look there first and then in twinBASIC_IDE, writes go only there.
-' --no-save drops every write of IDE state. --udf is the WebView2 profile (default
+' --no-save drops every write of IDE state. --default-settings (contract 23) answers the IDE's own options, layouts and
+' the like as a fresh install's and drops their writes (IdeSettings.DefaultAnswer), as the docs repo's tools give the
+' shipped IDE; it is not a state option for StateGuard. --udf is the WebView2 profile (default
 ' %LOCALAPPDATA%\tblaunch\ide). --answer-dialogs takes the page's alert, confirm and
 ' prompt boxes (which nobody can answer on a private desktop) into the log and
 ' accepts them. --exit-after ends the host after that many seconds, after writing
@@ -44,6 +46,7 @@ Module HostOpts
     Public IdeArg As String
     Public SettingsApp As String
     Public NoSave As Boolean
+    Public DefaultSettings As Boolean
     Public Udf As String
     Public LogFile As String
     Public AnswerDialogs As Boolean
@@ -139,6 +142,9 @@ Module HostOpts
                     i += 2
                 Case "--no-save"
                     NoSave = True
+                    i += 1
+                Case "--default-settings"
+                    DefaultSettings = True
                     i += 1
                 Case "--no-relay"
                     NoRelay = True
