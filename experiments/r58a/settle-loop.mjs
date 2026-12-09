@@ -6,7 +6,14 @@
 //
 //   node experiments/r58a/settle-loop.mjs --exe <tblaunch.exe> --out <dir> [--cmd compile|build] [--arch win32]
 //        [--lanes 4] [--runs 40] [--ide <twinBASIC.exe>] [--llvm] [--project <name under the docs repo's bugs/>]
-//        [--no-probe]
+//        [--no-probe] [--lr-project <name under this repo's projects/>] [--expect <exit code>] [--timeout <s>]
+//        [--fail-traces]
+//
+// --lr-project takes the project from this repo's projects/ (diag-load, diag-load-laa) in place of the docs repo's
+// bugs/: the loop that looks for the compile that never counts as done (RESUME, 2026-12-09, open 1). --expect is the
+// exit code every run must give (diag-load: 1); a run that gives another, a timeout (exit 3) among them, is counted
+// as failed and its trace is kept as FAIL-<label>.txt. --fail-traces keeps the failed runs' traces and the first good
+// one only. --timeout is tblaunch's compile limit (60 s unless given).
 //
 // --no-probe runs without LR_THREADPROBE: the trace then has only the settle rule's own lines (contract 25: "run
 // settle check" and "run settle end (..., idle|quiet|limit)"), and the run is timed as a user's would be.
@@ -20,7 +27,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { DOCS, installExe, killPids, laneFolders, makeLanes, median, processesUnder, runLanes, runTblaunch, useTblaunch } from "../../phase2/lib.mjs";
+import { DOCS, LR, installExe, killPids, laneFolders, makeLanes, median, processesUnder, runLanes, runTblaunch, useTblaunch } from "../../phase2/lib.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -34,6 +41,10 @@ const { values } = parseArgs({
     llvm: { type: "boolean", default: false },
     "no-probe": { type: "boolean", default: false },
     project: { type: "string", default: "generic-body-error" },
+    "lr-project": { type: "string" },
+    expect: { type: "string" },
+    timeout: { type: "string", default: "60" },
+    "fail-traces": { type: "boolean", default: false },
   },
 });
 if (!values.exe || !values.out) {
@@ -45,7 +56,9 @@ const ide = installExe(values.ide);
 const lanesN = Number(values.lanes);
 const runsN = Number(values.runs);
 mkdirSync(values.out, { recursive: true });
-const PROJECT = values.project;
+const PROJECT = values["lr-project"] ?? values.project;
+const EXPECT = values.expect === undefined ? null : Number(values.expect);
+let goodKept = false;
 // generic-body-error has a TB5092 error, so exit 0 is a false clean; another project's exit is only reported
 const KNOWN_BAD = PROJECT === "generic-body-error";
 const GROUP = `${values.cmd}${values.llvm ? "-llvm" : ""}-${values.arch}${KNOWN_BAD ? "" : `-${PROJECT}`}`;
@@ -57,7 +70,7 @@ let failed = 0;
 const settles = {};
 
 try {
-  const src = path.join(DOCS, "bugs", PROJECT, `${PROJECT}.twinproj`);
+  const src = values["lr-project"] ? path.join(LR, "projects", PROJECT, `${PROJECT}.twinproj`) : path.join(DOCS, "bugs", PROJECT, `${PROJECT}.twinproj`);
   for (const l of lanes) {
     l.proj = path.join(l.tmp, "proj");
     mkdirSync(l.proj, { recursive: true });
@@ -66,7 +79,7 @@ try {
   const items = Array.from({ length: runsN }, (_, i) => i + 1);
   await runLanes(lanes, items, async (n, lane) => {
     const traceTmp = path.join(lane.tmp, `trace-${n}.txt`);
-    const args = [values.cmd, path.join(lane.proj, `${PROJECT}.twinproj`), "--arch", values.arch, "--json", "--ide", lane.exe, "--timeout", "60", "--trace", traceTmp];
+    const args = [values.cmd, path.join(lane.proj, `${PROJECT}.twinproj`), "--arch", values.arch, "--json", "--ide", lane.exe, "--timeout", values.timeout, "--trace", traceTmp];
     if (values.cmd === "build") args.push("--out", path.join(lane.tmp, `out${n}`));
     // `compile` has no --llvm (CONTRACT.md): it takes the compiler options themselves
     if (values.llvm) args.push(...(values.cmd === "compile" ? ["--compiler-options", "+llvm"] : ["--llvm"]));
@@ -75,7 +88,8 @@ try {
     const ms = Date.now() - t0;
     times.push(ms);
     if (KNOWN_BAD && r.code === 0) bad++;
-    if (r.code !== 0 && r.code !== 1) failed++;
+    const isFail = EXPECT === null ? r.code !== 0 && r.code !== 1 : r.code !== EXPECT;
+    if (isFail) failed++;
     const label = `${GROUP}-L${lanesN}-run${String(n).padStart(2, "0")}`;
     // contract 25's trace line: "run settle end (N publishes, K check(s), idle|quiet|limit)"
     let how = "none";
@@ -85,8 +99,10 @@ try {
       const k = how.split("/")[0];
       settles[k] = (settles[k] ?? 0) + 1;
     }
-    console.log(`${label} code=${r.code} ${ms}ms settle=${how} ${r.stdout.replace(/\s+/g, " ").slice(0, 100)}`);
-    if (existsSync(traceTmp)) cpSync(traceTmp, path.join(values.out, `${label}.txt`));
+    console.log(`${isFail ? "FAIL " : ""}${label} code=${r.code} ${ms}ms settle=${how} ${r.stdout.replace(/\s+/g, " ").slice(0, isFail ? 400 : 100)}`);
+    const keep = isFail || !values["fail-traces"] || !goodKept;
+    if (!isFail) goodKept = true;
+    if (keep && existsSync(traceTmp)) cpSync(traceTmp, path.join(values.out, `${isFail ? "FAIL-" : ""}${label}.txt`));
     rmSync(traceTmp, { force: true });
   });
 } finally {

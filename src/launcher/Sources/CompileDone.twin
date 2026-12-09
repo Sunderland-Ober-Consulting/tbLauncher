@@ -135,7 +135,16 @@ Module CompileDone
         ' page's do. What was published before the first compilationStarted belongs to that first compile: the
         ' two events travel on different sockets (language, debugger), and a compile of a few milliseconds can
         ' have its publishes read first.
-        If cdHaveCompile Then
+        '
+        ' Contract 26: id 1 read after id 0 is the same compile. A compiler's first two compiles start within a few
+        ' milliseconds (id 0 when the debugger socket attaches, id 1 at StartCompiler) and one set of publishes
+        ' follows the pair, on another socket; a publish read between the two starts is not sent again (r59a:
+        ' Startup.twin and Other.twin read 3 ms before start 1, and the run ended at its limit).
+        Dim sameCompile As Boolean = False
+        If cdStartCount >= 2 Then
+            If IdNumber(cdStartIds(cdStartCount - 2)) = 0 And IdNumber(IdText) = 1 Then sameCompile = True
+        End If
+        If cdHaveCompile And Not sameCompile Then
             Dim i As Long
             For i = 0 To cdPubCount - 1
                 cdPubFresh(i) = False
@@ -144,6 +153,25 @@ Module CompileDone
         cdHaveCompile = True
         cdIsDone = False
     End Sub
+
+    ' The number of a compileId as its JSON text gives it (hex digits, in quotes or not): -1 when it is not one.
+    Private Function IdNumber(ByVal IdText As String) As Long
+        Dim s As String = IdText
+        If Len(s) >= 2 And Left$(s, 1) = """" And Right$(s, 1) = """" Then s = Mid$(s, 2, Len(s) - 2)
+        If Len(s) = 0 Or Len(s) > 7 Then
+            ' eight digits, as the compiler sends: only the low seven can be other than 0 here
+            If Len(s) <> 8 Then Return -1
+            If Left$(s, 1) <> "0" Then Return -1
+        End If
+        Dim n As Long = 0
+        Dim i As Long
+        For i = 1 To Len(s)
+            Dim d As Long = InStr("0123456789abcdef", LCase$(Mid$(s, i, 1))) - 1
+            If d < 0 Then Return -1
+            n = n * 16 + d
+        Next
+        Return n
+    End Function
 
     ' A textDocument/publishDiagnostics notification: Parms is its params object, kept as the file's latest.
     Public Sub NotePublished(ByVal Uri As String, ByVal Parms As JsonValue)

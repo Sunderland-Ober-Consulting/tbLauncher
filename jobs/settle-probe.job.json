@@ -13,7 +13,7 @@
       "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
     { "name": "llvm-cache", "cwd": "..",
       "run": ["python", "modules/Warden/services/llvm-cache/hold.py", "4"],
-      "scope": "machine", "version": "lease-v6-t4",
+      "scope": "machine", "version": "lease-v6-t4-2",
       "ready": { "line": "\"serverPid\"" }, "hold": 15, "lanes": 4, "busy": "start" }
   ],
   "processes": [

@@ -314,7 +314,11 @@ for (const pid of pids) {
           starts = [];
           done = false;
           calm = false;
-        } else if (!done && starts.length > 0) cur = new Map();
+        } else if (!done && starts.length > 0) {
+          // contract 26: id 1 read after id 0 is the same compile (CompileDone.NoteStarted)
+          const num = (s) => Number.parseInt(String(s).replace(/"/g, ""), 16);
+          if (!(num(starts[starts.length - 1]) === 0 && num(x.id) === 1)) cur = new Map();
+        }
         if (!done) starts.push(x.id);
       } else if (calm) after.set(x.uri, x.n);
       else if (done) {

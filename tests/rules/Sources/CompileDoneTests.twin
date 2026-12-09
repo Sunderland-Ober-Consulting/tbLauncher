@@ -96,6 +96,30 @@ Module CompileDoneTests
     End Sub
 
     [TestCase]
+    Public Sub Id1AfterId0_IsTheSameCompile()
+        ' r59a's order: start 0, a publish, start 1, the other publish; the first is not sent again
+        Begin
+        CompileDone.NoteStarted """00000000"""
+        Publish A_URI
+        CompileDone.NoteStarted """00000001"""
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+        Publish B_URI
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+        Assert.Strict.AreEqual 2&, CompileDone.StartCount()
+    End Sub
+
+    [TestCase]
+    Public Sub Id2AfterId1_StartsAfresh()
+        Begin
+        CompileDone.NoteStarted """00000000"""
+        CompileDone.NoteStarted """00000001"""
+        Publish A_URI
+        CompileDone.NoteStarted """00000002"""
+        Publish B_URI
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+    End Sub
+
+    [TestCase]
     Public Sub AStartAfterDone_DoesNotUndoIt()
         Begin
         CompileDone.NoteStarted "1"

@@ -3224,3 +3224,30 @@ the time being").
 
 **Not done:** the full webview-ide job; the main checkout's install; a compile that publishes nothing still waits for
 its compile limit (done never comes, so the settle never starts).
+
+## The compile that never counts as done (r59a, contract 26, 2026-12-09)
+
+**The catch.** `jobs/compile-race.job.json` (`settle-loop.mjs --lr-project diag-load|diag-load-laa --no-probe --expect 1
+--timeout 10 --fail-traces`, win32 and win64, four loops at once on lanes), `--param runs=400`, run
+`20261209-174654-10944-dd3f` on 25.0's sources: 1,600 compiles, one exit 3 (`diag-load` win32 run 184). Its trace
+(`out/r59a/race/FAIL-compile-win32-diag-load-L4-run184.txt`): `1017.5 compilationStarted 0`, `1042.8 publish
+Startup.twin`, `1042.9 publish Other.twin`, `1045.7 compilationStarted 1`, `1046.0 publish Clean.twin`, then nothing.
+`CompileDone.NoteStarted` took the first two publishes as stale at start 1. A passing run reads start 1 about 3 ms
+before the first publish.
+
+**The rule (the owner: "I approve the id 0/id 1 rule as stated").** Id 1 read after id 0 is the same compile: start 1
+does not make stale what was published since start 0 (`CompileDone.NoteStarted`, `IdNumber`; the docs repo's
+`tb-wire.mjs` has the same). The relay calls the same Sub; `events-check.mjs` replays it. Cases:
+`Id1AfterId0_IsTheSameCompile`, `Id2AfterId1_StartsAfresh`.
+
+**The run on the rule.** The same job on contract 26's sources, `--param runs=1000`, run `20261209-180554-40772-3e52`
+(2,196 s; one loop ran on one lane): 4,000 compiles, no exit 3. The traces of passing runs are not kept
+(`--fail-traces`), so the run does not say how many of them read a publish between the two starts: at 1 in 1,600,
+two or three would be expected. 16 runs exited 2 with the unread version (below; traces in `out/r59a/race26/`).
+
+**Also found, not mended (the owner: a contract of its own, after this one; the compiler may need reading in Ghidra
+to say what the cause is and whether a workaround can be relied on):** 5 of the 1,600 runs exited 2, "the compiler's
+version was not read": the debugger `threads` request was sent (`tx debugger threads seq=0 sent=True`, about 1 ms
+before StartCompiler's reply) and no reply had been read when the settle ended, 13 to 20 ms after done. In a passing
+run the reply comes within 1 ms. Traces: the other five `FAIL-*.txt` in `out/r59a/race/`. Not known: whether the
+reply comes later or never, and whether 24.0's 150 ms settle hid it.

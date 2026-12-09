@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 26.0 (contract 26), 2026-12-09
+
+### Fixed
+
+- A compile no longer ends at its limit, with exit 3, when some of its files' diagnostics are read between the
+  compiler's first two start messages. The two starts are now taken as one compile. It happened about once in a
+  thousand compiles on a busy machine.
+
 ## 25.0 (contract 25), 2026-12-09
 
 ### Changed

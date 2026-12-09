@@ -845,7 +845,7 @@ from that page, section 8 lists it.
 | handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 | none |
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
-| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
+| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
 | settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
 | build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
@@ -1090,7 +1090,22 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 25.
+A build that reports none is version 1. The newest is 26.
+
+### Version 26 (2026-12-09)
+
+A compiler's first two compiles are one. Approved by the owner ("I approve the id 0/id 1 rule as stated"), after r59a
+(NOTES.md, "The compile that never counts as done"): in 1,600 compiles of diag-load and diag-load-laa on lanes, one
+read two of its three publishes between `compilationStarted` 0 and 1, waited for them again, and ended at the compile
+limit with exit 3. Changes from version 25:
+
+- **Changed** (section 5, stage `compile`): a `compilationStarted` with id 1 read after the one with id 0 does not
+  begin the wait afresh: what was published since id 0 counts for it. A compiler starts the two within a few
+  milliseconds and one set of publishes follows the pair, on another socket, so a publish can be read between them
+  and is not sent again. Every other later start begins the wait afresh, as before. The relay's rounds follow the
+  same rule (`CompileDone.NoteStarted`).
+- **tblaunch is 26.0** (`--version --json` has `"version":"26.0"`), and `contractVersion` is 26. No option, no exit
+  code, no event and no limit of `timeouts` changes.
 
 ### Version 25 (2026-12-09)
 
