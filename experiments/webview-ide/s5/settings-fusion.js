@@ -33,10 +33,13 @@ const shots = [
 })()`);
       await lib.frames();
     },
-    clipOf: async (m) => {
-      const label = await lib.shownRect(lib.settingPart('project.references', 'HEADER'));
+    // shoot_docs's clip since BETA 1052's references setting (docs repo scripts/shoot_docs.mjs): from the setting's
+    // NAME, the rail left out
+    clipOf: async () => {
+      const label = await lib.shownRect(lib.settingPart('project.references', 'NAME'));
       const list = await lib.shownRect('.referencesListNewOuter');
-      return { x: m.x, y: label.y - 12, width: m.width, height: list.y + list.height + 8 - (label.y - 12) };
+      const x = label.x - 12;
+      return { x, y: label.y - 12, width: list.x + list.width + 12 - x, height: list.y + list.height + 8 - (label.y - 12) };
     },
   }),
 ];

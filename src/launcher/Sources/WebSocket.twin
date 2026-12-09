@@ -284,6 +284,21 @@ Module WebSocket
         Return conns(i).State
     End Function
 
+    ' r58a (ThreadProbe.twin): "<socket bytes unread>+<bytes received and not yet handled>": those of a frame or
+    ' message begun and not yet whole, and, when a handler of this connection is running, the rest of the recv it came
+    ' in. "-" for a connection that is gone.
+    Private tpFeedConn As Long = -1
+    Private tpFeedLeft As Long
+    Public Function UnreadText(ByVal Id As Long) As String
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return "-"
+        If conns(i).TcpId = 0 Then Return "-"
+        Dim part As Long = conns(i).HdrLen + conns(i).MsgLen
+        If conns(i).InPayload Then part += conns(i).FrameGot
+        If tpFeedConn = i Then part += tpFeedLeft
+        Return CStr(TcpUnread(conns(i).TcpId)) & "+" & CStr(part)
+    End Function
+
     ' Proc.NowTicks values: when the TCP connection was made, and when the 101
     ' reply was accepted; 0 before.
     Public Function ConnectedAt(ByVal Id As Long) As LongLong
@@ -775,7 +790,9 @@ Oops:
         Dim pos As Long = 0
         Dim b As Byte
         Dim take As Long
+        tpFeedConn = i
         Do While pos < n
+            tpFeedLeft = n - pos
             If conns(i).CloseRecv Then Exit Sub
             If conns(i).State <> WS_OPEN And conns(i).State <> WS_CLOSING Then Exit Sub
             If Not conns(i).InPayload Then
@@ -783,6 +800,7 @@ Oops:
                 pos += 1
                 conns(i).HdrBuf(conns(i).HdrLen) = b
                 conns(i).HdrLen += 1
+                tpFeedLeft = n - pos
                 If conns(i).HdrLen >= 2 Then
                     If conns(i).HdrLen >= HeaderSize(conns(i).HdrBuf(1)) Then
                         If Not BeginFrame(i) Then Exit Sub
@@ -798,11 +816,13 @@ Oops:
                 End If
                 conns(i).FrameGot += take
                 pos += take
+                tpFeedLeft = n - pos
                 If conns(i).FrameGot >= conns(i).FrameLen Then
                     If Not EndFrame(i) Then Exit Sub
                 End If
             End If
         Loop
+        tpFeedLeft = 0
     End Sub
 
     ' How many bytes the frame header is, from its second byte: 2, the 2 or 8 of an

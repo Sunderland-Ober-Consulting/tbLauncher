@@ -3107,3 +3107,70 @@ and Version 22, CHANGELOG 22.0. No other list exists (grep over `*.twin`, `*.mjs
 an explicit choice in every unchecked-BETA refusal, as `--ide` does, so no committed file names a path.
 
 **Not done:** no LLVM build mode, no run checks (r17a's), no spike-samples, no second full build-mode run, as on 1042.
+
+## Is the compiler idle when its compile is over? (r58a, 2026-12-09)
+
+The question (the owner, 2026-12-08): the machine is never quiet, so can the settle window (`SETTLE_MS`, 150 ms of no
+publish after done) be replaced by an event, "every compiler thread is waiting"? The protocol has no compile-finished
+signal (PROTOCOL-verified.md section 7), and the late publish (a file published again when a generic is instantiated)
+is what the window waits for.
+
+**Instrument** (uncommitted, off unless `LR_THREADPROBE=1` and `--trace`): `Sources/ThreadProbe.twin` logs one
+`NtQuerySystemInformation(SystemProcessInformation)` snapshot of the compiler's threads (state, wait reason, context
+switches, CPU) as a `tprobe` trace line, with each channel's unread bytes: the socket's (`FIONREAD`, `Tcp.TcpUnread`)
+plus those received and not yet handled (`WebSocket.UnreadText`: a frame or message begun, and the rest of the recv a
+running handler came in). Snapshots at done, at each publish after done, at +1/5/20/50/100 ms, at the window's end and
+after 1 s more of reading (`tprobe missed N` counts publishes after the window). Loop `experiments/r58a/settle-loop.mjs`
+on generic-body-error, analysis `experiments/r58a/analyze.mjs`, job `jobs/settle-probe.job.json` (`--param runs=`,
+`out=`). Results in `out/r58a/full/` (gitignored): `analysis.txt`, `analysis.json`, 160 traces.
+
+**Run** `20261209-000030` (BETA 1052, beside a z80js job; Drover gave widths 1, 1, 4, 1): compile and build, win32 and
+win64, 40 runs each, 129 s.
+
+| | compile win32 L4 | compile win64 L1 | build win32 L1 | build win64 L1 |
+|---|---|---|---|---|
+| runs with a late publish | 40 | 40 | 40 | 40 |
+| publishes after the 150 ms window | 0 | 0 | 0 | 0 |
+| at done: every thread waiting, the late publish unread | 40 of 40 | 40 of 40 | 40 of 40 | 40 of 40 |
+| idle (all waiting, nothing unread) before the last publish | **0** | **0** | **0** | **0** |
+| never idle after the last publish | 0 | 0 | 0 | 0 |
+
+- **In all 160 runs the compiler was already idle when the compile was done** (46 threads, all state 5), and the late
+  publish had already been sent: it was in tblaunch's socket or in the recv being handled (513 bytes on the language
+  channel, typically). The late publish never comes from a compiler still at work, so "all threads waiting" alone
+  says nothing; "all threads waiting **and** nothing unread on any channel" was never true before the last publish.
+- A thread not waiting was seen 3 times in 1,440 snapshots, all in compile win32 and all after the last publish:
+  state 1 (Ready) twice, state 2 (Running) once. They delay the idle answer and do not make it wrong.
+- **Under load it was tblaunch that starved, not the compiler:** compile win32 runs 38 to 40 (the job's last, width 4)
+  took up to 3.7 s to get through their snapshots, with the compiler idle the whole time. The 102 bytes left unread
+  there are the root's push 250 (the licence answer), not a compile message. The "last publish 704 ms after done" of
+  run 40 is when tblaunch read it.
+- **The snapshot is not cheap:** a whole-system query, median 6 to 10 ms on this machine. While one runs nothing is
+  read, so these traces' late-publish delays (median 8 to 10 ms) are the instrument's, not the compiler's (r14a: about
+  0.1 ms).
+
+**LLVM** (the same day, the owner's word; `--set llvm`, run `20261209-001124`, 156 s, results in `out/r58a/llvm/`):
+generic-body-error compiled with `--compiler-options +llvm` (`compile` has no `--llvm`) on win32 and win64, and
+`llvm-for-step-constant` (clean, one file) compiled and built with LLVM on win64; the cache service held as the landing
+job holds it. 40 runs each.
+
+| | compile win32 (gbe) | compile win64 (gbe) | compile win64 (clean) | build win64 (clean) |
+|---|---|---|---|---|
+| runs with a late publish | 40 | 40 | 0 | 0 |
+| publishes after the 150 ms window | 0 | 0 | 0 | 0 |
+| idle before the last publish | **0** | **0** | **0** | **0** |
+| never idle after the last publish | 0 | 0 | 0 | 0 |
+
+- **The cache server plays no part in the settle:** in all 40 LLVM builds the first `setBuildProgress` "Compiling with
+  LLVM..." came after `run settle end`, in the build phase. During the compile the compiler does no LLVM work and is
+  idle at done, as without LLVM. The fear above (all threads waiting on the cache server while work is owed) belongs
+  to the build phase, whose end tblaunch takes from the compiler's reply and push 236, not from a quiet time.
+- Threads not waiting: 6 snapshots of 1,440, state 2 (Running) each time, all after the last publish.
+
+**So, over 320 runs:** "every compiler thread waiting and nothing unread on any channel" was never true before the
+compile's last publish, and was true at the first snapshot after it in all but the runs whose snapshots tblaunch itself
+was too starved to take in time.
+
+**Not covered:** one small project per case (1 or 2 files); no IDE relay (`RelayEvents.twin`, the same rule); a
+compile that publishes nothing (interface-extends-itself), where an idle rule could end today's wait for the timeout;
+the cost of a whole-system query per check (6 to 10 ms here), against a query of the compiler's threads alone.

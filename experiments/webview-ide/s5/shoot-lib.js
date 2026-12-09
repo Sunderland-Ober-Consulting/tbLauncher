@@ -76,12 +76,34 @@ async function fixPageSize() {
   await quiet();
   await frames();
 }
+// shoot_docs's PAGE_DEFAULTS (docs repo scripts/shoot_docs.mjs, as of BETA 1052). Its recent lists, twinBASIC's and
+// VB6's, are the page's own (__tbRecents, __tbVb6Recents; setRecents): the docs repo's defaults hook answers them for
+// the shipped IDE (scripts/lib/tb-defaults.mjs, its wrapper of the host object), and this proxy answers the same calls
+// the same way for tblaunch's IDE, which has no such hook (under the shipped IDE the hook answers first). The title
+// bar shows the window maximized, as the host tells the page when it maximizes the window (the window is left alone).
 const PAGE_DEFAULTS = `(() => {
   const blocked = new Set(["RemoveRecentsList"]);
+  window.__tbRecents = "";
+  window.__tbVb6Recents = "";
+  const FRONT_PAGE = "NEWFRONTPAGE";
   hostAppObject = new Proxy(hostAppObject, {
     get(target, key) {
       if (blocked.has(key)) return async () => undefined;
-      return Reflect.get(target, key);
+      const member = Reflect.get(target, key);
+      if (key === "GetIDESetting" || key === "SaveIDESetting") {
+        return (...a) => (String(a[0]) === FRONT_PAGE ? Promise.resolve("") : member(...a));
+      }
+      if (key === "ReadFileDataBase64") {
+        return (...a) => {
+          const file = String(a[0]);
+          if (file === "GetRecentsList") return Promise.resolve(window.__tbRecents);
+          if (/^(AddRecentsList|RemoveRecentsList):/.test(file)) return Promise.resolve("");
+          return member(...a);
+        };
+      }
+      if (key === "GetVB6RecentProjects") return () => Promise.resolve(window.__tbVb6Recents);
+      if (key === "GetRecentsList") return () => Promise.resolve(window.__tbRecents);
+      return member;
     },
   });
   const differed = [];
@@ -107,6 +129,8 @@ const PAGE_DEFAULTS = `(() => {
     e.classList.add("frontPageListViewLIST");
     listviewFromArray(e, [], () => {});
   };
+  if (!rootMenuMaximize?.classList.contains("isMaximized")) differed.push("the window was not maximized");
+  cefWindowChangeNotification("WINDOW-MAXIMIZED");
   changedIdeOptions();
   return JSON.stringify(differed);
 })()`;
@@ -941,7 +965,10 @@ async function prepareProject() {
 
 // ---- Project Settings (shoot_docs's settings setups)
 
-const settingPart = (key, part) => `[class~="${key}_${part}"]`;
+// shoot_docs's settingPart since BETA 1052's Project Settings (a row per option, its parts classed by kind): NAME, DESC
+// or VALUE of the row of `key`
+const SETTING_PARTS = { NAME: '.tbps-optionName', DESC: '.tbps-optionDesc', VALUE: '.tbps-optionValueCol' };
+const settingPart = (key, part) => `.tbps-optionRow[data-option-id="${key}"] ${SETTING_PARTS[part]}`;
 // A path in the dialog that holds the Windows user name names the user "User" instead, in the page only, in its text
 // and its text boxes. shoot_docs replaces the name (os.userInfo) anywhere; a script cannot read it, so here it is the
 // folder after "\Users\", where the name is in a path.

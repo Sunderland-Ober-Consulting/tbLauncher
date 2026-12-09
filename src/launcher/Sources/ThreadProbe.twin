@@ -1,0 +1,110 @@
+' ThreadProbe.twin: an experiment (r58a), not part of the contract. With LR_THREADPROBE=1 in the environment and
+' `--trace` on, Session logs the compiler's threads at the moments the settle window cares about: when the compile is
+' done, at each publish read after that, at fixed points in the window, at its end, and after a second more of
+' reading. The question is whether "every compiler thread is waiting" says the compile is over, on a busy machine,
+' where a wall-clock window does not (RESUME.md, 2026-12-08, "the 150 ms rule").
+'
+' A snapshot is one NtQuerySystemInformation(SystemProcessInformation) call. In a 32-bit tblaunch under WOW64 the
+' answer is in the 32-bit layout for every process, 64-bit ones included, so the offsets follow the caller's pointer
+' size. Each thread is logged as tid:state/waitReason:contextSwitches:cpu100ns. States: 1 Ready, 2 Running,
+' 3 Standby, 5 Waiting, 7 DeferredReady; anything but 5 is "not waiting".
+Module ThreadProbe
+
+    Private Declare PtrSafe Function TpNtQuerySystemInformation Lib "ntdll" Alias "NtQuerySystemInformation" (ByVal InfoClass As Long, ByVal Buffer As LongPtr, ByVal Length As Long, ByRef ReturnLength As Long) As Long
+    Private Declare PtrSafe Function TpGetEnvironmentVariableW Lib "kernel32" Alias "GetEnvironmentVariableW" (ByVal lpName As LongPtr, ByVal lpBuffer As LongPtr, ByVal nSize As Long) As Long
+
+    Private Const SPI_CLASS As Long = 5
+    Private Const STATUS_INFO_LENGTH_MISMATCH As Long = &HC0000004
+
+    Private tpChecked As Boolean
+    Private tpOn As Boolean
+    Private tpBuf() As Byte
+    Private tpSize As Long
+
+    ' True when LR_THREADPROBE=1 and the trace is on.
+    Public Function IsOn() As Boolean
+        If Not tpChecked Then
+            tpChecked = True
+            Dim v As String = String$(8, vbNullChar)
+            Dim n As Long = TpGetEnvironmentVariableW(StrPtr("LR_THREADPROBE"), StrPtr(v), 8)
+            tpOn = (n = 1 And Left$(v, 1) = "1")
+        End If
+        Return tpOn And Trace.IsOn()
+    End Function
+
+    ' Logs one snapshot of Pid's threads to the trace, under Label.
+    Public Sub Snap(ByVal Label As String, ByVal Pid As Long, Optional ByVal Unread As String = "")
+        If Not IsOn() Then Exit Sub
+        Dim t0 As LongLong = Clock.NowTicks()
+        Dim status As Long, need As Long
+        If tpSize = 0 Then
+            tpSize = 4194304
+            ReDim tpBuf(tpSize - 1)
+        End If
+        Dim tries As Long
+        Do
+            status = TpNtQuerySystemInformation(SPI_CLASS, VarPtr(tpBuf(0)), tpSize, need)
+            If status <> STATUS_INFO_LENGTH_MISMATCH Then Exit Do
+            tries += 1
+            If tries > 4 Then Exit Do
+            tpSize = need + 1048576
+            ReDim tpBuf(tpSize - 1)
+        Loop
+        Dim qUs As LongLong = Clock.TicksToUs(Clock.NowTicks() - t0)
+        If status <> 0 Then
+            Trace.Log "tprobe " & Label & " status=0x" & Hex$(status)
+            Exit Sub
+        End If
+
+        #If Win64 Then
+            Const PID_OFF As Long = 80
+            Const SPI_SIZE As Long = 256
+            Const STI_SIZE As Long = 80
+            Const TID_OFF As Long = 48
+            Const CS_OFF As Long = 64
+        #Else
+            Const PID_OFF As Long = 68
+            Const SPI_SIZE As Long = 184
+            Const STI_SIZE As Long = 64
+            Const TID_OFF As Long = 36
+            Const CS_OFF As Long = 48
+        #End If
+
+        Dim off As Long = 0
+        Do
+            Dim nextOff As Long = I32(off)
+            Dim p As Long = I32(off + PID_OFF)
+            If p = Pid Then
+                Dim nThreads As Long = I32(off + 4)
+                Dim busy As Long = 0
+                Dim s As String = ""
+                Dim i As Long
+                For i = 0 To nThreads - 1
+                    Dim t As Long = off + SPI_SIZE + i * STI_SIZE
+                    Dim cpu As LongLong = I64(t) + I64(t + 8)
+                    Dim st As Long = I32(t + CS_OFF + 4)
+                    If st <> 5 Then busy += 1
+                    s = s & " " & CStr(I32(t + TID_OFF)) & ":" & CStr(st) & "/" & CStr(I32(t + CS_OFF + 8)) & ":" & CStr(I32(t + CS_OFF)) & ":" & CStr(cpu)
+                Next
+                Trace.Log "tprobe " & Label & " pid=" & CStr(Pid) & " q=" & CStr(qUs) & "us threads=" & CStr(nThreads) & " notWaiting=" & CStr(busy) & " " & Unread & " |" & s
+                Exit Sub
+            End If
+            If nextOff = 0 Then Exit Do
+            off += nextOff
+        Loop
+        Trace.Log "tprobe " & Label & " pid=" & CStr(Pid) & " q=" & CStr(qUs) & "us gone"
+    End Sub
+
+    Private Function I32(ByVal Off As Long) As Long
+        Dim v As Long
+        RtlMoveMemory VarPtr(v), VarPtr(tpBuf(Off)), 4
+        Return v
+    End Function
+
+    Private Function I64(ByVal Off As Long) As LongLong
+        Dim v As LongLong
+        RtlMoveMemory VarPtr(v), VarPtr(tpBuf(Off)), 8
+        Return v
+    End Function
+
+End Module

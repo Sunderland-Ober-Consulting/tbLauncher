@@ -598,6 +598,16 @@ Module Session
         ' once. Keep reading until CompileDone.SETTLE_MS pass since the compile was done or since the latest publish
         ' after it, whichever is later; the diagnostics are the latest of each file.
         settling = True
+        ' r58a (ThreadProbe.twin): snapshots at fixed points after done, before the window's own rounds
+        If ThreadProbe.IsOn() Then
+            Dim tpAt As Variant
+            For Each tpAt In Array(1, 5, 20, 50, 100)
+                Dim tpGone As Long = CLng(Clock.TicksToUs(Clock.NowTicks() - CompileDone.DoneTicks()) \ 1000)
+                If tpGone < tpAt Then Wait tpAt - tpGone
+                If rFailed Then Exit Sub
+                ThreadProbe.Snap "at+" & CStr(tpAt), compilerPid, TpUnread()
+            Next
+        End If
         Dim settleRound As Long
         For settleRound = 1 To CompileDone.SETTLE_MAX_ROUNDS
             Dim quietMs As Long = CompileDone.SettleQuietMs()
@@ -606,6 +616,15 @@ Module Session
             Wait CompileDone.SETTLE_MS - quietMs
             If rFailed Then Exit Sub
         Next
+        ' r58a: the window has ended; read a second more, to see any publish the window would have missed
+        If ThreadProbe.IsOn() Then
+            ThreadProbe.Snap "window-end", compilerPid, TpUnread()
+            Dim tpPubs As Long = CompileDone.PublishEvents()
+            Wait 1000
+            If rFailed Then Exit Sub
+            ThreadProbe.Snap "observe-end", compilerPid, TpUnread()
+            Trace.Log "tprobe missed " & CStr(CompileDone.PublishEvents() - tpPubs) & " publish(es) after the window"
+        End If
         If Trace.IsOn() Then
             Trace.Log "run settle end (" & CStr(CompileDone.PublishEvents()) & " publishes, " & CStr(settleRound) & " settleRound(s))"
             If CompileDone.LateCount() > 0 Then
@@ -1666,14 +1685,27 @@ Oops:
     Private Sub TrkPublished(ByVal Uri As String, ByVal Parms As JsonValue)
         If Trace.IsOn() Then Trace.Log "track publishDiagnostics " & Uri & " phase=" & CStr(phase) & " haveCompile=" & CStr(CompileDone.HaveCompile())
         If Not CompileDone.HaveCompile() Then sNote "publishDiagnostics for " & Uri & " arrived before compilationStarted (kept for the first compile)"
+        Dim tpWasDone As Boolean = CompileDone.IsDone()
         CompileDone.NotePublished Uri, Parms
+        If tpWasDone Then ThreadProbe.Snap "pub-after-done", compilerPid, TpUnread()
         TrkCheck
     End Sub
+
+    ' r58a (ThreadProbe.twin): what each connection has received and tblaunch has not handled yet.
+    Private Function TpUnread() As String
+        Dim s As String = "unread"
+        Dim ch As Long
+        For ch = 0 To 3
+            s = s & " " & Codec.ChannelName(ch) & "=" & IIf(chId(ch) = 0, "-", WebSocket.UnreadText(chId(ch)))
+        Next
+        Return s
+    End Function
 
     Private Sub TrkCheck()
         If Not CompileDone.CheckDone() Then Exit Sub
         Mark "compile done"
         If Trace.IsOn() Then Trace.Log "track compile done (" & CStr(CompileDone.SourceCount()) & " sources published since compilationStarted)"
+        ThreadProbe.Snap "done", compilerPid, TpUnread()
         StageCheck
     End Sub
 

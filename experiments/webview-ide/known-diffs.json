@@ -7,6 +7,13 @@
       "y": [712, 717],
       "most": 32,
       "why": "the splash's bottom-left corner: 4 pixels by up to 28 levels, once in s17-tests1 (tblaunch against the shipped IDE)"
+    },
+    {
+      "picture": "IDE/Menu/Images/Menu_Window_PanelFeatures.png",
+      "x": [333, 846],
+      "y": [368, 371],
+      "most": 24,
+      "why": "the menu box's two bottom corners: the alpha of 4 pixels each by up to 22 levels, the colour the same; on both exes in a run of 2026-12-08 (BETA 1052), byte-identical in the run before"
     }
   ]
 }

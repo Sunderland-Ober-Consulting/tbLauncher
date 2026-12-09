@@ -15,27 +15,33 @@ await tb.log(`prepared at ${Date.now() - t0} ms; page defaults: ${differed.lengt
 // the Recent tab's entries for Failed_To_Load: paths of projects that do not exist (the first is double-clicked), in
 // place of the user's own list, in the page only
 const RECENT_GONE = ['C:\\Projects\\Inventory\\Inventory.twinproj', 'C:\\Projects\\MyProject\\MyProject.twinproj', 'C:\\Projects\\Reports\\Reports.twinproj'];
-// the recent list the New / Open Project dialog shows, from now on
-const setRecents = (entries) =>
-  tb.evaluate(`window.HostGetRecentsList = (e) => {
+// the recent list the New / Open Project dialog shows, from the next time it opens: the projects' paths, each shown as
+// both its name and its path (shoot_docs's setRecents: BETA 1052's dialog reads __tbRecents, which shoot-lib's
+// PAGE_DEFAULTS answers, and an older one HostGetRecentsList)
+const setRecents = (paths) =>
+  tb.evaluate(`window.__tbRecents = ${JSON.stringify(paths.join('?'))};
+window.HostGetRecentsList = (e) => {
   e.classList.add("frontPageListViewLIST");
-  listviewFromArray(e, ${JSON.stringify(entries)}, () => {});
+  listviewFromArray(e, ${JSON.stringify(paths.map((p) => ({ name: p, projectPath: p })))}, () => {});
 }`);
+// shoot_docs's recentRow: the row of the dialog's Recent section whose project path is `path`, a third of the way in
+const recentRow = (path) =>
+  tb.evaluate(`(() => {
+  const e = [...document.querySelectorAll("#fp2root .fp2-row")].find((x) => x.getBoundingClientRect().width && x.fp2Item?.projectPath === ${JSON.stringify(path)});
+  const r = e && e.getBoundingClientRect();
+  return r ? { x: r.x + r.width / 3, y: r.y + r.height / 2 } : null;
+})()`);
 
 const failedShot = {
   out: 'IDE/Projects/Images/Failed_To_Load.png',
   async take(want) {
     await lib.resetUi();
-    await setRecents(RECENT_GONE.map((p) => ({ name: p, projectPath: p })));
+    await setRecents(RECENT_GONE);
     try {
       await lib.command('tbProject_OpenRecent');
       if (!(await lib.waitModal('New / Open', { timeout: 10000 }))) throw new Error('Open Recent opened no dialog');
       await lib.dialogStill();
-      const row = await tb.evaluate(`(() => {
-  const e = [...document.querySelectorAll(".frontPageListViewItem")].find((x) => x.getBoundingClientRect().width && x.textContent.trim() === ${JSON.stringify(RECENT_GONE[0])});
-  const r = e && e.getBoundingClientRect();
-  return r ? { x: r.x + r.width / 3, y: r.y + r.height / 2 } : null;
-})()`);
+      const row = await recentRow(RECENT_GONE[0]);
       if (!row) throw new Error('the Recent tab does not list the entry');
       await lib.mouseMove(row.x, row.y);
       for (const clickCount of [1, 2]) {

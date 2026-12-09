@@ -147,7 +147,7 @@ Exit codes (tbbuild's):
 |---|---|
 | 0 | compiled, no errors (warnings allowed) |
 | 1 | the project has errors |
-| 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 10 s, setup stage 10 s), a connection failed |
+| 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 20 s, setup stage 10 s), a connection failed |
 | 3 | the compile never settled within `--compile-timeout` |
 | 4 | the compiler crashed (a `NATIVE EXCEPTION` line on the debugger channel, or its connections closed; with liveness on, 250 ms after the crash line and its output, rule R1 of section 5.1) |
 
@@ -841,7 +841,7 @@ from that page, section 8 lists it.
 | Stage | From | To | Default | Set by | On expiry | Liveness rule (5.1) |
 |---|---|---|---|---|---|---|
 | handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 | none |
-| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 10 s | file | exit 2, "no answer from the compiler within 10 s" | none (R1 is never armed before this reply) |
+| load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
 | compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
 | settle | the compile's end, or the latest late publish | 150 ms with no further publish (`SETTLE_MS`), at most 20 rounds | 150 ms | fixed | none: the rows are the latest of each file | R1, as compile |
@@ -1088,7 +1088,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 23.
+A build that reports none is version 1. The newest is 24.
+
+### Version 24 (2026-12-09)
+
+The load stage's default limit is 20 s. Asked for by the owner ("Yes please"), after the Linux client
+(`linux/client/phases.py`, `69618b36`) and the docs repo's `test/harness.json` (`a92a29d7`) both moved `load` from 10 s
+to 20 s, at the owner's word: quiet, the load stage takes about 0.16 s; under a Warden above its lane budget it took
+over 5.8 s, and the Linux half's plain LoadLibrary baselines ran out of time there. Changes from version 23:
+
+- **Changed** (section 6, the table of limits; section 2, exit code 2): `load` defaults to 20 s. A `--harness` file's
+  `load` still wins; the docs repo's says 20. Every other limit is unchanged.
+- **tblaunch is 24.0** (`--version --json` has `"version":"24.0"` and `"load":20` in its `timeouts`), and
+  `contractVersion` is 24.
 
 ### Version 23 (2026-12-08)
 

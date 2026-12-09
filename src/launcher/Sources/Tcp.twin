@@ -347,6 +347,16 @@ Module Tcp
         Return socks(i).SqLen - socks(i).SqPos
     End Function
 
+    ' r58a (ThreadProbe.twin): the bytes the socket has received that nobody has read yet (FIONREAD); -1 for no socket.
+    Private Declare PtrSafe Function TpIoctlSocket Lib "ws2_32" Alias "ioctlsocket" (ByVal s As LongPtr, ByVal cmd As Long, ByRef argp As Long) As Long
+    Public Function TcpUnread(ByVal Id As Long) As Long
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return -1
+        Dim n As Long
+        If TpIoctlSocket(socks(i).Sock, &H4004667F, n) <> 0 Then Return -1
+        Return n
+    End Function
+
     ' Where Id's entries go in a caller's table of TCP_MAX_SOCK: 0 to TCP_MAX_SOCK - 1 while Id is in use (until its
     ' OnClose has returned), else -1. Another socket may take the same index later, with another Id.
     Public Function TcpIndexOf(ByVal Id As Long) As Long

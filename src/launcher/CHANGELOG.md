@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 24.0 (contract 24), 2026-12-09
+
+### Changed
+
+- The load stage (from the connection to the compiler until it has loaded the project and its packages) may take 20 s
+  by default, not 10 s: on a busy machine it took over 5.8 s, against about 0.16 s on a quiet one. The docs repo's
+  harness file says the same, so a `--harness` run is unchanged by this.
+
 ## 23.0 (contract 23), 2026-12-08
 
 ### Added

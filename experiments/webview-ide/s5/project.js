@@ -53,25 +53,47 @@ const ideOptionsShot = {
   out: 'IDE/Menu/Images/Menu_Tools_IDEOptions.png',
   take: (want) => lib.inDialog({ command: 'tbIde_ShowIDEOptions', title: 'IDE Options', close: 'Close' }, () => lib.dialogShot('Menu_Tools_IDEOptions', undefined, { want })),
 };
-// The LLVM rows of IDE Options, the default thread count among them: the title bar and the rows from the one above
-// the threads', scrolled to.
+// shoot_docs's clickInModal: a real click on the smallest element of the top dialog that reads `text`
+async function clickInModal(text, selector = '*') {
+  const p = await tb.evaluate(`(() => {
+    const ms = [...document.querySelectorAll(".modalDialogContainer")].filter((m) => m.getBoundingClientRect().width);
+    const m = ms[ms.length - 1];
+    if (!m) return null;
+    const area = (e) => e.getBoundingClientRect().width * e.getBoundingClientRect().height;
+    const e = [...m.querySelectorAll(${JSON.stringify(selector)})]
+      .filter((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.getBoundingClientRect().width)
+      .sort((a, b) => area(a) - area(b))[0];
+    if (!e) return null;
+    const r = e.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  if (!p) throw new Error(`nothing in the top dialog reads "${text}"`);
+  await lib.clickAt(p.x, p.y);
+}
+// shoot_docs's settingsGroup: a group of the dialog's rail (prefix tbis for IDE Options), with a real click on its
+// name; the pane then shows that group's rows only
+async function settingsGroup(title, prefix) {
+  await clickInModal(title, `.${prefix}-navItemText`);
+  const chosen = await tb.poll(
+    () => tb.evaluate(`[...document.querySelectorAll(".${prefix}-navItemSelected .${prefix}-navItemText")].some((e) => e.textContent.trim() === ${JSON.stringify(title)})`),
+    { timeout: 3000, interval: 50 },
+  );
+  if (!chosen) throw new Error(`the rail's ${title} was not chosen`);
+  await lib.dialogStill();
+}
+// The LLVM rows of IDE Options, the default thread count among them: the group Compiler, which holds those three rows,
+// from the title bar to the end of its section (shoot_docs's shot since BETA 1052's IDE Options with a rail).
 const llvmShot = {
   out: 'LLVM/Images/llvmdoc2.png',
   take: (want) =>
     lib.inDialog({ command: 'tbIde_ShowIDEOptions', title: 'IDE Options', close: 'Close' }, async () => {
-      const scrolled = await tb.evaluate(`(() => {
-  const m = [...document.querySelectorAll(".modalDialogContainer")].pop();
-  const text = (t) => [...m.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.trim() === t);
-  const above = text("Monaco: Render Whitespace");
-  const row = text("LLVM Compiler: Maximum number of threads");
-  const scroller = m.querySelector(".ideOptionsDialog");
-  if (!above || !row || !scroller) return false;
-  scroller.scrollTop += above.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 10;
-  return true;
-})()`);
-      if (!scrolled) throw new Error('IDE Options has no LLVM rows to scroll to');
-      await lib.frames();
-      return lib.dialogShot('llvmdoc2', (m) => ({ x: m.x, y: m.y, width: m.width, height: 187 }), { want });
+      await settingsGroup('Compiler', 'tbis');
+      const rows = await tb.evaluate(
+        `[...document.querySelectorAll(".tbis-optionRow")].filter((r) => r.getBoundingClientRect().height).map((r) => r.dataset.optionId).join(" ")`,
+      );
+      if (rows !== 'llvmThreadCount llvmSlowThresholdMs llvmKeepCacheAlive') throw new Error(`IDE Options' Compiler shows other rows than the LLVM ones: ${rows}`);
+      const s = await lib.shownRect('.tbis-settingsPane .tbis-groupSection');
+      return lib.dialogShot('llvmdoc2', (m) => ({ x: m.x, y: m.y, width: m.width, height: s.y + s.height + 14 - m.y }), { want });
     }),
 };
 // shoot_docs's order (SHOTS): About, the badge, its tooltip, then the dialog shots
