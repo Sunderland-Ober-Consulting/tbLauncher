@@ -224,10 +224,12 @@ Module CompileDone
 
     ' Whether the done compile is settled now (an SS_ constant), given the compiler's state, asked first
     ' (CompilerIdle.IdleState: IDLE_YES, IDLE_NO or IDLE_UNKNOWN), and then the bytes it sent that are not read yet: the
-    ' compile is settled when the compiler is idle and nothing is unread. Not done: SS_WAIT.
-    Public Function SettleNow(ByVal Idle As Long, ByVal Unread As Long) As Long
+    ' compile is settled when the compiler is idle and nothing is unread. Not done: SS_WAIT. Owed (version 27): the
+    ' caller still waits for a reply the compiler owes it (Session's `threads` request, whose reply an idle compiler
+    ' can send up to 0.2 s late: NOTES.md, r60a); only the limit settles the compile then.
+    Public Function SettleNow(ByVal Idle As Long, ByVal Unread As Long, Optional ByVal Owed As Boolean = False) As Long
         If Not cdIsDone Then Return SS_WAIT
-        If Unread = 0 Then
+        If Unread = 0 And Not Owed Then
             If Idle = IDLE_YES Then Return SS_IDLE
             If Idle = IDLE_UNKNOWN And SettleQuietMs() >= SETTLE_MS Then Return SS_QUIET
         End If

@@ -7,7 +7,11 @@
 //   node experiments/r58a/settle-loop.mjs --exe <tblaunch.exe> --out <dir> [--cmd compile|build] [--arch win32]
 //        [--lanes 4] [--runs 40] [--ide <twinBASIC.exe>] [--llvm] [--project <name under the docs repo's bugs/>]
 //        [--no-probe] [--lr-project <name under this repo's projects/>] [--expect <exit code>] [--timeout <s>]
-//        [--fail-traces]
+//        [--fail-traces] [--version-probe]
+//
+// --version-probe sets LR_VERSIONPROBE=1 (r60a, VersionProbe.twin): a run whose `threads` request has no reply at the
+// settle's end reads on and asks again. Its trace is kept as VPROBE-<label>.txt when the run still gave the expected
+// code, and such runs are marked VPROBE on stdout.
 //
 // --lr-project takes the project from this repo's projects/ (diag-load, diag-load-laa) in place of the docs repo's
 // bugs/: the loop that looks for the compile that never counts as done (RESUME, 2026-12-09, open 1). --expect is the
@@ -45,6 +49,7 @@ const { values } = parseArgs({
     expect: { type: "string" },
     timeout: { type: "string", default: "60" },
     "fail-traces": { type: "boolean", default: false },
+    "version-probe": { type: "boolean", default: false },
   },
 });
 if (!values.exe || !values.out) {
@@ -84,7 +89,7 @@ try {
     // `compile` has no --llvm (CONTRACT.md): it takes the compiler options themselves
     if (values.llvm) args.push(...(values.cmd === "compile" ? ["--compiler-options", "+llvm"] : ["--llvm"]));
     const t0 = Date.now();
-    const r = await runTblaunch(args, { tag: `l${lane.i}`, env: { ...lane.env, ...(values["no-probe"] ? {} : { LR_THREADPROBE: "1" }) } });
+    const r = await runTblaunch(args, { tag: `l${lane.i}`, env: { ...lane.env, ...(values["no-probe"] ? {} : { LR_THREADPROBE: "1" }), ...(values["version-probe"] ? { LR_VERSIONPROBE: "1" } : {}) } });
     const ms = Date.now() - t0;
     times.push(ms);
     if (KNOWN_BAD && r.code === 0) bad++;
@@ -93,16 +98,19 @@ try {
     const label = `${GROUP}-L${lanesN}-run${String(n).padStart(2, "0")}`;
     // contract 25's trace line: "run settle end (N publishes, K check(s), idle|quiet|limit)"
     let how = "none";
+    let vprobe = false;
     if (existsSync(traceTmp)) {
-      const m = /run settle end \(\d+ publishes, (\d+) check\(s\), (\w+)\)/.exec(readFileSync(traceTmp, "utf8"));
+      const text = readFileSync(traceTmp, "utf8");
+      vprobe = text.includes("vprobe end");
+      const m = /run settle end \(\d+ publishes, (\d+) check\(s\), (\w+)\)/.exec(text);
       if (m) how = `${m[2]}/${m[1]}`;
       const k = how.split("/")[0];
       settles[k] = (settles[k] ?? 0) + 1;
     }
-    console.log(`${isFail ? "FAIL " : ""}${label} code=${r.code} ${ms}ms settle=${how} ${r.stdout.replace(/\s+/g, " ").slice(0, isFail ? 400 : 100)}`);
-    const keep = isFail || !values["fail-traces"] || !goodKept;
+    console.log(`${isFail ? "FAIL " : vprobe ? "VPROBE " : ""}${label} code=${r.code} ${ms}ms settle=${how} ${r.stdout.replace(/\s+/g, " ").slice(0, isFail ? 400 : 100)}`);
+    const keep = isFail || vprobe || !values["fail-traces"] || !goodKept;
     if (!isFail) goodKept = true;
-    if (keep && existsSync(traceTmp)) cpSync(traceTmp, path.join(values.out, `${isFail ? "FAIL-" : ""}${label}.txt`));
+    if (keep && existsSync(traceTmp)) cpSync(traceTmp, path.join(values.out, `${isFail ? "FAIL-" : vprobe ? "VPROBE-" : ""}${label}.txt`));
     rmSync(traceTmp, { force: true });
   });
 } finally {

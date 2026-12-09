@@ -3251,3 +3251,60 @@ version was not read": the debugger `threads` request was sent (`tx debugger thr
 before StartCompiler's reply) and no reply had been read when the settle ended, 13 to 20 ms after done. In a passing
 run the reply comes within 1 ms. Traces: the other five `FAIL-*.txt` in `out/r59a/race/`. Not known: whether the
 reply comes later or never, and whether 24.0's 150 ms settle hid it.
+
+## The unread compiler version (r60a, 2026-12-09; a probe, no contract yet)
+
+**The probe.** `VersionProbe.twin` (`LR_VERSIONPROBE=1` with `--trace`): when the settle ends with no reply to
+`threads`, Session reads on for 2 s, then sends `threads` again (seq 7) and reads 2 s more, with the compiler's
+threads logged at each point (`ThreadProbe.Snap`, its new `Force` argument). `settle-loop.mjs --version-probe` sets
+it and keeps such a run's trace as `VPROBE-*.txt`; `jobs/version-probe.job.json` is compile-race with it.
+
+**The run.** `--param runs=1000`, run `20261209-184744-39908-4e77` (2,226 s, beside other sessions' jobs): 4,000
+compiles, none failed, 28 with no reply at the settle's end (traces in `out/r60a/vprobe/`). In all 28:
+
+- the reply came by itself, 29 to 179 ms after the request (29 30 34 35 36 36 44 47 47 47 47 49 59 61 63 67 76 78
+  84 84 86 100 103 107 112 118 138 179), 9 to 140 ms after the settle's end. The second request was never sent;
+- at the settle's end every thread of the compiler was waiting and no connection had bytes unread: the idle rule
+  cannot see this reply coming;
+- the reply's frame is 8 bytes longer than in a passing run (192 for 184; 196 for 188): it is the batch frame
+  (`ea ea ea ff`, length), which the compiler uses for what was queued behind a send still in progress. In a passing
+  run the reply is a plain frame in the same read as `compilationStarted 1`; in these the event came alone.
+
+So the request is not dropped and the reply is not lost: it waits in the compiler's send queue behind the
+`compilationStarted 1` event and leaves late. The delays are spread evenly up to about 120 ms, which reads as
+something that runs about every 100 ms (inference; the 138 and 179 were under load). 24.0's 150 ms settle hid all
+but the last.
+
+**Read in Ghidra** (BETA 1052 `twinBASIC_win64.dll`, `experiments/r60a/run-ghidra.cmd`, the script is 2c's
+`DecompAt2.java`; decompiles in `out/r60a/decomp-*.c`, the project kept in `%TEMP%\lr-r60a-ghidra`; names are
+Ghidra's, image base 0x180000000):
+
+- `FUN_1801cc9bc` registers the debugger's commands in a hash table (`FUN_1801cce38`; lookup `FUN_1801ccf00`);
+  `threads` is `FUN_1801c0a58`, which writes the body (`FUN_1803b9938`) and answers at once through
+  `FUN_18045e2e4` (the response text, then the connection's send, vtable + 0x30). Nothing is posted to another
+  thread: the handler runs where the request was read (`FUN_1800a0184`, the connection's message callback).
+- The send, `FUN_1800a0b10`: a lock-free list at connection + 0x90. An empty list takes the item and `WSASend`s
+  it; otherwise the item is pushed and the function returns.
+- The send's completion, `FUN_18009fa58` (called from the I/O worker loop `FUN_18046e64c`, a
+  `GetQueuedCompletionStatus` with no time limit): when other items are in the list it copies them into one batch
+  frame (0xffeaeaea) and sends that.
+- Every interleaving of the two that was tried by hand is correct, so the queue's logic does not lose or hold an
+  item. The delay is then in when the event's completion is handled, or in an earlier step (the request's read).
+  **Not found:** what holds it, and what runs every 100 ms. Not read yet: the connection's read path (vtable + 0x10,
+  re-armed by `FUN_1800a0fb0`, which the completion routine also calls), the 0xfffffffe packets that
+  `FUN_18045c4e4` posts to the port, and the 32-bit DLL.
+
+**Contract 27 (the owner: "Approved, 10s is fine"; and "We're done with Ghidra for this problem").** The settle
+waits for the reply when the request was sent: `CompileDone.SettleNow`'s third argument, `Owed` (cases
+`SettleNow_ReplyOwed_WaitsThoughIdle`, `SettleNow_ReplyOwedAtTheLimit_SettlesByTheLimit`); Session passes
+`threadsSent And Not threadsReplied`, and `ThreadsReply` stops the loop, so the wait ends at the reply and not at a
+tick. At the settle's limit the note says the compiler did not answer, and the version gate refuses as before. The
+relay does not ask for the version and passes nothing. The run on it: the compile-race job, `--param runs=1000`, run
+`20261209-192837-50548-cc31` (1,876 s): 4,000 compiles, none failed (the 28 of 4,000 before would exit 2 without the
+probe); 55 settled at their second look, the rest at the first. The traces of passing runs are not kept, so the run
+does not say how many of the 55 waited for the reply. The landing job on the same sources, run `20261209-195959-74880-844c`: 19 of 19.
+
+**The workaround as it was put to the owner:** the reply always comes, so a compile
+whose `threads` request was sent waits for the reply as an event, as it waits for done, with a limit to catch a
+compiler that never answers. Not supported: sending the request again (never needed), and sending it later (the
+page sends it where tblaunch does, and where the delay comes from is not known).

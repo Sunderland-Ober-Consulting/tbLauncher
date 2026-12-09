@@ -1,0 +1,24 @@
+' VersionProbe.twin: an experiment (r60a), not part of the contract. With LR_VERSIONPROBE=1 in the environment and
+' `--trace` on, a compile whose `threads` request has no reply when the settle ends does not end there: Session reads
+' on for two seconds, then sends `threads` again (seq 7) and reads for two more, with the compiler's threads logged at
+' each point. The questions (RESUME.md, 2026-12-09, "the unread compiler version"): does the first reply come later or
+' never, and does a second request get one reply, two (the first was held, not dropped) or none.
+Module VersionProbe
+
+    Private Declare PtrSafe Function VpGetEnvironmentVariableW Lib "kernel32" Alias "GetEnvironmentVariableW" (ByVal lpName As LongPtr, ByVal lpBuffer As LongPtr, ByVal nSize As Long) As Long
+
+    Private vpChecked As Boolean
+    Private vpOn As Boolean
+
+    ' True when LR_VERSIONPROBE=1 and the trace is on.
+    Public Function IsOn() As Boolean
+        If Not vpChecked Then
+            vpChecked = True
+            Dim v As String = String$(8, vbNullChar)
+            Dim n As Long = VpGetEnvironmentVariableW(StrPtr("LR_VERSIONPROBE"), StrPtr(v), 8)
+            vpOn = (n = 1 And Left$(v, 1) = "1")
+        End If
+        Return vpOn And Trace.IsOn()
+    End Function
+
+End Module

@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 27.0 (contract 27), 2026-12-09
+
+### Fixed
+
+- A compile no longer ends with exit 2, "the compiler's version was not read", when the compiler is late with its
+  version. tblaunch now waits for it. It happened about once in 150 compiles on a busy machine; such a compile now
+  takes up to 0.2 s longer.
+
 ## 26.0 (contract 26), 2026-12-09
 
 ### Fixed

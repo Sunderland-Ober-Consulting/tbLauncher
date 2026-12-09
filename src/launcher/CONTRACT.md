@@ -846,7 +846,7 @@ from that page, section 8 lists it.
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
 | compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
-| settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
+| settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`), and the reply to the `threads` request read, when the request was sent (version 27). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
 | build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
 | (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides | none |
@@ -1090,7 +1090,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 26.
+A build that reports none is version 1. The newest is 27.
+
+### Version 27 (2026-12-09)
+
+The settle waits for the compiler's version. Approved by the owner ("Approved, 10s is fine"), after r60a (NOTES.md,
+"The unread compiler version"): in 4,000 compiles of diag-load and diag-load-laa on lanes, 28 had no reply to the
+debugger channel's `threads` request when the settle ended, and so exited 2, "the compiler's version was not read".
+In all 28 the reply came by itself, 29 to 179 ms after the request, while every thread of the compiler was waiting
+and nothing was unread. Changes from version 26:
+
+- **Changed** (section 5, stage `settle`): when the `threads` request was sent, a compile is not settled before
+  its reply is read, whatever the reply holds. The settle's limit (10 s, `SETTLE_LIMIT_MS`) still ends it, with the
+  note `the compile settled by its limit (10 s after it was done): the compiler did not answer the request for its
+  version`; the version gate then refuses the compile as before (exit 2). A request that could not be sent is not
+  waited for. `compile`, `build`, `run` and `run --tests` follow it; the relay (`ide`) does not ask for the
+  version and is unchanged.
+- **tblaunch is 27.0** (`--version --json` has `"version":"27.0"`), and `contractVersion` is 27. No option, no exit
+  code, no event and no limit of `timeouts` changes.
 
 ### Version 26 (2026-12-09)
 

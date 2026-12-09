@@ -33,8 +33,13 @@ Module ThreadProbe
     End Function
 
     ' Logs one snapshot of Pid's threads to the trace, under Label.
-    Public Sub Snap(ByVal Label As String, ByVal Pid As Long, Optional ByVal Unread As String = "")
-        If Not IsOn() Then Exit Sub
+    ' Force: log without LR_THREADPROBE (VersionProbe's snapshots, r60a); the trace must still be on.
+    Public Sub Snap(ByVal Label As String, ByVal Pid As Long, Optional ByVal Unread As String = "", Optional ByVal Force As Boolean = False)
+        If Force Then
+            If Not Trace.IsOn() Then Exit Sub
+        ElseIf Not IsOn() Then
+            Exit Sub
+        End If
         Dim t0 As LongLong = Clock.NowTicks()
         Dim status As Long, need As Long
         If tpSize = 0 Then

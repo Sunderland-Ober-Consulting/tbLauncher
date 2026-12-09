@@ -194,6 +194,23 @@ Module CompileDoneTests
     End Sub
 
     [TestCase]
+    Public Sub SettleNow_ReplyOwed_WaitsThoughIdle()
+        ' r60a: the compiler is idle, nothing is unread, and its reply to `threads` has not left it yet
+        BeginDone
+        Assert.Strict.AreEqual CompileDone.SS_WAIT, CompileDone.SettleNow(CompileDone.IDLE_YES, 0, True)
+        Assert.Strict.AreEqual CompileDone.SS_IDLE, CompileDone.SettleNow(CompileDone.IDLE_YES, 0, False)
+        Clock.SetTestTicks 1000000 + 1000& * CompileDone.SETTLE_MS
+        Assert.Strict.AreEqual CompileDone.SS_WAIT, CompileDone.SettleNow(CompileDone.IDLE_UNKNOWN, 0, True)
+    End Sub
+
+    [TestCase]
+    Public Sub SettleNow_ReplyOwedAtTheLimit_SettlesByTheLimit()
+        BeginDone
+        Clock.SetTestTicks 1000000 + 1000& * CompileDone.SETTLE_LIMIT_MS
+        Assert.Strict.AreEqual CompileDone.SS_LIMIT, CompileDone.SettleNow(CompileDone.IDLE_YES, 0, True)
+    End Sub
+
+    [TestCase]
     Public Sub SettleNow_NotIdle_WaitsWhateverTheTime()
         BeginDone
         Clock.SetTestTicks 1000000 + 1000& * (CompileDone.SETTLE_LIMIT_MS - 1)

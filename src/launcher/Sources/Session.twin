@@ -225,7 +225,9 @@ Module Session
     ' (the reply to `threads`, which is sent right after StartCompiler).
     Private cp As CompilerProcess
     Private rVersion As String
+    Private Const OWED_CHECK_MS As Long = 250   ' the settle's wait when only the `threads` reply is owed
     Private threadsSent As Boolean
+    Private threadsReplied As Boolean    ' a reply to `threads` was read, with a version in it or not
 
     ' ---- the connections ---------------------------------------------------------------
 
@@ -400,6 +402,7 @@ Module Session
         rVersion = ""
         rStubCmd = ""
         threadsSent = False
+        threadsReplied = False
         rExit = 2
         rMessage = ""
         rFailed = False
@@ -596,7 +599,8 @@ Module Session
         End If
         ' Settle: the compiler publishes a file again when it instantiates a generic, after every source has published
         ' once. Keep reading until the compiler is idle and nothing it sent is unread (CompileDone.SettleNow); the
-        ' diagnostics are the latest of each file.
+        ' diagnostics are the latest of each file. Version 27: and until the reply to `threads` is read, when the
+        ' request was sent: an idle compiler can hold it up to 0.2 s (NOTES.md, r60a), and the version gate needs it.
         settling = True
         ' r58a (ThreadProbe.twin): snapshots at fixed points after done, before the window's own rounds
         If ThreadProbe.IsOn() Then
@@ -614,14 +618,23 @@ Module Session
         Do
             Dim idle As Long = CompilerIdle.IdleState(compilerPid)
             Dim unread As Long = SettleUnread()
-            settleHow = CompileDone.SettleNow(idle, unread)
+            Dim owed As Boolean = threadsSent And Not threadsReplied
+            settleHow = CompileDone.SettleNow(idle, unread, owed)
             settleChecks += 1
             If settleHow <> CompileDone.SS_WAIT Then Exit Do
-            If Trace.IsOn() Then Trace.Log "run settle check " & CStr(settleChecks) & ": " & CompilerIdle.IdleText() & ", " & CStr(unread) & " byte(s) unread, " & CStr(CompileDone.PublishEvents()) & " publishes so far"
-            Wait IIf(unread > 0, 1, CompileDone.IDLE_CHECK_MS)
+            If Trace.IsOn() Then Trace.Log "run settle check " & CStr(settleChecks) & ": " & CompilerIdle.IdleText() & ", " & CStr(unread) & " byte(s) unread, " & CStr(CompileDone.PublishEvents()) & " publishes so far" & IIf(owed, ", the threads reply owed", "")
+            If owed And unread = 0 And idle = CompileDone.IDLE_YES Then
+                ' only the reply is waited for: ThreadsReply stops the loop when it is read; the wait's limit is
+                ' there for the settle's own limit to be looked at
+                Wait OWED_CHECK_MS
+            Else
+                Wait IIf(unread > 0, 1, CompileDone.IDLE_CHECK_MS)
+            End If
             If rFailed Then Exit Sub
         Loop
-        If settleHow = CompileDone.SS_LIMIT Then
+        If settleHow = CompileDone.SS_LIMIT And threadsSent And Not threadsReplied Then
+            sNote "the compile settled by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after it was done): the compiler did not answer the request for its version"
+        ElseIf settleHow = CompileDone.SS_LIMIT Then
             sNote "the compile settled by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after it was done): " & CompilerIdle.IdleText() & " of the compiler"
         ElseIf settleHow = CompileDone.SS_QUIET Then
             sNote "the compile settled by its quiet time: Windows gave no answer about the compiler's threads"
@@ -642,6 +655,32 @@ Module Session
             Else
                 Trace.Log "settle late 0 publishes after done"
             End If
+        End If
+        ' r60a (VersionProbe.twin): no reply to `threads` yet. Read on, then ask again, and log what comes.
+        If VersionProbe.IsOn() And threadsSent And Len(rVersion) = 0 Then
+            Dim vpRound As Long
+            Dim vpStep As Long
+            ThreadProbe.Snap "vprobe settle-end", compilerPid, TpUnread(), True
+            For vpRound = 1 To 2
+                Dim vpT0 As LongLong = Clock.NowTicks()
+                For vpStep = 1 To 20
+                    Wait 100
+                    If rFailed Then Exit Sub
+                    If Len(rVersion) > 0 Then Exit For
+                Next
+                Dim vpMs As Long = CLng(Clock.TicksToUs(Clock.NowTicks() - vpT0) \ 1000)
+                Trace.Log "vprobe round " & CStr(vpRound) & ": " & IIf(Len(rVersion) > 0, "a reply within " & CStr(vpMs) & " ms", "no reply in " & CStr(vpMs) & " ms")
+                ThreadProbe.Snap "vprobe round " & CStr(vpRound), compilerPid, TpUnread(), True
+                If Len(rVersion) > 0 Then Exit For
+                If vpRound = 1 Then
+                    Dim vpSent As Boolean = WebSocket.SendText(chId(ccDebugger), "{""seq"":7,""type"":""request"",""command"":""threads"",""arguments"":{}}")
+                    Trace.Log "vprobe tx debugger threads seq=7 sent=" & CStr(vpSent)
+                End If
+            Next
+            ' a second reply, if the first request was held and not dropped, follows the first at once
+            Wait 300
+            If rFailed Then Exit Sub
+            Trace.Log "vprobe end"
         End If
         settling = False
         phase = PH_END
@@ -1350,6 +1389,11 @@ Oops:
     ' The reply to `threads`: {"body":{"threads":[{"id":0,"name":"COMPILER [Win32] v0.15.997"},
     ' {"id":102,"name":"MAIN_THREAD [IDLE]"}]}}. The first thread name that has a version gives it.
     Private Sub ThreadsReply(ByVal It As CodecItem)
+        ' the settle may be waiting for this reply alone (version 27)
+        If Not threadsReplied Then
+            threadsReplied = True
+            If settling And inRun Then WebSocket.StopLoop
+        End If
         If Len(rVersion) > 0 Then Exit Sub
         Dim body As JsonValue = It.JsonDoc.Find("body")
         If body Is Nothing Then Exit Sub
