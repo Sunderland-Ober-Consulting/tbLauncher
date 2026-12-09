@@ -3174,3 +3174,53 @@ was too starved to take in time.
 **Not covered:** one small project per case (1 or 2 files); no IDE relay (`RelayEvents.twin`, the same rule); a
 compile that publishes nothing (interface-extends-itself), where an idle rule could end today's wait for the timeout;
 the cost of a whole-system query per check (6 to 10 ms here), against a query of the compiler's threads alone.
+
+## The settle by the compiler's idleness (contract 25, 2026-12-09)
+
+The owner approved the rule r58a found ("The settle rule is approved"). What was built:
+
+- **`CompilerIdle.IdleState(pid)`** (`Sources/CompilerIdle.twin`): one `NtQuerySystemInformation(SystemProcessInformation)`,
+  `IDLE_YES` when every thread of the process is in state 5 or the process is not in the answer (it has ended),
+  `IDLE_NO`, or `IDLE_UNKNOWN` when the call fails. Public names of a module are global: `State` clashed with
+  `WebSocket.State` (TB5134), hence `IdleState` and `IdleText`. The buffer starts at 512 KB and grows to what the call
+  asks plus 64 KB.
+- **`CompileDone.SettleNow(idle, unread)`**: pure, as the rest of the module (the rule tests drive it with the test
+  clock): `SS_IDLE` when done, idle and nothing unread; `SS_QUIET` when Windows gave no answer and the quiet time of
+  contracts 1 to 24 has passed (150 ms, `SETTLE_MS`, kept for this); `SS_LIMIT` 10 s after done (`SETTLE_LIMIT_MS`);
+  else `SS_WAIT`. `SETTLE_MAX_ROUNDS` is gone.
+- **The order is the rule's:** the threads first, then the unread bytes. A compiler idle at the first look has sent
+  everything, so the second sees it.
+- **Unread:** `Tcp.TcpUnread` (`FIONREAD`); `WebSocket.Unread` adds a frame or message begun and, inside a handler, the
+  rest of the recv being fed (`FeedFrames` now leaves by `Exit Do`, so that count is cleared on every way out);
+  `Relay.RelayUnread` sums the compiler ends' sockets and their held bytes (`Sn`) for one relay.
+- **Session:** after done, a loop of check then `Wait` (1 ms while bytes are unread, else `IDLE_CHECK_MS` = 5 ms). The
+  trace has `run settle check N: ...` for each check that waits and `run settle end (P publishes, K check(s),
+  idle|quiet|limit)`. A settle by the limit or the quiet time adds a note to the result.
+- **Relay (`RelayEvents`):** the settle timer runs the same check; `done` starts it at 1 ms. Publishes and starts while
+  a round waits belong to it, as a start read after done always did. `settled` has `byQuiet` and `byLimit`; the
+  log's settle line keeps its wording ("compile settled (round N): ..."), with "by its quiet time" or "by its limit"
+  before the round when so. `trQuietFrom`, `QuietMs` and `SettleIfQuiet` are gone.
+- **The oracle** (`experiments/webview-ide/events-check.mjs`) cannot know when a compiler was idle, so it no longer
+  times the settles: it replays the rule over the event model's own order of starts, publishes and settles (the log's,
+  itself checked against the capture) and requires each done and settle line to say what the rule holds there.
+
+**Checks** (BETA 1052, beside z80js jobs):
+- the rule tests (`tests/rules/run.mjs`): all pass, six new `SettleNow` cases among them;
+- `jobs/settle-probe.job.json --set rule` (new; `settle-loop.mjs --no-probe`), run `20261209-094042`: generic-body-error
+  compile win32 and win64, build win32 and win64, compile with LLVM win64, 40 runs each: **0 false clean in 200, all
+  200 settled `idle`**; 42 checks waited (the compiler not idle, or the late publish still unread: seen as "0 of 46
+  thread(s) not waiting, 513 byte(s) unread" in the trial); the late publish read at most 20 ms after done (mean 2.7);
+- `jobs/webview-ide.job.json --set s4b`, run `20261209-094106`: 28 of 28, events-check included. The burst now settles
+  once a keystroke's compile (rounds 1 to 9 and on, where the quiet time joined them).
+
+- the full landing job, run `20261209-094317`: 18 of 19. `3-run`'s one finding, `VBFlexGrid/ClipboardAndArrays.md:178`
+  ("" for "AB"), is the machine's: the installed 24.0 failed it the same way minutes later, after passing it at 09:26.
+  The sample copies and pastes through the clipboard, which the window station shares with every program; nothing held
+  it open when looked at, and its owner was the Claude app (its latest copy). Not looked into further (the owner asked
+  for a quiet machine).
+
+**Installed** as 25.0 (the owner's word), with no run under Warden after it (the owner: "I want the machine quiet for
+the time being").
+
+**Not done:** the full webview-ide job; the main checkout's install; a compile that publishes nothing still waits for
+its compile limit (done never comes, so the settle never starts).

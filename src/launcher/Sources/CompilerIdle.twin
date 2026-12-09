@@ -1,0 +1,92 @@
+' CompilerIdle.twin: is the compiler idle? Every thread of its process waiting (state 5), as Windows says at this
+' moment: one NtQuerySystemInformation(SystemProcessInformation), the whole system's processes and threads, read for the
+' one process (IdleState; public names are global, hence the prefix). The settle rule (CompileDone.SettleNow,
+' contract 25) asks this first and then whether anything the
+' compiler sent is unread: a compiler idle at that moment has sent all it will send for the compile, so what it sent is
+' in the socket or being read (NOTES.md, r58a: in 320 runs, never idle with a publish still to come).
+'
+' The query is not cheap (6 to 10 ms on the dev box, busy) and takes no handle to the process, so no right is needed. In
+' a 32-bit tblaunch under WOW64 the answer comes in the 32-bit layout for every process, 64-bit ones included, so the
+' offsets follow the caller's pointer size. A process that is not in the answer has ended: it sends nothing more, so it
+' counts as idle.
+Module CompilerIdle
+
+    Private Declare PtrSafe Function CiNtQuerySystemInformation Lib "ntdll" Alias "NtQuerySystemInformation" (ByVal InfoClass As Long, ByVal Buffer As LongPtr, ByVal Length As Long, ByRef ReturnLength As Long) As Long
+
+    Private Const SPI_CLASS As Long = 5
+    Private Const STATUS_INFO_LENGTH_MISMATCH As Long = &HC0000004
+    Private Const THREAD_WAITING As Long = 5
+    Private Const FIRST_SIZE As Long = 524288
+    Private Const MAX_TRIES As Long = 5
+
+    #If Win64 Then
+        Private Const PID_OFF As Long = 80
+        Private Const SPI_SIZE As Long = 256
+        Private Const STI_SIZE As Long = 80
+        Private Const STATE_OFF As Long = 68
+    #Else
+        Private Const PID_OFF As Long = 68
+        Private Const SPI_SIZE As Long = 184
+        Private Const STI_SIZE As Long = 64
+        Private Const STATE_OFF As Long = 52
+    #End If
+
+    Private ciBuf() As Byte
+    Private ciSize As Long
+    Private ciLastThreads As Long
+    Private ciLastBusy As Long
+
+    ' CompileDone.IDLE_YES when every thread of Pid is waiting, or Pid has ended; IDLE_NO when one is not;
+    ' IDLE_UNKNOWN when Windows gave no answer (the rule then falls back on its quiet time).
+    Public Function IdleState(ByVal Pid As Long) As Long
+        ciLastThreads = 0
+        ciLastBusy = 0
+        If Pid = 0 Then Return CompileDone.IDLE_UNKNOWN
+        If ciSize = 0 Then
+            ciSize = FIRST_SIZE
+            ReDim ciBuf(ciSize - 1)
+        End If
+        Dim status As Long, need As Long, tries As Long
+        Do
+            status = CiNtQuerySystemInformation(SPI_CLASS, VarPtr(ciBuf(0)), ciSize, need)
+            If status <> STATUS_INFO_LENGTH_MISMATCH Then Exit Do
+            tries += 1
+            If tries >= MAX_TRIES Then Exit Do
+            ' the system grows between calls: room for some more
+            ciSize = need + 65536
+            ReDim ciBuf(ciSize - 1)
+        Loop
+        If status <> 0 Then Return CompileDone.IDLE_UNKNOWN
+
+        Dim off As Long = 0
+        Do
+            Dim nextOff As Long = I32(off)
+            If I32(off + PID_OFF) = Pid Then
+                Dim n As Long = I32(off + 4)
+                Dim i As Long
+                ciLastThreads = n
+                For i = 0 To n - 1
+                    If I32(off + SPI_SIZE + i * STI_SIZE + STATE_OFF) <> THREAD_WAITING Then ciLastBusy += 1
+                Next
+                If ciLastBusy = 0 Then Return CompileDone.IDLE_YES
+                Return CompileDone.IDLE_NO
+            End If
+            If nextOff = 0 Then Exit Do
+            off += nextOff
+        Loop
+        Return CompileDone.IDLE_YES
+    End Function
+
+    ' The latest IdleState's counts, for a trace or a note: the process's threads (0 when it was not found) and those
+    ' not waiting.
+    Public Function IdleText() As String
+        Return CStr(ciLastBusy) & " of " & CStr(ciLastThreads) & " thread(s) not waiting"
+    End Function
+
+    Private Function I32(ByVal Off As Long) As Long
+        Dim v As Long
+        RtlMoveMemory VarPtr(v), VarPtr(ciBuf(Off)), 4
+        Return v
+    End Function
+
+End Module

@@ -6,9 +6,10 @@
 ' use, so that all three agree:
 '   CompileDone   the fs tree (fs DownloadFolderStructure's reply), compilationStarted (debugger), each file's
 '                 textDocument/publishDiagnostics (language); done once every source has published since the latest
-'                 start, settled once SETTLE_MS pass with no further publish, timed by the batches' arrivals
-'                 (Relay.RelayEventTicks), not by when this module reads them (and never once the followed
-'                 compiler's connections have all closed: a compiler that dies before its settle does not settle);
+'                 start, settled once the compiler is idle and nothing it sent is unread (CompileDone.SettleNow,
+'                 asked every IDLE_CHECK_MS by the settle timer: CompilerIdle.IdleState, then Relay.RelayUnread), and
+'                 never once the followed compiler's connections have all closed (a compiler that dies before its
+'                 settle does not settle);
 '   BuildLogRule  the console lines (debugger output events) between the page's doBuild request and its response.
 ' The events go to the log ("ev" lines), the oracle being the same run's --wire log read with tblaunch decode
 ' (experiments/webview-ide/events-check.mjs), and with --script to the script too (Runner.RunRelayEvent). Nothing here
@@ -66,7 +67,6 @@ Module RelayEvents
     Private trSettled As Boolean
     Private trRounds As Long          ' settle checks of this round
     Private trTimer As LongPtr
-    Private trQuietFrom As LongLong   ' the arrival of the publish that made the round done, or of its latest late one
     Private trOrphanTimer As LongPtr  ' the followed relay has no connection open: is its compiler still running?
     Private trOrphanChecks As Long
     Private trKeptFull As Boolean     ' the kept publishes reached MAX_KEPT_PUBS this round (logged once)
@@ -188,7 +188,7 @@ Module RelayEvents
         If RelayIx = trRelay And trOrphanTimer <> 0 Then
             StopOrphanTimer
             RevLog trPid, "a connection opens again on the followed compiler: it is followed on"
-            If CompileDone.IsDone() And Not trSettled Then StartTimer CompileDone.SETTLE_MS
+            If CompileDone.IsDone() And Not trSettled Then StartTimer CompileDone.IDLE_CHECK_MS
         End If
         evOpen(K) = True
         evRelay(K) = RelayIx
@@ -466,7 +466,8 @@ Module RelayEvents
 
     Private Sub Started(ByVal Pid As Long, ByVal IdText As String)
         Dim i As Long
-        SettleIfQuiet
+        ' a start while the round waits for its settle belongs to it, as a start read after done does
+        ' (CompileDone.NoteStarted): the round settles when the compiler is next idle
         If trSettled Then
             ' a new compile: the rule starts afresh, with the tree and what was published since the settle
             StopTimer
@@ -500,11 +501,10 @@ Module RelayEvents
         End If
         RevLog Pid, "publishDiagnostics " & u.StrValue & " (" & CStr(nd) & " diagnostic(s))"
         If Not Tracked Then Exit Sub
-        SettleIfQuiet
+        ' a publish while the round waits for its settle is a late one of the round: the compiler was not idle, or
+        ' this was unread
         If trSettled Then KeepPublish Pid, u.StrValue, p
-        Dim wasDone As Boolean = CompileDone.IsDone() And Not trSettled
         CompileDone.NotePublished u.StrValue, p
-        If wasDone Then trQuietFrom = Relay.RelayEventTicks()
         Check Pid
     End Sub
 
@@ -545,16 +545,9 @@ Module RelayEvents
         RevLog Pid, "compile done (round " & CStr(trRound) & "): " & CStr(CompileDone.SourceCount()) & " source(s) published since compilationStarted " & LatestStart() & "; " & ProblemsText()
         Runner.RunRelayEvent "done", Pid, RoundMembers()
         trRounds = 0
-        trQuietFrom = Relay.RelayEventTicks()
-        StartTimer CompileDone.SETTLE_MS - QuietMs(Clock.NowTicks())
+        ' the first check as soon as this batch's handlers have returned
+        StartTimer 1
     End Sub
-
-    ' The settle's quiet time at At (Clock.NowTicks): since the arrival of the publish that made the round done, or of
-    ' its latest late one. Arrivals, not the times this module reads them: the event model may take a while over one
-    ' batch (the runner's posts), and the page had the batch whole when it arrived.
-    Private Function QuietMs(ByVal At As LongLong) As Long
-        Return CLng(Clock.TicksToUs(At - trQuietFrom) \ 1000)
-    End Function
 
     Private Function LatestStart() As String
         If CompileDone.StartCount() = 0 Then Return "none"
@@ -609,40 +602,33 @@ Module RelayEvents
         If idEvent <> trTimer Then Exit Sub
         trTimer = 0
         On Error GoTo Failed
-        If revOff Or trRelay < 0 Or Not CompileDone.IsDone() Then Exit Sub
-        Dim quiet As Long = QuietMs(Clock.NowTicks())
+        If revOff Or trRelay < 0 Or trSettled Or Not CompileDone.IsDone() Then Exit Sub
         trRounds += 1
-        If quiet >= CompileDone.SETTLE_MS Then
-            Settle
-        ElseIf trRounds >= CompileDone.SETTLE_MAX_ROUNDS Then
-            trSettled = True
-            trKeptCount = 0
-            RevLog trPid, "compile settled by the round limit (round " & CStr(trRound) & ", " & CStr(trRounds) & " checks): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
-            Runner.RunRelayEvent "settled", trPid, RoundMembers() & ",""byLimit"":true"
-        Else
-            StartTimer CompileDone.SETTLE_MS - quiet
-        End If
+        ' the compiler's state first, then what is unread: what an idle compiler sent is in the sockets by then
+        Dim idle As Long = CompilerIdle.IdleState(trPid)
+        Dim unread As Long = Relay.RelayUnread(trRelay)
+        Select Case CompileDone.SettleNow(idle, unread)
+            Case CompileDone.SS_IDLE
+                Settle ""
+            Case CompileDone.SS_QUIET
+                Settle "by its quiet time, Windows having given no answer about the compiler's threads", ",""byQuiet"":true"
+            Case CompileDone.SS_LIMIT
+                Settle "by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after it was done, " & CompilerIdle.IdleText() & ")", ",""byLimit"":true"
+            Case Else
+                StartTimer IIf(unread > 0, 1, CompileDone.IDLE_CHECK_MS)
+        End Select
         Exit Sub
     Failed:
         RevStop "the settle check"
     End Sub
 
-    ' A start or a publish that arrived once the settle's quiet time had passed comes after the settle, though the timer
-    ' has not run yet (a busy thread serves WM_TIMER late): settle first, so the round does not depend on the timer's
-    ' lag. With no settle timer running (the followed relay's connections all closed) nothing settles.
-    Private Sub SettleIfQuiet()
-        If trTimer = 0 Or trSettled Then Exit Sub
-        If Not CompileDone.IsDone() Then Exit Sub
-        If QuietMs(Relay.RelayEventTicks()) < CompileDone.SETTLE_MS Then Exit Sub
-        StopTimer
-        Settle
-    End Sub
-
-    Private Sub Settle()
+    ' How is "" when the compiler was idle with nothing unread, else the reason; Extra adds members to the runner's
+    ' settled event.
+    Private Sub Settle(ByVal How As String, Optional ByVal Extra As String = "")
         trSettled = True
         trKeptCount = 0
-        RevLog trPid, "compile settled (round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
-        Runner.RunRelayEvent "settled", trPid, RoundMembers()
+        RevLog trPid, "compile settled " & IIf(Len(How) = 0, "", How & " ") & "(round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
+        Runner.RunRelayEvent "settled", trPid, RoundMembers() & Extra
     End Sub
 
     ' ================================================================================

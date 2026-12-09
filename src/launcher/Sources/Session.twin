@@ -595,8 +595,8 @@ Module Session
             Exit Sub
         End If
         ' Settle: the compiler publishes a file again when it instantiates a generic, after every source has published
-        ' once. Keep reading until CompileDone.SETTLE_MS pass since the compile was done or since the latest publish
-        ' after it, whichever is later; the diagnostics are the latest of each file.
+        ' once. Keep reading until the compiler is idle and nothing it sent is unread (CompileDone.SettleNow); the
+        ' diagnostics are the latest of each file.
         settling = True
         ' r58a (ThreadProbe.twin): snapshots at fixed points after done, before the window's own rounds
         If ThreadProbe.IsOn() Then
@@ -608,14 +608,24 @@ Module Session
                 ThreadProbe.Snap "at+" & CStr(tpAt), compilerPid, TpUnread()
             Next
         End If
-        Dim settleRound As Long
-        For settleRound = 1 To CompileDone.SETTLE_MAX_ROUNDS
-            Dim quietMs As Long = CompileDone.SettleQuietMs()
-            If quietMs >= CompileDone.SETTLE_MS Then Exit For
-            If Trace.IsOn() Then Trace.Log "run settle settleRound " & CStr(settleRound) & " begin (" & CStr(CompileDone.PublishEvents()) & " publishes so far, quiet " & CStr(quietMs) & " ms)"
-            Wait CompileDone.SETTLE_MS - quietMs
+        ' the compiler's state first, then what is unread: what an idle compiler sent is in the socket by then
+        Dim settleHow As Long
+        Dim settleChecks As Long
+        Do
+            Dim idle As Long = CompilerIdle.IdleState(compilerPid)
+            Dim unread As Long = SettleUnread()
+            settleHow = CompileDone.SettleNow(idle, unread)
+            settleChecks += 1
+            If settleHow <> CompileDone.SS_WAIT Then Exit Do
+            If Trace.IsOn() Then Trace.Log "run settle check " & CStr(settleChecks) & ": " & CompilerIdle.IdleText() & ", " & CStr(unread) & " byte(s) unread, " & CStr(CompileDone.PublishEvents()) & " publishes so far"
+            Wait IIf(unread > 0, 1, CompileDone.IDLE_CHECK_MS)
             If rFailed Then Exit Sub
-        Next
+        Loop
+        If settleHow = CompileDone.SS_LIMIT Then
+            sNote "the compile settled by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after it was done): " & CompilerIdle.IdleText() & " of the compiler"
+        ElseIf settleHow = CompileDone.SS_QUIET Then
+            sNote "the compile settled by its quiet time: Windows gave no answer about the compiler's threads"
+        End If
         ' r58a: the window has ended; read a second more, to see any publish the window would have missed
         If ThreadProbe.IsOn() Then
             ThreadProbe.Snap "window-end", compilerPid, TpUnread()
@@ -626,7 +636,7 @@ Module Session
             Trace.Log "tprobe missed " & CStr(CompileDone.PublishEvents() - tpPubs) & " publish(es) after the window"
         End If
         If Trace.IsOn() Then
-            Trace.Log "run settle end (" & CStr(CompileDone.PublishEvents()) & " publishes, " & CStr(settleRound) & " settleRound(s))"
+            Trace.Log "run settle end (" & CStr(CompileDone.PublishEvents()) & " publishes, " & CStr(settleChecks) & " check(s), " & Choose(settleHow + 1, "waiting", "idle", "quiet", "limit") & ")"
             If CompileDone.LateCount() > 0 Then
                 Trace.Log "settle late " & CStr(CompileDone.LateCount()) & " publish(es) after done, the last " & MsBetween(CompileDone.DoneTicks(), CompileDone.LateTicks()) & " ms after"
             Else
@@ -1690,6 +1700,17 @@ Oops:
         If tpWasDone Then ThreadProbe.Snap "pub-after-done", compilerPid, TpUnread()
         TrkCheck
     End Sub
+
+    ' The settle rule's "nothing unread": what the compiler sent on any of the four connections that no handler has had
+    ' whole yet (WebSocket.Unread).
+    Private Function SettleUnread() As Long
+        Dim n As Long
+        Dim ch As Long
+        For ch = 0 To 3
+            If chId(ch) <> 0 Then n += WebSocket.Unread(chId(ch))
+        Next
+        Return n
+    End Function
 
     ' r58a (ThreadProbe.twin): what each connection has received and tblaunch has not handled yet.
     Private Function TpUnread() As String

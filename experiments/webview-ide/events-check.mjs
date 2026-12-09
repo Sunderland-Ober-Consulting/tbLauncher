@@ -258,15 +258,25 @@ for (const pid of pids) {
     walk(w.tree, "", false, files, sources);
     const t = `fs tree: ${sources.size} source(s), ${files.size} file(s)`;
     check(seq(pid, /^fs tree: /)[0] === t, `${tag}: ${t}`);
-    // The rounds, read from the capture by the rule as CompileDone.twin and RelayEvents.twin state it: a compile is
-    // done once every source has published since its latest start (what was published before the first start counts
-    // for it; a second start before done empties the publishes); a start after the settle (150 ms with no publish
-    // after done) is a new round, which counts the publishes read since then.
-    // At the settle the problems are the latest publish of each file (late ones included), and the late count is the
-    // publishes read after done.
-    const SETTLE_MS = 150;
+    // The rounds, by the rule as CompileDone.twin and RelayEvents.twin state it: a compile is done once every source
+    // has published since its latest start (what was published before the first start counts for it; a second start
+    // before done empties the publishes); a start after the settle is a new round, which counts the publishes read
+    // since then. At the settle the problems are the latest publish of each file (late ones included), and the late
+    // count is the publishes read after done.
+    // When a round settles (contract 25) is the compiler's state, which the capture does not hold: the compiler idle
+    // and nothing unread (r58a). So the rule is replayed over the event model's own order of starts, publishes and
+    // settles, as the log has them (that order is the capture's: checked just above), and every done and settle line
+    // must say what the rule holds at that point. Whether a settle came too early is r58a's question, not this check's.
     const expect = [];
     const expectSettle = [];
+    const timeline = [];
+    for (const e of ev) {
+      if (e.pid !== pid) continue;
+      let m;
+      if ((m = /^compilationStarted (\S+)/.exec(e.text))) timeline.push({ kind: "start", id: m[1] });
+      else if ((m = /^publishDiagnostics (.*) \((\d+) diagnostic\(s\)\)$/.exec(e.text))) timeline.push({ kind: "pub", uri: m[1], n: Number(m[2]) });
+      else if ((m = /^compile settled (.*?)\(round /.exec(e.text))) timeline.push({ kind: "settle", how: m[1] });
+    }
     const problems = (m) => {
       let d = 0;
       let f = 0;
@@ -284,14 +294,17 @@ for (const pid of pids) {
     let done = false;
     let calm = false;
     let late = 0;
-    let quietFrom = 0;
-    // EC_TIMELINE=1: the capture's starts and publishes as the rule reads them, in ms
-    if (process.env.EC_TIMELINE) for (const x of w.timeline) console.log(`   tl ${x.t.toFixed(1)} ${x.kind} ${x.kind === "start" ? x.id : `${x.uri} (${x.n})`}`);
-    for (const x of w.timeline) {
-      if (done && !calm && x.t - quietFrom >= SETTLE_MS) {
-        calm = true;
-        after = new Map();
-        expectSettle.push(`compile settled (round ${round}): ${late} late publish(es); ${problems(cur)}`);
+    // EC_TIMELINE=1: the starts, publishes and settles as the rule reads them
+    if (process.env.EC_TIMELINE) for (const x of timeline) console.log(`   tl ${x.kind} ${x.kind === "start" ? x.id : x.kind === "pub" ? `${x.uri} (${x.n})` : x.how}`);
+    for (const x of timeline) {
+      if (x.kind === "settle") {
+        // a settle before done, or a second one, is the log's mistake: the expected list then lacks it
+        if (done && !calm) {
+          calm = true;
+          after = new Map();
+          expectSettle.push(`compile settled ${x.how}(round ${round}): ${late} late publish(es); ${problems(cur)}`);
+        }
+        continue;
       }
       if (x.kind === "start") {
         if (calm) {
@@ -305,19 +318,16 @@ for (const pid of pids) {
         if (!done) starts.push(x.id);
       } else if (calm) after.set(x.uri, x.n);
       else if (done) {
-        quietFrom = x.t;
         late++;
         cur.set(x.uri, x.n);
       } else cur.set(x.uri, x.n);
       if (!done && starts.length > 0 && [...sources].every((s) => cur.has(s))) {
         done = true;
         late = 0;
-        quietFrom = x.t;
         expect.push(`compile done (round ${round}): ${sources.size} source(s) published since compilationStarted ${starts[starts.length - 1]}; ${problems(cur)}`);
       }
     }
-    // the last round settles after the capture's last event
-    if (done && !calm) expectSettle.push(`compile settled (round ${round}): ${late} late publish(es); ${problems(cur)}`);
+    // a round done and never settled in the log: its compiler ended first (compilerEnded), or the run did
     const doneLines = seq(pid, /^compile done /);
     check(same(doneLines, expect), `${tag}: ${doneLines.length} compile round(s) done in the log, ${expect.length} by the capture ${firstDiff(doneLines, expect)}`);
     for (const d of doneLines) console.log(`       ${d}`);

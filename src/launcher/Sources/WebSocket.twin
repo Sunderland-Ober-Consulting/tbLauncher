@@ -284,19 +284,34 @@ Module WebSocket
         Return conns(i).State
     End Function
 
-    ' r58a (ThreadProbe.twin): "<socket bytes unread>+<bytes received and not yet handled>": those of a frame or
-    ' message begun and not yet whole, and, when a handler of this connection is running, the rest of the recv it came
-    ' in. "-" for a connection that is gone.
+    ' The bytes the server sent on Id that no handler has had whole yet: those in the socket (FIONREAD), those of a
+    ' frame or message begun and not yet whole, and, when a handler of this connection is running, the rest of the recv
+    ' it came in. 0 for a connection that is gone. The settle rule's "nothing unread" (CompileDone.SettleNow).
     Private tpFeedConn As Long = -1
     Private tpFeedLeft As Long
+    Public Function Unread(ByVal Id As Long) As Long
+        Dim i As Long = Slot(Id)
+        If i < 0 Then Return 0
+        If conns(i).TcpId = 0 Then Return 0
+        Dim n As Long = TcpUnread(conns(i).TcpId)
+        If n < 0 Then n = 0
+        Return n + PartBytes(i)
+    End Function
+
+    Private Function PartBytes(ByVal i As Long) As Long
+        Dim part As Long = conns(i).HdrLen + conns(i).MsgLen
+        If conns(i).InPayload Then part += conns(i).FrameGot
+        If tpFeedConn = i Then part += tpFeedLeft
+        Return part
+    End Function
+
+    ' r58a (ThreadProbe.twin): Unread's two parts, "<socket bytes>+<received, not yet handled>"; "-" for a connection
+    ' that is gone.
     Public Function UnreadText(ByVal Id As Long) As String
         Dim i As Long = Slot(Id)
         If i < 0 Then Return "-"
         If conns(i).TcpId = 0 Then Return "-"
-        Dim part As Long = conns(i).HdrLen + conns(i).MsgLen
-        If conns(i).InPayload Then part += conns(i).FrameGot
-        If tpFeedConn = i Then part += tpFeedLeft
-        Return CStr(TcpUnread(conns(i).TcpId)) & "+" & CStr(part)
+        Return CStr(TcpUnread(conns(i).TcpId)) & "+" & CStr(PartBytes(i))
     End Function
 
     ' Proc.NowTicks values: when the TCP connection was made, and when the 101
@@ -790,11 +805,12 @@ Oops:
         Dim pos As Long = 0
         Dim b As Byte
         Dim take As Long
+        ' for Unread: while a handler runs, the rest of this recv is received and not yet handled
         tpFeedConn = i
         Do While pos < n
             tpFeedLeft = n - pos
-            If conns(i).CloseRecv Then Exit Sub
-            If conns(i).State <> WS_OPEN And conns(i).State <> WS_CLOSING Then Exit Sub
+            If conns(i).CloseRecv Then Exit Do
+            If conns(i).State <> WS_OPEN And conns(i).State <> WS_CLOSING Then Exit Do
             If Not conns(i).InPayload Then
                 GetMem1 p + pos, b
                 pos += 1
@@ -803,7 +819,7 @@ Oops:
                 tpFeedLeft = n - pos
                 If conns(i).HdrLen >= 2 Then
                     If conns(i).HdrLen >= HeaderSize(conns(i).HdrBuf(1)) Then
-                        If Not BeginFrame(i) Then Exit Sub
+                        If Not BeginFrame(i) Then Exit Do
                     End If
                 End If
             Else
@@ -818,10 +834,11 @@ Oops:
                 pos += take
                 tpFeedLeft = n - pos
                 If conns(i).FrameGot >= conns(i).FrameLen Then
-                    If Not EndFrame(i) Then Exit Sub
+                    If Not EndFrame(i) Then Exit Do
                 End If
             End If
         Loop
+        tpFeedConn = -1
         tpFeedLeft = 0
     End Sub
 

@@ -48,6 +48,22 @@
               "--project", "llvm-for-step-constant",
               "--out", "{out}\\traces", "--cmd", "build", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
 
+    { "name": "rule-compile-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--no-probe",
+              "--out", "{out}\\rule", "--cmd", "compile", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "rule-compile-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--no-probe",
+              "--out", "{out}\\rule", "--cmd", "compile", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "rule-build-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--no-probe",
+              "--out", "{out}\\rule", "--cmd", "build", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "rule-build-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--no-probe",
+              "--out", "{out}\\rule", "--cmd", "build", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "rule-compile-llvm-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4], "uses": ["llvm-cache"],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--llvm", "--no-probe",
+              "--out", "{out}\\rule", "--cmd", "compile", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+
     { "name": "analyze", "plain": true, "cwd": "..",
       "after": [{ "name": "compile-win32", "ended": true }, { "name": "compile-win64", "ended": true },
                 { "name": "build-win32", "ended": true }, { "name": "build-win64", "ended": true },
@@ -56,7 +72,11 @@
       "run": ["node", "experiments/r58a/analyze.mjs", "{out}\\traces", "--json", "{out}\\analysis.json"] }
   ],
   "sets": {
-    "plain": { "exclude": ["compile-llvm-win32", "compile-llvm-win64", "compile-llvm-clean", "build-llvm-clean"] },
-    "llvm": { "exclude": ["compile-win32", "compile-win64", "build-win32", "build-win64"] }
+    "plain": { "exclude": ["compile-llvm-win32", "compile-llvm-win64", "compile-llvm-clean", "build-llvm-clean",
+                           "rule-compile-win32", "rule-compile-win64", "rule-build-win32", "rule-build-win64", "rule-compile-llvm-win64"] },
+    "llvm": { "exclude": ["compile-win32", "compile-win64", "build-win32", "build-win64",
+                          "rule-compile-win32", "rule-compile-win64", "rule-build-win32", "rule-build-win64", "rule-compile-llvm-win64"] },
+    "rule": { "exclude": ["compile-win32", "compile-win64", "build-win32", "build-win64",
+                          "compile-llvm-win32", "compile-llvm-win64", "compile-llvm-clean", "build-llvm-clean", "analyze"] }
   }
 }

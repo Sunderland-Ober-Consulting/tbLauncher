@@ -7,6 +7,16 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 25.0 (contract 25), 2026-12-09
+
+### Changed
+
+- A compile is over when the compiler is idle and everything it sent has been read, not when 150 ms pass with
+  nothing new: a busy machine can hold a compiler up longer than any fixed wait, and a quiet one no longer waits for
+  nothing. A compile that is not over 10 s after its last file published ends as it is, with a note.
+- `tblaunch ide`'s relay settles its compile rounds by the same rule. A `settled` event can now say `byQuiet: true`,
+  when Windows gave no answer about the compiler and the old 150 ms rule was used.
+
 ## 24.0 (contract 24), 2026-12-09
 
 ### Changed

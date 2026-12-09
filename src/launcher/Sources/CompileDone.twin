@@ -1,7 +1,8 @@
 ' CompileDone.twin: the compile-done rule, as the IDE page applies it. The compile is done when every source file
 ' (the fs channel's folder tree, ReadTree) has published its diagnostics (the language channel's
 ' textDocument/publishDiagnostics, NotePublished) since the latest compilationStarted (the debugger channel's event,
-' NoteStarted); after that, the settle window (SETTLE_MS, SettleQuietMs) waits for a late publish. The state is the
+' NoteStarted); after that, the settle (SettleNow) waits for a late publish until the compiler is idle and nothing it
+' sent is unread. The state is the
 ' latest diagnostics of each file, which are the problems panel's rows (Session.BuildRows). A later compilationStarted
 ' does not forget them (contract 19): the page keeps each file's latest publish on its tree node (main.js,
 ' event_textDocument_publishDiagnostics sets cachedDiagnostics; event_compilationStarted clears nothing), and an
@@ -14,13 +15,28 @@
 ' traces or sends: the caller does, and the rule is a function of the events and the clock (Clock.NowTicks).
 Module CompileDone
 
-    ' After every source has published, the compile gets this long with no further publish before it counts as done:
-    ' the compiler publishes a file again when it instantiates a generic (NOTES.md, "generic-body-error false clean").
-    ' The late publish comes 0.07 to 1.5 ms after the others (r13a); the window only has to outlast the compiler being
-    ' descheduled between two publishes, so 150 ms (the owner's choice, 2026-10-16) is half of tbbuild's EARLY_QUIET_MS
-    ' (the docs repo's scripts/lib/tb-ide.mjs, waitForCompile), the same rule with a page to agree with.
+    ' The settle (contract 25; NOTES.md, r58a). After every source has published, the compiler may still publish a file
+    ' again, when it instantiates a generic (NOTES.md, "generic-body-error false clean"). No message says the compile is
+    ' over, so the rule asks the compiler's process instead: the compile is settled once every thread of it is waiting
+    ' (CompilerIdle.IdleState) and then nothing it sent is unread, which no wall-clock window can say on a busy machine. A
+    ' caller looks again every IDLE_CHECK_MS while that is not so, at once while bytes are unread. When Windows gives
+    ' no answer the rule falls back on the quiet time of contracts 1 to 24: SETTLE_MS with no publish. A compile not
+    ' settled SETTLE_LIMIT_MS after it was done is settled anyway (a thread that never rests), and the caller says so.
     Public Const SETTLE_MS As Long = 150
-    Public Const SETTLE_MAX_ROUNDS As Long = 20
+    Public Const IDLE_CHECK_MS As Long = 5
+    Public Const SETTLE_LIMIT_MS As Long = 10000
+
+    ' What CompilerIdle.IdleState answers.
+    Public Const IDLE_NO As Long = 0
+    Public Const IDLE_YES As Long = 1
+    Public Const IDLE_UNKNOWN As Long = -1
+
+    ' What SettleNow answers: not yet; settled because the compiler is idle and nothing is unread; settled by the quiet
+    ' time, Windows having given no answer; settled by SETTLE_LIMIT_MS.
+    Public Const SS_WAIT As Long = 0
+    Public Const SS_IDLE As Long = 1
+    Public Const SS_QUIET As Long = 2
+    Public Const SS_LIMIT As Long = 3
 
     Private cdSrcUri() As String
     Private cdSrcCount As Long
@@ -171,11 +187,24 @@ Module CompileDone
     End Function
 
     ' How long no publish has come since the compile was done or since the latest publish after it, whichever is
-    ' later. The compile is settled once this reaches SETTLE_MS.
+    ' later: the quiet time, which settles the compile only when Windows gives no answer about the compiler.
     Public Function SettleQuietMs() As Long
         Dim lastEvent As LongLong = cdDoneTicks
         If cdLateTicks > lastEvent Then lastEvent = cdLateTicks
         Return CLng(Clock.TicksToUs(Clock.NowTicks() - lastEvent) \ 1000)
+    End Function
+
+    ' Whether the done compile is settled now (an SS_ constant), given the compiler's state, asked first
+    ' (CompilerIdle.IdleState: IDLE_YES, IDLE_NO or IDLE_UNKNOWN), and then the bytes it sent that are not read yet: the
+    ' compile is settled when the compiler is idle and nothing is unread. Not done: SS_WAIT.
+    Public Function SettleNow(ByVal Idle As Long, ByVal Unread As Long) As Long
+        If Not cdIsDone Then Return SS_WAIT
+        If Unread = 0 Then
+            If Idle = IDLE_YES Then Return SS_IDLE
+            If Idle = IDLE_UNKNOWN And SettleQuietMs() >= SETTLE_MS Then Return SS_QUIET
+        End If
+        If Clock.TicksToUs(Clock.NowTicks() - cdDoneTicks) \ 1000 >= SETTLE_LIMIT_MS Then Return SS_LIMIT
+        Return SS_WAIT
     End Function
 
     ' What a compile that never finished was waiting for: the latest compilationStarted, the number of sources and the

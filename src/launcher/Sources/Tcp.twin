@@ -347,7 +347,8 @@ Module Tcp
         Return socks(i).SqLen - socks(i).SqPos
     End Function
 
-    ' r58a (ThreadProbe.twin): the bytes the socket has received that nobody has read yet (FIONREAD); -1 for no socket.
+    ' The bytes the socket has received that nobody has read yet (FIONREAD); -1 for no socket or when Winsock says no.
+    ' The settle rule's "nothing unread" (CompileDone.SettleNow).
     Private Declare PtrSafe Function TpIoctlSocket Lib "ws2_32" Alias "ioctlsocket" (ByVal s As LongPtr, ByVal cmd As Long, ByRef argp As Long) As Long
     Public Function TcpUnread(ByVal Id As Long) As Long
         Dim i As Long = Slot(Id)

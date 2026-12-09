@@ -596,8 +596,10 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   - `compilerEnded` with `why` (the page ended it; its last connection closed and it has exited; or its connections
     all closed and it still ran after 5 s);
   - `done` and `settled` with `round` (0 for the project's first compile, then one more each compile), `problems` and
-    `files` (the problems panel's count); `settled` has `byLimit: true` when the settle's round limit, not its
-    quiet time (section 5), ended it. A round whose compiler ends first gets `compilerEnded` and no `settled`;
+    `files` (the problems panel's count); `settled` has `byLimit: true` when the settle's limit ended it, and
+    `byQuiet: true` when its quiet time did, Windows having given no answer about the compiler's threads (section 5,
+    stage `settle`; before version 25 the settle was the quiet time, and `byLimit` its round limit). A round whose
+    compiler ends first gets `compilerEnded` and no `settled`;
   - `console` with `text` (each console line), `build` with `verdict` (`built`, `failed`, `refused`, `notStarted`)
     and `detail`, `ev` with `text` (each `ev` line of the log);
   - `modelStopped` with `where` and `error`: the event model stopped on an error of its own; no relay event follows
@@ -844,7 +846,7 @@ from that page, section 8 lists it.
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
 | compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted`; then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
-| settle | the compile's end, or the latest late publish | 150 ms with no further publish (`SETTLE_MS`), at most 20 rounds | 150 ms | fixed | none: the rows are the latest of each file | R1, as compile |
+| settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
 | build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
 | (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides | none |
@@ -1088,7 +1090,28 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 24.
+A build that reports none is version 1. The newest is 25.
+
+### Version 25 (2026-12-09)
+
+The settle waits for the compiler to be idle, not for a quiet time. Asked for by the owner ("The settle rule is
+approved"), after r58a (NOTES.md, "Is the compiler idle when its compile is over?"): on a machine that is never quiet
+a wall-clock window says nothing, and in 320 runs (compile, build and LLVM, win32 and win64, beside other jobs) the
+compiler was never idle, with nothing unread, while a publish of its compile was still to come. Changes from
+version 24:
+
+- **Changed** (section 5, stage `settle`): once every source has published, the compile is settled when every thread
+  of the compiler's process is waiting (one `NtQuerySystemInformation`, `CompilerIdle.IdleState`) and then nothing the
+  compiler sent is unread on any of the four channels: in the sockets, or received and not yet whole. tblaunch looks
+  again every 5 ms while that is not so, and at once while bytes are unread. A compile not settled 10 s after it was
+  done settles as it is, with a note; when Windows gives no answer about the threads, the settle is the quiet time of
+  versions 1 to 24 (150 ms with no publish), with a note. A compile settles sooner than before: it no longer waits
+  150 ms after its last publish.
+- **Changed** (section 2.8, the relay's events): the relay's rounds settle by the same rule, checked by the settle
+  timer. `settled` has `byQuiet: true` for the quiet time; `byLimit: true` is the 10 s limit, no longer a count of
+  rounds. A typing burst whose compiles each end idle settles once a compile, where the quiet time joined them.
+- **tblaunch is 25.0** (`--version --json` has `"version":"25.0"`), and `contractVersion` is 25. No option, no exit
+  code and no limit of `timeouts` changes.
 
 ### Version 24 (2026-12-09)
 
@@ -1097,7 +1120,7 @@ The load stage's default limit is 20 s. Asked for by the owner ("Yes please"), a
 to 20 s, at the owner's word: quiet, the load stage takes about 0.16 s; under a Warden above its lane budget it took
 over 5.8 s, and the Linux half's plain LoadLibrary baselines ran out of time there. Changes from version 23:
 
-- **Changed** (section 6, the table of limits; section 2, exit code 2): `load` defaults to 20 s. A `--harness` file's
+- **Changed** (section 5, the table of limits; section 2, exit code 2): `load` defaults to 20 s. A `--harness` file's
   `load` still wins; the docs repo's says 20. Every other limit is unchanged.
 - **tblaunch is 24.0** (`--version --json` has `"version":"24.0"` and `"load":20` in its `timeouts`), and
   `contractVersion` is 24.

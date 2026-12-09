@@ -6,6 +6,10 @@
 //
 //   node experiments/r58a/settle-loop.mjs --exe <tblaunch.exe> --out <dir> [--cmd compile|build] [--arch win32]
 //        [--lanes 4] [--runs 40] [--ide <twinBASIC.exe>] [--llvm] [--project <name under the docs repo's bugs/>]
+//        [--no-probe]
+//
+// --no-probe runs without LR_THREADPROBE: the trace then has only the settle rule's own lines (contract 25: "run
+// settle check" and "run settle end (..., idle|quiet|limit)"), and the run is timed as a user's would be.
 //
 // Traces go to <out>/<cmd>[-llvm]-<arch>[-<project>]-L<lanes>-run<NN>.txt, one line per run to stdout. Exit 0 when
 // every run answered (0 or 1; for generic-body-error, which has a TB5092 error, a run that exits 0 is a false clean),
@@ -13,7 +17,7 @@
 //
 // Rules: processes end by pid; the lane folders are removed at the end by path; nothing polls.
 
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { DOCS, installExe, killPids, laneFolders, makeLanes, median, processesUnder, runLanes, runTblaunch, useTblaunch } from "../../phase2/lib.mjs";
@@ -28,6 +32,7 @@ const { values } = parseArgs({
     runs: { type: "string", default: "40" },
     ide: { type: "string" },
     llvm: { type: "boolean", default: false },
+    "no-probe": { type: "boolean", default: false },
     project: { type: "string", default: "generic-body-error" },
   },
 });
@@ -49,6 +54,7 @@ const lanes = makeLanes(ide, NAME, process.pid, lanesN);
 const times = [];
 let bad = 0;
 let failed = 0;
+const settles = {};
 
 try {
   const src = path.join(DOCS, "bugs", PROJECT, `${PROJECT}.twinproj`);
@@ -65,13 +71,21 @@ try {
     // `compile` has no --llvm (CONTRACT.md): it takes the compiler options themselves
     if (values.llvm) args.push(...(values.cmd === "compile" ? ["--compiler-options", "+llvm"] : ["--llvm"]));
     const t0 = Date.now();
-    const r = await runTblaunch(args, { tag: `l${lane.i}`, env: { ...lane.env, LR_THREADPROBE: "1" } });
+    const r = await runTblaunch(args, { tag: `l${lane.i}`, env: { ...lane.env, ...(values["no-probe"] ? {} : { LR_THREADPROBE: "1" }) } });
     const ms = Date.now() - t0;
     times.push(ms);
     if (KNOWN_BAD && r.code === 0) bad++;
     if (r.code !== 0 && r.code !== 1) failed++;
     const label = `${GROUP}-L${lanesN}-run${String(n).padStart(2, "0")}`;
-    console.log(`${label} code=${r.code} ${ms}ms ${r.stdout.replace(/\s+/g, " ").slice(0, 120)}`);
+    // contract 25's trace line: "run settle end (N publishes, K check(s), idle|quiet|limit)"
+    let how = "none";
+    if (existsSync(traceTmp)) {
+      const m = /run settle end \(\d+ publishes, (\d+) check\(s\), (\w+)\)/.exec(readFileSync(traceTmp, "utf8"));
+      if (m) how = `${m[2]}/${m[1]}`;
+      const k = how.split("/")[0];
+      settles[k] = (settles[k] ?? 0) + 1;
+    }
+    console.log(`${label} code=${r.code} ${ms}ms settle=${how} ${r.stdout.replace(/\s+/g, " ").slice(0, 100)}`);
     if (existsSync(traceTmp)) cpSync(traceTmp, path.join(values.out, `${label}.txt`));
     rmSync(traceTmp, { force: true });
   });
@@ -82,5 +96,5 @@ try {
   }
   for (const d of laneFolders(NAME, process.pid, lanesN)) rmSync(d, { recursive: true, force: true });
 }
-console.log(`SUMMARY ${GROUP} L${lanesN}: ${bad} false clean, ${failed} failed, of ${runsN}; median ${median(times)} ms`);
+console.log(`SUMMARY ${GROUP} L${lanesN}: ${bad} false clean, ${failed} failed, of ${runsN}; median ${median(times)} ms; settled ${JSON.stringify(settles)}`);
 process.exit(bad || failed ? 1 : 0);

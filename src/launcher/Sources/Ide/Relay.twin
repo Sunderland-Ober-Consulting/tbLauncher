@@ -945,6 +945,23 @@ Module Relay
         evDepth -= 1
     End Sub
 
+    ' What the compiler of relay R sent that the event model has not had whole yet: the bytes in the sockets of the
+    ' compiler's end (FIONREAD), and those held of frames not yet whole. The settle rule's "nothing unread"
+    ' (CompileDone.SettleNow, from RelayEvents). Asked outside the relay's handlers, so no message is half handled.
+    Public Function RelayUnread(ByVal R As Long) As Long
+        Dim n As Long
+        Dim k As Long
+        Dim u As Long
+        For k = 0 To connCount - 1
+            If conns(k).InUse And conns(k).RelayIx = R And Not conns(k).UpGone Then
+                u = TcpUnread(conns(k).UpId)
+                If u > 0 Then n += u
+                n += conns(k).Sn
+            End If
+        Next
+        Return n
+    End Function
+
     ' For the event model, while it reads a message: when its bytes arrived (Clock.NowTicks). A compiler message's is its
     ' batch's, taken as the batch's --wire line is written, so the live rule and the capture's oracle time it alike
     ' however long the event model takes over the batch's earlier messages.
