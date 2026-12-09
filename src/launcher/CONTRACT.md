@@ -593,8 +593,9 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 - An error the script throws, a syntax error included, is logged with the script's file, line and column.
 - **The relay's events** reach the script as messages `{event, pid, ...}`:
   - `compiler` (a compiler's relay started; the events follow it from then on);
-  - `compilerEnded` with `why` (the page ended it; its last connection closed and it has exited; or its connections
-    all closed and it still ran after 5 s);
+  - `compilerEnded` with `why` (the page ended it; its last connection closed and it has exited; its connections
+    all closed and it still ran after 5 s; or, from version 28, it has exited and a new compiler starts, some of its
+    connections still open);
   - `done` and `settled` with `round` (0 for the project's first compile, then one more each compile), `problems` and
     `files` (the problems panel's count); `settled` has `byLimit: true` when the settle's limit ended it, and
     `byQuiet: true` when its quiet time did, Windows having given no answer about the compiler's threads (section 5,
@@ -1090,7 +1091,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 27.
+A build that reports none is version 1. The newest is 28.
+
+### Version 28 (2026-12-09)
+
+A compiler that has exited ends when the next one starts. Approved by the owner ("Yes, make the new contract"), after
+the webview-ide job's `s4b-exit64` (run `20261209-212559-79268-bcf0`): a program ended its compiler, the page
+started the next one 23 ms after the first of the old relay's four connections failed, the other three still open,
+and no `compilerEnded` came for the old compiler; the script waited 30 s for it. Changes from version 27:
+
+- **Changed** (2.8, the relay's events): when a compiler's relay starts and the compiler followed until then has
+  exited, that one ends there: `compilerEnded` with the `why` `it has exited, and a new compiler starts`, and the
+  log's `ev` line `the followed compiler ends (...)`, before the new compiler's `compiler` event. Before, it ended
+  only when all of its connections had closed first; with one still open the log said `the rules move to compiler
+  pid N` and no event came. A followed compiler that still runs when the next one starts is as before (that log
+  line, no event).
+- **tblaunch is 28.0** (`--version --json` has `"version":"28.0"`), and `contractVersion` is 28. No option, no exit
+  code and no limit of `timeouts` changes; `compile`, `build` and `run` are untouched.
 
 ### Version 27 (2026-12-09)
 

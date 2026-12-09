@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 28.0 (contract 28), 2026-12-09
+
+### Fixed
+
+- `tblaunch ide`: a script waiting for `compilerEnded` now gets it when a program ends its compiler and the IDE
+  starts the next one at once. Before, the event was not sent when the next compiler started while some of the old
+  one's connections were still open, and the script waited until its own limit.
+
 ## 27.0 (contract 27), 2026-12-09
 
 ### Fixed

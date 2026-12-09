@@ -99,7 +99,16 @@ Module RelayEvents
             End If
         End If
         StopOrphanTimer
-        If trRelay >= 0 Then RevLog trPid, "the rules move to compiler pid " & Pid
+        ' A followed compiler some of whose connections are still open (version 28): one that has exited ends here.
+        ' The page starts the next compiler as soon as it hears of the end, which can be before the relay has seen
+        ' the old one's other connections fail (s4b-exit64, 2026-12-09: 23 ms after the first of four).
+        If trRelay >= 0 Then
+            If HostState.CompilerRunning(trPid) Then
+                RevLog trPid, "the rules move to compiler pid " & Pid
+            Else
+                EndTracked "it has exited, and a new compiler starts"
+            End If
+        End If
         Runner.RunRelayEvent "compiler", Pid
         trRelay = RelayIx
         trPid = Pid

@@ -1,5 +1,19 @@
 {
-  "about": "Known differences between two hosts' pictures that wv-job.mjs's `same` step lets pass (jobs/webview-ide.job.json). A difference passes when its picture (the path under the run's out folder) matches, every differing pixel lies inside x and y (inclusive), and none differs by more than `most` levels. A difference of at most 3 levels passes without an entry (the raster wobble, plan 27).",
+  "about": "Known differences between two hosts' pictures that wv-job.mjs's `same` step lets pass (jobs/webview-ide.job.json). A difference passes when its picture (the path under the run's out folder) matches, every differing pixel lies inside x and y (inclusive), and none differs by more than `most` levels. A difference of at most 3 levels passes without an entry (the raster wobble, plan 27). `noise` holds a picture's own allowance under the docs repo's noise rule (scripts/lib/shot-change.mjs, withinNoise: no pixel more than `levels` apart, no more than `share` of the pixels apart at all, the picture's unsteady rects left out), tried before `known`.",
+  "noise": [
+    {
+      "picture": "IDE/Menu/Images/Menu_Help_About.png",
+      "levels": 32,
+      "share": 0.005,
+      "why": "About's capture comes in several versions from one capture to the next, on every host: one-pixel strips outside the logo boxes, up to 24 levels in 934 to 1,913 pixels (2026-12-09; the owner: the noise rule with higher limits). The same limits as shoot-lib.js's ABOUT_NOISE"
+    },
+    {
+      "picture": "IDE/Menu/Images/Menu_Help_About.light.png",
+      "levels": 32,
+      "share": 0.005,
+      "why": "as the dark picture"
+    }
+  ],
   "known": [
     {
       "picture": "IDE/Images/Splash_Screen.light.png",

@@ -48,6 +48,11 @@ async function ready() {
   const settled = await until('the first round settled', (m) => m.event === 'settled', 0, 60000);
   await until('the licence answer', (m) => m.event === 'ev' && /root push KeyValidationResult/.test(text(m)), 0, 10000);
   await quiet(300);
+  // The IDE empties the DEBUG CONSOLE a second time as the first project opens, which can be seconds after the
+  // settle under load (the docs repo's console-cleared-at-open; s6/console-probe.js has the account): a build's
+  // lines were gone when the page's console was read (s4b-fail32, 2026-12-09). The docs repo's fix: the list's flag
+  // set, the page's first setUseCachedItemHeights(false) has nothing to empty.
+  await tb.evaluate('(() => { if (debugConsoleContent.useCachedItemHeights === undefined) debugConsoleContent.useCachedItemHeights = false; })()');
   return settled;
 }
 const page = (js) => tb.evaluate(js, { awaitPromise: true });

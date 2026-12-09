@@ -41,7 +41,11 @@ const splashShot = {
       if (!(await lib.waitModal('Loading'))) throw new Error('the splash did not open');
       await lib.dialogStill();
       await lib.dialogBackgrounds();
-      return await lib.dialogShot('Splash_Screen', undefined, { want });
+      // its rounded corners come out a few pixels apart from capture to capture (shoot_docs: unsteady)
+      const box = (await lib.modals()).pop();
+      const corner = (i, j) => ({ x: box.x + i * (box.width - 4), y: box.y + j * (box.height - 4), width: 4, height: 4 });
+      const corners = [0, 1].flatMap((i) => [0, 1].map((j) => ({ on: { rect: corner(i, j) } })));
+      return await lib.dialogShot('Splash_Screen', undefined, { want, unsteady: [...lib.VIP_GOLD_SPARES, ...corners] });
     } finally {
       await tb.evaluate('(() => { const close = window.tbSplashClose; delete window.tbSplashClose; close?.(); })()');
       if (await lib.waitModal('New / Open', { timeout: 10000 })) await lib.closeModal('Cancel');

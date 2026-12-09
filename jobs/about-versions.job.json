@@ -1,0 +1,20 @@
+{
+  "project": "launcher-re",
+  "job": "about-versions",
+  "version": "0.10",
+  "params": { "beta": "1052", "out": "out/about-versions" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/about-versions",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-1",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"about-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","about-real","about-versions.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
+    {"name":"about-report","plain":true,"cwd":"..","after":["about-real"],"run":["node","experiments/webview-ide/s5/about-versions-report.mjs","{root}\\..\\{out}\\about-real"]}
+  ]
+}

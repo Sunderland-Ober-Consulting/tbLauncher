@@ -44,6 +44,7 @@
 //
 // Exit codes: 0 passed, 1 failed, 2 a mistake in the command line or the setup.
 import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
+import { withinNoise } from "../../../../scripts/lib/shot-change.mjs";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -260,12 +261,12 @@ const steps = {
   same() {
     const [name, a, b] = positional;
     logFile = path.join(OUT, `${name}.txt`);
-    const known = JSON.parse(readFileSync(path.join(E, "known-diffs.json"), "utf8")).known;
+    const { known, noise = [] } = JSON.parse(readFileSync(path.join(E, "known-diffs.json"), "utf8"));
     const [A, B] = [a, b].map((d) => path.join(OUT, d));
     if (!existsSync(A) || !existsSync(B)) verdict(false, `${name}: ${existsSync(A) ? b : a} is missing`);
     const walk = (d) => readdirSync(d).flatMap((n) => (statSync(path.join(d, n)).isDirectory() ? walk(path.join(d, n)) : [path.join(d, n)]));
     let compared = 0, bad = 0;
-    const counts = { same: 0, wobble: 0, known: 0 };
+    const counts = { same: 0, wobble: 0, noise: 0, known: 0 };
     for (const f of walk(A).filter((f) => f.endsWith(".png"))) {
       const rel = path.relative(A, f).replace(/\\/g, "/");
       const g = path.join(B, rel);
@@ -284,21 +285,35 @@ const steps = {
       }
       let n = 0, most = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
       const m = Buffer.from(P.rgba);
+      // the picture's unsteady rects (shoot-lib's shootAll writes them beside it): what either host names is left out
+      const masks = [f, g].flatMap((p) => (existsSync(`${p}.unsteady.json`) ? JSON.parse(readFileSync(`${p}.unsteady.json`, "utf8")) : []));
+      let masked = 0;
       for (let i = 0; i < P.rgba.length; i += 4) {
         let d = 0;
         for (let k = 0; k < 4; k++) d = Math.max(d, Math.abs(P.rgba[i + k] - Q.rgba[i + k]));
         if (!d) continue;
+        if (masks.length) {
+          const mx = (i / 4) % P.width, my = Math.floor(i / 4 / P.width);
+          if (masks.some((r) => mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1)) {
+            masked++;
+            continue;
+          }
+        }
         n++;
         most = Math.max(most, d);
         const px = (i / 4) % P.width, py = Math.floor(i / 4 / P.width);
         x0 = Math.min(x0, px), y0 = Math.min(y0, py), x1 = Math.max(x1, px), y1 = Math.max(y1, py);
         m[i] = 255, m[i + 1] = 0, m[i + 2] = 255, m[i + 3] = 255;
       }
-      const what = `${rel}: ${n} pixel(s) differ, by at most ${most}, in x ${x0}-${x1}, y ${y0}-${y1}`;
+      const what = `${rel}: ${n} pixel(s) differ, by at most ${most}, in x ${x0}-${x1}, y ${y0}-${y1}${masked ? `; ${masked} more in its unsteady rects, not counted` : ""}`;
       const k = known.find((k) => k.picture === rel && x0 >= k.x[0] && x1 <= k.x[1] && y0 >= k.y[0] && y1 <= k.y[1] && most <= k.most);
+      const allowed = noise.find((a) => a.picture === rel);
       if (n === 0 || most <= 3) {
         counts.wobble++;
         say(`wobble  ${what}`);
+      } else if (allowed && withinNoise(P, Q, { levels: allowed.levels, share: allowed.share, rects: masks })) {
+        counts.noise++;
+        say(`noise  ${what} (within ${allowed.levels} levels and ${allowed.share * 100}% of the pixels: ${allowed.why})`);
       } else if (k) {
         counts.known++;
         say(`known  ${what} (${k.why})`);
@@ -310,7 +325,7 @@ const steps = {
         writeFileSync(o, encodePng({ width: P.width, height: P.height, rgba: m }));
       }
     }
-    verdict(compared > 0 && bad === 0, `${name}: ${compared} compared: ${counts.same} same, ${counts.wobble} within 3 levels, ${counts.known} known, ${bad} not`);
+    verdict(compared > 0 && bad === 0, `${name}: ${compared} compared: ${counts.same} same, ${counts.wobble} within 3 levels, ${counts.noise} within its noise allowance, ${counts.known} known, ${bad} not`);
   },
 
   console() {
