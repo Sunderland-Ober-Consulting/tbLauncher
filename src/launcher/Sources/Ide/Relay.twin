@@ -217,9 +217,27 @@ Module Relay
     ' Listeners and connections
     ' ================================================================================
 
+    ' A listener on a port the browser refuses (BrowserPorts) is replaced, and closed only once another has its port, so
+    ' that the system does not give the same one again.
     Private Function Listen(ByVal r As Long, ByVal ch As Long, ByRef why As String) As Boolean
         Dim bound As Long
-        Dim id As Long = TcpListen(0, AddressOf PageAccept, AddressOf PageData, AddressOf PageClose, bound, why)
+        Dim id As Long
+        Dim refused(1 To BrowserPorts.PORT_TRIES) As Long
+        Dim n As Long
+        Dim i As Long
+        Do
+            id = TcpListen(0, AddressOf PageAccept, AddressOf PageData, AddressOf PageClose, bound, why)
+            If id = 0 Then Exit Do
+            If Not BrowserPorts.PortToReplace(bound) Then Exit Do
+            HostOpts.LogLine "  relay: the browser refuses port " & bound & ", given for " & ChanName(ch) & "; another is taken"
+            n += 1
+            refused(n) = id
+            id = 0
+            why = "the browser refuses each of the " & CStr(n) & " ports it got"
+        Loop While n < BrowserPorts.PORT_TRIES
+        For i = 1 To n
+            TcpClose refused(i)
+        Next
         If id = 0 Then Return False
         Dim x As Long = TcpIndexOf(id)
         relays(r).Listener(ch) = id

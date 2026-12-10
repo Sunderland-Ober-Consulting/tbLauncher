@@ -3356,3 +3356,38 @@ run `20261210-005500-67692-a821`: 19 of 19, the six `Spin_` cases among the rule
 
 **Not done:** R4 (the load and setup limits in CPU seconds, on the same reader), a project of several MB under the
 rule (the plan's 4.87 MB figure is r34b's, from BETA 1010), and the relay (`tblaunch ide`), which has no such rule.
+
+## The ports a browser refuses (contract 30, 2026-12-11)
+
+**The failure.** The tenth full webview-ide run of an `unsettled-loop.mjs` (logs in `out/unsettled-loop/20261210-223351/`)
+had `s4b-edit32` end at its 60 s limit: `page server pid 33044 port 3659`, then `page loaded: ok=False status=9` four
+times, and no call from the page. WebView2's 9 is ConnectionAborted; it does not name the port.
+
+**The cause.** The page server binds `127.0.0.1:0`, and on this machine the dynamic range is 1024 to 65534 (`netsh int
+ipv4 show dynamicport tcp`; Windows' default starts at 49152). 3659 is one of the Fetch standard's bad ports. Of the
+2,104 page servers in the kept logs this is the only one that got such a port, and the only one whose page did not
+load.
+
+**Measured** in headless Chromium 148, a local server on each port, a page and a WebSocket to it: 17 of the standard's
+19 ports from 1024 up give `net::ERR_UNSAFE_PORT` for both; 4190 and 6679 open, as do the five neighbours tried. So the
+relay's listeners, six for each compiler, are at risk as well as the page server; a compiler's own ports only with
+`--no-relay`. All 19 are replaced, since a version of WebView2 may refuse the other two.
+
+**As built.** `BrowserPorts.BrowserRefusesPort` is the list (two cases in `tests/rules`). `HostState.StartPageServer` ends
+the process and starts another; `Relay.Listen` keeps the refused listener until it has a good one, so that it does not
+get the same port again. `LR_PORTPROBE=1` counts every other port as refused, so each place replaces a port once: the
+webview-ide job's `s4b-ports32` (the page server and all six listeners of both compilers) and `s4b-ports64-norelay`
+(the page server and both compilers) run with it.
+
+**The shipped IDE** starts the same page server and lets the page connect to the compilers directly, so it should fail in
+the same way. Not tested.
+
+**Found on the way.** `wv-job.mjs s4b ... --no-relay` left `--wire` out but never passed `--no-relay`, so
+`s4b-form32-norelay` and `s4b-form64-norelay` ran with the relay, and `s4b-form*-shots` compared the relay with itself.
+It is passed now, and the step fails if a relay starts; the pictures are still byte-identical. And `edit-round.js` and
+`edit-burst.js` did nothing, and said nothing, when the Project Explorer had no row for `Clean.twin` yet: in the 2 of
+31 `ck-events` logs where that happened, the edit came before the page's `LoadProjectMetaState` (by 118 ms and 1 ms).
+They now wait for the row, up to 10 s, and throw without it.
+
+**The runs on it:** the landing job, `20261210-235858-44980-e51c`, 19 of 19; the webview-ide job,
+`20261211-000220-36568-90a3`, 153 of 153.

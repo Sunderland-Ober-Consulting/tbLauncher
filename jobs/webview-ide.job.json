@@ -171,6 +171,7 @@
     {"name":"s4b-safe32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-safe32","{jobdir}\\build\\launcher\\tblaunch.exe","safe","diag"]},
     {"name":"s4b-form32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-form32","{jobdir}\\build\\launcher\\tblaunch.exe","form","form"]},
     {"name":"s4b-form32-norelay","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-form32-norelay","{jobdir}\\build\\launcher\\tblaunch.exe","form","form","--no-relay"]},
+    {"name":"s4b-ports32","plain":true,"cwd":"..","after":["prepare","build"],"env":{"LR_PORTPROBE":"1"},"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-ports32","{jobdir}\\build\\launcher\\tblaunch.exe","edit","diag"]},
     {"name":"s4b-form32-shots","plain":true,"cwd":"..","after":["s4b-form32","s4b-form32-norelay"],"run":["node","experiments/webview-ide/wv-job.mjs","shots-equal","s4b-form32-shots","s4b-form32","s4b-form32-norelay"]},
     {"name":"s4b-hello-build64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-hello-build64","{jobdir}\\build\\launcher\\tblaunch64.exe","build","hello","--","--buildAndExit64"]},
     {"name":"s4b-diag-build64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-diag-build64","{jobdir}\\build\\launcher\\tblaunch64.exe","build","diag","--","--buildAndExit64"]},
@@ -184,6 +185,7 @@
     {"name":"s4b-safe64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-safe64","{jobdir}\\build\\launcher\\tblaunch64.exe","safe","diag"]},
     {"name":"s4b-form64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-form64","{jobdir}\\build\\launcher\\tblaunch64.exe","form","form"]},
     {"name":"s4b-form64-norelay","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-form64-norelay","{jobdir}\\build\\launcher\\tblaunch64.exe","form","form","--no-relay"]},
+    {"name":"s4b-ports64-norelay","plain":true,"cwd":"..","after":["prepare","build"],"env":{"LR_PORTPROBE":"1"},"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-ports64-norelay","{jobdir}\\build\\launcher\\tblaunch64.exe","form","form","--no-relay"]},
     {"name":"s4b-form64-shots","plain":true,"cwd":"..","after":["s4b-form64","s4b-form64-norelay"],"run":["node","experiments/webview-ide/wv-job.mjs","shots-equal","s4b-form64-shots","s4b-form64","s4b-form64-norelay"]}
   ],
   "sets": {"win32":{"exclude":["*tblaunch64*","s4b-*64*"]},"s4b":{"only":["s4b-*"]},"pictures":{"exclude":["s4b-*"]}}

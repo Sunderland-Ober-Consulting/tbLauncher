@@ -9,6 +9,10 @@
 // also on standard output, for Drover's log. Every project a run opens is staged or packed for that run alone, so no
 // two runs share a file. The install is TB_BETA's (TB_IDE is set from it for the docs repo's tools).
 //
+// A picture that never settled leaves its last captures in the run's output folder (shoot-lib's plainCapture:
+// _unsettled-a.png, _unsettled-b.png, _unsettled.json). `run` and `oracle` copy them, with the step's log, to
+// <LR_WV_OUT>-kept/<date-time>-<name>/, which `prepare` never empties, and say where.
+//
 // Steps:
 //   prepare                         LR_WV_OUT emptied
 //   run <name> <exe> <secs> <script> [--stage <key>=<setup>]... [--pack <key>=<folder>]... [--slow <key>] [--inject]
@@ -33,7 +37,7 @@
 //                                   s4b/scenario.js on its own pack of <project> (hello, diag, run, crash, exit or
 //                                   form), with --wire, then events-check.mjs (--page: with the page's console as
 //                                   well); passes when the scenario ended with exit 0 (4 for build) and the events
-//                                   agree. --no-relay: no wire and no events-check
+//                                   agree. --no-relay: passed on; no wire, no events-check, and no relay may start
 //   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
 //   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
 //                                   at least one was compared and each is byte-identical, differs by at most 3
@@ -171,6 +175,20 @@ async function runTbide(name, exe, secs, args, file = logFile) {
   return child(process.execPath, [path.join(E, "run-tbide.mjs"), name, "--secs", String(secs), "--tblaunch", exe, "--", ...args], { file });
 }
 
+// the captures of a picture that never settled, out of the next run's way (prepare empties OUT, not OUT-kept)
+function keepUnsettled(name, dir) {
+  const files = existsSync(dir) ? readdirSync(dir).filter((n) => n.startsWith("_unsettled")) : [];
+  if (!files.length) return;
+  const d = new Date();
+  const two = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  const to = path.join(`${OUT}-kept`, `${stamp}-${name}`);
+  mkdirSync(to, { recursive: true });
+  for (const n of files) copyFileSync(path.join(dir, n), path.join(to, n));
+  say(`the captures of the picture that never settled (${files.join(", ")}) are kept in ${to}`);
+  if (logFile && existsSync(logFile)) copyFileSync(logFile, path.join(to, path.basename(logFile)));
+}
+
 const steps = {
   prepare() {
     rmSync(OUT, { recursive: true, force: true });
@@ -191,6 +209,7 @@ const steps = {
       inject = child(process.execPath, [path.join(E, "s6", "crash-inject.mjs"), name, "--secs", "900"], { file });
     }
     const r = await runTbide(name, exe, secs, args);
+    keepUnsettled(name, out);
     const code = exitOf(r.text);
     if (opt("--expect") === "edges") {
       const ok = new Set(r.text.match(/script: ok: .*/g) ?? []).size;
@@ -216,6 +235,7 @@ const steps = {
     const files = projects(name, path.join(ROOT, "out", "launcher", "tblaunch.exe"));
     // the job file gives the --read folders, in the order the script reads tb.readDirs (as checks.sh gave them)
     const r = await child(process.execPath, [path.join(S5, "node-tb.mjs"), path.resolve(S5, script), "--out", path.join(OUT, name), ...fill(pass, files)], { file: logFile });
+    keepUnsettled(name, path.join(OUT, name));
     const last = /^[\d.]+ exit (-?\d+)\s*$/m.exec(r.text);
     const threw = / script failed: /.test(r.text);
     verdict(!!last && !threw && Number(last[1]) === r.code, `${name}: ${threw ? "the script threw" : last ? `the script ran to its end, exit ${r.code}` : `no exit line (exit ${r.code})`}`);
@@ -240,14 +260,15 @@ const steps = {
     writeFileSync(path.join(out, "scenario"), `${scenario}\n`);
     const wire = path.join(OUT, `${name}-wire.sock`);
     const relay = !has("--no-relay");
-    const args = ["--size", "1280x880", ...pass, ...(relay ? ["--wire", wire] : []), "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, proj];
+    const args = ["--size", "1280x880", ...pass, ...(relay ? ["--wire", wire] : ["--no-relay"]), "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, proj];
     // the run's output in a file of its own: events-check reads it (the page's console), and the step's log grows
     const runOut = path.join(OUT, `${name}.out`);
     const r = await runTbide(name, exe, 60, args, runOut);
     const code = exitOf(r.text);
     // a built project ends the IDE from the page (--buildAndExit): exit 4, the page exited before the script ended
     const exitOk = code === 0 || (code === 4 && scenario === "build");
-    if (!relay) verdict(exitOk, `${name}: ${scenario} with no relay, exit ${code}`);
+    const relayed = / relay root port \d+ for compiler /.test(r.text);
+    if (!relay) verdict(exitOk && !relayed, `${name}: ${scenario} with no relay, exit ${code}${relayed ? "; but a relay was started" : ""}`);
     const check = await child(process.execPath, [path.join(E, "events-check.mjs"), path.join(OUT, name, "tbide.log"), wire, ...(has("--page") ? [runOut] : [])], { file: logFile });
     verdict(exitOk && check.code === 0, `${name}: ${scenario}, exit ${code}; events-check exit ${check.code}`);
   },

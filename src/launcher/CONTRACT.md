@@ -528,7 +528,7 @@ shows it.
   so that every connection the page makes goes through the relay. The relay opens no connection of its own: a
   compiler sends root, fs and debugger pushes to its newest connection only, and each language push once per
   connection (`plan/PLAN-webview-ide.md` section 17). Source: `Sources/Ide/Relay.twin` on `Sources/Tcp.twin`.
-  - The relay listens on `127.0.0.1` only, on ports the system picks.
+  - The relay listens on `127.0.0.1` only, on ports the system picks, never one a browser refuses (below).
   - If it cannot listen for a compiler's root channel, the page gets the compiler's own port and talks to it
     directly. If a channel's listener fails, that channel's port is left as the compiler sent it, and the page talks
     to that channel directly. Both are logged.
@@ -537,6 +537,13 @@ shows it.
   - Nothing goes to the page after its end of a connection has closed; an error in the relay's handling of a
     connection closes both of its ends (logged); a server stream with no WebSocket upgrade reply in its first 64 KB
     passes through unread.
+- **No port a browser refuses** (version 30). A browser opens neither a page nor a WebSocket on some ports (the Fetch
+  standard's "bad ports"; from 1024 up: 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665 to
+  6669, 6679, 6697 and 10080), and the system can give one of them when its dynamic range starts low. A page server on
+  such a port is ended and another started; a relay listener is replaced. With `--no-relay` so is a compiler whose
+  root port is one; its other five ports go to the page unseen, and are not checked. Each is tried up to 8 times:
+  then a page server is a failed start (exit 1), a listener one that could not listen (above), a compiler one that
+  gave no handshake. Each replacement is logged. Source: `Sources/Ide/BrowserPorts.twin`.
 - tblaunch ends a compiler when the page asks (`Shell("taskkill /PID n /F")`, honoured for a compiler of tblaunch's
   only), and closes its relay's listeners then.
 - `--ide` is the install's `twinBASIC.exe`, as for every verb.
@@ -1094,7 +1101,21 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 29.
+A build that reports none is version 1. The newest is 30.
+
+### Version 30 (2026-12-11)
+
+`tblaunch ide` replaces a port the browser refuses. Approved by the owner ("Yes, do 1 and 2"), after the webview-ide
+job's `s4b-edit32` (run `20261210-234104-37740-170c`): the page server got port 3659, the page never loaded, and the
+run ended at its limit (NOTES.md, "The ports a browser refuses"). Changes from version 29:
+
+- **Added** (2.8): a page server or a relay listener on one of the 19 ports listed there is replaced, and with
+  `--no-relay` a compiler whose root port is one.
+- **Differs from what was proposed:** "a compiler that gets such a port is started again" holds with `--no-relay` only.
+  The page never sees a relayed compiler's own ports; it sees the relay's, which cost nothing to replace.
+- **Unchanged:** `compile`, `build` and `run`, which connect to the compiler themselves and can use any port. No
+  option, no exit code and no limit of `timeouts` changes.
+- **tblaunch is 30.0** (`--version --json` has `"version":"30.0"`), and `contractVersion` is 30.
 
 ### Version 29 (2026-12-10)
 

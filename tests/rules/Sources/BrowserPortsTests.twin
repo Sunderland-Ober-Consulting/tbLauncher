@@ -1,0 +1,23 @@
+' BrowserPorts.twin's list: the ports a browser refuses, and their neighbours, which it opens.
+[TestFixture]
+Module BrowserPortsTests
+
+    [TestCase]
+    Public Sub RefusedPorts_AreRefused()
+        Dim p As Variant
+        For Each p In Array(1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080)
+            Assert.Strict.IsTrue BrowserPorts.BrowserRefusesPort(CLng(p)), "port " & CStr(p)
+        Next
+    End Sub
+
+    [TestCase]
+    Public Sub EveryOtherPortFrom1024_IsOpened()
+        Dim p As Long
+        Dim n As Long
+        For p = 1024 To 65535
+            If BrowserPorts.BrowserRefusesPort(p) Then n += 1
+        Next
+        Assert.Strict.AreEqual 19&, n
+    End Sub
+
+End Module

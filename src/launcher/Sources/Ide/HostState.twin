@@ -24,13 +24,22 @@ Module HostState
         Return ""
     End Function
 
-    ' The page server, bin\twinBASIC_win32.exe --ide=<this pid>. "" when started.
+    ' The page server, bin\twinBASIC_win32.exe --ide=<this pid>. "" when started. One that got a port the browser
+    ' refuses (BrowserPorts) is ended, and another started.
     Public Function StartPageServer() As String
         Dim why As String
         Dim t As Double = HostOpts.NowMs()
-        If Not Proc.StartChild(PageServer, "the page server", IdeBinDir & "\twinBASIC_win32.exe", "--ide=" & CStr(GetCurrentProcessId()), IdeBinDir, True, why) Then Return why
-        HostOpts.LogLine "page server pid " & PageServer.Pid & " port " & PageServer.Port & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
-        Return ""
+        Dim i As Long
+        For i = 1 To BrowserPorts.PORT_TRIES
+            If Not Proc.StartChild(PageServer, "the page server", IdeBinDir & "\twinBASIC_win32.exe", "--ide=" & CStr(GetCurrentProcessId()), IdeBinDir, True, why) Then Return why
+            If Not BrowserPorts.PortToReplace(PageServer.Port) Then
+                HostOpts.LogLine "page server pid " & PageServer.Pid & " port " & PageServer.Port & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
+                Return ""
+            End If
+            HostOpts.LogLine "page server pid " & PageServer.Pid & " ended: the browser refuses its port, " & PageServer.Port
+            Proc.EndChild PageServer
+        Next
+        Return "the page server got a port the browser refuses " & CStr(BrowserPorts.PORT_TRIES) & " times in a row"
     End Function
 
     Public Function PageUrl() As String
@@ -39,7 +48,9 @@ Module HostState
 
     ' A compiler for the page: the variant from Arch, Dep and Laa, as the shipped shell
     ' names them. The root port for the page (the relay's, else the compiler's own), or 0
-    ' when it could not start (the page then hides its progress box and stops; nothing retries).
+    ' when it could not start (the page then hides its progress box and stops; nothing retries). With --no-relay the
+    ' page connects to the compiler itself, so one whose root port the browser refuses is ended and another started;
+    ' its other channels' ports are not known here.
     Public Function StartCompiler(ByVal Arch As String, ByVal NoCompile As Boolean, ByVal Dep As Boolean, ByVal Laa As Boolean, ByVal OwnerHwnd As LongPtr) As Long
         Dim stub As String
         If LCase$(Arch) = "win64" Then
@@ -62,8 +73,19 @@ Module HostState
         Dim c As Proc.CompilerProcess
         Dim t As Double = HostOpts.NowMs()
         ' a hidden console of its own, as the shipped IDE gives its compilers: a program run in it (F5) may use it
-        If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why, True) Then
-            HostOpts.LogLine "  compiler failed: " & why
+        Dim i As Long
+        For i = 1 To BrowserPorts.PORT_TRIES
+            If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why, True) Then
+                HostOpts.LogLine "  compiler failed: " & why
+                Return 0
+            End If
+            If Not HostOpts.NoRelay Then Exit For
+            If Not BrowserPorts.PortToReplace(c.Port) Then Exit For
+            HostOpts.LogLine "  compiler pid " & c.Pid & " ended: the browser refuses its port, " & c.Port
+            Proc.EndChild c
+        Next
+        If c.hProcess = 0 Then
+            HostOpts.LogLine "  compiler failed: it got a port the browser refuses " & CStr(BrowserPorts.PORT_TRIES) & " times in a row"
             Return 0
         End If
         ReDim Preserve compilers(0 To compilerCount)

@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 30.0 (contract 30), 2026-12-11
+
+### Fixed
+
+- `tblaunch ide` no longer opens an empty window when Windows gives it a network port that browsers refuse to open
+  (3659, 6000 or 6667, for example). It now takes another port. This could happen only on a machine whose range of
+  automatic ports has been widened to start below 10081; Windows' own range starts at 49152.
+
 ## 29.0 (contract 29), 2026-12-10
 
 ### Added

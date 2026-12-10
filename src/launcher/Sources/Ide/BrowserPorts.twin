@@ -1,0 +1,41 @@
+' BrowserPorts.twin: the ports a browser refuses to open, for what the IDE's page loads from or connects to (contract
+' 30). The page server, the relay's listeners and the compilers take whatever port the system picks, and with a
+' dynamic range that starts low (netsh int ipv4 show dynamicport tcp) it can pick one of these: the page then never
+' loads (WebView2 gives ok=False status=9), or a channel never connects. It depends on nothing but Environ$, so that
+' its test project (tests/rules) needs no more than it.
+Module BrowserPorts
+
+    ' How many ports are tried before a start gives up.
+    Public Const PORT_TRIES As Long = 8
+
+    Private bpRead As Boolean
+    Private bpProbe As Boolean
+    Private bpAsked As Long
+
+    ' Whether a browser refuses Port, for a page and for a WebSocket alike: the Fetch standard's bad ports from 1024
+    ' up (Windows gives out none below). Chromium 148 opens 4190 and 6679; they are in the standard's list, so a
+    ' version of WebView2 may refuse them.
+    Public Function BrowserRefusesPort(ByVal Port As Long) As Boolean
+        Select Case Port
+            Case 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665 To 6669, 6679, 6697, 10080
+                Return True
+        End Select
+        Return False
+    End Function
+
+    ' Whether a port just given by the system has to be replaced: BrowserRefusesPort's answer. An experiment, not part
+    ' of the contract: with LR_PORTPROBE=1 in the environment every other port asked about, the first included, counts
+    ' as refused, so that each place that replaces a port does it once.
+    Public Function PortToReplace(ByVal Port As Long) As Boolean
+        If Not bpRead Then
+            bpRead = True
+            bpProbe = (Environ$("LR_PORTPROBE") = "1")
+        End If
+        If bpProbe Then
+            bpAsked += 1
+            If bpAsked Mod 2 = 1 Then Return True
+        End If
+        Return BrowserRefusesPort(Port)
+    End Function
+
+End Module

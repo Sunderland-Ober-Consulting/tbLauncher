@@ -369,13 +369,19 @@ async function plainCapture(clip, { away = null, keep = null, solid = null, want
       }
       if (Date.now() - t0 >= CAPTURE_BUDGET_MS) {
         if (agreed) return { data: agreed, equal: false, captures: i + 1, masks };
-        // the last two captures, for whoever looks into it (shoot_docs writes a .capture-N diff)
+        // the last two captures, for whoever looks into it (shoot_docs writes a .capture-N diff): in the run's output
+        // folder, from which wv-job.mjs copies them to a folder that the next run's `prepare` leaves. The error says
+        // whether they were written; `last` is null when the first capture alone took the budget.
+        let kept;
         try {
-          await tb.writeFile('_unsettled-a.png', last, 'base64');
+          if (last) await tb.writeFile('_unsettled-a.png', last, 'base64');
           await tb.writeFile('_unsettled-b.png', data, 'base64');
-          await tb.writeFile('_unsettled.json', JSON.stringify({ clip, masks, captures: i + 1 }));
-        } catch {}
-        throw new Error('the page kept changing: no two captures in a row were equal');
+          await tb.writeFile('_unsettled.json', JSON.stringify({ clip, masks, captures: i + 1, ms: Date.now() - t0 }));
+          kept = last ? 'the last two are _unsettled-a.png and _unsettled-b.png in the output folder' : 'the only one is _unsettled-b.png in the output folder';
+        } catch (e) {
+          kept = `the captures were not kept: ${(e && e.message) || e}`;
+        }
+        throw new Error(`the page kept changing: no two captures in a row were equal (${i + 1} capture(s) in ${Date.now() - t0} ms; ${kept})`);
       }
       if (agreed) await tb.sleep(CAPTURE_GAPS[Math.min(gap++, CAPTURE_GAPS.length - 1)]);
       last = data;

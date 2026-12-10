@@ -19,6 +19,10 @@
     [
       "../../src/launcher/Sources/CompileDone.twin",
       "Sources/Rules/CompileDone.twin"
+    ],
+    [
+      "../../src/launcher/Sources/Ide/BrowserPorts.twin",
+      "Sources/Rules/BrowserPorts.twin"
     ]
   ]
 }
