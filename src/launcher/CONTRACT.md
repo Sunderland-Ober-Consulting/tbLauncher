@@ -148,7 +148,7 @@ Exit codes (tbbuild's):
 | 0 | compiled, no errors (warnings allowed) |
 | 1 | the project has errors |
 | 2 | harness failure or refusal: bad command line, no install, unusable project, version gate, the compiler gave no answer (load stage 20 s, setup stage 10 s), a connection failed |
-| 3 | the compile never settled within `--compile-timeout` |
+| 3 | the compile never settled within `--compile-timeout`, or the compiler used its CPU allowance with no progress of the compile (from version 29, with liveness on: rule R3 of section 5.1) |
 | 4 | the compiler crashed (a `NATIVE EXCEPTION` line on the debugger channel, or its connections closed; with liveness on, 250 ms after the crash line and its output, rule R1 of section 5.1) |
 
 **A connection that closes** during the load, the setup or the compile (exit 4), or during a build (the build's message
@@ -777,7 +777,7 @@ prints the `--exe` note there.
 | `crashFiles` | string[] | always present, after `leftover` (version 17); `[]` when none. The files of the `>>>` (crashing thread) lines of the dump that the compiler writes after a `NATIVE EXCEPTION` line in the compile phase, in trace mode: unique, in order of first appearance, e.g. `["/GenericArrayTypeArgumentCrash/Sources/Startup.twin"]`. A crash in the build phase gives none, and so does `--no-compiler-trace` |
 | `failed` | true | exactly when `exit` is 2 or more. It does not mean that tblaunch failed: it is also true for 6 (the exe misbehaved, the run did not) and 7 (a test case failed). Before version 14 it was missing for some: `run --exe`'s 6, and a `run` that its run phase ended with 2, 3 or 4. |
 | `exited` | object | when the compiler exited after Shutdown: `{code}`, the raw exit code as a signed number (as in version 6; `compiler.exitCode` is the unsigned one, and also for an exit without Shutdown) |
-| `liveness` | object | when a liveness rule ended a stage (section 5.1; never with `--liveness off`): `{rule, ms, baseline}` and, for R2, `event` and, when the event has one, `text`. `rule` is `"R1"`, `"R2"` or `"R6"`; `ms` is whole milliseconds from `baseline` (`"crash line"`, `"Executing line"`, `"success line"`) to the verdict (R1, R6) or to the event (R2); e.g. `{"rule":"R2","ms":2,"baseline":"Executing line","event":"stopped_at_error","text":"Invalid procedure call or argument"}`. From version 6 |
+| `liveness` | object | when a liveness rule ended a stage (section 5.1; never with `--liveness off`): `{rule, ms, baseline}` and, for R2, `event` and, when the event has one, `text`. `rule` is `"R1"`, `"R2"`, `"R6"` or, from version 29, `"R3"`; `ms` is whole milliseconds from `baseline` (`"crash line"`, `"Executing line"`, `"success line"`) to the verdict (R1, R6) or to the event (R2); for R3 `ms` is the CPU time the compiler gained since `baseline`, the progress event it is counted from (`"StartCompiler reply"`, `"compilationStarted"`, `"publishDiagnostics"`); e.g. `{"rule":"R2","ms":2,"baseline":"Executing line","event":"stopped_at_error","text":"Invalid procedure call or argument"}`. From version 6 |
 
 ### 3.3 Added by `build` and `run`
 
@@ -846,7 +846,7 @@ from that page, section 8 lists it.
 | handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 | none |
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
-| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4 |
+| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3 |
 | settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`), and the reply to the `threads` request read, when the request was sent (version 27). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
 | build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
@@ -861,19 +861,22 @@ The limits stay as they are with the rules on: a rule only ends a stage sooner.
 
 ### 5.1 Liveness rules (version 6)
 
-`--liveness on` (the default; section 2.6) turns on three rules that end a stage on an event instead of waiting for its
-limit (`plan/PLAN-liveness.md`, increment 1). `--liveness off` turns all three off, and every wait is version 5's. A rule
+`--liveness on` (the default; section 2.6) turns on the rules below, which end a stage on an event, or on what the
+compiler's process is doing, instead of waiting for its limit (`plan/PLAN-liveness.md`: R1, R2 and R6 from version 6,
+R3 from version 29). `--liveness off` turns them all off, and every wait is version 5's. A rule
 that ends a stage sets the run's `liveness` field (3.2) and adds `(liveness rule Rn)` to the message; no rule has an
 exit code of its own: each gives the code the stage gives (the prefixes of the messages are unchanged).
-Source: `Session.twin`, `LvOutput`, `LvTimerProc`, `DebuggerItem`, `RunWait`.
+Source: `Session.twin`, `LvOutput`, `LvTimerProc`, `DebuggerItem`, `RunWait`, `CompileWait`; `CompileDone.twin`,
+`SpinGainedMs` (R3).
 
 | Rule | Signal | Then | Message |
 |---|---|---|---|
 | R1 | an `output` event on the debugger channel with `"color":16580608` whose text starts `<digits> <hh:mm:ss.mmm> NATIVE EXCEPTION:` (the compiler's crash line; a program printing the words has the default colour), read **after the reply to AllProjectsLoaded**: every load prints a harmless `ACCESS_VIOLATION` line in that colour, which the debugger channel, connected after the load, does not see, and the gate keeps it so | the stage ends when 250 ms (`LV_DRAIN_MS`, checked every 50 ms) pass with no further `output` event. Setup or compile: exit 4. Build: the build's wait ends as the 2 s crash grace ends it, and the log decides (exit 5, the crash line the message); `run`: exit 4 | compile: `the compiler crashed: <line> (liveness rule R1)`, in place of version 5's ` (the root connection closed (code 1006))` suffix; build: `<the crash line> (liveness rule R1)` |
 | R2 | after the Executing line of a `run`, a `stopped_execution` (the procedure returned or ran `End`; after the `evaluate` response to the doBuild request), `stopped_at_error` (an unhandled error or a failed `Debug.Assert`; its `text`, e.g. "Invalid procedure call or argument") or `stopped_at_breakpoint` (`Stop`) event **whose body has a `threadId`** (the debugger's thread, `{"reason":"started","threadId":102}` for `stopped_execution`). Before the Executing line these events say nothing (the debugger's attach sends a pair). A project that has a class gets a bodiless `started_execution`/`stopped_execution` pair right after the Executing line, before the procedure runs (BETA 1010, win32 and win64, IDE run and `--exe`'s): it has no body, so it is not the end (from version 7; version 6 ended the wait there) | the wait ends at once (the event follows the procedure's last output on the same socket, so every line is read). A sentinel seen first wins, and no rule is recorded | exit 5 (a wrapped run with no sentinel): `the procedure ended before it returned (<event>[: <text>]; liveness rule R2); what it printed is printed all the same`. Unwrapped: exit 0 or 3 as before, no message |
 | R6 | the build's `[LINKER] SUCCESS created output file` line in a `run` | the Executing line must follow within 2 s of that line (healthy: at most 4 ms), else the run ends | exit 3: `no [RunAfterBuild] procedure ran: the console has no "[BUILD] Executing" line 2 s after the build's success line (liveness rule R6)` |
+| R3 (version 29) | in the compile stage, the CPU time the compiler's process has used (kernel and user, `GetProcessTimes`), looked at every 100 ms (`CPU_CHECK_MS`): what it has gained since the latest progress event, which is StartCompiler's reply, a `compilationStarted` (one read after the compile was done is not counted) or a `publishDiagnostics`. The allowance is 1.0 s plus 1.5 s for each MB of the project as tblaunch sends it (a folder's container, or the project file) until a source file has published since the latest `compilationStarted`, and 0.5 s after that (`SPIN_BASE_MS`, `SPIN_PER_MB_MS`, `SPIN_AFTER_PUBLISH_MS`). A healthy compile gains at most 46 ms for a docs-sized project and 2.05 s for 4.87 MB of source (allowance 8.3 s); a spinning one gains a second every second, on a busy machine too. No verdict when Windows gives no CPU time, and none once the compile is done | the compile stage ends when the gain reaches the allowance with the compile not done: exit 3 (2 for `run` and `run --tests`, as at the limit; 4 if a crash line was seen) | `no finished compile within N ms (...); the compiler used C ms of CPU without publishing (liveness rule R3)`: the limit's message, N the limit that was not waited for, C the gain |
 
-The fixed crash grace (2 s) stays as a backstop beside R1. A `NATIVE EXCEPTION` line that the test hook
+The fixed crash grace (2 s) stays as a backstop beside R1, and the compile limit beside R3. A `NATIVE EXCEPTION` line that the test hook
 `TBLAUNCH_TEST_END_COMPILER=native-exception` writes has no colour and is version 5's case.
 
 Fixed internal waits, not options: the crash grace after a `NATIVE EXCEPTION` line (2 s,
@@ -1091,7 +1094,31 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 28.
+A build that reports none is version 1. The newest is 29.
+
+### Version 29 (2026-12-10)
+
+A spinning compile ends by the CPU time it uses, not at the compile limit: liveness rule R3 of
+`plan/PLAN-liveness.md`. Approved by the owner ("build R3 as worded"), after r61a (NOTES.md): on BETA 1052
+`interface-extends-itself` still never publishes, on win32 and win64, with one of the compiler's 46 threads never
+waiting in 1,119 looks and about 7.7 s of CPU gained in 8 s. The settle's idle rule (version 25) cannot end such a
+compile: the compiler is never idle. Changes from version 28:
+
+- **Added** (5.1, rule R3; section 5's compile row; exit 3 in 2.3): in the compile stage tblaunch reads the compiler's
+  CPU time every 100 ms. When the compiler has gained its allowance since the latest progress event (StartCompiler's
+  reply, a `compilationStarted`, a publish) and the compile is not done, the stage ends as at its limit: exit 3 (2 for
+  `run` and `run --tests`), the limit's message with `; the compiler used C ms of CPU without publishing (liveness
+  rule R3)` after it. The allowance is 1.0 s plus 1.5 s for each MB of the project as sent, and 0.5 s once a source
+  file has published since the latest `compilationStarted`.
+- **Differs from the plan:** the allowance counts the MB of the project as tblaunch sends it (a folder's container, or
+  the project file), not of the user's sources alone: the size is in hand, and it is never the smaller, so the rule is
+  only the more lenient. And the 0.5 s allowance starts at a *source's* publish: a file that is not a source (an
+  embedded package's) moves the baseline and keeps the larger allowance.
+- **Added** (3.2): `liveness` can be `{"rule":"R3","ms":C,"baseline":"compilationStarted"}`.
+- **Unchanged:** the compile limit, which stays behind the rule; `--liveness off`, which turns R3 off with the others;
+  `tblaunch ide` and its relay, which the rule does not touch. A trace has `run compile cpu C ms, P publishes so far`
+  for each 100 ms of a compile that is not done.
+- **tblaunch is 29.0** (`--version --json` has `"version":"29.0"`), and `contractVersion` is 29.
 
 ### Version 28 (2026-12-09)
 

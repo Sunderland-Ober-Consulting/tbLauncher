@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 29.0 (contract 29), 2026-12-10
+
+### Added
+
+- A compile that will never finish because the compiler is stuck in a loop now ends in about a second, not at the
+  compile limit. tblaunch watches the CPU time the compiler uses: when it has used a second (more for a large
+  project) since the compile last made progress, the compile ends with exit 3 and a message that says how much CPU
+  it used, ending `(liveness rule R3)`. `--liveness off` turns this off.
+
 ## 28.0 (contract 28), 2026-12-09
 
 ### Fixed

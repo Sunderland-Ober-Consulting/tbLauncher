@@ -38,6 +38,22 @@ Module CompileDone
     Public Const SS_QUIET As Long = 2
     Public Const SS_LIMIT As Long = 3
 
+    ' The spin rule (contract 29; plan/PLAN-liveness.md R3; NOTES.md, r61a). A compile that never publishes is a compiler
+    ' spinning: one thread at full speed for as long as it is left (interface-extends-itself), which no event says and
+    ' no wall-clock wait can tell from a compiler starved on a busy machine. So the rule counts the CPU time the
+    ' compiler has gained since its latest progress event (NoteProgress: the StartCompiler reply, a compilationStarted,
+    ' a publish): more than the allowance with the compile not done is a spin. The allowance is SPIN_BASE_MS and
+    ' SPIN_PER_MB_MS for each MB of the project as it was sent, until a source file has published since the latest
+    ' compilationStarted; after that the sources follow one another closely (at most 22 ms apart, measured), and the
+    ' allowance is SPIN_AFTER_PUBLISH_MS. A healthy compile of a docs-sized project uses at most 46 ms.
+    Public Const SPIN_BASE_MS As Long = 1000
+    Public Const SPIN_PER_MB_MS As Long = 1500
+    Public Const SPIN_AFTER_PUBLISH_MS As Long = 500
+
+    Private cdCpuBase As Long              ' the compiler's CPU time at the latest progress event, in ms: -1 when none
+    Private cdCpuWhat As String            ' that event
+    Private cdCpuAfterSource As Boolean    ' a source file has published since the latest compilationStarted
+
     Private cdSrcUri() As String
     Private cdSrcCount As Long
     Private cdFileUri() As String
@@ -69,6 +85,9 @@ Module CompileDone
         cdDoneTicks = 0
         cdLateTicks = 0
         cdLateCount = 0
+        cdCpuBase = -1
+        cdCpuWhat = ""
+        cdCpuAfterSource = False
     End Sub
 
     ' ================================================================================
@@ -235,6 +254,53 @@ Module CompileDone
         End If
         If Clock.TicksToUs(Clock.NowTicks() - cdDoneTicks) \ 1000 >= SETTLE_LIMIT_MS Then Return SS_LIMIT
         Return SS_WAIT
+    End Function
+
+    ' ================================================================================
+    ' The spin rule
+    ' ================================================================================
+
+    ' A progress event, read with the compiler's CPU time at CpuMs (-1 when Windows gave none): What names it, for the
+    ' result ("StartCompiler reply", "compilationStarted", "publishDiagnostics"), and Uri is a publish's file. The
+    ' caller notes the event itself first (NoteStarted, NotePublished).
+    Public Sub NoteProgress(ByVal CpuMs As Long, ByVal What As String, Optional ByVal Uri As String = "")
+        cdCpuBase = CpuMs
+        cdCpuWhat = What
+        If Len(Uri) = 0 Then
+            cdCpuAfterSource = False
+        ElseIf IsSource(Uri) Then
+            cdCpuAfterSource = True
+        End If
+    End Sub
+
+    ' The CPU time the compiler may gain after a progress event before the compile counts as spinning, in ms.
+    Public Function SpinAllowanceMs(ByVal ProjectBytes As LongLong) As Long
+        If cdCpuAfterSource Then Return SPIN_AFTER_PUBLISH_MS
+        Dim perMb As LongLong = (ProjectBytes * SPIN_PER_MB_MS) \ 1048576
+        If perMb > 2000000000 Then perMb = 2000000000
+        Return SPIN_BASE_MS + CLng(perMb)
+    End Function
+
+    ' The CPU time the compiler has gained since the latest progress event, when that is the allowance or more and the
+    ' compile is not done: the compile is spinning. 0 otherwise, and when either CPU time is not known.
+    Public Function SpinGainedMs(ByVal CpuMs As Long, ByVal ProjectBytes As LongLong) As Long
+        If cdIsDone Or cdCpuBase < 0 Or CpuMs < 0 Then Return 0
+        Dim gained As Long = CpuMs - cdCpuBase
+        If gained < SpinAllowanceMs(ProjectBytes) Then Return 0
+        Return gained
+    End Function
+
+    ' The progress event the spin rule counts from.
+    Public Function SpinBaseline() As String
+        Return cdCpuWhat
+    End Function
+
+    Private Function IsSource(ByVal Uri As String) As Boolean
+        Dim i As Long
+        For i = 0 To cdSrcCount - 1
+            If StrComp(cdSrcUri(i), Uri, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
     End Function
 
     ' What a compile that never finished was waiting for: the latest compilationStarted, the number of sources and the

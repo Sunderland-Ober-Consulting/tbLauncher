@@ -37,14 +37,16 @@
 //   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
 //   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
 //                                   at least one was compared and each is byte-identical, differs by at most 3
-//                                   levels (the raster wobble, plan 27), or is a known difference of known-diffs.json
+//                                   levels (the raster wobble, plan 27), is within its noise allowance (the docs
+//                                   repo's, 16 levels and 0.5% of the pixels, unless known-diffs.json's `noise`
+//                                   gives the picture its own), or is a known difference of known-diffs.json
 //                                   (its picture, inside its box, by at most its levels); a size difference fails.
 //                                   Differing pixels are marked in magenta under <name>-marks
 //   console <name> <a> <b>          s6/console-probe's line in two runs, the same but for stderr
 //
 // Exit codes: 0 passed, 1 failed, 2 a mistake in the command line or the setup.
 import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
-import { withinNoise } from "../../../../scripts/lib/shot-change.mjs";
+import { NOISE_LEVELS, NOISE_SHARE, withinNoise } from "../../../../scripts/lib/shot-change.mjs";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -307,11 +309,12 @@ const steps = {
       }
       const what = `${rel}: ${n} pixel(s) differ, by at most ${most}, in x ${x0}-${x1}, y ${y0}-${y1}${masked ? `; ${masked} more in its unsteady rects, not counted` : ""}`;
       const k = known.find((k) => k.picture === rel && x0 >= k.x[0] && x1 <= k.x[1] && y0 >= k.y[0] && y1 <= k.y[1] && most <= k.most);
-      const allowed = noise.find((a) => a.picture === rel);
+      // a picture's own allowance, or the docs repo's (the owner, 2026-12-10: every picture has it, as in shoot_docs)
+      const allowed = noise.find((a) => a.picture === rel) ?? { levels: NOISE_LEVELS, share: NOISE_SHARE, why: "the docs repo's noise rule" };
       if (n === 0 || most <= 3) {
         counts.wobble++;
         say(`wobble  ${what}`);
-      } else if (allowed && withinNoise(P, Q, { levels: allowed.levels, share: allowed.share, rects: masks })) {
+      } else if (withinNoise(P, Q, { levels: allowed.levels, share: allowed.share, rects: masks })) {
         counts.noise++;
         say(`noise  ${what} (within ${allowed.levels} levels and ${allowed.share * 100}% of the pixels: ${allowed.why})`);
       } else if (k) {

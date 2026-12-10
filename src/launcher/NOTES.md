@@ -3308,3 +3308,51 @@ does not say how many of the 55 waited for the reply. The landing job on the sam
 whose `threads` request was sent waits for the reply as an event, as it waits for done, with a limit to catch a
 compiler that never answers. Not supported: sending the request again (never needed), and sending it later (the
 page sends it where tblaunch does, and where the delay comes from is not known).
+
+## The compile that publishes nothing (r61a, contract 29, 2026-12-10)
+
+**The question.** The docs repo's `bugs/filed/interface-extends-itself` never finishes its compile: two
+`compilationStarted`, no publish, exit 3 at the compile limit. RESUME's open item said the settle's idle rule
+(contract 25) could end it: "compiler idle, nothing unread, no publish at all". r34a (BETA 1010,
+`experiments/r34a-liveness/RESUME.md` 2.1) had measured the opposite, a thread at 100% CPU, and
+`plan/PLAN-liveness.md` has the rule for it, R3, deferred since contract 6.
+
+**The probe.** The compile's wait runs in slices of 100 ms (`Session.CompileWait`, `CPU_CHECK_MS`), and with a trace
+each slice logged the compiler's CPU time (`CompilerCpuMs`: `GetProcessTimes`, kernel and user) and its threads
+(`CompilerIdle.IdleState`). `jobs/compile-spin.job.json`: `settle-loop.mjs --project filed/interface-extends-itself
+--expect 3 --timeout 8` on win32 and win64, and diag-load for a healthy compile, 8 runs each (`--project` now takes a
+folder below `bugs/`).
+
+**The run** (`20261210-004142-35748-3520`, BETA 1052, beside the webview-ide job; traces in `out/r61a/spin/`):
+
+| | interface-extends-itself win32 | win64 | diag-load win32 |
+|---|---|---|---|
+| runs | 8, all exit 3 at the limit | 8, all exit 3 at the limit | 8, all exit 1 |
+| publishes | 0 | 0 | all |
+| looks at the threads | 562, each "1 of 46 not waiting" | 557, each "1 of 46 not waiting" | none: done before the first slice |
+| CPU, first look to last | 843-968 to 8546-8765 ms | 812-1125 to 8531-8937 ms | |
+
+So on 1052 as on 1010: the compiler is never idle in that compile, one thread runs for as long as it is left, and it
+gains a second of CPU a second with twelve lanes busy beside it. The idle rule cannot end it; CPU time tells it from
+a healthy compile at once.
+
+**The rule, as the owner approved it** ("build R3 as worded"): contract 29, CONTRACT.md 5.1. `CompileDone` holds it,
+pure as the rest (`NoteProgress`, `SpinAllowanceMs`, `SpinGainedMs`, `SpinBaseline`; six `Spin_` cases in
+`tests/rules/Sources/CompileDoneTests.twin`): the CPU gained since the latest progress event (StartCompiler's reply,
+a `compilationStarted`, a publish), against 1.0 s plus 1.5 s for each MB of the project as sent, or 0.5 s once a
+source has published since the latest start. Session feeds it (`LvProgress`, liveness on only) and asks after each
+slice; `LvFire "R3"`, and the limit's message gains `; the compiler used C ms of CPU without publishing (liveness
+rule R3)`. Two points differ from the plan, both the more lenient: the MB are those of the project as sent
+(`projBytes`: the folder's container or the file), not of the user's sources; and only a *source's* publish brings
+the 0.5 s allowance, since a package's file can publish long before the sources do. The plan's third baseline,
+`setStatusProgress`, is not read by Session and is not one. The trace line keeps the CPU and drops the threads (a
+whole-system query, 6 to 10 ms).
+
+**The run on it** (`20261210-005407-37768-5315`, traces in `out/r61a/r3/`): all 16 spinning runs exit 3 by R3,
+1,078 to 1,110 ms of CPU after the baseline (allowance 1,003 ms: the project file is 2,631 bytes), about 1.1 s after
+`compilationStarted` 1 where they took the 8 s limit before; the baseline was `compilationStarted` in 15 and the
+StartCompiler reply in one (start 1 read first). The 8 healthy runs: no R3 line. The landing job on the same sources,
+run `20261210-005500-67692-a821`: 19 of 19, the six `Spin_` cases among the rule tests.
+
+**Not done:** R4 (the load and setup limits in CPU seconds, on the same reader), a project of several MB under the
+rule (the plan's 4.87 MB figure is r34b's, from BETA 1010), and the relay (`tblaunch ide`), which has no such rule.

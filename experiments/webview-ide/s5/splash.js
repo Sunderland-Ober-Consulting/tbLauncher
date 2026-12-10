@@ -45,7 +45,7 @@ const splashShot = {
       const box = (await lib.modals()).pop();
       const corner = (i, j) => ({ x: box.x + i * (box.width - 4), y: box.y + j * (box.height - 4), width: 4, height: 4 });
       const corners = [0, 1].flatMap((i) => [0, 1].map((j) => ({ on: { rect: corner(i, j) } })));
-      return await lib.dialogShot('Splash_Screen', undefined, { want, unsteady: [...lib.VIP_GOLD_SPARES, ...corners] });
+      return await lib.dialogShot('Splash_Screen', undefined, { want, unsteady: [...lib.VIP_GOLD_SPARES, ...corners], noise: lib.DOCS_NOISE });
     } finally {
       await tb.evaluate('(() => { const close = window.tbSplashClose; delete window.tbSplashClose; close?.(); })()');
       if (await lib.waitModal('New / Open', { timeout: 10000 })) await lib.closeModal('Cancel');

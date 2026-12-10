@@ -16,10 +16,19 @@ if (!dir) {
   process.exit(2);
 }
 const inRects = (rects, x, y) => rects.some((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1);
-for (const theme of ["dark", "light"]) {
+for (const theme of ["dark-plain", "dark-cut", "light-plain", "light-cut"]) {
   const files = readdirSync(dir).filter((n) => new RegExp(`^about-${theme}-\\d+\\.png$`).test(n)).sort();
   if (!files.length) continue;
-  const { masks } = JSON.parse(readFileSync(path.join(dir, `about-${theme}.json`), "utf8"));
+  const { masks, clip, facts } = JSON.parse(readFileSync(path.join(dir, `about-${theme}.json`), "utf8"));
+  // the dialog's own box in the capture's device pixels: a pixel outside it is what lies behind the dialog
+  const top = facts.chain[0].box;
+  const inside = {
+    x0: Math.ceil((top.x - clip.x) * facts.dpr),
+    y0: Math.ceil((top.y - clip.y) * facts.dpr),
+    x1: Math.floor((top.x + top.width - clip.x) * facts.dpr),
+    y1: Math.floor((top.y + top.height - clip.y) * facts.dpr),
+  };
+  console.log(`${theme}: clip ${JSON.stringify(clip)}; the dialog's box ${JSON.stringify(top)}: whole device pixels of it x ${inside.x0}-${inside.x1 - 1}, y ${inside.y0}-${inside.y1 - 1}`);
   const shots = files.map((n) => decodePng(readFileSync(path.join(dir, n))));
   const [W, H] = [shots[0].width, shots[0].height];
   // the versions, by the pixels outside the rects
@@ -40,7 +49,7 @@ for (const theme of ["dark", "light"]) {
   const any = new Uint8Array(W * H);
   versions.forEach((t, k) => {
     if (!k) return;
-    let n = 0, most = 0;
+    let n = 0, most = 0, outside = 0;
     for (let i = 0; i < t.rgba.length; i += 4) {
       let d = 0;
       for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(t.rgba[i + c] - versions[0].rgba[i + c]));
@@ -48,15 +57,17 @@ for (const theme of ["dark", "light"]) {
       n++;
       most = Math.max(most, d);
       any[i / 4] = 1;
+      const px = (i / 4) % W, py = Math.floor(i / 4 / W);
+      if (px < inside.x0 || px >= inside.x1 || py < inside.y0 || py >= inside.y1) outside++;
     }
-    console.log(`  version ${k} against version 0: ${n} pixel(s), by at most ${most} level(s)`);
+    console.log(`  version ${k} against version 0: ${n} pixel(s), by at most ${most} level(s); ${outside} of them outside the dialog's box`);
   });
   // the marks
   const m = Buffer.from(versions[0].rgba);
   for (let p = 0; p < W * H; p++) {
     const i = p * 4;
     if (any[p]) m[i] = 255, m[i + 1] = 0, m[i + 2] = 255, m[i + 3] = 255;
-    else for (let c = 0; c < 3; c++) m[i + c] = Math.round(m[i + c] * 0.45 + (theme === "dark" ? 0 : 110));
+    else for (let c = 0; c < 3; c++) m[i + c] = Math.round(m[i + c] * 0.45 + (theme.startsWith("dark") ? 0 : 110));
   }
   const dot = (x, y) => {
     if (x < 0 || y < 0 || x >= W || y >= H) return;

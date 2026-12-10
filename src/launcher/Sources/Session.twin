@@ -136,7 +136,8 @@ Module Session
     ' ---- liveness (contract 6; plan/PLAN-liveness.md R1, R2, R6) ---------------------------
     ' Events end a stage before its limit: R1 a crash line (its colour and its start) ends the stage once LV_DRAIN_MS
     ' pass with no further output; R2 the procedure's stop event after the Executing line ends a run's wait; R6 the
-    ' Executing line must follow the success line within LV_EXEC_START_MS. With --liveness off (Harness.LivenessOn)
+    ' Executing line must follow the success line within LV_EXEC_START_MS; R3 (contract 29) a compiler that gains CPU
+    ' time with no progress of the compile is spinning (CompileWait, CompileDone.SpinGainedMs). With --liveness off (Harness.LivenessOn)
     ' none of this runs and every wait is contract 5's. The rule that ended a stage is lvRule, --json's "liveness".
     Private Const HTML_OUTPUT_COLOR As Long = 15395562  ' the colour of an output the page takes as HTML (the build's "Launch EXE / Open Folder" link line)
     Private Const LV_CRASH_COLOR As Long = 16580608    ' the colour of the compiler's NATIVE EXCEPTION line (win32 and win64)
@@ -245,6 +246,7 @@ Module Session
     Private projectPath As String        ' what LoadProject is sent: a full path, as the page sends it
     Private inFolder As Boolean          ' the project is a folder: LoadProjectFromMemory (2) sends its container
     Private inPacked() As Byte           ' that container, until it is sent (the folder's virtual path is projectPath)
+    Private projBytes As LongLong        ' the size of the project as sent: the container's, or the file's (liveness R3)
     Private phase As Long
     Private inRun As Boolean
     Private waitingFor As String
@@ -305,6 +307,8 @@ Module Session
             sFail 2, why
             Return rExit
         End If
+        ' the project as it is sent, for the spin rule's allowance: a folder's container, or the file
+        If inFolder Then projBytes = Codec.ByteCount(inPacked) Else projBytes = FileBytes(projectPath)
         If oRun And oWrap Then
             If Pack.WasWrapped() Then
                 oExpectSentinel = True
@@ -578,7 +582,7 @@ Module Session
         waitingFor = "the compile"
         If Not CompileDone.IsDone() Then
             If Trace.IsOn() Then Trace.Log "run compile begin"
-            ok = Wait(oTimeoutMs)
+            ok = CompileWait()
             If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(CompileDone.IsDone())
             If rFailed Then Exit Sub
             If Not ok And Not CompileDone.IsDone() Then
@@ -699,8 +703,57 @@ Module Session
         End If
     End Sub
 
+    ' The compile's wait: the message loop in slices of CPU_CHECK_MS, to its limit (oTimeoutMs). True when a handler
+    ' stopped it (the compile is done, or the run failed), False at the limit or when the spin rule ended it (contract
+    ' 29, liveness rule R3: CompileDone.SpinGainedMs, asked after each slice; lvRule is then "R3"). With a trace, each
+    ' slice logs the CPU time the compiler has used (r61a).
+    Private Const CPU_CHECK_MS As Long = 100
+    Private Function CompileWait() As Boolean
+        Dim t0 As LongLong = Proc.NowTicks()
+        Do
+            Dim left As Long = oTimeoutMs - ElapsedMs(t0)
+            If left <= 0 Then Return False
+            If Wait(IIf(left < CPU_CHECK_MS, left, CPU_CHECK_MS)) Then Return True
+            Dim cpu As Long = CompilerCpuMs()
+            If Trace.IsOn() Then Trace.Log "run compile cpu " & CStr(cpu) & " ms, " & CStr(CompileDone.PublishEvents()) & " publishes so far"
+            If lvOn Then
+                Dim gained As Long = CompileDone.SpinGainedMs(cpu, projBytes)
+                If gained > 0 Then
+                    If Trace.IsOn() Then Trace.Log "liveness R3: the compiler gained " & CStr(gained) & " ms of CPU since the " & CompileDone.SpinBaseline() & " (allowance " & CStr(CompileDone.SpinAllowanceMs(projBytes)) & " ms) and the compile is not done"
+                    LvFire "R3", gained, CompileDone.SpinBaseline(), "", ""
+                    Return False
+                End If
+            End If
+        Loop
+    End Function
+
+    ' The CPU time the compiler's process has used since it started, kernel and user, in ms: -1 when Windows gives none.
+    Private Function CompilerCpuMs() As Long
+        Dim created As LongLong, ended As LongLong, kernel As LongLong, user As LongLong
+        If cp.hProcess = 0 Then Return -1
+        If GetProcessTimes(cp.hProcess, created, ended, kernel, user) = 0 Then Return -1
+        Return CLng((kernel + user) \ 10000)
+    End Function
+
+    ' A progress event of the compile, for the spin rule (liveness on only): the compiler's CPU time now is its baseline.
+    Private Sub LvProgress(ByVal What As String, Optional ByVal Uri As String = "")
+        If lvOn Then CompileDone.NoteProgress CompilerCpuMs(), What, Uri
+    End Sub
+
+    ' The size of a project file, for the spin rule's allowance: 0 when it cannot be read.
+    Private Function FileBytes(ByVal Path As String) As LongLong
+        Dim h As LongPtr = CreateFileW(StrPtr(Path), GENERIC_READ, 7, 0, OPEN_EXISTING, 0, 0)
+        If h = INVALID_HANDLE_VALUE Then Return 0
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Then total = 0
+        CloseHandle h
+        Return total
+    End Function
+
     Private Function NeverSettledMessage() As String
-        Return "no finished compile within " & CStr(oTimeoutMs) & " ms (" & CompileDone.PendingText() & ")"
+        Dim m As String = "no finished compile within " & CStr(oTimeoutMs) & " ms (" & CompileDone.PendingText() & ")"
+        If lvRule = "R3" Then m = m & "; the compiler used " & CStr(lvMs) & " ms of CPU without publishing" & LvSuffix("R3")
+        Return m
     End Function
 
     Private Function PortOf(ByVal Ch As Long) As Long
@@ -1282,6 +1335,7 @@ Oops:
                     Exit Sub
                 End If
                 Mark "StartCompiler reply"
+                LvProgress "StartCompiler reply"
                 startReplied = True
                 StageCheck
             Case RK_PACKAGE
@@ -1733,6 +1787,7 @@ Oops:
             If Trace.IsOn() Then Trace.Log "track compilationStarted read after done: kept"
             Exit Sub
         End If
+        LvProgress "compilationStarted"
         TrkCheck
     End Sub
 
@@ -1741,6 +1796,7 @@ Oops:
         If Not CompileDone.HaveCompile() Then sNote "publishDiagnostics for " & Uri & " arrived before compilationStarted (kept for the first compile)"
         Dim tpWasDone As Boolean = CompileDone.IsDone()
         CompileDone.NotePublished Uri, Parms
+        LvProgress "publishDiagnostics", Uri
         If tpWasDone Then ThreadProbe.Snap "pub-after-done", compilerPid, TpUnread()
         TrkCheck
     End Sub

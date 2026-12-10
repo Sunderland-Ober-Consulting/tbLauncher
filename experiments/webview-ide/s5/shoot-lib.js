@@ -308,6 +308,12 @@ async function withinNoise(a, b, { levels, share }, rects = []) {
 // apart in 934 to 1,913 of its 1.8 million pixels (RESUME, 2026-12-09). The same limits are in known-diffs.json's
 // `noise`, for wv-job.mjs's `same`.
 const ABOUT_NOISE = { levels: 32, share: 0.005 };
+// The docs repo's own limits (NOISE_LEVELS, NOISE_SHARE): every picture's allowance unless it names its own (the
+// owner, 2026-12-10), as in shoot_docs. A capture's noise moves from picture to picture and from run to run, on the
+// shipped IDE as under tblaunch: the splash's gradient, dithered a level apart in 50 to 160 pixels (ck-spl-real,
+// 2026-12-09); the top row of the "Failed to load the project" box, a level apart in 327 pixels, no two captures
+// in a row equal; IDE Options in the light theme, 115 pixels by up to 15 levels (both 2026-12-10).
+const DOCS_NOISE = { levels: 16, share: 0.005 };
 // Whether two captures (base64) are the same picture outside `rects`: byte for byte when there are none.
 async function samePng(a, b, rects) {
   if (a === b) return true;
@@ -330,11 +336,13 @@ async function samePng(a, b, rects) {
 // CAPTURE_BUDGET_MS have gone (shoot_docs's rest and gaps). Returns { data (base64), equal, captures, masks }.
 // `unsteady` (unsteadyRects) names what no comparison counts: a capture that equals `want` outside it is `want`,
 // bytes and all, and `masks` are its rects, for whoever compares the picture with another host's (shootAll writes
-// them beside the picture). `noise` ({ levels, share }, withinNoise) is a picture's own allowance: two captures
-// within it agree, and a capture within it of `want` is `want` (`near` is then true), as shoot_docs keeps a file
-// its capture is within noise of.
+// them beside the picture). `noise` ({ levels, share }, withinNoise) is the picture's allowance, DOCS_NOISE when it
+// names none: two captures within it agree, and a capture within it of `want` is `want` (`near` is then true), as
+// shoot_docs keeps a file its capture is within noise of.
 const CAPTURE_BUDGET_MS = 5500;
 async function plainCapture(clip, { away = null, keep = null, solid = null, want = null, unsteady = null, noise = null } = {}) {
+  // every picture has the docs repo's allowance unless it names its own, as shoot_docs's pictures have
+  noise ??= DOCS_NOISE;
   if (away) await away();
   await quiet();
   try {
@@ -1239,4 +1247,4 @@ async function shootAll(shots, docs, { prefix = '' } = {}) {
   return differ;
 }
 
-return { IDE_SIZE, SCALE, TOP, snapOut, union, grow, quiet, frames, rectOf, mouseMove, parkMouse, clickAt, pressEscape, menuItems, closeMenus, menuOpened, openMenu, hoverItem, modals, waitModal, closeModal, resetUi, pageIsDark, ensureTheme, fixPageSize, PAGE_DEFAULTS, cutoutOn, cutoutOff, capture, setCapture, docsCapture, decodePng, nearPng, unsteadyRects, VIP_GOLD_SPARES, withinNoise, ABOUT_NOISE, command, inDocked, treeIcon, shownRect, panelSel, panelCommand, undock, floatPanel, unfloatPanel, peNode, peFind, peOpen, peRightClick, afterReveal, openFile, setCursor, codePlace, caretOn, editorTabs, closeTabs, closeFindWidget, defaultLayout, CHAPTER_FILE, chapterTabs, focusCode, atSize, toolbarRect, editorPanelRect, buildConfiguration, codeLines, SAMPLE_FILE, TOP_MODAL, dialogStill, dialogBackgrounds, dialogShot, inDialog, tooltipOn, tooltipOff, tooltipShotTake, DEMO_FILE, prepareProject, settingPart, nameUserAsUserIn, nameUserAsUser, LIBRARY_REFERENCES, referencesAnswered, settingsShot, LOOP_LINE, codeExecuting, isPaused, pressFKey, treeValue, clearConsole, debugReset, waitForEditAnswer, breakpointOn, startRun, waitStop, pausedInTotal, pausedForMenu, runningForMenu, prepareNoProject, prepareSample, linksShot, menuShot, menuBarShot, glyphShot, glyphShots, themedOut, shootAll };
+return { IDE_SIZE, SCALE, TOP, snapOut, union, grow, quiet, frames, rectOf, mouseMove, parkMouse, clickAt, pressEscape, menuItems, closeMenus, menuOpened, openMenu, hoverItem, modals, waitModal, closeModal, resetUi, pageIsDark, ensureTheme, fixPageSize, PAGE_DEFAULTS, cutoutOn, cutoutOff, capture, setCapture, docsCapture, decodePng, nearPng, unsteadyRects, VIP_GOLD_SPARES, withinNoise, ABOUT_NOISE, DOCS_NOISE, command, inDocked, treeIcon, shownRect, panelSel, panelCommand, undock, floatPanel, unfloatPanel, peNode, peFind, peOpen, peRightClick, afterReveal, openFile, setCursor, codePlace, caretOn, editorTabs, closeTabs, closeFindWidget, defaultLayout, CHAPTER_FILE, chapterTabs, focusCode, atSize, toolbarRect, editorPanelRect, buildConfiguration, codeLines, SAMPLE_FILE, TOP_MODAL, dialogStill, dialogBackgrounds, dialogShot, inDialog, tooltipOn, tooltipOff, tooltipShotTake, DEMO_FILE, prepareProject, settingPart, nameUserAsUserIn, nameUserAsUser, LIBRARY_REFERENCES, referencesAnswered, settingsShot, LOOP_LINE, codeExecuting, isPaused, pressFKey, treeValue, clearConsole, debugReset, waitForEditAnswer, breakpointOn, startRun, waitStop, pausedInTotal, pausedForMenu, runningForMenu, prepareNoProject, prepareSample, linksShot, menuShot, menuBarShot, glyphShot, glyphShots, themedOut, shootAll };

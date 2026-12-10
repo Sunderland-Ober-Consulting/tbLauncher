@@ -263,4 +263,79 @@ Module CompileDoneTests
         Assert.Strict.AreEqual 0&, CompileDone.PublishEvents()
     End Sub
 
+    ' ---- the spin rule (contract 29, liveness R3) ----
+
+    [TestCase]
+    Public Sub Spin_NoBaseline_NoVerdict()
+        Begin
+        CompileDone.NoteStarted "1"
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(99999, 0)
+    End Sub
+
+    [TestCase]
+    Public Sub Spin_BeforeAPublish_TheAllowanceIsASecondAndTheProjectsSize()
+        ' r61a: interface-extends-itself gains a second of CPU a second and never publishes
+        Begin
+        CompileDone.NoteStarted "1"
+        CompileDone.NoteProgress 900, "compilationStarted"
+        Assert.Strict.AreEqual 1000&, CompileDone.SpinAllowanceMs(0)
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(1899, 0)
+        Assert.Strict.AreEqual 1000&, CompileDone.SpinGainedMs(1900, 0)
+        Assert.Strict.AreEqual "compilationStarted", CompileDone.SpinBaseline()
+        ' 2 MB sent: 1 s and 1.5 s for each MB
+        Assert.Strict.AreEqual 4000&, CompileDone.SpinAllowanceMs(2097152)
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(4899, 2097152)
+        Assert.Strict.AreEqual 4000&, CompileDone.SpinGainedMs(4900, 2097152)
+    End Sub
+
+    [TestCase]
+    Public Sub Spin_AfterASourcePublished_TheAllowanceIsHalfASecond()
+        Begin
+        CompileDone.NoteStarted "1"
+        CompileDone.NoteProgress 900, "compilationStarted"
+        Publish A_URI
+        CompileDone.NoteProgress 950, "publishDiagnostics", A_URI
+        Assert.Strict.AreEqual 500&, CompileDone.SpinAllowanceMs(2097152)
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(1449, 2097152)
+        Assert.Strict.AreEqual 500&, CompileDone.SpinGainedMs(1450, 2097152)
+        Assert.Strict.AreEqual "publishDiagnostics", CompileDone.SpinBaseline()
+    End Sub
+
+    [TestCase]
+    Public Sub Spin_AFileThatIsNoSource_MovesTheBaselineAndKeepsTheAllowance()
+        ' a package's file can publish long before the sources do
+        Begin
+        CompileDone.NoteStarted "1"
+        CompileDone.NoteProgress 900, "compilationStarted"
+        Publish "twinbasic:/Packages/P/P.twin"
+        CompileDone.NoteProgress 1400, "publishDiagnostics", "twinbasic:/Packages/P/P.twin"
+        Assert.Strict.AreEqual 1000&, CompileDone.SpinAllowanceMs(0)
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(2399, 0)
+        Assert.Strict.AreEqual 1000&, CompileDone.SpinGainedMs(2400, 0)
+    End Sub
+
+    [TestCase]
+    Public Sub Spin_ALaterStart_TakesTheWholeAllowanceAgain()
+        Begin
+        CompileDone.NoteStarted "1"
+        Publish A_URI
+        CompileDone.NoteProgress 950, "publishDiagnostics", A_URI
+        CompileDone.NoteStarted "2"
+        CompileDone.NoteProgress 1000, "compilationStarted"
+        Assert.Strict.AreEqual 1000&, CompileDone.SpinAllowanceMs(0)
+    End Sub
+
+    [TestCase]
+    Public Sub Spin_DoneOrCpuUnknown_NoVerdict()
+        Begin
+        CompileDone.NoteStarted "1"
+        CompileDone.NoteProgress 900, "compilationStarted"
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(-1, 0)
+        CompileDone.NoteProgress -1, "compilationStarted"
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(99999, 0)
+        BeginDone
+        CompileDone.NoteProgress 900, "publishDiagnostics", A_URI
+        Assert.Strict.AreEqual 0&, CompileDone.SpinGainedMs(99999, 0)
+    End Sub
+
 End Module

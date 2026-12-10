@@ -61,7 +61,9 @@ const ide = installExe(values.ide);
 const lanesN = Number(values.lanes);
 const runsN = Number(values.runs);
 mkdirSync(values.out, { recursive: true });
-const PROJECT = values["lr-project"] ?? values.project;
+// --project may name a folder below bugs/ ("filed/interface-extends-itself"): the project has the last part's name
+const PROJECT_DIR = values["lr-project"] ?? values.project;
+const PROJECT = path.basename(PROJECT_DIR);
 const EXPECT = values.expect === undefined ? null : Number(values.expect);
 let goodKept = false;
 // generic-body-error has a TB5092 error, so exit 0 is a false clean; another project's exit is only reported
@@ -75,7 +77,7 @@ let failed = 0;
 const settles = {};
 
 try {
-  const src = values["lr-project"] ? path.join(LR, "projects", PROJECT, `${PROJECT}.twinproj`) : path.join(DOCS, "bugs", PROJECT, `${PROJECT}.twinproj`);
+  const src = values["lr-project"] ? path.join(LR, "projects", PROJECT, `${PROJECT}.twinproj`) : path.join(DOCS, "bugs", PROJECT_DIR, `${PROJECT}.twinproj`);
   for (const l of lanes) {
     l.proj = path.join(l.tmp, "proj");
     mkdirSync(l.proj, { recursive: true });

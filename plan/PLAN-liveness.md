@@ -166,6 +166,10 @@ exit code. Every rule is off with `--liveness off`.
 
 ### R3. Compiler CPU with no progress ends a compile
 
+**Built as contract 29 (2026-12-10; `src/launcher/NOTES.md`, r61a), with two differences:** the allowance counts the
+MB of the project as tblaunch sends it, not of the user's sources, and the 0.5 s allowance starts at a source's
+publish, not at any file's. `setStatusProgress` is not a baseline: Session does not read it.
+
 - **Signal:** compiler CPU since the progress baseline, where the baseline is the `StartCompiler` reply, moved to
   each `compilationStarted`, each `publishDiagnostics` and each `setStatusProgress`.
 - **Threshold:** before the first publish since the latest `compilationStarted`: `1.0 s + 1.5 s per MB of user source`.
