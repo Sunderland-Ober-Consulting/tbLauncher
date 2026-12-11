@@ -347,7 +347,7 @@ Exit codes:
 - 0
   done
 - 1
-  the compiler could not be started, gave no handshake within 10 s, or did not end
+  the compiler could not be started, gave no handshake within 20 s, or did not end
 - 2
   a refused command line, or an input it names that cannot be used (the version gate included)
 

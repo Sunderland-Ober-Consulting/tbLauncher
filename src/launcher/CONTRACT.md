@@ -413,7 +413,7 @@ Named only; their output is not a contract.
 
 | Verb | One line |
 |---|---|
-| `spawn <project> [--arch] [--ide] [--hold <ms>]` | starts the stub, prints `{"stub","pid","port","ms"}` (CreateProcess to the 42 handshake bytes), ends it. Exit 0, 1 could not start or gave no handshake in 10 s, 2 refused (version gate included) |
+| `spawn <project> [--arch] [--ide] [--hold <ms>]` | starts the stub, prints `{"stub","pid","port","ms"}` (CreateProcess to the 42 handshake bytes), ends it. Exit 0, 1 could not start or gave no handshake in 20 s, 2 refused (version gate included) |
 | `read-settings <file-or-folder>...` | prints each project's `Settings` as JSON lines `{"file","dep","laa","settings"}` or `{"file","error"}`; exit 2 if any failed. Named `settings` before version 8 |
 | `pack <folder> <file>` | writes the container `compile` would load; the file must not exist; prints `{"bytes","ms"}` |
 | `tests-list <project>` | version 12: prints what the case finder of `run --tests` sees in a project folder or a packed project, as one line of JSON: `{"tests":[{"fixture","name","file","line"}],"compiles":[{"name","file","line","codes":[...],"anyError"}],"problems":[...]}`, before `--only`. Starts no compiler. Exit 0, 2 the project cannot be read (a folder needs a `Settings` file). `tools/tests-drift-check.mjs` compares it with the docs repo's `findCases` over every test tree |
@@ -457,7 +457,7 @@ Applies to `compile`, `build`, `run` and `--version` through one option table, `
 
   | Phase | Option | Variable | Default |
   |---|---|---|---|
-  | `handshake`, `load`, `setup`, `licence` | none | none | 10, 10, 10, 10 |
+  | `handshake`, `load`, `setup`, `licence` | none | none | 20, 20, 10, 10 |
   | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` | 10 |
   | `build` | `--build-timeout` | `TB_BUILD_TIMEOUT` | 10 |
   | `compilerRun` | `--compiler-run-timeout` | `TB_COMPILER_RUN_TIMEOUT` | 10 |
@@ -850,7 +850,7 @@ from that page, section 8 lists it.
 
 | Stage | From | To | Default | Set by | On expiry | Liveness rule (5.1) |
 |---|---|---|---|---|---|---|
-| handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 10 s | file | exit 2 | none |
+| handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 20 s (10 s before version 31) | file | exit 2 | none |
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
 | compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3 |
@@ -1034,7 +1034,7 @@ input, the standard error pipe (6.1, step 4) and the 42-byte handshake read are 
   not only spaces` (nothing started; an empty value is refused as every empty value is); `CreateProcessW` fails,
   `--stub: CreateProcessW for the command line <line> failed (error <n>)` (2 for a program not found); the program
   ends before 42 bytes, `the compiler ended with exit code <n> before its handshake`; none within the handshake limit,
-  `no handshake from the compiler within 10 s`.
+  `no handshake from the compiler within 20 s`.
 
 Examples: `--stub "cmd /c {stub} --compiler=0"`;
 `--stub "wsl.exe -d Ubuntu-24.04 -u root -e python3 /path/accept/lhost.py ..."` (no `{stub}`: the host has its own).
@@ -1101,7 +1101,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 30.
+A build that reports none is version 1. The newest is 31.
+
+### Version 31 (2026-12-11)
+
+The handshake's default limit is 20 s. Asked for by the owner ("I'd say change to a 20s limit, that seems to be a simple
+workaround for now"), after a stub took 10 s to write its 42 bytes on a loaded machine (2026-12-08). The limit is wall
+time, so it can end a compiler that is slow to start and not stuck; version 24 moved `load` for the same reason. Changes
+from version 30:
+
+- **Changed** (section 5, the table of limits; section 2.5, `spawn`): `handshake` defaults to 20 s. A `--harness` file's
+  `handshake` still wins. A compiler that ends, or closes its output, before its handshake is still reported at once.
+- **Corrected** (section 2.6's table): `load`'s default was still given as 10; it is 20 since version 24.
+- **tblaunch is 31.0** (`--version --json` has `"version":"31.0"` and `"handshake":20` in its `timeouts`), and
+  `contractVersion` is 31.
 
 ### Version 30 (2026-12-11)
 

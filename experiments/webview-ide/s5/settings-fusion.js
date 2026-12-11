@@ -12,13 +12,18 @@ if (!docs) throw new Error('give the docs folder with --read');
 const t0 = Date.now();
 const { settled, differed } = await lib.prepareSample();
 // shoot_docs's prepareFusion: the Fusion references make the compiler write a line to the DEBUG CONSOLE that names
-// the temporary folder, so the console is emptied with a click on its Clear button
-await tb.sleep(4000);
-const b = await lib.rectOf('[title="Clear Debug Console"]');
-if (!b) throw new Error('the DEBUG CONSOLE has no Clear button');
-await lib.clickAt(b.x + b.width / 2, b.y + b.height / 2);
-await tb.sleep(500);
+// the temporary folder, so the console is emptied with a click on its Clear button. The compiler writes it before it
+// starts the compile that has settled here, on the debugger channel: once it has answered a request made there now,
+// the page has the line.
+const answered = await tb.evaluate(`new Promise((done) => {
+  setTimeout(() => done(false), 20000);
+  debugSocket.request("threads", {}, () => done(true));
+})`, { awaitPromise: true });
+if (!answered) throw new Error('the compiler did not answer on its debugger channel within 20 s');
+const lines = await tb.evaluate('debugConsoleContent.dataNodes.length');
+await lib.clearConsole();
 await lib.parkMouse();
+await tb.log(`the DEBUG CONSOLE had ${lines} line(s), and is empty`);
 await tb.log(`prepared at ${Date.now() - t0} ms; settled ${JSON.stringify(settled)}; page defaults: ${differed.length ? differed.join('; ') : 'all as default'}`);
 
 const shots = [

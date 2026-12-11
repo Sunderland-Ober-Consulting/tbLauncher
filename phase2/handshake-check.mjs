@@ -3,7 +3,7 @@
 // private copy of the install, and the ways of naming the install.
 //
 //   handshake   good, split (4 bytes then 38), banner (42 bytes and more after them): exit 0
-//   failure     idle and short (no handshake within 10 s: exit 1 after about 10 s), exit3 and close
+//   failure     idle and short (no handshake within 20 s: exit 1 after about 20 s), exit3 and close
 //               (the compiler ends or closes its output first: exit 1 at once), badkey, badport,
 //               bigport (a handshake that is not one: exit 1); a missing stub (exit 1)
 //   install     --ide (also with forward slashes), TB_IDE, --ide before TB_IDE, a TB_IDE that names
@@ -88,9 +88,9 @@ try {
   // ---- handshakes that do not ----------------------------------------------------------------------
   const slow = await Promise.all([spawnWith("idle"), spawnWith("short")]);
   for (const [mode, r] of [["idle", slow[0]], ["short", slow[1]]]) {
-    ok(r.code === 1 && /no handshake from the compiler within 10 s/.test(r.stderr), `${mode}: exit ${r.code}, stderr ${JSON.stringify(r.stderr)}`);
+    ok(r.code === 1 && /no handshake from the compiler within 20 s/.test(r.stderr), `${mode}: exit ${r.code}, stderr ${JSON.stringify(r.stderr)}`);
     ok(r.stdout.trim() === "", `${mode}: stdout ${JSON.stringify(r.stdout)}`);
-    ok(r.wall >= 10000 && r.wall < 16000, `${mode}: took ${r.wall} ms (the launcher's start included), expected about 10 s`);
+    ok(r.wall >= 20000 && r.wall < 26000, `${mode}: took ${r.wall} ms (the launcher's start included), expected about 20 s`);
     console.log(`${mode}: exit ${r.code} after ${r.wall} ms: ${r.stderr.trim()}`);
   }
   await afterwards("idle and short");

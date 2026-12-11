@@ -185,7 +185,7 @@ function keepUnsettled(name, dir) {
   const to = path.join(`${OUT}-kept`, `${stamp}-${name}`);
   mkdirSync(to, { recursive: true });
   for (const n of files) copyFileSync(path.join(dir, n), path.join(to, n));
-  say(`the captures of the picture that never settled (${files.join(", ")}) are kept in ${to}`);
+  say(`what never settled (${files.join(", ")}) is kept in ${to}`);
   if (logFile && existsSync(logFile)) copyFileSync(logFile, path.join(to, path.basename(logFile)));
 }
 

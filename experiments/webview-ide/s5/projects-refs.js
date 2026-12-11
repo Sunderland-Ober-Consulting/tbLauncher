@@ -16,7 +16,7 @@ const { settled, differed } = await lib.prepareSample();
 // project with a reference it cannot load, closed with Cancel, so that the shots start with nothing open
 const auto = await lib.waitModal('Project Settings', { timeout: 15000 });
 if (auto) {
-  await lib.dialogStill({ ms: 500 });
+  await lib.dialogStill();
   await lib.closeModal('Cancel');
 }
 await tb.log(`prepared at ${Date.now() - t0} ms; settled ${JSON.stringify(settled)}; Project Settings opened by itself: ${!!auto}; page defaults: ${differed.length ? differed.join('; ') : 'all as default'}`);
@@ -31,10 +31,9 @@ const lastReferenceBottom = () =>
 const shot = {
   out: 'IDE/Projects/Images/References_Detail.png',
   take: (want) =>
-    lib.inDialog({ command: lib.LIBRARY_REFERENCES, title: 'Project Settings', close: 'Cancel', still: 500 }, async () => {
-      // under load the compiler's answer that fills the symbol column can come after 500 ms of quiet (plan 27)
+    lib.inDialog({ command: lib.LIBRARY_REFERENCES, title: 'Project Settings', close: 'Cancel' }, async () => {
       if (!(await tb.poll(lib.referencesAnswered, { timeout: 20000, interval: 100 }))) throw new Error('the library list was not filled in 20 s after the dialog opened');
-      await lib.dialogStill({ ms: 500 });
+      await lib.dialogStill();
       await lib.nameUserAsUser();
       const ok = await tb.poll(
         () =>

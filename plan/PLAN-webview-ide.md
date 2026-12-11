@@ -1693,7 +1693,8 @@ the first round settled and the licence answer (`root push KeyValidationResult`)
 round settled with the edit's problems, the build's verdict, stopped_execution, the NATIVE EXCEPTION console line, the
 next compiler's settle), then for 0.5 s with no relay event; the page's console goes to events-check.mjs as a
 `script: page console:` line. Only Safe Mode keeps a fixed wait (1.5 s quiet after its compiler's fs tree and version:
-no event can show that no round comes). The form scenario captures the page until it is unchanged for 1.5 s, with and
+no event can show that no round comes; superseded 2026-12-11, as are the other quiet waits here: NOTES.md, "The s4b
+scenarios wait for no silence"). The form scenario captures the page until it is unchanged for 1.5 s, with and
 without `--no-relay`. The suite packs its own projects (`out/<tag>-proj`), so it runs in the parallel set beside
 ck-events. Alone 2 min 14 s, 0 failures (`s9-s4b-r1`), where the timers took 6.5 min; in the set 182 s.
 

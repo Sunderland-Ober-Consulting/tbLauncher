@@ -60,7 +60,9 @@ await tb.page.setViewport({ width: 1280, height: 880, scale: 2 });
 await tb.page.quiet();
 await tb.page.frames();
 if (!(await tb.ide.waitDialog('New / Open', { timeout: 60000 }))) throw new Error('the IDE showed no New / Open dialog');
-await tb.sleep(1000);
+// the dialog's host calls (its settings, the recent projects) are answered, and it is drawn (shoot-lib's dialogStill)
+await tb.evaluate('hostAppObject.GetCmdLine("ignore")', { awaitPromise: true });
+await tb.page.frames();
 const differed = JSON.parse(await tb.evaluate(PAGE_DEFAULTS));
 await tb.log(`page defaults at ${ms()}: ${differed.length ? differed.join('; ') : 'all as default'}`);
 await tb.ide.closeDialog('Cancel');

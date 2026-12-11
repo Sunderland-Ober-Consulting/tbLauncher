@@ -3391,3 +3391,87 @@ They now wait for the row, up to 10 s, and throw without it.
 
 **The runs on it:** the landing job, `20261210-235858-44980-e51c`, 19 of 19; the webview-ide job,
 `20261211-000220-36568-90a3`, 153 of 153.
+
+## The s4b scenarios wait for no silence (2026-12-11)
+
+`experiments/webview-ide/s4b/scenario.js` waited for the relay to be silent for 0.3, 0.5 or 1.5 s, and `form` for a
+picture unchanged for 1.5 s. Each is now a wait for what proves the point; tblaunch itself is unchanged.
+
+- **The end of a scenario** is `flush()`: the page sends a request on the debugger channel (`threads`) and one on the
+  language channel (`custom/setObjectListFilter`, the filter as it is) and waits for both answers. A channel's messages
+  come in order, so what the compiler had sent before is in the page and in the log. It works with `--no-relay`.
+- **The project open** is the page's own state: the project loaded, not restarting, the licence set, and no modal box
+  (`doneLoadingMetaState` removes the progress box last).
+- **The designer drawn** is its progress bar hidden and no picture or change outstanding. The pictures taken then, and 4 s
+  later, on both exes, with and without the relay, are byte-identical to those of the old wait.
+- **Safe Mode compiles nothing:** no `compilationStarted` but id 0 by the compiler's licence answer. Id 0 comes as the
+  debugger connects; a compile's own start has the next id.
+
+**A premise that failed under load.** The first form of the Safe Mode check took the licence answer to come after the
+first round's settle, as it does in all 25 normal starts of `20261211-000220-36568-90a3`. Under `system-load` it came
+first in 7 of 23 (`20261211-010618-33352-7a95`), in a run that passed. The start of compile 1 came before the licence
+answer in all 23 of those. That order is observed, not read in the compiler, so `safe` checks it on its own first
+compiler each time and fails if it does not hold.
+
+**The runs on it:** the `s4b` set under load, `20261211-010744-10428-0024`, 30 of 30; the webview-ide job, partly under
+load, `20261211-010836-44484-88aa`, 153 of 153.
+
+## The dialogs wait for answers, not for stillness (2026-12-11)
+
+`s5/shoot-lib.js`, which the picture scripts share, on the shipped IDE and on tblaunch. tblaunch itself is unchanged.
+
+- **A dialog** (`dialogStill`) was taken to be finished after 250 or 500 ms without a change. Now: the host has answered
+  a call made now, no request of the page's is open on the fs, debugger and language channels
+  (`requestsAwaitingResponse`), the fonts and images are in, two frames are drawn, and the dialog did not change
+  meanwhile. It throws after 20 s, where it logged and went on. The root channel is left out: some of the page's
+  requests there are never answered (93 of them in `ck-fus-real`; not looked into).
+- **Measured:** each dialog watched for 3 s after that moment, 52 of them in a run, on both hosts, alone
+  (`20261211-020618-31112-b0d4`) and under `system-load` (`20261211-020834-13332-4821`). The one later change is the class
+  `tbps-highlight` taken off Project Settings' References row after 2.5 s: an animation, which `quiet()` stops.
+- **The New / Open dialog at the start** was given 1 s more. It makes three host calls as it opens and nothing follows
+  them, so it is waited for as any dialog.
+- **A change of the build target** is waited for as the page's own state (the project open again, no box), then the
+  DEBUG CONSOLE is cleared once. The old loop clicked Clear every 500 ms, and its first click fell on the progress box,
+  which took the focus from the editor: the docs' pictures show the toolbar's editing buttons unlit for that reason
+  only (inferred: with one click after the box is gone the buttons are lit). Clear itself leaves the focus where it
+  is, so the script now takes it from the editor.
+- **`CAPTURE_BUDGET_MS`** ends nothing before 7 captures were compared (`CAPTURE_LEAST`).
+
+**The s4b form picture, mended.** The scenario put `quiet()`'s style in after the designer was drawn. In some runs part
+of the designer's hatching was then a level off (142,587 pixels in the one looked at), and it stayed so for the 5 s it
+was watched: 7 of 48 pictures under `system-load`. With the style put in before the designer opens, 0 of 48. So a page is
+given that style before what is to be captured is drawn, as `fixPageSize` does for the picture scripts.
+
+**The run on it:** the webview-ide job, partly under `system-load`, `20261211-024048-8728-5123`, 153 of 153.
+
+## The shipped IDE is slow under load, not stuck (2026-12-11)
+
+`ck-code-real` failed twice in full runs: the project not reported open within 10 s (`20261210-223929-24268-7dce`), and
+its compile not settled within 10 s of the opening (`20261211-053627-43584-1866`, partly under `system-load`). The logs
+did not say what the IDE was doing, so `s5/node-tb.mjs` now keeps a record when that wait fails: the compiles the docs
+repo's tool saw, the page's state and a picture, and the same 10 s later. The wait has failed all the same.
+
+**Caught at once:** the job's shipped-IDE units alone under `system-load`, `20261211-054133-32832-c69b`, 7 of 16 failed. Six
+failed in this wait, and each has a record (times from the wait's start):
+
+| unit | limit | failed | its compile started | took |
+|---|---|---|---|---|
+| `ck-gly-real` | `compile` | 14.6 s | 14.6 s | 6 ms |
+| `ck-dm-real` | `compile` | 15.0 s | 15.1 s | 3 ms |
+| `ck-proj-real` | `projectOpen` | 13.3 s | 14.6 s | 23 ms |
+| `ck-cm-real` | `projectOpen` | 14.7 s | 14.8 s | 2 ms |
+| `ck-com-real` | `compile` | 12.6 s | 14.7 s | 3 ms |
+| `ck-spl-real` | `compile` | 14.5 s | 14.6 s | 165 ms |
+
+All six had every connection open on a port a browser takes, no error and no restart, and 10 s later were idle with the
+project compiled. The `projectOpen` failures come 3 to 5 s after their limit, so the page did not answer the tool for
+that long. This is more load than a full run makes: 16 shipped IDEs start together. The two failures above have no
+record, so that they had the same cause is likely and not shown.
+
+**The seventh,** `ck-code-real`, ended in shoot-lib's `buildConfiguration`: the editor had not greyed the other branch
+20 s after the switch to win64. It has no record. The same error came on 2026-12-08 (`20261208-210227-39232-6e5d`), before
+that function was changed.
+
+**Two more fixed waits gone:** `s5/settings-fusion.js`'s 4 s, now the compiler's answer on the debugger channel, where it
+wrote its line before the compile started; and `s5/links.js`'s 1 s, now the host's answer to a call. All their units
+passed in `20261211-053520-35772-85c6` (under load) and `20261211-053627-43584-1866`.

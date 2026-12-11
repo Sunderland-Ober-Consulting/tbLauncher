@@ -142,7 +142,7 @@ function maskJson(v, key) {
   if (Array.isArray(v)) return v.map((x) => maskJson(x, key));
   if (v && typeof v === "object") {
     const o = {};
-    for (const [k, x] of Object.entries(v)) o[k] = k === "ports" ? "<ports>" : maskJson(x, k);
+    for (const [k, x] of Object.entries(v)) o[k] = k === "ports" || k === "timeouts" ? `<${k}>` : maskJson(x, k); // the limits are harness-defaults-check's
     return o;
   }
   if (typeof v === "number" && VOLATILE.has(key)) return "<n>";

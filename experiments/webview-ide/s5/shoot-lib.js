@@ -333,13 +333,15 @@ async function samePng(a, b, rects) {
 // the picture is `want` when a capture equals it. A picture that agrees but is not `want` is kept at once, unless it
 // is within the raster's wobble of `want` (nearPng): then captures go on, CAPTURE_GAPS apart (the wobble's pixel
 // turns over in the idle time between captures, not under captures back to back), until one equals `want` or
-// CAPTURE_BUDGET_MS have gone (shoot_docs's rest and gaps). Returns { data (base64), equal, captures, masks }.
+// CAPTURE_BUDGET_MS have gone (shoot_docs's rest and gaps). The budget ends nothing before CAPTURE_LEAST captures were
+// compared: on a busy machine one capture can take seconds, and that says nothing of the page. Returns { data (base64), equal, captures, masks }.
 // `unsteady` (unsteadyRects) names what no comparison counts: a capture that equals `want` outside it is `want`,
 // bytes and all, and `masks` are its rects, for whoever compares the picture with another host's (shootAll writes
 // them beside the picture). `noise` ({ levels, share }, withinNoise) is the picture's allowance, DOCS_NOISE when it
 // names none: two captures within it agree, and a capture within it of `want` is `want` (`near` is then true), as
 // shoot_docs keeps a file its capture is within noise of.
 const CAPTURE_BUDGET_MS = 5500;
+const CAPTURE_LEAST = 7;
 async function plainCapture(clip, { away = null, keep = null, solid = null, want = null, unsteady = null, noise = null } = {}) {
   // every picture has the docs repo's allowance unless it names its own, as shoot_docs's pictures have
   noise ??= DOCS_NOISE;
@@ -367,17 +369,17 @@ async function plainCapture(clip, { away = null, keep = null, solid = null, want
         if (near === undefined) near = await nearPng(data, want, masks);
         if (near === false) return { data, equal: false, captures: i + 1, masks };
       }
-      if (Date.now() - t0 >= CAPTURE_BUDGET_MS) {
+      if (Date.now() - t0 >= CAPTURE_BUDGET_MS && i + 1 >= CAPTURE_LEAST) {
         if (agreed) return { data: agreed, equal: false, captures: i + 1, masks };
         // the last two captures, for whoever looks into it (shoot_docs writes a .capture-N diff): in the run's output
         // folder, from which wv-job.mjs copies them to a folder that the next run's `prepare` leaves. The error says
-        // whether they were written; `last` is null when the first capture alone took the budget.
+        // whether they were written.
         let kept;
         try {
-          if (last) await tb.writeFile('_unsettled-a.png', last, 'base64');
+          await tb.writeFile('_unsettled-a.png', last, 'base64');
           await tb.writeFile('_unsettled-b.png', data, 'base64');
           await tb.writeFile('_unsettled.json', JSON.stringify({ clip, masks, captures: i + 1, ms: Date.now() - t0 }));
-          kept = last ? 'the last two are _unsettled-a.png and _unsettled-b.png in the output folder' : 'the only one is _unsettled-b.png in the output folder';
+          kept = 'the last two are _unsettled-a.png and _unsettled-b.png in the output folder';
         } catch (e) {
           kept = `the captures were not kept: ${(e && e.message) || e}`;
         }
@@ -425,7 +427,7 @@ async function docsCapture(clip, { away = null, keep = null, solid = null, want 
 async function prepareNoProject() {
   await fixPageSize();
   if (!(await waitModal('New / Open', { timeout: 60000 }))) throw new Error('the IDE showed no New / Open dialog');
-  await tb.sleep(1000);
+  await dialogStill();
   const differed = JSON.parse(await tb.evaluate(PAGE_DEFAULTS));
   await closeModal('Cancel');
   await ensureTheme('dark');
@@ -833,15 +835,17 @@ async function buildConfiguration(value) {
   const moved = await waitFor(async () => (await greyed(4)) === (value === 'win32') && (await greyed(7)) === (value === 'win64'), { timeout: 20000, interval: 100 });
   if (!moved) throw new Error(`the editor did not grey the branch that ${value} does not compile`);
   // the compiler restarts, and the DEBUG CONSOLE says so with the project's path: its Clear button empties it, once
-  // the line is in
+  // the line is in and the page has the project open again (until then its progress box covers the button)
   const restarting = async () => /restarting from/.test(await tb.page.text());
   await waitFor(restarting, { timeout: 10000, interval: 100 });
-  for (let i = 0; i < 5 && (await restarting()); i++) {
-    const b = await rectOf('[title="Clear Debug Console"]');
-    if (!b) throw new Error('the DEBUG CONSOLE has no Clear button');
-    await clickAt(b.x + b.width / 2, b.y + b.height / 2);
-    await tb.sleep(500);
-  }
+  const opened = () => tb.evaluate('!!context.projectLoaded.value && !isRestarting && modalDialogs.length === 0');
+  if (!(await waitFor(opened, { timeout: 30000, interval: 50 }))) throw new Error(`the page did not open the project again for ${value}`);
+  await clearConsole();
+  if (await restarting()) throw new Error('the DEBUG CONSOLE still says that the compiler restarts');
+  // the editor without the focus, as in the pictures: with it, the toolbar's editing buttons are lit. The Clear button
+  // leaves the focus where it was.
+  await tb.evaluate('document.activeElement?.blur?.()');
+  if (!(await waitFor(() => tb.evaluate('!context.focusedTextEditorInput.value'), { timeout: 5000, interval: 50 }))) throw new Error('the code editor kept the focus');
   await parkMouse();
   await frames();
 }
@@ -958,29 +962,41 @@ const SAMPLE_FILE = (rest) => `/SampleProject/${rest}`;
 // ---- the page's dialogs (shoot_docs's project and splash setups, and the no-project setup's dialogs)
 
 const TOP_MODAL = `[...document.querySelectorAll(".modalDialogContainer")].filter((m) => m.getBoundingClientRect().width).pop()`;
-// Waits until nothing in the top dialog (or `root`) has changed for `ms`, its images are decoded and the fonts
-// loaded, and two frames are drawn; says so when it was still changing after `timeout`, and goes on.
-async function dialogStill({ ms = 250, timeout = 5000, root = TOP_MODAL, what = null } = {}) {
+// Waits until the page has nothing left to put in the top dialog: the host has answered a call made now (and so every
+// earlier one), the compiler every request of the page's on the fs, debugger and language channels, the fonts are
+// loaded, the dialog's images decoded and two frames drawn, with no change to the dialog meanwhile; else the same
+// again. It throws after `timeout`. The root channel is left out: the compiler never answers some of its requests.
+// Measured on both hosts, alone and under load, for 3 s after it: the one later change is the highlight of Project
+// Settings' References row taken off after 2.5 s, an animation that quiet() stops (NOTES.md, "The dialogs wait for
+// answers, not for stillness").
+async function dialogStill({ timeout = 20000 } = {}) {
   const r = await tb.evaluate(
     `(async () => {
-  const root = ${root};
+  const root = ${TOP_MODAL};
   if (!root) return "gone";
-  const r = await new Promise((done) => {
-    let quiet;
-    const finish = (v) => { obs.disconnect(); clearTimeout(quiet); clearTimeout(cap); done(v); };
-    const obs = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(() => finish("still"), ${ms}); });
-    obs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-    quiet = setTimeout(() => finish("still"), ${ms});
-    const cap = setTimeout(() => finish("moving"), ${timeout});
-  });
-  await document.fonts.ready;
-  await Promise.all([...root.querySelectorAll("img")].map((i) => i.decode().catch(() => {})));
-  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-  return r;
+  const waiting = () => [["fs", fs?.webSocket], ["debugger", debugSocket], ["language", lspSocket]]
+    .flatMap(([name, s]) => Object.keys(s?.requestsAwaitingResponse ?? {}).map((id) => name + " " + id));
+  let changes = 0;
+  const obs = new MutationObserver((list) => { changes += list.length; });
+  obs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  try {
+    for (const end = performance.now() + ${timeout}; ; ) {
+      const before = changes;
+      await hostAppObject.GetCmdLine("ignore");
+      await document.fonts.ready;
+      await Promise.all([...root.querySelectorAll("img")].map((i) => i.decode().catch(() => {})));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const left = waiting();
+      if (!left.length && changes === before) return "still";
+      if (performance.now() > end) return left.length ? "no answer to " + left.join(", ") : "it kept changing";
+    }
+  } finally {
+    obs.disconnect();
+  }
 })()`,
     { awaitPromise: true },
   );
-  if (r === 'moving') await tb.log(`  the ${what ?? (root === TOP_MODAL ? 'dialog' : 'designer')} was still changing after ${timeout / 1000} s`);
+  if (r !== 'still' && r !== 'gone') throw new Error(`the dialog was not finished after ${timeout / 1000} s: ${r}`);
 }
 // Resolves once every CSS background image in the top dialog is decoded (the VIP Gold logos are backgrounds).
 const dialogBackgrounds = () =>
@@ -1005,13 +1021,12 @@ async function dialogShot(name, clipOf = (m) => m, { want = null, unsteady = nul
   if (!box) throw new Error(`no dialog is open for ${name}`);
   return capture(snapOut(await clipOf(box)), { away: parkMouse, want, unsteady, noise });
 }
-// Opens a dialog by its command and returns once its title is in and it has stopped changing for `still` ms; `run`
-// takes the picture and the dialog is closed with `close` (else Escape) however that goes.
-async function inDialog({ command: id, title, close, still = 250, timeout = 10000 }, run) {
+// Opens a dialog by its command and waits until its title is in and it is finished (dialogStill); `run` takes the picture and the dialog is closed with `close` (else Escape) however that goes.
+async function inDialog({ command: id, title, close, timeout = 10000 }, run) {
   await resetUi();
   await command(id);
   if (!(await waitModal(title, { timeout }))) throw new Error(`the dialog "${title}" did not open`);
-  await dialogStill({ ms: still });
+  await dialogStill();
   try {
     return await run();
   } finally {
@@ -1103,8 +1118,7 @@ const nameUserAsUserIn = (css) =>
 const nameUserAsUser = () => nameUserAsUserIn(null);
 // The dialog of Project > Project Settings (or Project > References, which filters its list to the library
 // references), Cancel to close it; `prepare()` scrolls or switches it, `clipOf(box)` takes a part of it. Without
-// annotation. `ready()`, when given, is polled (20 s) before the picture, and the dialog let go still again: under
-// load the compiler's answer that fills the lists can come later than 500 ms of quiet (plan 27).
+// annotation. `ready()`, when given, is polled (20 s) before the picture, and the dialog waited for again.
 const LIBRARY_REFERENCES = 'tbProject_ShowReferences';
 // the library list filled in: no library's symbol cell still "..." (the page writes it so until the compiler answers
 // its librarySymbolRequest)
@@ -1114,10 +1128,10 @@ const settingsShot = (out, { command: id = 'tbProject_ShowSettings', prepare = n
   out,
   once,
   take: (want) =>
-    inDialog({ command: id, title: 'Project Settings', close: 'Cancel', still: 500 }, async () => {
+    inDialog({ command: id, title: 'Project Settings', close: 'Cancel' }, async () => {
       if (ready) {
         if (!(await waitFor(ready, { timeout: 20000, interval: 100 }))) throw new Error(`${out}: the dialog was not ready 20 s after it opened`);
-        await dialogStill({ ms: 500 });
+        await dialogStill();
       }
       await nameUserAsUser();
       if (prepare) await prepare();

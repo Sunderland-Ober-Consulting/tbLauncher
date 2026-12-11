@@ -7,6 +7,13 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 31.0 (contract 31), 2026-12-11
+
+### Changed
+
+- The compiler may take 20 s by default, not 10 s, to start and report itself (the `handshake` limit): on a busy machine
+  a healthy one has taken over 10 s. A `--harness` file that gives `handshake` still decides.
+
 ## 30.0 (contract 30), 2026-12-11
 
 ### Fixed
