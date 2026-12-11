@@ -32,7 +32,7 @@ export function useTblaunch(exe) {
 }
 
 /** The twinBASIC builds the Phase 2 checks have been run on; a script refuses another unless --ide is given. */
-export const CHECKED_BETAS = ["995", "997", "1005", "1007", "1010", "1042", "1052"];
+export const CHECKED_BETAS = ["995", "997", "1005", "1007", "1010", "1042", "1052", "1055"];
 
 /**
  * The install to copy: $TB_IDE, else the newest on the Desktop (tb-install.mjs). One older than BETA 1010 is refused

@@ -1,0 +1,51 @@
+{
+  "project": "launcher-re",
+  "job": "limits",
+  "version": "0.10",
+  "params": { "beta": "1055", "runs": "150", "out": "out\\limits\\run" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\out\\limits\\ides" },
+  "logs": "../out/drover/limits",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-1",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "diag-load-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/limits/limits-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--out", "{out}",
+              "--project", "diag-load", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "diag-load-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/limits/limits-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--out", "{out}",
+              "--project", "diag-load", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "sample6-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/limits/limits-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--out", "{out}",
+              "--project", "sample:6", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "sample6-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/limits/limits-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--out", "{out}",
+              "--project", "sample:6", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"ck-gly-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-gly-real","glyphs.js","--stage","p=sample","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-np-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-np-real","no-project.js","--","--read","@DOCS"]},
+    {"name":"ck-sub-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-sub-real","submenus.js","--","--read","@DOCS"]},
+    {"name":"ck-dm-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-dm-real","debug-menus.js","--stage","p=debugging","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-cm-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-cm-real","code-menus.js","--stage","p=code-chapter","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-code-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-code-real","code.js","--stage","p=code","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-fus-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-fus-real","settings-fusion.js","--stage","p=settings-fusion","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-sym-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-sym-real","settings-symbols.js","--stage","p=settings-symbols","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-spl-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-spl-real","splash.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-proj-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-proj-real","project.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-s9-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-s9-real","sample9.js","--stage","p=sample9","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-pst-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-pst-real","projects-start.js","--","--read","@DOCS"]},
+    {"name":"ck-prf-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-prf-real","projects-refs.js","--stage","p=projects-refs","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-com-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-com-real","community.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-cle-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-cle-real","codelens.js","--stage","p=codelens","--","--read","@DOCS","--project","@p"]},
+    {"name":"ck-cp-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-cp-real","../s6/console-probe.js","--pack","p=experiments/webview-ide/s6/console-probe","--","--read","@S5","--project","@p"]}
+  ],
+  "sets": { "compiles": { "exclude": ["ck-*", "prepare"] } }
+}

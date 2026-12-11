@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "version-probe",
   "version": "0.10",
-  "params": { "beta": "1052", "runs": "100", "out": "out\\r60a\\vprobe" },
+  "params": { "beta": "1055", "runs": "100", "out": "out\\r60a\\vprobe" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/version-probe",
   "needs": [ { "tree": ".." } ],

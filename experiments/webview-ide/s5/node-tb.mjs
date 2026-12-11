@@ -9,9 +9,9 @@
 // poll, exit; waitFor("settled") (and "done") is the docs repo's own wait for the project's compile (waitForCompile,
 // as shoot_docs's Lane.open waits), with problems the counts of every kind; window is logged and does nothing (the
 // shipped IDE's window is as it opens). Exit: the script's code.
-// When that wait fails, what the page and the compiler were doing goes to _unsettled-open.json and a picture,
-// _unsettled-open.png, in --out, from which wv-job.mjs keeps them: the wait's end and 10 s more, so that a compile that
-// was slow can be told from one that was stuck. The wait has failed all the same.
+// When that wait meets its limit, waitForCompile's record (the wait's end and up to 10 s more, so that a compile that was
+// slow can be told from one that was stuck) goes to _unsettled-open.json in --out with the page's boxes, sockets and
+// console after it, and a picture to _unsettled-open.png; wv-job.mjs keeps both. The wait has failed all the same.
 import { launchIde, attachIde, shutdownIde, waitForCompile, compileOutcome } from "../../../../../scripts/lib/tb-ide.mjs";
 import { findIde } from "../../../../../scripts/lib/tb-install.mjs";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -50,7 +50,7 @@ try {
       this.code = code;
     }
   }
-  // a failed wait for the compile (above): times are in ms from the wait's start
+  // a failed wait for the compile (above): waitForCompile's record of it, and what that lacks
   async function keepOpen(began, waited, outcome) {
     const STATE = `JSON.stringify({
       status: document.getElementById("rootStatusBar")?.innerText.replace(/\\s+/g, " ").trim() ?? null,
@@ -60,16 +60,12 @@ try {
         .map(([n, s]) => [n, s?.socket ? s.socket.url.replace(/^ws:..localhost:(\\d+).*$/, "$1") + " state " + s.socket.readyState : null])),
       console: debugConsoleContent.dataNodes.map((h) => h.replace(/<[^>]*>/g, "").slice(0, 200)).slice(-20),
     })`;
-    const at = () => Date.now() - began;
-    const state = async () => JSON.parse(await c.evaluate(STATE).catch((e) => JSON.stringify({ error: e.message })));
-    const compiles = () => c.wire?.compiles().map((h) => ({ seq: h.seq, started: h.started - began, ended: h.ended === null ? null : h.ended - began, files: h.files })) ?? null;
-    const kept = { message: outcome.message, failedAt: at(), timedOut: waited.timedOut, last: waited.last, compiles: compiles(), state: await state() };
+    const state = JSON.parse(await c.evaluate(STATE).catch((e) => JSON.stringify({ error: e.message })));
+    const kept = { message: outcome.message, timedOut: waited.timedOut, record: waited.record, stateAt: Date.now() - began, state };
     mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, "_unsettled-open.json"), JSON.stringify(kept, null, 1));
     const shot = await c.send("Page.captureScreenshot", { format: "png" }).catch(() => null);
     if (shot) writeFileSync(path.join(out, "_unsettled-open.png"), Buffer.from(shot.data, "base64"));
-    await sleep(10000);
-    kept.later = { at: at(), compiles: compiles(), state: await state() };
-    writeFileSync(path.join(out, "_unsettled-open.json"), JSON.stringify(kept, null, 1));
     log("the state at the failure is in _unsettled-open.json");
   }
   const tb = {

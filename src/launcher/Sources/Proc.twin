@@ -65,6 +65,7 @@ Module Proc
     Private stubCmd As String
     ' The command line the last Launch started (StubCommandLine), "{stub}" expanded.
     Private lastCmd As String
+    Private createUs As LongLong      ' the latest CreateProcessW's time (the trace's "compiler start")
 
     ' --stub <command line>: what is started in place of the stub and --compiler=0. "{stub}" in it stands for the full path
     ' of the stub this program would have started, in double quotes when it holds a space or a tab. Nothing is appended.
@@ -299,6 +300,13 @@ Module Proc
         Dim hs(0 To 41) As Byte
         If Not ReadHandshake("the compiler", C.hPipe, C.hProcess, t0, VarPtr(hs(0)), Why) Then Return False
         C.HandshakeUs = TicksToUs(NowTicks() - t0)
+        If Trace.IsOn() Then
+            ' how the start spent its time: little CPU time in a long handshake is a compiler that was blocked or that
+            ' got no processor, not one that was busy
+            Dim created As LongLong, ended As LongLong, kernel As LongLong, user As LongLong
+            GetProcessTimes C.hProcess, created, ended, kernel, user
+            Trace.Log "compiler start: CreateProcessW " & CStr(createUs \ 1000) & " ms, handshake " & CStr(C.HandshakeUs \ 1000) & " ms, cpu " & CStr((kernel + user) \ 10000) & " ms"
+        End If
         Return TakeHandshake(C, "the compiler", hs, Why)
     End Function
 
@@ -420,6 +428,7 @@ Module Proc
         T0 = NowTicks()
         Dim made As Long = CreateProcessW(appPtr, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or consoleFlag, 0, StrPtr(Cwd), VarPtr(si), VarPtr(pi))
         e = Err.LastDllError
+        createUs = TicksToUs(NowTicks() - T0)
         ' The child has its own copies of the three handles now.
         CloseHandle hWrite
         CloseHandle hNul

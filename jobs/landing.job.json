@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "tblaunch-landing",
   "version": "0.10",
-  "params": { "beta": "1052" },
+  "params": { "beta": "1055" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/landing",
   "needs": [ { "tree": ".." } ],

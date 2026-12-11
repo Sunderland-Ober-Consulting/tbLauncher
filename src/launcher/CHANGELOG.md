@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 32.0 (contract 32), 2026-12-11
+
+### Changed
+
+- BETA 1055 is a checked beta: a run on it no longer notes that this tblaunch was not checked against it.
+- With `--trace`, the trace says how the compiler's start went: how long Windows took to create its process, how long
+  it took to report itself, and the CPU time it had used by then.
+
 ## 31.0 (contract 31), 2026-12-11
 
 ### Changed

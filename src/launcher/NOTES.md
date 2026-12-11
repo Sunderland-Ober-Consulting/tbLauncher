@@ -3475,3 +3475,92 @@ that function was changed.
 **Two more fixed waits gone:** `s5/settings-fusion.js`'s 4 s, now the compiler's answer on the debugger channel, where it
 wrote its line before the compile started; and `s5/links.js`'s 1 s, now the host's answer to a call. All their units
 passed in `20261211-053520-35772-85c6` (under load) and `20261211-053627-43584-1866`.
+
+## The shipped IDE under load again, with the docs tool's record (2026-12-11)
+
+The docs repo's `waitForCompile` now keeps a record of a wait that meets its limit and follows the IDE for up to 10 s more
+(`a5c12311` there). `s5/node-tb.mjs` stores it, with the page's boxes, sockets and console after it, in place of its own.
+
+**Three rounds** of the 16 shipped-IDE units under `system-load` (`20261211-063953-36628-6309` and the two after it): 9
+of 48 failed, 7, 0 and 2 of them, all at the `compile` limit. All nine had compiled by the end of their records, eight of
+them by the first look after the limit. The page answers slowly then: the slowest read of its state took 0.7 to 8.8 s,
+and none failed. One (`ck-s9-real`, the first round) had compiled 0.2 s inside its limit and was still given up on.
+
+## How long a healthy compiler takes to reach each limit (2026-12-11)
+
+`experiments/limits/limits-loop.mjs` (`jobs/limits.job.json`): `tblaunch compile --json` of diag-load and Sample 6, win32
+and win64, with a harness file that sets the limits to 60 s, so that a slow run shows its time. BETA 1052, 2,480
+compiles, every one good. In ms, the stage's default limit beside it:
+
+| | n | | handshake (20 s) | load (20 s) | setup (10 s) | compile (10 s) |
+|---|---|---|---|---|---|---|
+| alone | 600 | median / p99 / max | 264 / 423 / 703 | 369 / 962 / 1,056 | 20 / 46 / 101 | 58 / 349 / 541 |
+| `system-load` | 1,200 | median / p99 / max | 348 / 1,279 / 2,616 | 645 / 1,710 / 4,117 | 27 / 104 / 384 | 76 / 477 / 1,492 |
+| `system-load` and 16 shipped IDEs | 680 | max | 17,691 | 4,267 | 1,236 | 7,052 |
+
+"Alone" had another session's job beside it. The IDEs are the webview-ide job's `ck-*-real` units, started with the
+compiles in each of six rounds (`out/limits/ides-1`, `-2`, `-4` to `-7`; `-3` was stopped). Round 2 also had slow
+PowerShell snapshots of its own making.
+
+- **No stage reached its limit.** One handshake in 680 took 17.7 s, at the start of a round; the next slowest took 6.4 s.
+  Under the 10 s limit of contract 30 that run would have failed. The slowest compile stage, 7.1 s, is the nearest to a
+  limit that is still 10 s.
+- **The limits cover a small part of the delay.** With the IDEs a run took up to 69 s as its caller sees it, with 2 to 3 s
+  in tblaunch's phases: the rest is before `tblaunch.exe` runs or after it is done. Starting a process is what is slow.
+- **A compiler's start needs 0.2 to 0.5 s of CPU time** (the 400 compiles of the rounds with the trace line below), however
+  long it takes. So a long handshake is a wait, for a processor or for something else, and a rule that lets a stage go on
+  while the compiler gains CPU time (R4) has little to go by there. The 17.7 s run was before the trace line: what it
+  waited for is not known.
+
+**The trace line.** `--trace` has `compiler start: CreateProcessW <n> ms, handshake <n> ms, cpu <n> ms` (`Proc.StartCompiler`).
+It was checked with the landing job, `20261211-080407-26048-10dc`, 18 of 19: `3-run` had 117 findings in three batches, none
+of them the line's. The docs repo's `55d2b511` (BETA 1055) added samples that 1052 does not compile (`Image.Picture` from a
+file's path, `QRCodegenEncode`), and one such sample stops its batch. Two of the pages (`Image`, `QRCodeHelper`) were
+looked at: the installed 31.0, without the line, fails on them too, and on 1055 they compile without an error.
+
+## BETA 1055 re-check (contract 32)
+
+2026-12-11, the owner's word ("start the beta 1055 re-check"), as "BETA 1052 re-check" above: `jobs/beta-recheck.job.json`
+`--param beta=1055`, results in `out/recheck/1055/`. 1055 uses the LLVM cache server's registration pipe v6, as 1052 does
+(the UTF-16 name in both compiler DLLs), so the lease is unchanged.
+
+**B1** (the 31.0 sources against 1055's compiler; `20261211-213646-32388-f44e`): the tbbuild oracle, 414 answers at 92% load. The compare gave
+389 same, 2 explained and 23 unexplained, every one of the 23 tbbuild's exit 3 (its 10 s limit) against an answer from
+tblaunch: the shipped IDE slow under load, as in "The shipped IDE is slow under load, not stuck". The job's `only` parameter
+(new: `b1-oracle` and `b1-compare` take `--only`) ran the oracle again for those 23 alone (`20261211-220515-33356-71d0`): 23 of 23 same. So
+**414 pairs, 412 same, 2 explained, 0 unexplained**. compile-check 10 of 10.
+
+**The list change:** `CompilerVersion.CHECKED_BETAS`, `phase2/lib.mjs`, a ws-check case, CONTRACT section 1 and Version 32,
+CHANGELOG 32.0 (which also has the trace line of 31's sources, never installed). The job files' default `beta` is 1055.
+
+**B2** (the 32.0 sources; `20261211-220955-31480-75c8`, 3,789 s):
+
+| check | result |
+|---|---|
+| row-order-check | 416 of 416 |
+| compile-check | 10 of 10 |
+| ws-check (`--runs 20`) | 535 of 535; Sample 6 `compilerVersion 0.15.1055`, 20 of 20 |
+| spawn-matrix, kill-check | all passed |
+| handshake-check | 55 of 55 |
+| flake-loop, 100 runs | 0 timeouts, 0 other |
+| codec (`--beta 1055 --port 9970`) | PASS |
+| folder-check | 752 of 753: `interface-extends-itself` win32, folder and file both exit 3, their messages differ; its section run again, 207 of 207 |
+| corpus, `--skip-oracle` against B1's cache | **414 pairs, 412 same, 2 explained, 0 unexplained** |
+| build-mode corpus | 398 same, 6 explained, 10 unexplained; registry: 112 guarded builds, 0 differences |
+| np4 text checks | 3 of 4: the known early-publish note on `fixture-package` |
+
+- **folder-check:** that project never finishes its compile, and each side ends by the compile limit or by R3, whichever
+  comes first, with a message of its own. Which it was in the failing run was not kept.
+- **The build-mode corpus's 10 unexplained:** the four known since 1042 (`private-desktop-window-activation-delay` win32
+  and win64, `declare-dll-stack-not-checked` and `declare-fastcall-static-binding-32bit` win32); one 512-byte unit of size
+  on Sample 1b win32 and on `step-key-leaves-step-pending` win64; and four of tbbuild's own: exit 3 at its limit (Sample 8
+  win64, `argument-errors-unspecified-error` win64), and a registry warning in its stderr that made its message differ
+  (`udt-method-assign-me-codegen` win32, `udt-object-member-let-assignment-codegen` win64, the same codegen error on both
+  sides). The `[PACKAGE CHECK]` pairs of 1052 are gone.
+
+**The landing job** on the 32.0 sources (`20261211-232540-29804-8b8a`): 18 of 19. `3-run` on 1055: 888 ran, 888 matched, no finding; the 22
+batches of contributed packages were not run, since the docs tools' package cache (`%TEMP%\tb-twinserv`) has had trees with
+no `Settings` since 16:16 that day. `json-same`: 20 differences, all the note that the installed 31.0 gives for an
+unchecked BETA 1055.
+
+**Not done:** no LLVM build mode, no run checks, as on 1052.

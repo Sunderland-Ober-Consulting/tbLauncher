@@ -3,7 +3,7 @@
   "job": "tblaunch-webview-ide",
   "version": "0.10",
   "params": {
-    "beta": "1052",
+    "beta": "1055",
     "out": "out/wv-checks"
   },
   "env": {
