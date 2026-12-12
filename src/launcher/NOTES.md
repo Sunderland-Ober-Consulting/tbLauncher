@@ -121,9 +121,11 @@ builds; `twinBASIC_win64.exe` had not run as a compiler before (src/probe/NOTES.
 ## Open
 
 - tblaunch's stdout/stderr handles are inheritable when the parent made them so, and `bInheritHandles`
-  is TRUE (as the shipped shell does), so the compiler inherits an extra copy. A
-  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` would pass exactly the pipe and NUL. Not done; matters when a
-  parent waits for EOF on tblaunch's pipe while compilers run (`serve`).
+  is TRUE (as the shipped shell does), so the compiler inherited an extra copy. Done after 32.0:
+  `Proc.StartProcess` passes a `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` of exactly NUL, the pipe's write end
+  and ChildErr's pipe (each once: the list refuses a handle twice, and stderr is NUL's handle outside
+  a compile). It matters when a parent waits for EOF on tblaunch's pipe while compilers run (`serve`),
+  and for a pipe another thread makes while a child starts.
 - An anonymous pipe, as the task said, would need a reader thread for the timeout; see item 3.
 - No second compiler, no pool: `StartCompiler` is one process per call, ready to be called many times.
 - The key stays in `CompilerProcess.Key` for Session; it is never output.
@@ -3564,3 +3566,30 @@ no `Settings` since 16:16 that day. `json-same`: 20 differences, all the note th
 unchecked BETA 1055.
 
 **Not done:** no LLVM build mode, no run checks, as on 1052.
+
+## Contract 33: `+llvm` in lower case only; children inherit only their handles (2026-12-12)
+
+**The compiler reads `+llvm` in lower case only, in all three places.** `phase3/np1-options-check.mjs` part B, BETA
+1055, win32, the machine's Ultimate licence, on `phase3/np1-probe` (1 evaluation of Debug.Assert's condition is the
+default compiler, 0 is LLVM): `--compiler-options +LLVM` 1, `+llvm` 0; settings `compiler.debugOptions` `+LLVM` 1, `+llvm`
+0; `[CompilerOptions("+LLVM")]` on the Sub 1, `("+llvm")` 0. Until 32, `Opts.HasLlvmWord` and `CacheServer.ScanBytes`
+took `+LLVM` as LLVM, as tbrun did, and so refused a Community build that would not have used it. Both now take
+`+llvm` in lower case only; the "may use LLVM" scan for the cache server stays case-blind, since an unused server costs
+nothing. The docs session changed tbrun's `asksForLlvm` to match (options and settings first, the attribute after this
+result).
+
+**The run** (`--only "refusal|llvm" --no-tbrun`, on a `build.mjs --out` build of these sources): 31 of 32. The one
+failure is the check that nothing is left running from the install copy: a `twinBASIC_win64.exe` that had ended by the
+time it was looked at, most likely the cache server the first `--llvm` case started. Part A's new cases: `+LLVM` in the
+options (run and build), in the settings and in an attribute are not refused on a Community licence.
+
+**Handles.** `Proc.StartProcess` gives `CreateProcessW` a `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` of the child's three
+standard handles (each once: stderr is NUL's handle outside a compile, and the list refuses a duplicate), so no other
+inheritable handle of tblaunch's reaches a compiler, the page server or the settings verb. The landing job passes, 19 of
+19 (`20261212-012249-7904-baaf`). No check shows that the extra handle is gone; it would take a parent that waits for the
+end of tblaunch's output while a compiler is still running.
+
+**The webview-ide job on 32's sources** (`20261212-010736-27472-7da9`, BETA 1055): 152 of 153 in 809 s. The failure is
+`ck-proj-tblaunch-vs-real`: both About pictures of the 32-bit host differ from the shipped IDE's in 20,116 and 22,334
+pixels by up to 48 levels, on every text edge, past About's allowance (32 levels, 0.5%). The 64-bit host's About, against
+the same shipped-IDE picture, was within it (507 pixels). One outlier capture, not a change in 1055's dialog.

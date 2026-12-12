@@ -715,11 +715,14 @@ async function llvmSection() {
     for (const [label, extra] of [
       ["--llvm", ["--llvm"]],
       ["--compiler-options +llvm", ["--compiler-options", "+llvm"]],
-      ["--compiler-options '+optimize +LLVM'", ["--compiler-options", "+optimize +LLVM"]],
+      ["--compiler-options '+optimize +llvm'", ["--compiler-options", "+optimize +llvm"]],
     ]) {
       const r = await tl(fixture, arch, { timeout: 20, extra: [...noCache, ...extra] });
       check(`llvm: ${label} on a Community licence: exit 2 before any case, nothing evaluated`, refused(r), `exit ${r.code} ${(r.json?.message ?? r.stderr).slice(0, 200)}`);
     }
+    // contract 33: the compiler reads +llvm in lower case only, so +LLVM is not LLVM and the cases run
+    const upper = await tl(fixture, arch, { timeout: 20, extra: [...noCache, "--compiler-options", "+optimize +LLVM"] });
+    check("llvm: --compiler-options '+optimize +LLVM' is not LLVM (contract 33), the cases run", ran(upper), `exit ${upper.code} ${(upper.json?.message ?? "").slice(0, 160)}`);
     const word = await tl(fixture, arch, { timeout: 20, extra: [...noCache, "--compiler-options", "+llvm_x"] });
     check("llvm: --compiler-options +llvm_x (+llvm only inside a word) is not LLVM, the cases run", ran(word), `exit ${word.code} ${(word.json?.message ?? "").slice(0, 160)}`);
     const none = await tl(fixture, arch, { timeout: 20, extra: noCache });

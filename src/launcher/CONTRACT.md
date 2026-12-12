@@ -174,11 +174,11 @@ It takes every `compile` option, and:
 
 | Option | Value | Default | Meaning |
 |---|---|---|---|
-| `--out` | folder | the project's settings | sets `project.buildPath` to `<folder>\${ProjectName}_${Architecture}.${FileExtension}` in the settings the compiler hands over (root push 243, answered with request 24). The folder is created when missing (its parent must exist). The project file is never written |
+| `--out` | folder | the project's settings | sets `project.buildPath` to `<folder>\${ProjectName}_${Architecture}.${FileExtension}` in the settings the compiler hands over (root push 243, answered with request 24). The folder is created when missing (its parent must exist). The project file is never written. A package keeps this path in the settings of its built file, as the IDE keeps its own build path there |
 | `--register` | none | off | the build registers an ActiveX project as its settings say (`project.dllRegisterAfterBuild`). **Without it, `build` and `run` set `project.dllRegisterAfterBuild` false the same way, so no build registers anything** (version 21; before it, only with `--no-register`) |
 | `--no-register` | none | on | the default since version 21: accepted, and changes nothing. Given together with `--register`: exit 2, `--register and --no-register cannot be given together`, before anything starts |
 | `--llvm` | none | off | shorthand for `--compiler-options +llvm`. Given together with `--compiler-options`: exit 2, `--llvm and --compiler-options cannot be given together` (tbrun's wording), before anything starts |
-| `--compiler-options` | string | none | as for `compile` (above), and the options decide LLVM: **LLVM is on when the string has `+llvm` as a word, in any case** (the character after it is not a letter, a digit or `_`; tbrun's `/\+llvm\b/i`). Then the build is refused with exit 2 before `doBuild` unless the licence is Professional or Ultimate (`licenceResult` 4 or 2); the licence is never changed. The message names the option given, `--llvm` or `--compiler-options`. `build` refuses only for the option string; `run` also for the project (section 2.3) |
+| `--compiler-options` | string | none | as for `compile` (above), and the options decide LLVM: **LLVM is on when the string has `+llvm` as a word, in lower case** (the character after it is not a letter, a digit or `_`), as the compiler reads it: `+LLVM` builds with the default compiler (version 33; before it, in any case, as tbrun's `/\+llvm\b/i`). Then the build is refused with exit 2 before `doBuild` unless the licence is Professional or Ultimate (`licenceResult` 4 or 2); the licence is never changed. The message names the option given, `--llvm` or `--compiler-options`. `build` refuses only for the option string; `run` also for the project (section 2.3) |
 | `--project-id` | `<guid>` \| `auto` | none | sets `project.id` to a GUID in the same answer (section 6.5), so that builds of copies of one project made at the same time each have an id of their own (the filed defect `concurrent-builds-shared-temp`). A GUID is taken with or without braces, in any case, and sent braced in capitals; `auto` is a new random one (`CoCreateGuid`) for each process. Anything else: exit 2, `--project-id is a GUID such as {...}, or auto, not <value>`. Without it the project keeps its own id. Not on `compile` (an unknown option there) |
 | `--no-cache-server` | none | off | leave the LLVM cache server to the compiler (section 6.4) |
 | `--cache-threads` | number | 1 | the cache server's `--threads` |
@@ -218,7 +218,7 @@ it wrote to the DEBUG CONSOLE (`Debug.Cls` empties the capture). Source: `Launch
 **LLVM licence refusal is wider than `build`'s, as tbrun's `usesLlvm` is wider than tbbuild's**: besides the
 option string, `run` is refused (exit 2, before `doBuild`, on a licence that is not Professional or Ultimate,
 the message `... so a run of a project that asks for LLVM would run with the default compiler ...`) when the
-project asks for LLVM itself: `+llvm` as a word in its settings text, or in the argument of a
+project asks for LLVM itself: `+llvm` as a word, in lower case (version 33), in its settings text, or in the argument of a
 `[CompilerOptions("...")]` attribute line of its sources (`CacheServer.ScanProject`, `ProjectAsksLlvm`; read
 even with `--no-cache-server`). A settings text or an attribute that holds `llvm` without `+llvm` does not count.
 `build` and `compile` do not refuse for the project. It also takes:
@@ -1101,7 +1101,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 32.
+A build that reports none is version 1. The newest is 33.
+
+### Version 33 (2026-12-12)
+
+`+llvm` counts only in lower case, as the compiler reads it. Asked for by the owner ("For `+LLVM` go for option A"),
+after the np1 options check found that the compiler builds `+LLVM` with the default compiler (NOTES.md, the r30a
+results). Changes from version 32:
+
+- **Changed** (section 2.2, `--compiler-options`; section 2.3, `run`; section 6.4): `+llvm` is LLVM only in lower case.
+  `+LLVM` or `+Llvm` in the options, the project's settings or a `[CompilerOptions("...")]` attribute is no longer
+  refused on a licence that is not Professional or Ultimate, and `+LLVM` in the options no longer asks for the cache
+  server. `llvm` in any case in the project's settings or on a `CompilerOptions` attribute line still counts as "may use
+  LLVM" for the cache server (section 6.4), which costs nothing when unused.
+- **Changed, outside the contract:** a process tblaunch starts inherits only the handles it is given (its standard
+  input, output and error), never another inheritable handle of tblaunch's, such as tblaunch's own output when its
+  parent made that inheritable.
+- **Said, not changed** (section 2.2, `--out`): a package keeps the `--out` path in the settings of its built file.
+- **tblaunch is 33.0.** No option, no exit code and no limit changes.
 
 ### Version 32 (2026-12-11)
 

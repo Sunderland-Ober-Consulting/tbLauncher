@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 33.0 (contract 33), 2026-12-12
+
+### Changed
+
+- `+llvm` asks for LLVM only in lower case, as the compiler reads it. A build or a run with `+LLVM` in its options,
+  its project's settings or a `CompilerOptions` attribute is no longer refused on a Community or Personal licence:
+  the compiler builds it with the default compiler.
+
+### Fixed
+
+- The compiler and the other programs tblaunch starts no longer inherit tblaunch's own output. A program that reads
+  tblaunch's output to its end no longer waits for the last of them to end.
+
 ## 32.0 (contract 32), 2026-12-11
 
 ### Changed

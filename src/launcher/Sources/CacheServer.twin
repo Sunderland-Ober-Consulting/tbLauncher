@@ -95,7 +95,7 @@ Module CacheServer
     ' string literal on an attribute line) only starts a server that nobody uses.
     '
     ' ForRefusal (a run, which is refused on a licence that does not compile with LLVM when the project asks for it)
-    ' also works out ProjectAsksLlvm, tbrun's usesLlvm: `+llvm` as a word in the settings text, or in a procedure's
+    ' also works out ProjectAsksLlvm, tbrun's usesLlvm: `+llvm` as a word, in lower case as the compiler reads it, in the settings text, or in a procedure's
     ' [CompilerOptions("...")] attribute line. That is narrower than "may use LLVM" (a server nobody uses costs nothing; a
     ' wrong refusal costs a run), and is read even with --no-cache-server.
     Public Sub ScanProject(ByVal Settings As String, ByVal Path As String, ByVal IsFolder As Boolean, ByRef Packed() As Byte, ByVal ForRefusal As Boolean)
@@ -126,7 +126,8 @@ Module CacheServer
         Return cAsksLlvm
     End Function
 
-    ' Bit 1: an attribute line holds CompilerOptions and then llvm. Bit 2: it holds +llvm. 0: neither.
+    ' Bit 1: an attribute line holds CompilerOptions and then llvm, in any case. Bit 2: it holds +llvm, in lower case and
+    ' as a word. 0: neither.
     Private Function ScanBytes(ByRef D() As Byte, ByVal Size As Long) As Long
         Dim found As Long = 0
         Dim pat(0 To 14) As Byte
@@ -154,7 +155,8 @@ Module CacheServer
                             If (c Or &H20) = 108 Then
                                 If (D(k + 1) Or &H20) = 108 And (D(k + 2) Or &H20) = 118 And (D(k + 3) Or &H20) = 109 Then
                                     found = found Or 1
-                                    If D(k - 1) = 43 Then
+                                    ' +llvm in lower case only, as the compiler reads it (contract 33)
+                                    If D(k - 1) = 43 And D(k) = 108 And D(k + 1) = 108 And D(k + 2) = 118 And D(k + 3) = 109 Then
                                         If k + 4 >= Size Then
                                             Return 3
                                         ElseIf Not IsWordByte(D(k + 4)) Then

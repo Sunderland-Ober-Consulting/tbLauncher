@@ -192,6 +192,10 @@ publish, not at any file's. `setStatusProgress` is not a baseline: Session does 
 
 ### R4. Load and setup limits in CPU seconds
 
+**Not built (the owner, 2026-12-12).** With the 20 s limits, 2,480 healthy compiles under load reached none (NOTES.md,
+"How long a healthy compiler takes to reach each limit"), and the handshake, the stage that came nearest, uses too
+little CPU for this rule to help it.
+
 - **Signal:** compiler CPU since the handshake, during load; since the Initialize reply, during setup.
 - **Threshold:** `4 s + 0.3 s per MB of packages sent` for load (healthy max 1.7 s CPU at 4.8 to 5.6 MB: 3.3x with
   the per-MB term); `2 s` for setup (healthy: connect and file tree 4 to 13 ms). The wall limits become backstops of

@@ -39,6 +39,20 @@ Module Proc
     Private Const CREATE_NEW_CONSOLE As Long = &H10
     Private Const STARTF_USESHOWWINDOW As Long = &H1
     Private Const SW_HIDE As Integer = 0
+    Private Const EXTENDED_STARTUPINFO_PRESENT As Long = &H80000
+    Private Const PROC_THREAD_ATTRIBUTE_HANDLE_LIST As LongPtr = &H20002
+
+    ' A child inherits only the handles its attribute list names (StartProcess), never whatever else of this
+    ' process's is inheritable: tblaunch's own standard handles when its parent made them so, or a pipe another
+    ' thread has just made. A parent that waits for the end of tblaunch's output then sees it when tblaunch ends,
+    ' not when the last compiler does.
+    Private Type PrStartupInfoEx
+        StartupInfo As STARTUPINFOW
+        lpAttributeList As LongPtr
+    End Type
+    Private Declare PtrSafe Function PrInitializeProcThreadAttributeList Lib "kernel32" Alias "InitializeProcThreadAttributeList" (ByVal lpAttributeList As LongPtr, ByVal dwAttributeCount As Long, ByVal dwFlags As Long, ByRef lpSize As LongPtr) As Long
+    Private Declare PtrSafe Function PrUpdateProcThreadAttribute Lib "kernel32" Alias "UpdateProcThreadAttribute" (ByVal lpAttributeList As LongPtr, ByVal dwFlags As Long, ByVal Attribute As LongPtr, ByVal lpValue As LongPtr, ByVal cbSize As LongPtr, ByVal lpPreviousValue As LongPtr, ByVal lpReturnSize As LongPtr) As Long
+    Private Declare PtrSafe Sub PrDeleteProcThreadAttributeList Lib "kernel32" Alias "DeleteProcThreadAttributeList" (ByVal lpAttributeList As LongPtr)
 
     ' A compiler. Key is the compiler's own key, the 38-character braced GUID: it
     ' lets whoever holds it command the compiler, so it is never printed. The
@@ -232,6 +246,8 @@ Module Proc
         Dim wide As Boolean = (LenB(Of LongPtr) = 8)
         If Not SizeIs(LenB(sa), IIf(wide, 24, 12), "SECURITY_ATTRIBUTES", Why) Then Return False
         If Not SizeIs(LenB(si), IIf(wide, 104, 68), "STARTUPINFOW", Why) Then Return False
+        Dim six As PrStartupInfoEx
+        If Not SizeIs(LenB(six), IIf(wide, 112, 72), "STARTUPINFOEXW", Why) Then Return False
         If Not SizeIs(LenB(pi), IIf(wide, 24, 16), "PROCESS_INFORMATION", Why) Then Return False
         If Not SizeIs(LenB(ov), IIf(wide, 32, 20), "OVERLAPPED", Why) Then Return False
         If Not SizeIs(LenB(jp), IIf(wide, 16, 8), "JOBOBJECT_ASSOCIATE_COMPLETION_PORT", Why) Then Return False
@@ -403,21 +419,54 @@ Module Proc
             End If
         End If
 
+        ' The handles it inherits, and no others: each once, since the list refuses a handle twice (stderr is the
+        ' NUL device's handle when ChildErr is not used). The list and the attribute list must outlive CreateProcessW.
+        Dim inherit(0 To 2) As LongPtr
+        inherit(0) = hNul
+        inherit(1) = hWrite
+        Dim nInherit As Long = 2
+        If hErr <> hNul Then
+            inherit(2) = hErr
+            nInherit = 3
+        End If
+        Dim attrSize As LongPtr
+        PrInitializeProcThreadAttributeList 0, 1, 0, attrSize
+        Dim attrs() As Byte
+        ReDim attrs(0 To CLng(attrSize) - 1)
+        If PrInitializeProcThreadAttributeList(VarPtr(attrs(0)), 1, 0, attrSize) = 0 Then
+            e = Err.LastDllError
+            CloseHandle hWrite
+            CloseHandle hNul
+            If AsCompiler Then CloseHandle hErr
+            Why = Failed("InitializeProcThreadAttributeList", e)
+            Return False
+        End If
+        If PrUpdateProcThreadAttribute(VarPtr(attrs(0)), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, VarPtr(inherit(0)), nInherit * LenB(Of LongPtr), 0, 0) = 0 Then
+            e = Err.LastDllError
+            PrDeleteProcThreadAttributeList VarPtr(attrs(0))
+            CloseHandle hWrite
+            CloseHandle hNul
+            If AsCompiler Then CloseHandle hErr
+            Why = Failed("UpdateProcThreadAttribute (the handles to inherit)", e)
+            Return False
+        End If
+
         ' The process, suspended. The command line goes in a buffer of its own,
         ' because CreateProcessW may write to it.
-        Dim si As STARTUPINFOW
-        si.cb = LenB(si)
-        si.dwFlags = STARTF_USESTDHANDLES
+        Dim six As PrStartupInfoEx
+        six.lpAttributeList = VarPtr(attrs(0))
+        six.StartupInfo.cb = LenB(six)
+        six.StartupInfo.dwFlags = STARTF_USESTDHANDLES
         Dim consoleFlag As Long = CREATE_NO_WINDOW
         If HiddenConsole Then
             ' a console of its own whose window is hidden, as the IDE starts its compilers (CONTRACT 6.1, NOTES.md)
             consoleFlag = CREATE_NEW_CONSOLE
-            si.dwFlags = si.dwFlags Or STARTF_USESHOWWINDOW
-            si.wShowWindow = SW_HIDE
+            six.StartupInfo.dwFlags = six.StartupInfo.dwFlags Or STARTF_USESHOWWINDOW
+            six.StartupInfo.wShowWindow = SW_HIDE
         End If
-        si.hStdInput = hNul
-        si.hStdOutput = hWrite
-        si.hStdError = hErr
+        six.StartupInfo.hStdInput = hNul
+        six.StartupInfo.hStdOutput = hWrite
+        six.StartupInfo.hStdError = hErr
         Dim pi As PROCESS_INFORMATION
         Dim appPtr As LongPtr
         If Len(AppName) > 0 Then appPtr = StrPtr(AppName)
@@ -426,9 +475,10 @@ Module Proc
         ReDim cmdBytes(Len(Cmd) * 2 + 1)
         RtlMoveMemory VarPtr(cmdBytes(0)), StrPtr(Cmd), Len(Cmd) * 2
         T0 = NowTicks()
-        Dim made As Long = CreateProcessW(appPtr, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or consoleFlag, 0, StrPtr(Cwd), VarPtr(si), VarPtr(pi))
+        Dim made As Long = CreateProcessW(appPtr, VarPtr(cmdBytes(0)), 0, 0, 1, CREATE_SUSPENDED Or NORMAL_PRIORITY_CLASS Or consoleFlag Or EXTENDED_STARTUPINFO_PRESENT, 0, StrPtr(Cwd), VarPtr(six), VarPtr(pi))
         e = Err.LastDllError
         createUs = TicksToUs(NowTicks() - T0)
+        PrDeleteProcThreadAttributeList VarPtr(attrs(0))
         ' The child has its own copies of the three handles now.
         CloseHandle hWrite
         CloseHandle hNul
