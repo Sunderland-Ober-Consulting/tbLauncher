@@ -21,6 +21,11 @@ Module HostState
         If Not Install.FileExists(IdePath) Then Return "no such file: " & IdePath
         IdeInstallDir = Install.ParentDir(IdePath)
         IdeBinDir = Install.BinDir(IdePath)
+        ' The relay decodes what this install's page sends, and one request's layout depends on the beta (Codec.SetBeta).
+        ' A version that cannot be read leaves the older layout.
+        Dim unread As String
+        Dim ver As String = DllVersion.ReadVersion(IdeBinDir & "\twinBASIC_win32.dll", unread)
+        If Len(ver) > 0 Then Codec.SetBeta DllVersion.BetaNumber(DllVersion.BetaOf(ver))
         Return ""
     End Function
 

@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 33.1 (contract 33), 2026-12-12
+
+### Fixed
+
+- `tblaunch ide` shows and keeps the IDE's recent projects again on BETA 1042 and later. The start page's Recent list
+  was empty, and a project opened was not added to it.
+- `tblaunch ide` decodes the requests that add-ins queue from BETA 1045 on: requests 45 and 46 are named and shown in
+  their parts, and request 30 in its new layout.
+
 ## 33.0 (contract 33), 2026-12-12
 
 ### Changed

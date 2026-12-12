@@ -3592,4 +3592,41 @@ end of tblaunch's output while a compiler is still running.
 **The webview-ide job on 32's sources** (`20261212-010736-27472-7da9`, BETA 1055): 152 of 153 in 809 s. The failure is
 `ck-proj-tblaunch-vs-real`: both About pictures of the 32-bit host differ from the shipped IDE's in 20,116 and 22,334
 pixels by up to 48 levels, on every text edge, past About's allowance (32 levels, 0.5%). The 64-bit host's About, against
-the same shipped-IDE picture, was within it (507 pixels). One outlier capture, not a change in 1055's dialog.
+the same shipped-IDE picture, was within it (507 pixels). **Not an outlier:** the next run (`20261212-015947-45700-eb45`,
+on the sources after the recents fix) failed the same unit the same way, the light picture by 20,461 pixels and up to 48
+levels, while the 64-bit host's was again within the allowance (390 pixels). On BETA 1052 the 32-bit host's About
+differed by 934 to 1,913 pixels. So on 1055 the 32-bit host draws About differently from the shipped IDE and the 64-bit
+host do; why is open (RESUME.md, "Next").
+
+## The recents from BETA 1042, and the add-in job requests (2026-12-12)
+
+Both come from the static read of `main.js` from 995 to 1055 (PROTOCOL-client.md section 5).
+
+**The recents.** From BETA 1042 the page keeps its recent projects through `ReadFileDataBase64` with the arguments
+`"GetRecentsList"`, `"AddRecentsList:<path>"` and `"RemoveRecentsList:<path>"`, which the shipped
+`bin\twinBASIC_ide_win32_2.dll` answers. `HostApp.ReadFileDataBase64` read each as a file path, found none, and
+answered `""`: the start page's Recent list was empty under `tblaunch ide` on 1042 and later, and nothing was added to
+it. It now answers the three commands, and reads any other argument as a file as before. How the DLL keeps the list,
+from `appendix/disasm_ide2.txt` (1055): it reads `IDESettings\MaxRecentsHistoryCount` with a default of 50 (an Integer
+variant of 32h), a negative count becomes 0, and the list is `RecentlyOpened\0` to max-1. Add calls the remove routine,
+moves every slot down by one and writes the path into slot 0; remove closes the gap. So `IdeSettings.EditRecents` keeps
+its logic, with the number of slots as a parameter: `HistorySlots` for the commands, the shell's 21 for the host members
+the page calls up to 1034. Whether the DLL compares paths without regard to case was not read; `EditRecents` does.
+
+**The check.** `experiments/webview-ide/run-tbide.mjs` (private desktop, `--settings tbide-test --no-save`) with
+`--eval 10` calling the three commands from the page, BETA 1055: the installed 33.0 answered `""` to the page's own
+request and to the script's; this build answered the store's 27 entries both times (`twinBASIC_IDE\RecentlyOpened`,
+27 non-empty slots, `MaxRecentsHistoryCount` 50), and the add and the remove were taken as commands, not read as files.
+Their writes are dropped under `--no-save`, so the writing is not checked.
+
+**The add-in job requests.** Request 30 (`QueueJob`) keeps its opcode and changes its layout in BETA 1045
+(`request2aX`), and 45 and 46 are new (`request2bX`, `request2cX`). `Codec` has three shapes for them, names 45 and 46,
+and reads 30 in the new layout when `Codec.SetBeta` says 1045 or later; `tblaunch ide` sets it from its install's compiler
+DLL (`HostState.FindInstall`). Everything else leaves it at 0, the older layout, which fits the probe's 995 captures.
+**The check:** a capture made by hand with a 45, a 46 and a 30 of known values (`tblaunch decode --channel root --full`):
+the installed 33.0 printed 45 and 46 as `op45` and `op46` with their bytes; this build printed every part as written
+(`seq=1 i=7 k=9 c="Name" a="addin" b=3 bytes 010203`; `seq=2 i=11 j=12 k=13 a="abc" b=2 bytes aabb c=4 bytes 7461696c`),
+and 30 as before. The 1045 layout of 30 is not checked: only an add-in queues a job.
+
+**The jobs:** landing 19 of 19 (`20261212-015426-28936-3b97`); webview-ide 152 of 153 (`20261212-015947-45700-eb45`),
+the one failure About on the 32-bit host, as on 32's sources (the section above).

@@ -76,6 +76,7 @@ Tier = first need: **a** headless compile (as native capability), **b** page loa
 | `GetRecentsList` | 572410 | `("ignoreMe")` | await: `?`-joined paths, newest first | front page "Recent" tab | c |
 | `AddRecentsList` | 1041873, 1046501, 1047378 | `(path)` | - | **every** project open attempt, before it succeeds (suppressed under `--buildAndExit`), and Save As | b |
 | `RemoveRecentsList` | 572663, 1048540, 1049125, 1052372, 1053877 | `(path)` | - | the X on a recents entry; "Remove it" after a failed open | c |
+| | | | | **From BETA 1042 the page calls none of the three:** it sends `ReadFileDataBase64("GetRecentsList")`, `("AddRecentsList:" + path)` and `("RemoveRecentsList:" + path)` instead, answered by `bin\twinBASIC_ide_win32_2.dll`, which also honours a `MaxRecentsHistoryCount` setting (PROTOCOL-client.md section 5) | |
 | `GetVB6RecentProjects` | 573171 | `("ignoreMe")` | await: `?`-joined `.vbp` paths, `""` if none (adds a "Recent (VB6)" tab) | front page build (@575031) | c |
 | `GetOSTextScaleFactor` | 630010 | `()` | await: Number (percent); falsy = 100 | startup (`initTextScaleFactor` @629961) | b |
 | `GetCmdLine` | 1023676 | `("ignore")` | await: the **arguments after the program path** as one string (parsed by `parseCommandLine`, main2.js@5154: quotes honoured, `--buildAndExit32/64` recognised, any other `--x` ignored, a second bare token = "Bad command line syntax") | startup, once, after options load | b |

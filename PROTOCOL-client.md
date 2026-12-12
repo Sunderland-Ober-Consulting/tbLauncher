@@ -60,6 +60,15 @@ Five body helpers (`request0/1/1a/2/2a`); `len` is the byte length of the *encod
 | `request2(op, a, b)` | `i32 len(a)`, `a`, then `b` raw (b runs to end of frame) |
 | `request2a(op, i, j, a, b)` | `i32 i`, `i32 j`, `i32 len(a)`, `a`, then `b` raw; `undefined` i/j become 0 |
 
+From BETA 1045 three more helpers carry the queued jobs of add-ins (3.1, requests 30, 45 and 46; read from the code, not
+captured). Each starts with `i32 seq`, a per-add-in counter from 1 (`g_sequentialAddinIds[addin]++`):
+
+| helper | body after `opcode, requestId` |
+|---|---|
+| `request2aX(op, seq, i, j, k, a, b)` | `i32 seq`, `i32 i`, `i32 j`, `i32 k`, `i32 len(a)`, `a`, then `b` raw; `undefined` i/j/k become 0 |
+| `request2bX(op, seq, i, s, k, a, b)` | `i32 seq`, `i32 i`, `i32 k`, `i32 len(s)`, `i32 len(a)`, `s` (always a string), `a`, then `b` raw |
+| `request2cX(op, seq, i, j, k, c, a, b)` | `i32 seq`, `i32 i`, `i32 j`, `i32 k`, `i32 len(a)`, `i32 len(b)`, `a`, `b`, then `c` raw |
+
 The last variable field always runs to end of frame, so there is no total-length field in a WebSocket frame.
 
 Server -> client (binary frame, `onmessage` main.js@1213641):
@@ -165,7 +174,7 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 19 | RequestSaveFailedResponse | `request1a(i32 1=cancel / 2=retry, UTF-8 new path or "")` | - |
 | 20 | RequestProgressLogSynchronousResponse | none | - |
 | 26-29 | RequestNotifyModalResult / ...String / ...Variant / ...Failed | `request1a(i32 result, UTF-8 jobId)`; String: `request2(a=value, b=jobId)`; Variant: `request2(a=JSON, b=jobId)`; Failed: `request1a(0, jobId)` | - |
-| 30 | RequestQueueJob | `request2a(i, j, a, b)` | - |
+| 30 | RequestQueueJob | `request2a(i, j, a, b)`; **from BETA 1045** `request2aX(seq, i, j, k, a, b)` (2.1), a different layout under the same opcode | - |
 | 31 | RequestLoadAddins | UTF-8 `commonFolderRootPath` | - |
 | 32 | RequestAddinsStateList | none | UTF-8 JSON array |
 | 33 | RequestNotifyChangedActiveEditor | `request2a(i, j, a, b)` | - |
@@ -177,6 +186,8 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 42 | RequestCreateProcessAndWait | UTF-8 command | UTF-8 text |
 | 43 | RequestCreateFusionExe | none | UTF-8 text |
 | 44 | RequestTerminateLlvmCacheServer | none | - |
+| 45 | RequestQueueJob2 (BETA 1045) | `request2bX(seq, i, s, k, a, b)` (2.1), from `_RootConnection.sendJobInfo2` | - |
+| 46 | RequestQueueJob3 (BETA 1045) | `request2cX(seq, i, j, k, c, a, b)` (2.1), from `_RootConnection.sendJobInfo3` | - |
 | 21 | (no constant) | - | - |
 
 ### 3.2 Root channel (server -> client notifications; `requestId = -1`, `code` below; handler `_RootConnection.onNotification`, main.js@1035193)
@@ -236,6 +247,10 @@ Client -> server requests (with `id`; JSON only; `main.js` grep):
 `textDocument/didChangeV2` (the framed variant of 2.3; also used with `contentChanges:null` + `simpleBreakpoints`, @453300), `textDocument/completion`, `textDocument/lazyCompletion`, `completionItem/resolve`, `textDocument/hover`, `textDocument/definition`, `textDocument/rename`, `textDocument/signatureHelp`, `textDocument/foldingRange`, `textDocument/getSemanticTokens` (`{textDocument, pages:[n,...]}`; tokens are 100-line pages of quads `[lineOffset, char, length, tokenTypeIndex]`), `textDocument/getDecorations` (returns `semanticTokens, extraDecorations, lineSeperators, codeLens, breakpoints, symbols, scopes`), `custom/setObjectListVisibleRange`, `custom/setObjectListFilter`.
 Client -> server notifications (no `id`): `textDocument/didChange` (`{textDocument:{uri,version}, contentChanges:[{text}], simpleBreakpoints}`, full text), `textDocument/didClose` (`{textDocument:{uri}, docVersion}`). `uri` = `"twinbasic:" + path`.
 
+Later betas (read from the code, not captured): the page no longer sends `textDocument/rename` from BETA 1033. From
+BETA 1045 a document change can carry `isBase64:true`, and then `contentChanges[0].text` is base64: the page sends a
+custom designer's content that way (`SetFileData64`, and `syncServerToDirtyDocuments` when a compiler restarts).
+
 Server -> client:
 
 | method | kind | params |
@@ -254,9 +269,11 @@ Severity: `severityToMonacoEnum = [0,8,4,2,1]` (main.js@~466300) indexed by `sev
 
 ### 3.5 debugger channel, DAP-like JSON
 
-Client -> server commands (`DAPSocket.request(command, arguments)`): standard-ish `threads`, `stackTrace {threadId}`, `scopes`, `variables`, `setVariable`, `evaluate`, `completions`, `continue`, `pause`, `next`, `stepIn`, `stepOut`, `terminate` (all with `threadId`, -1 = any), plus custom: `ignoreAndResumeNext`, `terminateMainThreadIfBusy`, `setDebugExecutionLine {threadId, lineNumber}`, `simulateSpaceKey`, `doBuild {projectFullPath, cleanOnly, ignoreOldBuild, cmd}`, `findInFiles {search, insidePackages, matchCase, wholeWordOnly}`, `runCodeUnderCursor`, `clearAllBreakpoints`, `getFontsList`, `getListOfForms`, `getListOfPropertyPages`, `getTypeLibrariesInfo`, `getTypeLibraryInfo_SymbolRequest`, `getIPictureBytes`, `readProcessData`, `writeProcessData`, `copyClipboardIDE`, `readClipboardIDE`, `importPackage`, `exportPackage`, `generateTWINPACK`, `deletePackage`, `deletePackageById`, `onClickedPreview`, `onSignificantChange`, `x` (IPC passthrough, `{x:text}`).
+Client -> server commands (`DAPSocket.request(command, arguments)`): standard-ish `threads`, `stackTrace {threadId}`, `scopes`, `variables`, `setVariable`, `evaluate`, `completions`, `continue`, `pause`, `next`, `stepIn`, `stepOut`, `terminate` (all with `threadId`, -1 = any), plus custom: `ignoreAndResumeNext`, `terminateMainThreadIfBusy`, `setDebugExecutionLine {threadId, lineNumber}`, `simulateSpaceKey`, `doBuild {projectFullPath, cleanOnly, ignoreOldBuild, cmd}`, `findInFiles {search, insidePackages, matchCase, wholeWordOnly}`, `runCodeUnderCursor`, `clearAllBreakpoints`, `getFontsList`, `getListOfForms`, `getListOfPropertyPages`, `getTypeLibrariesInfo`, `getTypeLibraryInfo_SymbolRequest`, `getIPictureBytes`, `readProcessData`, `writeProcessData`, `copyClipboardIDE`, `readClipboardIDE`, `importPackage`, `exportPackage`, `generateTWINPACK`, `deletePackage`, `deletePackageById`, `onClickedPreview`, `onSignificantChange`, `x` (IPC passthrough, `{x:text}`). From BETA 1033 also
+`getObjectBrowserInfo {}`, whose response `body` the Object Browser shows (read from the code, not captured).
 
-Server -> client events (`event_<name>`, `body` fields): `compilationStarted {compileId}` (**this event is on the debugger channel, not lsp**), `stopped` / `stopped_at_breakpoint` / `stopped_at_error {threadId, text, sourceText, headerText, isDueToLivePatch}`, `continued`, `continued_at_breakpoint`, `continued_at_error`, `started_execution`, `stopped_execution`, `thread {threadId}`, `output {output, color, time, isExecutingHeader}` (color is a BGR int: 16711680 alert, 16646144 yellow, 15395562 dim/header, 16580608 native-exception, 16515072 green, else default), `clearDebugConsole`, `procMonInfo {gdi, user, mem10[, gdiLimitReached]}` (memory/10; about once a second, and only from a compiler whose root Initialize had flag bit 3, `showDebuggerMemUsage`), `setStatusProgress {text, percent10}` (nothing in BETA 995 sends it), `setBuildProgress {text, percent10}` (LLVM builds only; the page reads percent10 alone, -10 = hide), plus responses. PROTOCOL-verified.md section 12 has all three. An unknown event raises an `alert("DAP EVENT: ...")`.
+Server -> client events (`event_<name>`, `body` fields): `compilationStarted {compileId}` (**this event is on the debugger channel, not lsp**), `stopped` / `stopped_at_breakpoint` / `stopped_at_error {threadId, text, sourceText, headerText, isDueToLivePatch}`, `continued`, `continued_at_breakpoint`, `continued_at_error`, `started_execution`, `stopped_execution`, `thread {threadId}`, `output {output, color, time, isExecutingHeader}` (color is a BGR int: 16711680 alert, 16646144 yellow, 15395562 dim/header, 16580608 native-exception, 16515072 green, else default), `clearDebugConsole`, `procMonInfo {gdi, user, mem10[, gdiLimitReached]}` (memory/10; about once a second, and only from a compiler whose root Initialize had flag bit 3, `showDebuggerMemUsage`), `setStatusProgress {text, percent10}` (nothing in BETA 995 sends it), `setBuildProgress {text, percent10}` (LLVM builds only; the page reads percent10 alone, -10 = hide), plus responses. PROTOCOL-verified.md section 12 has all three. An unknown event raises an `alert("DAP EVENT: ...")`. From BETA 1007, a
+`stopped` whose `text` is `"!"` shows its `description` instead.
 
 ### 3.6 What sends each debugger and breakpoint message (BETA 995)
 
@@ -294,3 +311,23 @@ From a static read of main.js; run35 to run37 confirm every row a scenario reach
 7. `liveBackup` (port 5 in the `RequestInitialize` response): the IDE never connects; `liveBackupWorker.js` is a 0-byte file. Protocol unknown from JS.
 8. `websocketWorker.js` (1,422 bytes) is not referenced by any IDE file. It speaks to `ws://localhost:<port>/<key>/<channel>` itself, **sends JSON text (`JSON.stringify`) and expects binary frames containing plain UTF-8 JSON** (no `-1381654` batch support). It is a vestigial or older path; it confirms the JSON-channel format but not that anything uses it.
 9. Server-side flow control, keep-alive/ping, and max frame sizes are not visible in the client.
+
+## 5. BETA 995 to 1055: what changed (a static read, 2026-12-12)
+
+The file above was read on BETA 995; the changes since are marked in place with the beta that brought them. Found by
+comparing the two builds' `main.js` with the docs repo's `ide_js` (`units`, and the readable view of each unit), then
+checking each find in every install between them. Nothing here was captured on the wire.
+
+- **Unchanged:** `class webSocket`'s receive path and its existing helpers (`request0` to `request2a`), `webSocketJson`,
+  and every opcode and notification number: the 112 `Request`, `ReverseRequest`, `Notification`, `Completion` and
+  `Transaction` constants of 995 have the same values on 1055, which adds `RequestQueueJob2` and `RequestQueueJob3`. The units that changed but send nothing different are page logic (menus, designers, dialogs).
+- **Root:** request 30 changes layout in 1045 (`request2aX`), and 45 and 46 are new (2.1, 3.1). All three are queued jobs
+  of add-ins (`sendJobInfo`, `sendJobInfo2`, `sendJobInfo3`), so a session with no add-in sends none of them.
+- **lsp:** `textDocument/rename` gone in 1033; `isBase64` on a document change in 1045 (3.4).
+- **debugger:** `getObjectBrowserInfo` in 1033; `stopped` with `text` `"!"` in 1007 (3.5).
+- **The host, not the compiler:** from BETA 1042 the page keeps its recent projects through `ReadFileDataBase64`, with the
+  arguments `"GetRecentsList"`, `"AddRecentsList:<path>"` and `"RemoveRecentsList:<path>"`, in place of the host members
+  `GetRecentsList`, `AddRecentsList` and `RemoveRecentsList` (plan/facts-host.md). `bin\twinBASIC_ide_win32_2.dll`, whose
+  only export that is, holds the strings from 1042 on, with a setting `MaxRecentsHistoryCount`, which the Options page
+  writes with `SaveIDESetting`. `AddRecentsList` is skipped under `g_DontUpdateRecentFiles`, which `main2.js` sets for
+  `--no-update-recent-files` and for `--buildAndExit32/64`; 995 skipped it under `--buildAndExit` alone.

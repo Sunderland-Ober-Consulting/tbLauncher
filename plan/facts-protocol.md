@@ -28,8 +28,8 @@ except this one.
 | S10:n | `probe/run10.sock` line n (single lines, headers hex-decoded; the file was not read otherwise) |
 | ST14 | `probe/run14.stream` `#L <us>` records plus `run14.marks`: absolute QueryPerformanceCounter microseconds, comparable across processes (gitignored, present locally) |
 | STR | `twinBASIC_ide_win32.dll.strings.txt` (the shell DLL) |
-| CSTR | `twinBASIC_win32.dll.strings.txt` (the compiler/server DLL) |
-| CX | `appendix/core_xref.c` |
+| CSTR | `twinBASIC_win32.dll.strings.txt` (the compiler/server DLL). The repository's copy is BETA 1055's since 2026-12-12, and the line numbers here are its own; the strings cited are the same in 995's file 1,547 lines earlier, but for the LLVM cache's pipe name |
+| CX | `appendix/core_xref.c`: Ghidra's analysis of BETA 995's compiler DLL, with 995's addresses (the DLL beside it is 1055's since 2026-12-12; `run_core.bat` redoes the analysis) |
 | MJ@n | `<install>\ide\main.js`, JS string offset (same convention as PC) |
 | M2@n | `<install>\ide\main2.js` |
 | INST | a file or PE header of `%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_995\` |
@@ -117,12 +117,12 @@ Notes on the rows:
 - **The page server and the compilers are the same executable family** (`twinBASIC_win32*.exe` = stub; options parsed by
   `twinBASIC_win32.dll` from `GetCommandLineW`: `--ide= --threads= --keepalive= --cache= --cef= --compiler= --nocompile --host=
   --hostPort= --rootPort= --fsPort= --debugPort= --lspPort= --cmdLine= --overwrite --pass= --migrate= --createFusion=
-  --rebuildTypelib=`) [DOCUMENTED R:25; CSTR:25492-25519]. The stub only does `LoadLibraryA("twinBASIC_win32.dll")` +
+  --rebuildTypelib=`) [DOCUMENTED R:25; CSTR:27039-27066]. The stub only does `LoadLibraryA("twinBASIC_win32.dll")` +
   `TWINBASIC_INIT`, exit codes 0xEAEA1112 (DLL missing) / 0xEAEA1111 (entry missing) [DOCUMENTED R:22,
   `appendix/stubs_decompiled.md`].
 - The compiler's own command-line **verbs** (not `--` options) are `export`, `import`, `settings`, `licence`, `changelog`,
   `readme`; there is **no build verb** (usage text: `twinbasic_win32.exe export ... | import ...`) [DOCUMENTED
-  CSTR:25521-25535].
+  CSTR:27068-27082].
 - **Row 2 purpose** (CONFIRMED+): `settings` prints a package's settings JSON; the three outputs' `project.id` values
   (`{4EE417B6-…}`, `{36057D8B-…}`, `{1FCDB98D-…}`) are exactly the three `!{GUID}?` entries at the end of the `Initialize`
   package string (A10:7; decode of L10:222-303, 451-564, 742-859). The page triggers it through `hostAppObject.ReadProjectSettings`
@@ -136,7 +136,7 @@ Notes on the rows:
   `CreateCompilerInstance` is inferred.
 - **Row 7 timing** (CONFIRMED+): spawned by the compiler 3.8 ms after the first LLVM `doBuild` request (request at sock 3457.204 ms,
   `CreateProcessW` at 3460.98 ms, returning 34 ms later, from `run42.stream` against A42:66). It is not spawned at compiler start.
-  Its registration pipe is machine-global: `\\.\pipe\twinBASIC.LLVMCache.Registration.v3` (CSTR:23940), so concurrent compilers
+  Its registration pipe is machine-global: `\\.\pipe\twinBASIC.LLVMCache.Registration.v3` on BETA 995, `.v6` on 1055 (CSTR:25466), so concurrent compilers
   share one cache process (RS:738-743 notes concurrent LLVM builds hang now and then).
 
 ### 1.3 Environment, working directory, handles, creation flags
@@ -220,7 +220,7 @@ the install's files (CONFIRMED WH:896-902). So a host must end its own compilers
   A14:89, 99, and the page server's in run10). How the child generates it is not visible (no hook on `CoCreateGuid`/`UuidCreate`).
 - After the handshake the compiler writes its banner `\ntwinBASIC v0.15.995 by TWINBASIC LTD.\n\n` as three writes of 1, 37 and 1
   bytes (L10:1198-1208) to the same pipe; the shell **never reads past byte 42** of a compiler pipe (no further `ReadFile` on it).
-- **UNKNOWN:** whether the options `--pass=`, `--rootPort=`, `--fsPort=`, `--debugPort=`, `--lspPort=`, `--hostPort=` (CSTR:25500-25508,
+- **UNKNOWN:** whether the options `--pass=`, `--rootPort=`, `--fsPort=`, `--debugPort=`, `--lspPort=`, `--hostPort=` (CSTR:27047-27055,
   R:25-28) let a client fix the passkey or the ports. None is used in any capture.
 
 ### 2.2 Which port is root, how the others are found
@@ -745,7 +745,7 @@ loading ~0.9 s, and the rest is process starts and page initialisation.
   `HKCU\Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings` (DOCUMENTED TR:61, 477-481; STR:5994 `IDESettings`, STR:6001
   `twinBASIC_IDE`), and WH:626 says "the licence key is in HKCU, so a lane IDE sees the user's". That the value is named `LicenceKey`
   under that key is inferred from the two facts.
-- **The compiler DLLs hold the same strings** `LicenceKey`, `IDESettings`, `twinBASIC_IDE` (CONFIRMED+ CSTR:25513-25515; the win64 DLL too, INST),
+- **The compiler DLLs hold the same strings** `LicenceKey`, `IDESettings`, `twinBASIC_IDE` (CONFIRMED+ CSTR:27060-27062; the win64 DLL too, INST),
   so a compiler can read the stored key itself (probably for its `export`/`import`/`settings`/`licence` verbs). Whether it does so in `--compiler`
   mode is **UNKNOWN**.
 - **Page to compiler.** The key is the **fifth comma-separated field of PreInitialize** (CONFIRMED A10:5, 18: 88 characters). Later, a key
@@ -815,7 +815,7 @@ matches tbbuild on all 32 install projects and on win64. The answers are marked 
 8. **A crash**: sockets close; auto-restart is the IDE's job (`compiler.autoRestart` is a project setting, DOCUMENTED+ MJ@54834). A headless
    client must detect it and decide itself.
 9. **Orphans**: the compiler may outlive its parent; kill it, and its native debugger, and the LLVM cache server if one was started. Use a
-   kill-on-close job (WH:894-913). **Concurrent compilers** need separate `TEMP` folders, and share one global LLVM-cache pipe (CSTR:23940).
+   kill-on-close job (WH:894-913). **Concurrent compilers** need separate `TEMP` folders, and share one global LLVM-cache pipe (CSTR:25466).
    **Spike:** closing the sockets does not end a compiler. Root request 9 (Shutdown) or 16 (Terminate), with no body, does: exit 0 in about
    10 ms, the native debugger with it. A kill (the page's `taskkill /PID <pid> /F`) closes the root socket 2-3 ms later. A hard-killed
    client leaves nothing behind when the compiler runs in its job.

@@ -34,11 +34,14 @@ Class CodecItem
     Public RequestId As Long       ' binary: the requestId (-1 for a push)
     Public Code As Long            ' reply: result code; push: push type
     Public Payload() As Byte       ' binary: the body of a request, the payload of a reply or push
-    Public Shape As Long           ' request: shNone .. shIJAB
+    Public Shape As Long           ' request: shNone .. shSeqIJKABC
     Public PartI As Long           ' request parts, as the shape reads them
     Public PartJ As Long
     Public PartA() As Byte
     Public PartB() As Byte
+    Public PartSeq As Long         ' the add-in job shapes (BETA 1045): the add-in's job counter, a third number, a third run
+    Public PartK As Long
+    Public PartC() As Byte
     Public JsonDoc As JsonValue    ' ckJson: the object
     Public JsonKindName As String  ' ckJson: notify, req, srvreq, resp, event or object
     Public IdText As String        ' ckJson: the id / seq as JSON text, or "-"
@@ -203,6 +206,38 @@ Bad:
                 item.PartJ = Codec.RdI32(frame, pos, n)
                 item.PartA = Codec.RdLenBytes(frame, pos, n)
                 item.PartB = Codec.Slice(frame, pos, n - pos)
+            Case shSeqIJKAB
+                item.PartSeq = Codec.RdI32(frame, pos, n)
+                item.PartI = Codec.RdI32(frame, pos, n)
+                item.PartJ = Codec.RdI32(frame, pos, n)
+                item.PartK = Codec.RdI32(frame, pos, n)
+                item.PartA = Codec.RdLenBytes(frame, pos, n)
+                item.PartB = Codec.Slice(frame, pos, n - pos)
+            Case shSeqIKCAB
+                item.PartSeq = Codec.RdI32(frame, pos, n)
+                item.PartI = Codec.RdI32(frame, pos, n)
+                item.PartK = Codec.RdI32(frame, pos, n)
+                Dim lenC As Long = Codec.RdI32(frame, pos, n)
+                Dim lenA As Long = Codec.RdI32(frame, pos, n)
+                If lenC < 0 Or lenA < 0 Or pos + lenC + lenA > n Then Codec.Fail "QueueJob2's lengths run past the frame"
+                item.PartC = Codec.Slice(frame, pos, lenC)
+                pos += lenC
+                item.PartA = Codec.Slice(frame, pos, lenA)
+                pos += lenA
+                item.PartB = Codec.Slice(frame, pos, n - pos)
+            Case shSeqIJKABC
+                item.PartSeq = Codec.RdI32(frame, pos, n)
+                item.PartI = Codec.RdI32(frame, pos, n)
+                item.PartJ = Codec.RdI32(frame, pos, n)
+                item.PartK = Codec.RdI32(frame, pos, n)
+                Dim lenA3 As Long = Codec.RdI32(frame, pos, n)
+                Dim lenB3 As Long = Codec.RdI32(frame, pos, n)
+                If lenA3 < 0 Or lenB3 < 0 Or pos + lenA3 + lenB3 > n Then Codec.Fail "QueueJob3's lengths run past the frame"
+                item.PartA = Codec.Slice(frame, pos, lenA3)
+                pos += lenA3
+                item.PartB = Codec.Slice(frame, pos, lenB3)
+                pos += lenB3
+                item.PartC = Codec.Slice(frame, pos, n - pos)
         End Select
         Codec.AddRequestFields item, op, Len(Codec.OpName(mChannel, op)) > 0
         NotePending item.RequestId, op
@@ -338,6 +373,10 @@ Module Codec
         shI32Raw = 2       ' i32, then a raw run
         shAB = 3           ' i32 length, that many bytes (a), then a raw run (b)
         shIJAB = 4         ' i32, i32, then as shAB
+        ' The add-in jobs' shapes from BETA 1045 (request2aX, request2bX, request2cX), each led by the add-in's job counter:
+        shSeqIJKAB = 5     ' seq, i, j, k, len(a), a, then a raw run (b)
+        shSeqIKCAB = 6     ' seq, i, k, len(c), len(a), c, a, then a raw run (b); c is text
+        shSeqIJKABC = 7    ' seq, i, j, k, len(a), len(b), a, b, then a raw run (c)
     End Enum
 
     Public Enum CodecFieldKind
@@ -356,6 +395,7 @@ Module Codec
     Private rootPushes() As String
     Private fsPushes() As String
     Private ready As Boolean
+    Private mBeta As Long
 
     ' --- tables (applayer.mjs: ROOT_OPS, ROOT_PUSH, FS_OPS, FS_PUSH) -----------------------
 
@@ -371,7 +411,7 @@ Module Codec
                 "31=LoadAddins|raw;32=AddinsStateList|none;33=NotifyChangedActiveEditor|ij_a_b;34=NotifyChangedTheme|raw;" & _
                 "35=InitializeTBA|raw;36=AllowFocusOnIDE|none;37=LiveUpdateLanguage|raw;38=LoadProjectForImport|raw;" & _
                 "39=ReadFileDirect|raw;40=StartCompiler|raw;41=InMemoryFileSystemBase64|none;42=CreateProcessAndWait|raw;" & _
-                "43=CreateFusionExe|none;44=TerminateLlvmCacheServer|none", rootNames, rootShapes
+                "43=CreateFusionExe|none;44=TerminateLlvmCacheServer|none;45=QueueJob2|seq_i_k_c_a_b;46=QueueJob3|seq_ijk_a_b_c", rootNames, rootShapes
         LoadOps "0=DownloadFolderStructure|none;1=ReadFileContent|raw;2=WriteFileContent|ij_a_b;3=CreateFileWithContent|ij_a_b;" & _
                 "4=CreateFolder|raw;5=Delete|raw;6=MoveItem|a_b;7=VerifyFileContent|ij_a_b;8=SaveProject|none", fsNames, fsShapes
         LoadPushes "255=GetPackageFileData;254=SaveInMemoryProject;253=ProjectIsDirtyState;252=SettingsFileChanged;251=IPC;" & _
@@ -403,6 +443,10 @@ Module Codec
                     shapes(op) = shAB
                 Case "ij_a_b"
                     shapes(op) = shIJAB
+                Case "seq_i_k_c_a_b"
+                    shapes(op) = shSeqIKCAB
+                Case "seq_ijk_a_b_c"
+                    shapes(op) = shSeqIJKABC
             End Select
         Next
     End Sub
@@ -429,9 +473,19 @@ Module Codec
     Public Function OpShape(ByVal channel As Long, ByVal op As Long) As Long
         InitTables
         If op < 0 Or op > 255 Then Return shRaw
-        If channel = ccRoot Then Return rootShapes(op)
+        If channel = ccRoot Then
+            ' QueueJob keeps its opcode and changes its layout in BETA 1045 (request2aX)
+            If op = 30 And mBeta >= 1045 Then Return shSeqIJKAB
+            Return rootShapes(op)
+        End If
         Return fsShapes(op)
     End Function
+
+    ' The BETA whose page sends what is decoded, for the one request whose layout depends on it (QueueJob, 30). 0, the
+    ' default, reads it as before 1045. tblaunch ide sets it from the install it hosts.
+    Public Sub SetBeta(ByVal Beta As Long)
+        mBeta = Beta
+    End Sub
 
     ' The name of a push type on a binary channel, "" if the spec has none.
     Public Function PushName(ByVal channel As Long, ByVal code As Long) As String
@@ -606,6 +660,20 @@ Module Codec
         ElseIf ch = ccFs Then
             If op = 6 Then bKind = fkText
         End If
+        Select Case item.Shape
+            Case shSeqIJKAB, shSeqIKCAB, shSeqIJKABC
+                ' the add-in job shapes (BETA 1045): their parts' meaning is not known, so b and c stay bytes
+                item.AddField IntField("seq", item.PartSeq)
+                item.AddField IntField("i", item.PartI)
+                If item.Shape <> shSeqIKCAB Then item.AddField IntField("j", item.PartJ)
+                item.AddField IntField("k", item.PartK)
+                Dim c() As Byte = item.PartC
+                If item.Shape = shSeqIKCAB Then item.AddField TextField("c", c)
+                item.AddField TextField("a", a)
+                item.AddField HexField("b", b)
+                If item.Shape = shSeqIJKABC Then item.AddField HexField("c", c)
+                Exit Sub
+        End Select
         If item.Shape = shI32Raw Or item.Shape = shIJAB Then item.AddField IntField("i", item.PartI)
         If item.Shape = shIJAB Then item.AddField IntField("j", item.PartJ)
         If item.Shape = shAB Or item.Shape = shIJAB Then item.AddField TextField("a", a)

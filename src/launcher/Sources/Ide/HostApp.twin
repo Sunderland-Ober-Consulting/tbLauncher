@@ -194,12 +194,40 @@ Class HostApp
         Return Oops("GetPackageData", "")
     End Function
 
+    ' A file's bytes as base64; and from BETA 1042 the page's recent projects too, as three commands in place of a path
+    ' (PROTOCOL-client.md section 5): "GetRecentsList", "AddRecentsList:<path>" and "RemoveRecentsList:<path>", in a list
+    ' of IdeSettings.HistorySlots, as bin\twinBASIC_ide_win32_2.dll answers them. The two edits answer "".
     Public Function ReadFileDataBase64(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "ReadFileDataBase64", a, b, c, d, e
-        Return Answer(HostFiles.ReadBase64(Text(a)))
+        Dim t As String = Text(a)
+        If t = "GetRecentsList" Then Return Answer(RecentsText(IdeSettings.HistorySlots()))
+        If Left$(t, 15) = "AddRecentsList:" Then
+            IdeSettings.EditRecents Mid$(t, 16), True, IdeSettings.HistorySlots()
+            Return Answer("")
+        End If
+        If Left$(t, 18) = "RemoveRecentsList:" Then
+            IdeSettings.EditRecents Mid$(t, 19), False, IdeSettings.HistorySlots()
+            Return Answer("")
+        End If
+        Return Answer(HostFiles.ReadBase64(t))
     Failed:
         Return Oops("ReadFileDataBase64", "")
+    End Function
+
+    ' The non-empty entries of the first Slots RecentlyOpened slots, newest first, joined by "?".
+    Private Function RecentsText(ByVal Slots As Long) As String
+        If Slots < 1 Then Return ""
+        Dim r() As String = IdeSettings.Recents(Slots)
+        Dim s As String
+        Dim i As Long
+        For i = 0 To UBound(r)
+            If Len(r(i)) > 0 Then
+                If Len(s) > 0 Then s = s & "?"
+                s = s & r(i)
+            End If
+        Next
+        Return s
     End Function
 
     Public Function ReadFileData(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
@@ -266,16 +294,7 @@ Class HostApp
     Public Function GetRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "GetRecentsList", a, b, c, d, e
-        Dim r() As String = IdeSettings.Recents()
-        Dim s As String
-        Dim i As Long
-        For i = 0 To UBound(r)
-            If Len(r(i)) > 0 Then
-                If Len(s) > 0 Then s = s & "?"
-                s = s & r(i)
-            End If
-        Next
-        Return Answer(s)
+        Return Answer(RecentsText(IdeSettings.SHELL_RECENT_SLOTS))
     Failed:
         Return Oops("GetRecentsList", "")
     End Function
@@ -283,7 +302,7 @@ Class HostApp
     Public Function AddRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "AddRecentsList", a, b, c, d, e
-        IdeSettings.EditRecents Text(a), True
+        IdeSettings.EditRecents Text(a), True, IdeSettings.SHELL_RECENT_SLOTS
         Return Empty
     Failed:
         Return Oops("AddRecentsList", Empty)
@@ -292,7 +311,7 @@ Class HostApp
     Public Function RemoveRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "RemoveRecentsList", a, b, c, d, e
-        IdeSettings.EditRecents Text(a), False
+        IdeSettings.EditRecents Text(a), False, IdeSettings.SHELL_RECENT_SLOTS
         Return Empty
     Failed:
         Return Oops("RemoveRecentsList", Empty)

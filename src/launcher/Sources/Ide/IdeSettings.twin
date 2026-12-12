@@ -86,43 +86,62 @@ Module IdeSettings
         Return Err.Number = 0
     End Function
 
-    ' RecentlyOpened\0 .. 20, newest first.
-    Public Function Recents() As String()
+    ' How many RecentlyOpened slots the shell keeps: 21 for the host members GetRecentsList, AddRecentsList and
+    ' RemoveRecentsList, which the page calls up to BETA 1034.
+    Public Const SHELL_RECENT_SLOTS As Long = RECENT_SLOTS
+
+    ' How many slots BETA 1042's recents commands keep (the page sends them through ReadFileDataBase64; the shipped
+    ' bin\twinBASIC_ide_win32_2.dll answers them): IDESettings\MaxRecentsHistoryCount, 50 when it is absent or not a
+    ' number, 0 when it is negative.
+    Public Function HistorySlots() As Long
+        On Error GoTo NotANumber
+        Dim v As String = GetS("IDESettings", "MaxRecentsHistoryCount")
+        If Len(v) = 0 Then Return 50
+        Dim n As Long = CLng(v)
+        If n < 0 Then Return 0
+        Return n
+    NotANumber:
+        Return 50
+    End Function
+
+    ' RecentlyOpened\0 .. Slots-1, newest first. Slots is at least 1.
+    Public Function Recents(ByVal Slots As Long) As String()
         Dim r() As String
-        ReDim r(0 To RECENT_SLOTS - 1)
+        ReDim r(0 To Slots - 1)
         Dim i As Long
-        For i = 0 To RECENT_SLOTS - 1
+        For i = 0 To Slots - 1
             r(i) = GetS("RecentlyOpened", CStr(i))
         Next
         Return r
     End Function
 
-    Public Sub SaveRecents(ByRef R() As String)
+    Public Sub SaveRecents(ByRef R() As String, ByVal Slots As Long)
         Dim i As Long
-        For i = 0 To RECENT_SLOTS - 1
+        For i = 0 To Slots - 1
             If i <= UBound(R) Then SaveS "RecentlyOpened", CStr(i), R(i) Else SaveS "RecentlyOpened", CStr(i), ""
         Next
     End Sub
 
-    ' Path moved to the front (Add) or taken out (not Add), compared without regard to case.
-    Public Sub EditRecents(ByVal Path As String, ByVal Add As Boolean)
-        If HostOpts.NoSave Then Exit Sub
-        Dim old() As String = Recents()
+    ' Path moved to the front (Add) or taken out (not Add), compared without regard to case, in a list of Slots slots.
+    ' With no slots nothing is kept, and nothing is written.
+    Public Sub EditRecents(ByVal Path As String, ByVal Add As Boolean, ByVal Slots As Long)
+        If HostOpts.NoSave Or Slots < 1 Then Exit Sub
+        Dim old() As String = Recents(Slots)
         Dim r() As String
-        ReDim r(0 To RECENT_SLOTS - 1)
+        ReDim r(0 To Slots - 1)
         Dim n As Long = 0
         If Add Then
             r(0) = Path
             n = 1
         End If
         Dim i As Long
-        For i = 0 To RECENT_SLOTS - 1
-            If Len(old(i)) > 0 And StrComp(old(i), Path, vbTextCompare) <> 0 And n < RECENT_SLOTS Then
+        For i = 0 To Slots - 1
+            If Len(old(i)) > 0 And StrComp(old(i), Path, vbTextCompare) <> 0 And n < Slots Then
                 r(n) = old(i)
                 n += 1
             End If
         Next
-        SaveRecents r
+        SaveRecents r, Slots
     End Sub
 
 End Module
