@@ -627,7 +627,13 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   transition or caret), `text()` (the page's visible text, shadow roots and shown text boxes included) and
   `captureScreenshot(path, {clip, selector, snap, format, stable})` or `captureScreenshot({clip, ...})` (base64;
   writes `path` under `--out` when given; it throws when `selector` matches nothing shown; `stable` captures until two
-  captures in a row are equal and throws if none are within 5.5 s).
+  captures in a row are equal; when none are by the end of 5.5 s it takes the later of the last two that are within a
+  capture's noise of each other, and logs a line saying so, and it throws only when no two were even within noise,
+  version 34). A capture's noise is the docs repo's rule (`scripts/lib/shot-change.mjs`, `withinNoise`), the same in
+  both: a pixel's difference is its largest channel's, seen over black and over white; a difference of 1 level is none;
+  in a band 4 pixels wide along the picture's edges no pixel more than 48 levels apart, elsewhere none more than 16; and
+  no more than 0.5% of the pixels apart by more than 1 level. How the capture settles follows the docs repo's
+  `settleCapture` (`scripts/lib/shot-settle.mjs`) for a capture with no picture wanted.
 - **`tb.ide` (version 16)** is helpers for the twinBASIC IDE's page. Its names are contract; what each does follows the
   IDE build the script runs against, since it uses the page's own globals and classes. Members: `command(id)`,
   `theme()` and `theme('dark' | 'light')`, `menu(name, item, {close})` (`close` true when not given),
@@ -1101,7 +1107,22 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 33.
+A build that reports none is version 1. The newest is 34.
+
+### Version 34 (2026-12-12)
+
+The script runner's stable capture follows the docs repo's screenshot tool. Asked for by the owner ("Update the
+contract please to harmonize it with tbdocs"), after the docs repo made its noise rule the rule for every comparison of
+a capture with a picture, and gave its capture loop a noise fallback (docs `81f5b624`, `57ff9854`; NOTES.md, "About on
+BETA 1055"). Changes from version 33:
+
+- **Changed** (section 2.8, `tb.page.captureScreenshot`): with `stable`, when no two captures in a row are equal by the
+  end of 5.5 s, the capture is the later of the last two within a capture's noise of each other, with a line in the
+  log, where version 33 threw. It throws only when no two captures were even within noise, with a message that says
+  so. Two captures in a row that are equal settle as before, at once. A script that caught the old error for a page
+  that only flickers by noise now gets a picture.
+- **Said** (section 2.8): what a capture's noise is, and that it is the docs repo's rule.
+- **tblaunch is 34.0.** No option, no exit code and no limit changes.
 
 ### Version 33 (2026-12-12)
 

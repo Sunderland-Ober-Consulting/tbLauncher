@@ -21,11 +21,11 @@
 ' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6; R3 from contract 29).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 33
+    Public Const CONTRACT_VERSION As Long = 34
     ' The version a person reads: <contract>.<n>, n counting the installs within that contract. It is set by hand, with
     ' the project's version in Settings (versionMajor.versionMinor.0.0) and a section of CHANGELOG.md; build.mjs refuses
     ' an install where the three disagree, or where the sources changed and this did not (CONTRACT.md section 9).
-    Public Const TBLAUNCH_VERSION As String = "33.1"
+    Public Const TBLAUNCH_VERSION As String = "34.0"
     Public Const FILE_VERSION As Long = 2
 
     Public Const HP_HANDSHAKE As Long = 0

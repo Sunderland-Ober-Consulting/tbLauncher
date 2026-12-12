@@ -505,6 +505,94 @@ Module Runner
         b.Append "  '*,*::before,*::after{animation:none !important;transition:none !important;caret-color:transparent !important;scroll-behavior:auto !important}' +" & vbLf
         b.Append "  '.monaco-editor .cursors-layer{visibility:hidden !important}';" & vbLf
         b.Append "const CAPTURE_BUDGET_MS = 5500;" & vbLf
+        b.Append "// A PNG (base64) as {width, height, rgba}: 8-bit grey, grey+alpha, RGB or RGBA, not interlaced; null for any other" & vbLf
+        b.Append "// kind. Pure JS over DecompressionStream, so the runner and s5/node-tb.mjs decode alike (shoot-lib.js has the same)." & vbLf
+        b.Append "async function decodePng(b64) {" & vbLf
+        b.Append "  const png = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));" & vbLf
+        b.Append "  const dv = new DataView(png.buffer);" & vbLf
+        b.Append "  let w = 0, h = 0, kind = -1, ok = false;" & vbLf
+        b.Append "  const idat = [];" & vbLf
+        b.Append "  for (let p = 8; p + 8 <= png.length; ) {" & vbLf
+        b.Append "    const len = dv.getUint32(p);" & vbLf
+        b.Append "    const type = String.fromCharCode(...png.subarray(p + 4, p + 8));" & vbLf
+        b.Append "    if (type === 'IHDR') {" & vbLf
+        b.Append "      w = dv.getUint32(p + 8);" & vbLf
+        b.Append "      h = dv.getUint32(p + 12);" & vbLf
+        b.Append "      kind = png[p + 17];" & vbLf
+        b.Append "      ok = png[p + 16] === 8 && png[p + 20] === 0 && [0, 2, 4, 6].includes(kind);" & vbLf
+        b.Append "    } else if (type === 'IDAT') idat.push(png.subarray(p + 8, p + 8 + len));" & vbLf
+        b.Append "    else if (type === 'IEND') break;" & vbLf
+        b.Append "    p += 12 + len;" & vbLf
+        b.Append "  }" & vbLf
+        b.Append "  if (!ok) return null;" & vbLf
+        b.Append "  const raw = new Uint8Array(await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());" & vbLf
+        b.Append "  const bpp = { 0: 1, 2: 3, 4: 2, 6: 4 }[kind];" & vbLf
+        b.Append "  const stride = w * bpp;" & vbLf
+        b.Append "  const px = new Uint8Array(stride * h);" & vbLf
+        b.Append "  for (let y = 0; y < h; y++) {" & vbLf
+        b.Append "    const f = raw[y * (stride + 1)];" & vbLf
+        b.Append "    const src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));" & vbLf
+        b.Append "    const row = px.subarray(y * stride, (y + 1) * stride);" & vbLf
+        b.Append "    const up = y ? px.subarray((y - 1) * stride, y * stride) : null;" & vbLf
+        b.Append "    for (let x = 0; x < stride; x++) {" & vbLf
+        b.Append "      const a = x >= bpp ? row[x - bpp] : 0;" & vbLf
+        b.Append "      const b = up ? up[x] : 0;" & vbLf
+        b.Append "      const c = up && x >= bpp ? up[x - bpp] : 0;" & vbLf
+        b.Append "      let v = src[x];" & vbLf
+        b.Append "      if (f === 1) v += a;" & vbLf
+        b.Append "      else if (f === 2) v += b;" & vbLf
+        b.Append "      else if (f === 3) v += (a + b) >> 1;" & vbLf
+        b.Append "      else if (f === 4) {" & vbLf
+        b.Append "        const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c);" & vbLf
+        b.Append "        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;" & vbLf
+        b.Append "      }" & vbLf
+        b.Append "      row[x] = v;" & vbLf
+        b.Append "    }" & vbLf
+        b.Append "  }" & vbLf
+        b.Append "  if (kind === 6) return { width: w, height: h, rgba: px };" & vbLf
+        b.Append "  const rgba = new Uint8Array(w * h * 4);" & vbLf
+        b.Append "  for (let i = 0, s = 0; i < w * h; i++, s += bpp) {" & vbLf
+        b.Append "    const d = i * 4;" & vbLf
+        b.Append "    if (kind === 2) [rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]] = [px[s], px[s + 1], px[s + 2], 255];" & vbLf
+        b.Append "    else if (kind === 0) [rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]] = [px[s], px[s], px[s], 255];" & vbLf
+        b.Append "    else [rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]] = [px[s], px[s], px[s], px[s + 1]];" & vbLf
+        b.Append "  }" & vbLf
+        b.Append "  return { width: w, height: h, rgba };" & vbLf
+        b.Append "}" & vbLf
+        b.Append "// The docs repo's noise rule (scripts/lib/shot-change.mjs, pixelDiff and withinNoise, docs 81f5b624), the same code: a" & vbLf
+        b.Append "// pixel's difference is its largest channel's, seen over black and over white, rounded; a difference of NOISE_FLOOR" & vbLf
+        b.Append "// levels or less is none; in a band NOISE_RIM pixels wide along the edges none more than max(levels," & vbLf
+        b.Append "// NOISE_RIM_LEVELS) apart, elsewhere none more than `levels`; no more than `share` of the pixels apart beyond the floor." & vbLf
+        b.Append "const NOISE_LEVELS = 16;" & vbLf
+        b.Append "const NOISE_SHARE = 0.005;" & vbLf
+        b.Append "const NOISE_FLOOR = 1;" & vbLf
+        b.Append "const NOISE_RIM = 4;" & vbLf
+        b.Append "const NOISE_RIM_LEVELS = 48;" & vbLf
+        b.Append "function pixelDiff(A, i, B, j) {" & vbLf
+        b.Append "  const a = A.rgba[i + 3];" & vbLf
+        b.Append "  const b = B.rgba[j + 3];" & vbLf
+        b.Append "  let d = 0;" & vbLf
+        b.Append "  for (let k = 0; k < 3; k++) {" & vbLf
+        b.Append "    const black = (A.rgba[i + k] * a - B.rgba[j + k] * b) / 255;" & vbLf
+        b.Append "    d = Math.max(d, Math.abs(black), Math.abs(black - (a - b)));" & vbLf
+        b.Append "  }" & vbLf
+        b.Append "  return Math.round(d);" & vbLf
+        b.Append "}" & vbLf
+        b.Append "function withinNoise(A, B, { levels = NOISE_LEVELS, share = NOISE_SHARE, floor = NOISE_FLOOR, rim = NOISE_RIM, rimLevels = NOISE_RIM_LEVELS } = {}) {" & vbLf
+        b.Append "  if (!A || !B || A.width !== B.width || A.height !== B.height) return false;" & vbLf
+        b.Append "  const W = A.width, H = A.height;" & vbLf
+        b.Append "  const most = Math.max(1, Math.floor(W * H * share));" & vbLf
+        b.Append "  const edgeLevels = Math.max(levels, rimLevels);" & vbLf
+        b.Append "  let apart = 0;" & vbLf
+        b.Append "  for (let p = 0; p < W * H; p++) {" & vbLf
+        b.Append "    const d = pixelDiff(A, p * 4, B, p * 4);" & vbLf
+        b.Append "    if (d <= floor) continue;" & vbLf
+        b.Append "    const x = p % W, y = (p - x) / W;" & vbLf
+        b.Append "    const edge = Math.min(x, y, W - 1 - x, H - 1 - y);" & vbLf
+        b.Append "    if (d > (edge < rim ? edgeLevels : levels) || ++apart > most) return false;" & vbLf
+        b.Append "  }" & vbLf
+        b.Append "  return true;" & vbLf
+        b.Append "}" & vbLf
         b.Append "const VISIBLE_TEXT_JS = `(() => {" & vbLf
         b.Append "  const out = [];" & vbLf
         b.Append "  const take = (e) => { if (e.innerText) out.push(e.innerText); };" & vbLf
@@ -601,8 +689,10 @@ Module Runner
         b.Append "  // values of shown text boxes, which innerText leaves out" & vbLf
         b.Append "  text: () => tb.evaluate(VISIBLE_TEXT_JS)," & vbLf
         b.Append "  // Page.captureScreenshot: the base64; written to path (under --out) when one is given. clip {x, y, width, height}" & vbLf
-        b.Append "  // or selector (its rect); snap rounds the clip out to device pixels; stable captures back to back until two agree" & vbLf
-        b.Append "  // (a still page's in-process captures are byte-stable from the first: plan 24), throwing after 5.5 s." & vbLf
+        b.Append "  // or selector (its rect); snap rounds the clip out to device pixels; stable captures back to back until two in a row" & vbLf
+        b.Append "  // are equal (a still page's in-process captures are byte-stable from the first: plan 24), and when none are by the" & vbLf
+        b.Append "  // end of 5.5 s, takes the later of the last two within the docs repo's noise rule of each other, throwing only when" & vbLf
+        b.Append "  // no two were (the docs repo's settleCapture, scripts/lib/shot-settle.mjs, docs 57ff9854; contract 34)." & vbLf
         b.Append "  async captureScreenshot(path, { clip = null, selector = null, snap = false, format = 'png', stable = false } = {}) {" & vbLf
         b.Append "    if (path && typeof path === 'object') return page.captureScreenshot(null, path);" & vbLf
         b.Append "    if (selector) {" & vbLf
@@ -615,11 +705,22 @@ Module Runner
         b.Append "    let data = (await tb.cdp('Page.captureScreenshot', params)).data;" & vbLf
         b.Append "    if (stable) {" & vbLf
         b.Append "      const t0 = Date.now();" & vbLf
+        b.Append "      let near = null;" & vbLf
+        b.Append "      let lastPixels = null;" & vbLf
         b.Append "      for (;;) {" & vbLf
         b.Append "        const next = (await tb.cdp('Page.captureScreenshot', params)).data;" & vbLf
         b.Append "        if (next === data) break;" & vbLf
-        b.Append "        if (Date.now() - t0 >= CAPTURE_BUDGET_MS) throw new Error('tb.page.captureScreenshot: the page kept changing: no two captures in a row were equal');" & vbLf
+        b.Append "        const nextPixels = await decodePng(next);" & vbLf
+        b.Append "        lastPixels ??= await decodePng(data);" & vbLf
+        b.Append "        if (withinNoise(lastPixels, nextPixels)) near = next;" & vbLf
+        b.Append "        if (Date.now() - t0 >= CAPTURE_BUDGET_MS) {" & vbLf
+        b.Append "          if (near === null) throw new Error(""tb.page.captureScreenshot: the page kept changing: no two captures in a row were equal, nor within a capture's noise"");" & vbLf
+        b.Append "          await tb.log(`tb.page.captureScreenshot: settled by noise: no two captures in a row were equal in ${Date.now() - t0} ms`);" & vbLf
+        b.Append "          data = near;" & vbLf
+        b.Append "          break;" & vbLf
+        b.Append "        }" & vbLf
         b.Append "        data = next;" & vbLf
+        b.Append "        lastPixels = nextPixels;" & vbLf
         b.Append "      }" & vbLf
         b.Append "    }" & vbLf
         b.Append "    if (path) await tb.writeFile(path, data, 'base64');" & vbLf

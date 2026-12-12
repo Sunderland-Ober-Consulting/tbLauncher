@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 34.0 (contract 34), 2026-12-12
+
+### Changed
+
+- A script's `tb.page.captureScreenshot` with `stable` no longer fails a page that only flickers by a capture's noise.
+  When no two captures in a row are equal within 5.5 s, it takes the later of the last two that differ only by noise,
+  and logs a line saying so. It still fails a page that changes by more than that. The noise rule is the documentation
+  repository's own, so a script's pictures and that repository's screenshots are judged alike.
+
 ## 33.1 (contract 33), 2026-12-12
 
 ### Fixed

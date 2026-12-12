@@ -3630,3 +3630,66 @@ and 30 as before. The 1045 layout of 30 is not checked: only an add-in queues a 
 
 **The jobs:** landing 19 of 19 (`20261212-015426-28936-3b97`); webview-ide 152 of 153 (`20261212-015947-45700-eb45`),
 the one failure About on the 32-bit host, as on 32's sources (the section above).
+
+## About on BETA 1055: the shipped IDE's own versions, not the 32-bit host (2026-12-12)
+
+**The failing pair.** `ck-proj-tblaunch-vs-real`'s light About (`20261212-015947-45700-eb45`) against the shipped IDE's:
+26,823 pixels differ by exactly 1 level, in both directions (254 and 255, 1 and 0, the same in the coloured boxes), in
+rectangular patches: a line of text changes mid-word, and the two yellow gradient boxes are speckled throughout. Those
+alone pass the allowance's 0.5% (8,976 pixels). The rest, about 490 pixels by 25 to 48 levels, are the dialog's own
+outer edge only (row 1 from x 571, column 1018 down the title bar), where it blends with the page behind it. Both hosts
+ran the same runtime (158.0.4370.61, 64-bit; `Local State` of each run's profile, hardware acceleration on), the same
+`--size 1280x880` and the same browser arguments. The dark picture of that run was byte-identical to the shipped IDE's.
+
+**The probe.** `jobs/about-versions.job.json` with two more units, `about-tb32` and `about-tb64`, the installed 33.1
+exes, one after another after `about-real` (`20261212-021742-47828-300a`, all pass): 12 captures of each theme and way
+per host. All three record the same clip and dialog box to the sub-pixel (x 385.3955, width 509.4902 CSS pixels; 1052's was
+523.58 wide, 1048 device pixels to 1055's 1020). **On every host, the shipped IDE's included, the captures come in
+versions about 18,000 to 23,000 pixels apart, by up to 32 levels in dark and 48 in light**, beside versions a few hundred
+pixels apart. Shipped IDE, light-plain: 4 versions, two of them 20,366 and 20,628 pixels by 48 from the first. The
+dark-plain versions are the same on all three hosts, counted to the pixel (22,846; 21,838). The 32-bit host's light-cut
+had 9 versions, the 64-bit host's 6, the shipped IDE's 8.
+
+**So** the 32-bit host draws About as the others do. On 1055 About's capture varies past `ABOUT_NOISE` (32 levels, 0.5%)
+on every host, and a pair fails whenever its two sides capture versions from the two groups. That it was the 32-bit
+side in both runs is chance; the 64-bit side can fail the same way. Widening the allowance, or another way to compare
+About, is the owner's word.
+
+**The rule that replaced the allowance** (the owner, 2026-12-12: "the new rule be *the* rule, not only for About but
+for all pre/post png comparisons"). Over all 630 pairs of 36 captures per theme, with a band 4 px wide along the edges
+left out, every difference is exactly 1 level (about 4.5 million in the light pairs); the band holds the large ones,
+light 48 at most (44 px, the title bar's right column in two fixed states), dark 32. So: a difference of 1 level is
+none (`floor`), the band is held to `max(levels, rimLevels)` with `rimLevels` 48 (`rim` 4), elsewhere 16 levels, and
+0.5% of the pixels beyond the floor. The docs session landed it in `scripts/lib/shot-change.mjs` (docs `81f5b624`,
+`NOISE_FLOOR`, `NOISE_RIM`, `NOISE_RIM_LEVELS`); `wv-job.mjs`'s `same` imports it, and `s5/shoot-lib.js` has the same
+code (its old copy compared raw channels, alpha included, not `pixelDiff`). About's own allowance is gone
+(`ABOUT_NOISE`, `known-diffs.json`'s `noise`). The docs side re-judged 954 archived verdicts: 103 of 852 "updated" became
+noise, none the other way, the band's most 38. 48 has no margin for About; the docs session put that to the owner.
+**The capture loop, the same on both sides** (the owner's decision, docs `57ff9854`): two captures in a row agree only
+byte for byte; when none have by the end of the budget, the later of the last two within the noise rule of each other
+is taken, and only a page with no such two fails. `shoot-lib.js` follows it: it no longer counts two captures within
+noise as agreed at once, the noise test against the wanted picture comes after the loop (as the docs repo's `keep()`),
+and its `CAPTURE_LEAST` (no budget end before 7 captures) is gone, since the docs loop has none (the owner). Contract
+34 gives `tb.page.captureScreenshot`'s `stable` the same fallback.
+
+## The webview-ide job's width (2026-12-12)
+
+Its units take one lane each; after `prepare` and `build`, 85 can start together, and the comparisons wait for their
+two runs. The critical path is about 141 s (`build`, then `ck-sw-tblaunch`, 137 s). Under Warden it got 2 to 6 of the 12
+lanes beside other jobs: `20261212-010736-27472-7da9` 809 s, mostly 2 lanes, at most 4; `20261212-015947-45700-eb45`
+455 s, at most 6, a mean of 4.0. A unit starts only as another ends, in file order, so the long chains (`ck-sw-*`,
+`ck-set-*`) started late: in the second run the build ended at 55 s and the first tblaunch unit started at 147 s. A list
+schedule over that run's unit times: as listed then, 3 lanes 609 s, 6 348 s, 12 229 s; longest chain first, 606, 305 and
+156 s. The estimate takes unit times measured at 2 to 6 lanes; 12 IDEs at once are slower each.
+
+**The file order decides nothing here.** The job file was reordered longest chain first (and put back afterwards, the
+owner), and the next run
+(`20261212-030503-45340-9c21`, 153 of 153, 632 s, 1 to 4 lanes, a mean of 3.1) started every shipped-IDE unit before any
+tblaunch unit, as before: `build` ended at 53.9 s, `ck-sub-real` took the lane at 53.96 s, and `ck-sw-tblaunch` started
+at 166.6 s. Why, from Lanes `spec-0.17.4`'s code: Drover offers ready units in file order (`run.py`, `_candidates`,
+`_offer_warden`), at most twice the job's width on offer at once (24), and Warden starts a job's first startable unit
+in the order offered (`dispatch.py`, `Offer.seq`, "its own order"). The design's "then the longest chains first"
+(`topics/design-server.md` 4.6) is not built ("any use of a unit's recorded time but showing it", Warden's CLAUDE.md).
+The shipped-IDE units, offered when `prepare` ends, fill the window and stay ahead of the tblaunch units offered when
+`build` ends, whatever the file order. Starting the long chains first would take a change in
+Warden's order within a job, which is the Lanes session's; it was told, with these figures (2026-12-12, the owner).
