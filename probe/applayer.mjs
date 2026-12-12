@@ -415,6 +415,78 @@ export function describeJson(chan, o, dir, t, ctx) {
   }
   return [`OBJECT (type=${JSON.stringify(ty)}) ${cap(brief(o), 240)}`];
 }
+// --- the designer (formImage) channel: PROTOCOL-client.md 2.5 ----------------
+// Client -> server: a text frame "<designerId>/<requestId>/<p3>/<p4>/<p5>/<json>". A request of the designer's own
+// (requestId -1) is named by p3; a picture request has requestId >= 0, p3 = devicePixelRatio * 1e6, p4 the form's
+// FormDesignerId and p5 1 for the form itself; a cancellation has p4 "CANCELLATION".
+const DESIGNER_OPS = { "-2": "SetDesignerInstance", "-3": "ChangeProperties", "-4": "AddControl", "-5": "FormSnapshot", "-6": "PropertyDropdown", "-7": "CloseDesigner" };
+// Server -> client: binary, led by an i32: -3 a drop-down's answer, -2 the snapshot after a change, -1 a full-form
+// snapshot (each `[i32][UTF-8 JSON]`), else a control id and a picture.
+const DESIGNER_REPLIES = { "-3": "PropertyDropdownResult", "-2": "ChangeSnapshot", "-1": "FormSnapshot" };
+const isPng64 = (s) => typeof s === "string" && s.startsWith("iVBORw0KGgo");
+// A JSON value with every base64 PNG string replaced by its length, for the transcript.
+function shrinkPng(v) {
+  if (isPng64(v)) return `<png base64 ${v.length}ch>`;
+  if (Array.isArray(v)) return v.map(shrinkPng);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shrinkPng(x)]));
+  return v;
+}
+export function decodeDesignerRequest(s) {
+  const parts = [];
+  let o = 0;
+  for (let k = 0; k < 5; k++) {
+    const n = s.indexOf("/", o);
+    if (n < 0) throw new Short(`designer request with ${k} of its 5 '/' fields`);
+    parts.push(s.slice(o, n));
+    o = n + 1;
+  }
+  const [designer, reqId, p3, p4, p5] = parts;
+  const body = s.slice(o);
+  let json = null;
+  try {
+    json = body === "" ? null : JSON.parse(body);
+  } catch {}
+  let name;
+  if (p4 === "CANCELLATION") name = "Cancel";
+  else if (reqId === "-1") name = DESIGNER_OPS[p3] ?? `op${p3}`;
+  else name = "RenderControl";
+  return { designer, reqId: Number(reqId), p3, p4, p5, body, json, name, known: name !== `op${p3}` };
+}
+export function decodeDesignerReply(buf) {
+  const r = new Reader(buf);
+  const lead = r.i32();
+  if (lead < 0) {
+    const s = r.rest().toString("utf8");
+    return { kind: DESIGNER_REPLIES[lead] ?? `reply${lead}`, lead, json: JSON.parse(s), bytes: s.length, known: lead in DESIGNER_REPLIES };
+  }
+  const blockLen = r.i32();
+  const jsonLen = r.i32();
+  const sections = r.i32();
+  const images = [];
+  if (blockLen >= 0) {
+    const block = new Reader(r.take(blockLen));
+    for (let k = 0; k < sections; k++) images.push(block.take(block.i32()).length);
+    if (block.left) throw new Short(`picture block has ${block.left} bytes after its ${sections} images`);
+  }
+  const json = jsonLen > 0 ? JSON.parse(r.take(jsonLen).toString("utf8")) : null;
+  return { kind: "ControlPicture", controlId: lead, blockLen, sections, images, json, trailing: r.left, known: true };
+}
+function describeDesigner(dir, buf, isText) {
+  if (dir === "R") {
+    if (!isText) throw new Short("binary frame from the page on the designer channel");
+    const q = decodeDesignerRequest(buf.toString("utf8"));
+    const head = q.name === "RenderControl" ? `id=${q.reqId} dpr=${Number(q.p3) / 1e6} formDesignerId=${q.p4} isForm=${q.p5}` : `reqId=${q.reqId} p3=${q.p3} p4=${q.p4} p5=${q.p5}`;
+    return { text: `${q.name} designer=${q.designer} ${head} body=${q.json !== null ? cap(brief(shrinkPng(q.json)), 400) : qs(q.body)}`, item: { type: "designerRequest", ...q }, unspec: !q.known };
+  }
+  if (isText) throw new Short("text frame from the compiler on the designer channel");
+  const a = decodeDesignerReply(buf);
+  const text =
+    a.kind === "ControlPicture"
+      ? `ControlPicture controlId=${a.controlId} ${a.blockLen < 0 ? "ERROR (block -1)" : `images=[${a.images.join(",")}]ch`} json=${cap(brief(shrinkPng(a.json)), 400)}${a.trailing ? ` TRAILING ${a.trailing}B` : ""}`
+      : `${a.kind}(${a.lead}) ${a.bytes}B json=${cap(brief(shrinkPng(a.json)), 400)}`;
+  return { text, item: { type: "designerReply", ...a }, unspec: !a.known };
+}
+
 // Keys an object on these channels can start with (used to repair a clobbered first key).
 const FIRST_KEYS = ["jsonrpc", "id", "method", "params", "result", "error", "type", "seq", "request_seq", "event", "success", "command", "body", "message"];
 
@@ -439,7 +511,7 @@ export function chanOf(c) {
   const path = (c.upgradePath.split(" ")[1] || "").replace(/%7B/gi, "{").replace(/%7D/gi, "}");
   const seg = path.split("/").filter(Boolean);
   const last = seg.pop();
-  return { path, chan: CHANNELS.includes(last) ? last : "formImage", passkey: seg[0] ?? last };
+  return { path, chan: CHANNELS.includes(last) || last === "liveBackup" ? last : "formImage", passkey: seg[0] ?? last };
 }
 
 // --- clobbered server frames -----------------------------------------------------
@@ -560,7 +632,30 @@ export class AppDecoder {
       }
       const isText = m.opcode === 1;
 
-      if (binary) {
+      if (chan === "liveBackup") {
+        // No format is known (the page never connects): the frame's kind and size, its first 8 bytes as an i64, and a
+        // project blob's name when one follows them (the package and in-memory project header, PROTOCOL-verified 2).
+        let s = `${isText ? "text" : "binary"} ${buf.length}B`;
+        if (isText) s += ` ${qs(buf.toString("utf8"))}`;
+        else {
+          if (buf.length >= 8) s += ` i64=${buf.readBigInt64LE(0)}`;
+          const at = buf.indexOf(Buffer.from([0x1c, 0xa5, 0x0b, 0xea]));
+          if (at >= 0 && buf.length >= at + 10) {
+            const n = buf.readInt32LE(at + 6);
+            s += ` blob@${at} ver=${buf.readUInt16LE(at + 4)} name=${qs(buf.toString("utf8", at + 10, at + 10 + Math.min(n, 200)))} (${buf.length - at}B from the magic)`;
+          } else s += ` head=[${hexHead(buf, 24)}]`;
+        }
+        text = s;
+        items.push({ type: "liveBackup", bytes: buf.length, text: isText });
+      } else if (chan === "formImage") {
+        const d = describeDesigner(dir, buf, isText);
+        if (d.unspec) {
+          st.unspec++;
+          tag.push("UNSPEC-DESIGNER");
+        }
+        text = d.text;
+        items.push(d.item);
+      } else if (binary) {
         if (m.opcode !== 2 && !m.clobbered) throw new Short(`${isText ? "text" : `opcode ${m.opcode}`} frame on a binary channel`);
         if (dir === "R") {
           const r = new Reader(buf);

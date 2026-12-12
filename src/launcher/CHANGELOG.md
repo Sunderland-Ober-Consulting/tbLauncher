@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 35.0 (contract 35), 2026-12-12
+
+### Fixed
+
+- `tblaunch ide`: importing a `.vbp` or `.twinproj` into the open project no longer moves the relay's events to the
+  import dialog's own compiler. The events stay on the page's main compiler, so a script still hears when that
+  compiler ends and when its next compile is done and settled. The import compiler's traffic is still logged, and
+  its `compiler` event says `additional: true`.
+
 ## 34.0 (contract 34), 2026-12-12
 
 ### Changed

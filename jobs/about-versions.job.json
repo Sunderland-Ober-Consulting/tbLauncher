@@ -15,6 +15,10 @@
   "processes": [
     {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
     {"name":"about-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","about-real","about-versions.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
-    {"name":"about-report","plain":true,"cwd":"..","after":["about-real"],"run":["node","experiments/webview-ide/s5/about-versions-report.mjs","{root}\\..\\{out}\\about-real"]}
+    {"name":"about-report","plain":true,"cwd":"..","after":["about-real"],"run":["node","experiments/webview-ide/s5/about-versions-report.mjs","{root}\\..\\{out}\\about-real"]},
+    {"name":"about-tb32","plain":true,"cwd":"..","after":["about-real"],"run":["node","experiments/webview-ide/wv-job.mjs","run","about-tb32","{root}\\..\\out\\launcher\\tblaunch.exe","300","about-versions.js","--stage","p=helpdemo","--","--read","@DOCS","@p"]},
+    {"name":"about-tb32-report","plain":true,"cwd":"..","after":["about-tb32"],"run":["node","experiments/webview-ide/s5/about-versions-report.mjs","{root}\\..\\{out}\\about-tb32-out"]},
+    {"name":"about-tb64","plain":true,"cwd":"..","after":["about-tb32"],"run":["node","experiments/webview-ide/wv-job.mjs","run","about-tb64","{root}\\..\\out\\launcher\\tblaunch64.exe","300","about-versions.js","--stage","p=helpdemo","--","--read","@DOCS","@p"]},
+    {"name":"about-tb64-report","plain":true,"cwd":"..","after":["about-tb64"],"run":["node","experiments/webview-ide/s5/about-versions-report.mjs","{root}\\..\\{out}\\about-tb64-out"]}
   ]
 }

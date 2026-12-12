@@ -19,7 +19,7 @@ const aboutShot = {
   async take(want) {
     const ready = await tb.poll(() => tb.evaluate('licenceIsSet === true && !/NOT READY/.test(compilerLicence.innerText)'), { timeout: 60000, interval: 250 });
     if (!ready) throw new Error('the compiler never answered the licence check, so About would say NOT READY');
-    return lib.inDialog({ command: 'tbHelp_ShowAboutWindow', title: 'About', close: 'Close' }, () => lib.dialogShot('Menu_Help_About', undefined, { want, unsteady: lib.VIP_GOLD_SPARES, noise: lib.ABOUT_NOISE }));
+    return lib.inDialog({ command: 'tbHelp_ShowAboutWindow', title: 'About', close: 'Close' }, () => lib.dialogShot('Menu_Help_About', undefined, { want, unsteady: lib.VIP_GOLD_SPARES }));
   },
 };
 // The status bar's services badge once the compiler's services have all answered.

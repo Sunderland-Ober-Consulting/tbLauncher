@@ -127,9 +127,9 @@ Project `projects/diag-load/` (src packed with `scripts/impexp.mjs import`): thr
 ### language, client side (first capture of it)
 
 - **didChangeV2:** `params = {textDocument:{uri:"twinbasic:/…", version}, contentChanges:"", isActiveEditor, caretColumn, caretLine, activeDebugLines}`, and the **full file text** follows the JSON in the same frame (`":<len>,<json><text>"`). It is not a diff. `contentChanges` is the empty string on the wire.
-  - **One request in flight per file.** Typing 150 ms apart sent one per key (versions 4, 5, 6). Typing about 25 ms apart sent versions 13 and 17 and skipped 14-16, because main.js keeps only the latest change while one is pending (`pendingChangeConfirmation` / `queuedChange`).
+  - **One request in flight per file** (not so for typing: section 13, "The repeated didChangeV2"). Typing 150 ms apart sent one per key (versions 4, 5, 6). Typing about 25 ms apart sent versions 13 and 17 and skipped 14-16, because main.js keeps only the latest change while one is pending (`pendingChangeConfirmation` / `queuedChange`).
   - The reply's `result` has `semanticTokens, lineSeperators, codeLens, breakpoints, symbols, scopes, extraDecorations`: the getDecorations shape.
-  - **Unexplained:** after the `.` keystroke the IDE sent three more didChangeV2 with the same version 18, text and caret (20804.0, 20804.1, 20811.1). Each started a compile. It recurs: run15 sent the same three repeats, at 18089.9, 18089.9 and 18090.1.
+  - **Explained in section 13** (the page's per-change timers, not the `.`): after the `.` keystroke the IDE sent three more didChangeV2 with the same version 18, text and caret (20804.0, 20804.1, 20811.1). Each started a compile. It recurs: run15 sent the same three repeats, at 18089.9, 18089.9 and 18090.1.
 - **completion** is sent on every typed key, before that key's didChangeV2, so its `version` is the one the server has not seen yet. Params: `{textDocument:{uri:"/P/…" (no twinbasic: prefix), version}, position:{line, character: start of the word}, context:{triggerCharacter}, origCaretLine, origCaretColumn}`.
   - The reply is `{lazyRequestId, items:[{l, t, i|p}], isIncomplete, exactMatchFound?, signatures?}`. The bare-word list holds 1,508 items, and `Debug.` returned 4. After `Twice(` the reply carried `signatures:[{label:"Function Twice(ByVal n As Long) As Long", doc, params}]`; signature help travels inside completion replies.
   - Ctrl+Space sent one more completion (stale version, same position). With one match the IDE inserted `Twice(` itself.
@@ -297,3 +297,110 @@ No file of BETA 995 or 987 holds the name, as ANSI or UTF-16: the two compiler D
 - **After `? ` nothing**: `? `, `? t`, `? tot`, `? Kee`, `? Sp`, `? Hel`, `? vbCr`, `? Sq`, `? (` and `? 1 + t` all got `targets:[]`, with or without a frame, and so did `Print t`, `Debug.Print t`, `Call Sp` and `x = Sq` (x undeclared). `KeepGoing = t` got `True` and `False`. `? name` is how the console is used, so in practice it offers no names (run36); the same word without the space gets them all. A defect candidate (RESUME.md).
 - An empty `text` is refused: `{success:false, message:"bad request"}`.
 - After a dot: `? Helper.` gave Helper's `Touch` and seven namespace names (`VBA`, `VBRUN`, `stdole`, `DebugProbe2`, `Me`, `AppGlobalClassProject`, `VB`); `? items.` gave only the seven with no run, and the Collection's members (`Item`, `Add`, `Count`, `Remove`, `_NewEnum`...) as well when stopped, so a variable's members come from its value in the run; `? Debug.` gave only the seven, stopped or not.
+
+## 13. BETA 1055: the designer, liveBackup, the root requests left, binary frames, the repeated didChangeV2 (2026-12-12)
+
+`jobs/protocol.job.json` under Warden: `experiments/webview-ide/s4b/scenario.js`'s scenarios `designer`, `root`,
+`raw<N>`, `binary`, `livebackup`, `dot`, `importfile`, `importproj`, `vbp` and `folder`, each `tblaunch ide` with `--wire` on a private desktop, over the form
+project (`repro-r1/proj-form`) or `experiments/webview-ide/diag-proj`. The captures (`out/proto-checks/<unit>-wire.sock`)
+decode with `probe/decode-app.mjs`, which now decodes the designer and liveBackup channels, with 0 unparsed. The
+designer ran on win32 and win64 alike; the rest on win32. All on the compiler's own ports through the relay, which
+changes no byte but the Initialize reply's ports. Every page call named below is in BETA 1055's `main.js`.
+
+### The designer (formImage) channel
+
+First capture of it. `designer=BLAH2` (the page's `uniqueFormDesignerId`) in every request; every request is
+`reqId -1`, `p4 FORMJSON`, `p5 0`.
+
+| step (page call) | request | answer |
+|---|---|---|
+| open `ChildBlue.tbform` | `-2` SetDesignerInstance `{gridX, gridY, form:{...73 properties}}` | `-1` FormSnapshot, 62 KB: an array of 11 entries, one per control and the form |
+| `changeProperty(g, g.designer, "Caption", ...)` | `-3` `[{controlID:0, propertyName:"Caption", value}, 0]` (the changes, then the control ids) | `-2` ChangeSnapshot, 1 entry: the form, with its picture |
+| `insertMenuItem(g, g.designer, ..., "ProtoMenu")` | `-4` `[{controlName:"Menu1", containerControlId:0, controlType:"Menu", controlClsid, controlPackage:"VB", caption}]` | `-2`, 1 entry: `Menu1`, `controlID` 11, no picture |
+| `resyncToLiveForm(g)` | `-2` SetDesignerInstance again, the form as the page serialises it | `-1`, 12 entries, the form's `compileId` `00000002` |
+| a drop-down list (sent raw; `BorderStyle`, `dispID` 0) | `-6` `{requestID, controls:[0], propertyName, dispID}` | `-3` `{results:[], requestID}`, 0.2 ms |
+| closing the tab (`closed`) | `-7`, empty body | none; the socket stayed open the 10 s watched |
+
+- **A snapshot entry** is `{name, data, controlID, windowElementFlags, serialization, ...}`. `data` is a base64 PNG
+  for a control with a picture of its own (the form: 7,596 chars) and `""` for the rest (a Label, every Menu). The
+  form's entry in a `-1` adds `compileId` and `dpi` (144); the others add `index`, `isInvisibleControl` and
+  `isUcInsideActiveProject`.
+- **The per-control picture request and its cancellation were not sent.** `getImageFromServer` sends them only
+  outside full-form mode, and the first `-1` puts the page in full-form mode for good: on 1055 a resync sends `-2`
+  again rather than a picture request per control. PROTOCOL-client.md 2.5's per-control picture frame (`i32
+  controlId, ...`) did not occur.
+
+### liveBackup
+
+The page never connects to it. A connection to `ws://localhost:<liveBackupPort>/<key>/liveBackup` from the page is
+accepted. The compiler sends nothing of its own in 3 s, then answers each frame sent to it with one binary frame:
+a text `"x"` got 8 zero bytes; a binary frame of 5 zero bytes got `i64 0` followed by the whole in-memory project
+(5,617 bytes, magic `1c a5 0b ea`, version 1, name `HelloWorldProject`: the package and in-memory project header of
+section 2). The socket stayed open. What the leading `i64` and the request's bytes mean is not known.
+
+### Root requests
+
+| request | sent | answer |
+|---|---|---|
+| 6 / 7 MultiUpdateStart / End | none | code 0, empty, 0.1 ms |
+| 34 NotifyChangedTheme | `"dark"` | **none** in 15 s: the first root request seen unanswered |
+| 32 AddinsStateList | none | code 0, JSON `[{name}]`, one per loaded add-in |
+| 39 ReadFileDirect | `/<project>/Sources/Clean.twin` | **code 1**, the file's bytes |
+| 39 ReadFileDirect | a disk path; `<project>/...` with no leading `/`; a file that does not exist | code 0, empty |
+| 42 CreateProcessAndWait | `cmd.exe /c echo proto42` | code 0, `"<stdout>|||<stderr>"`, after push 249 ProcessStarted and 248 ProcessEnded for the child (147 ms). The exit code (3, tried) is not in the answer |
+| 14 ExportProject | `i=0`, a folder | code 0 at once; the folder then holds the project's tree, packages included |
+| 14 ExportProject | `i=1` (the page's `exportPathIsV2`), a folder | code 0 at once; nothing written within 10 s |
+| 43 CreateFusionExe | none | code 0, empty, 0.1 ms |
+| 5 SaveProjectAs | a path | code 0 at once; no file and no push 237. The next fs SaveProject (8) answers code 1 and writes the project to that path |
+| 9 Shutdown, 16 Terminate | none | none: the compiler exits, its sockets close (1006) |
+| 10 WaitForSaveProjectCompletion, 21 | none | none in 10 s; the compiler goes on |
+
+- Every root `NotifyModalResult` (26), which the page sends for each add-in job it answers, goes unanswered too, and
+  so does `ProgressLogSynchronousResponse` (20).
+- Not sent: 11, 12, 17-19, 25, 30, 35, 37, 44-46, which need a running program, a failed save, a host IPC or an add-in
+  job; 44 would end the LLVM cache server other sessions share; 17 and 18 start a process as 42 does.
+
+### The requests behind the host's dialogs
+
+Scenarios `importfile`, `importproj`, `vbp` and `folder`: the page function each dialog's answer leads to, called with
+a path under `--out`; the page's own boxes answered by their buttons.
+
+| request (page call) | answer |
+|---|---|
+| 13 ImportFile (`importFileByPath` of a `.twin`): a = the disk path, b = the explorer folder + `/` + the name | code 0, `i32 1`; FileCreated, and a compile of the new file |
+| 23 ExportFile (`exportFileTo(id, folder, true)`): i = 1, a = the item's path (`/<project>/Sources/Clean.twin`), b = the folder | code 0 at once; the file is written to **b and the name joined with nothing between**: `...\expfile` gave `...\expfileClean.twin` beside the folder, whether or not the folder exists; `...\expfile\` gave `expfile\Clean.twin` |
+| 8 ImportProjectVBP (`root.loadProjectVBP`, the project closed) | push 245 ProgressLogSynchronous twice ("Migrating VBP to twinproj format...", "Finished parsing VBP...."), each answered with 20; push 243 MassageSettings, which the page answers (24, `flags 1`, the settings with the dialog's choices) only after its New Project Options dialog's Continue (`#OKBTN`); then the packages, and the reply to 8, 1.8 s after it was sent: the project info. A new, unsaved project, `projectFilePath` undefined |
+| 15 ImportProjectFolder (`root.loadProjectFromFolder` of an export, the project closed) | the project info, and the page opens it unsaved; **code 0 with an empty payload** (the page's "LoadProject from folder failed") once, when the folder was loaded 150 ms after the export's answer, before its sources were all written |
+| 38 LoadProjectForImport (`importFileByPath` of a `.vbp`: a compiler of its own) | 245 twice, 243 (answered at once, empty), then **code -5** (wrong LAA awareness) with the project's tree after `###!###`; the page ignores the code and shows its import dialog |
+
+- **The import dialog** lists every item unticked, and Import with none ticked imports nothing. With `Module1.bas`
+  ticked (the list's `checkedToggle`, as a click on the box): root MultiUpdateStart; fs CreateFolder for the project
+  and `Sources`, which exist (code 0, the same FSVersion, no push); root ReadFileDirect on the **import** compiler,
+  `/VbpProbe/Sources/Module1.bas`, code 1; fs CreateFileWithContent and its FileCreated; root MultiUpdateEnd.
+- **Then the page ends the main compiler, not the import one.** `doImportNow` ends with the import connection's
+  `forceTerminate()`, which runs `taskkill /PID g_CurrentCompilerProcessId /F`: the main compiler's id. tblaunch's
+  log has `Shell("taskkill /PID 48352 /F")`, 48352 the main compiler; the page started a new one, which loaded the
+  project with 2 LoadProjectFromMemory (the in-memory project as base64), and the import compiler (46880) was still
+  running 10 s later. The docs repo's `projects-loss` lane confirmed it in the shipped IDE, for Import and Cancel
+  alike, and its fix (each connection ends its own compiler) was tested on a patched copy: filed as
+  twinbasic/twinbasic#2571 (the docs repo's `bugs/filed/import-ends-own-compiler`).
+- **ExportFile's join** is a defect candidate too: the host's folder picker (`SHBrowseForFolderW`) gives a folder with
+  no trailing backslash, so Export of selected items would write beside the chosen folder. Not tried in the shipped
+  IDE; a lead in the docs repo's `WIP.BugHunt.md`.
+
+### Binary frames on the JSON channels
+
+Both take them. A `threads` request sent as the UTF-8 bytes of its JSON on the debugger socket was answered as
+usual; `custom/setObjectListFilter` with `id 900001` on the language socket was answered `{"jsonrpc":"2.0",
+"id":"900001","result":{}}`: **the language channel returns a numeric id as a string**, as `lazyCompletion`'s `"11"`
+in section 11.
+
+### The repeated didChangeV2
+
+Not the `.`: any edits that come before the page's timers run. `ourChangeContentHandler` schedules a `setTimeout(0)`
+per content change; the timer reads the model's version and text when it fires, clears `pendingChangeConfirmation`
+and calls `sendDocumentChangeToServer`. In `dot`, Enter and `Debug` typed as keys made six changes (versions 3 to 8)
+in 30 ms, and all six timers fired at 53 ms: six `didChangeV2` with version 8 and the same text, sent at once. The
+`.` that followed (version 9) sent one. So section 8's "one request in flight per file" does not hold for typing:
+the queue in `sendDocumentChangeToServer` is emptied by each timer before it sends, and a skipped version is changes
+that one timer's read took in.

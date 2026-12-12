@@ -42,15 +42,17 @@
 //   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
 //                                   at least one was compared and each is byte-identical, differs by at most 3
 //                                   levels (the raster wobble, plan 27), is within its noise allowance (the docs
-//                                   repo's, 16 levels and 0.5% of the pixels, unless known-diffs.json's `noise`
-//                                   gives the picture its own), or is a known difference of known-diffs.json
+//                                   repo's withinNoise, imported: a difference of 1 level is none, a band 4 pixels
+//                                   wide along the edges up to 48 levels, elsewhere 16, 0.5% of the pixels, unless
+//                                   known-diffs.json's `noise` gives the picture its own limits; shoot-lib.js has
+//                                   the same rule), or is a known difference of known-diffs.json
 //                                   (its picture, inside its box, by at most its levels); a size difference fails.
 //                                   Differing pixels are marked in magenta under <name>-marks
 //   console <name> <a> <b>          s6/console-probe's line in two runs, the same but for stderr
 //
 // Exit codes: 0 passed, 1 failed, 2 a mistake in the command line or the setup.
 import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
-import { NOISE_LEVELS, NOISE_SHARE, withinNoise } from "../../../../scripts/lib/shot-change.mjs";
+import { NOISE_FLOOR, NOISE_LEVELS, NOISE_RIM, NOISE_RIM_LEVELS, NOISE_SHARE, withinNoise } from "../../../../scripts/lib/shot-change.mjs";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -337,7 +339,7 @@ const steps = {
         say(`wobble  ${what}`);
       } else if (withinNoise(P, Q, { levels: allowed.levels, share: allowed.share, rects: masks })) {
         counts.noise++;
-        say(`noise  ${what} (within ${allowed.levels} levels and ${allowed.share * 100}% of the pixels: ${allowed.why})`);
+        say(`noise  ${what} (within ${allowed.levels} levels, ${Math.max(allowed.levels, NOISE_RIM_LEVELS)} in the ${NOISE_RIM}-px band along the edges, and ${allowed.share * 100}% of the pixels beyond ${NOISE_FLOOR} level: ${allowed.why})`);
       } else if (k) {
         counts.known++;
         say(`known  ${what} (${k.why})`);

@@ -25,8 +25,10 @@
 ' then ends too (the page left it). A connection that opens on its relay before then stops the checks, and a round
 ' that was done goes on to its settle. A round whose compiler ends first gets compilerEnded and never settled.
 '
-' The rules are modules with one state each, so they follow one compiler: the newest relay's. A page that starts a
-' second compiler (the first refused the project, say) moves them to it. After a compile has settled, the next
+' The rules are modules with one state each, so they follow one compiler: the newest main compiler's relay. A page that
+' starts a second main compiler (the first refused the project, say) moves them to it. A compiler the page starts
+' beside its main one (CreateCompilerInstance's first argument False: the import dialog's) does not: its connections
+' are decoded and logged, never followed, and it gets no compilerEnded. After a compile has settled, the next
 ' compilationStarted starts a new round: the rule is cleared and given the tree again, and the publishes read since
 ' the settle are given to it again, since a quick compile's publishes can be read before its start (the two travel on
 ' different sockets; CompileDone.NoteStarted says the same of the first compile).
@@ -84,10 +86,21 @@ Module RelayEvents
     ' What Relay tells
     ' ================================================================================
 
-    ' A relay started for the compiler with this pid: the rules follow it from now on.
-    Public Sub RevRelayStarted(ByVal RelayIx As Long, ByVal Pid As Long)
+    ' A relay started for the compiler with this pid: the rules follow it from now on, when it is the page's main
+    ' compiler. An additional one (the import dialog's) is decoded and logged, and the rules stay where they are: its
+    ' round, its tree and its console are not the project's.
+    Public Sub RevRelayStarted(ByVal RelayIx As Long, ByVal Pid As Long, ByVal IsMain As Boolean)
         If revOff Then Exit Sub
         On Error GoTo Failed
+        If Not IsMain Then
+            If trRelay >= 0 Then
+                RevLog Pid, "an additional compiler: the rules stay on compiler pid " & trPid
+            Else
+                RevLog Pid, "an additional compiler: the rules do not follow it"
+            End If
+            Runner.RunRelayEvent "compiler", Pid, """additional"":true"
+            Exit Sub
+        End If
         StopTimer
         ' a compiler whose connections have all closed, still being checked: it ends here, as it would have
         If trOrphanTimer <> 0 And trRelay >= 0 Then

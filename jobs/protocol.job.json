@@ -1,0 +1,54 @@
+{
+  "project": "launcher-re",
+  "job": "tblaunch-protocol",
+  "version": "0.10",
+  "params": {
+    "beta": "1055",
+    "out": "out/proto-checks"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1",
+    "LR_WV_OUT": "{root}\\..\\{out}"
+  },
+  "logs": "../out/drover/protocol",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/Warden/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-2",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"designer32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","designer32","{jobdir}\\build\\launcher\\tblaunch.exe","designer","form"]},
+    {"name":"designer64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","designer64","{jobdir}\\build\\launcher\\tblaunch64.exe","designer","form"]},
+    {"name":"root32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","root32","{jobdir}\\build\\launcher\\tblaunch.exe","root","diag"]},
+    {"name":"raw9","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","raw9","{jobdir}\\build\\launcher\\tblaunch.exe","raw9","diag"]},
+    {"name":"raw10","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","raw10","{jobdir}\\build\\launcher\\tblaunch.exe","raw10","diag"]},
+    {"name":"raw16","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","raw16","{jobdir}\\build\\launcher\\tblaunch.exe","raw16","diag"]},
+    {"name":"raw21","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","raw21","{jobdir}\\build\\launcher\\tblaunch.exe","raw21","diag"]},
+    {"name":"binary32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","binary32","{jobdir}\\build\\launcher\\tblaunch.exe","binary","diag"]},
+    {"name":"livebackup32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","livebackup32","{jobdir}\\build\\launcher\\tblaunch.exe","livebackup","diag"]},
+    {"name":"dot32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","dot32","{jobdir}\\build\\launcher\\tblaunch.exe","dot","diag"]},
+    {"name":"importfile32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","importfile32","{jobdir}\\build\\launcher\\tblaunch.exe","importfile","diag"]},
+    {"name":"importproj32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","importproj32","{jobdir}\\build\\launcher\\tblaunch.exe","importproj","diag"]},
+    {"name":"vbp32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","vbp32","{jobdir}\\build\\launcher\\tblaunch.exe","vbp","diag"]},
+    {"name":"folder32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","folder32","{jobdir}\\build\\launcher\\tblaunch.exe","folder","diag"]}
+  ]
+}

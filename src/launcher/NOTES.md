@@ -3693,3 +3693,25 @@ in the order offered (`dispatch.py`, `Offer.seq`, "its own order"). The design's
 The shipped-IDE units, offered when `prepare` ends, fill the window and stay ahead of the tblaunch units offered when
 `build` ends, whatever the file order. Starting the long chains first would take a change in
 Warden's order within a job, which is the Lanes session's; it was told, with these figures (2026-12-12, the owner).
+
+## The import dialog's compiler, and the rules (2026-12-12, contract 35)
+
+**Before** (the protocol job's `importproj32`, BETA 1055): `importFileByPath` of a `.vbp` starts a compiler of the
+page's own for `LoadProjectForImport`; the relay took it as the next main compiler, so its log said `the rules move to
+compiler pid 46880` while the main compiler (48352) still ran. When the page then ended 48352 (twinbasic/twinbasic#2571),
+no `compilerEnded` came for it, and its replacement's start logged `the rules move to compiler pid 9748` from the
+import compiler.
+
+**The page says which compiler is its main one.** `createCompilerInstance(e, t)` passes `e` to the host's
+`CreateCompilerInstance` as its first argument, and its only caller, the root connection's `ensureWebsocketConnected`,
+passes `this.isAdditionalCompilerProcess ? false : true`. The log has `CreateCompilerInstance(True, ...)` for both main
+compilers and `(False, ...)` for the import one. The same call is in `main.js` of every installed beta, 1005 to 1055.
+
+**After:** `HostApp.CreateCompilerInstance` passes that argument (missing: the main one) through
+`HostState.StartCompiler` and `Relay.RelayStart` to `RevRelayStarted`, which, for an additional compiler, logs `an
+additional compiler: the rules stay on compiler pid <n>`, sends the script `compiler` with `additional: true`, and
+returns before anything else: the followed round's settle timer and orphan checks go on. Its connections are decoded
+and logged as before (`tracked` false). Run `20261212-043823-20172-5af3`, `importproj32`: the import compiler (48712)
+logged as additional with the rules on 25712; the page's end of 25712 gave `the followed compiler ends (the page ends
+it)`; its replacement (27072) took the rules and its round was done and settled; `events-check` agreed on all four
+compilers. The import compiler still ran 10 s after the import, as #2571 has it, and gets no `compilerEnded`.

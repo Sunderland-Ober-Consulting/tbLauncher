@@ -26,7 +26,7 @@
 ' 3 when --exit-after comes first, 4 when the page ends the IDE (its Exit: File > Exit, --buildAndExit) first.
 '
 ' The relay's events reach the page as {event, pid, ...} (RelayEvents calls RunRelayEvent): compiler (a compiler's relay
-' started; the events follow it), compilerEnded {why: the page ended it, or its last connection closed}, done and
+' started; the events follow it, unless it has additional: true, a compiler beside the page's main one), compilerEnded {why: the page ended it, or its last connection closed}, done and
 ' settled {round, problems, files; settled's byLimit}, console {text}, build {verdict: built | failed | refused |
 ' notStarted, detail}, ev {text}, each line the log gets, and modelStopped {where, error} (the event model stopped on
 ' an error of its own: no relay event follows, and the bootstrap's waits on them fail).

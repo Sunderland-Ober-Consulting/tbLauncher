@@ -62,7 +62,11 @@ Class HostApp
     Public Function CreateCompilerInstance(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "CreateCompilerInstance", a, b, c, d, e
-        Return Answer(HostState.StartCompiler(Text(b), Flag(c), Flag(d), Flag(e), HostForm.hWnd))
+        ' a: whether this is the page's main compiler (createCompilerInstance passes !isAdditionalCompilerProcess; an
+        ' additional one is the import dialog's, say); missing, it is the main one
+        Dim isMain As Boolean = True
+        If Not IsMissing(a) Then isMain = Flag(a)
+        Return Answer(HostState.StartCompiler(Text(b), Flag(c), Flag(d), Flag(e), HostForm.hWnd, isMain))
     Failed:
         Return Oops("CreateCompilerInstance", 0)
     End Function

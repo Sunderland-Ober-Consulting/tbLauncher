@@ -599,7 +599,10 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 - `tb.script` is the script's path, `tb.out` the `--out` folder, `tb.readDirs` the `--read` folders in order.
 - An error the script throws, a syntax error included, is logged with the script's file, line and column.
 - **The relay's events** reach the script as messages `{event, pid, ...}`:
-  - `compiler` (a compiler's relay started; the events follow it from then on);
+  - `compiler` (a compiler's relay started; the events follow it from then on). From version 35, a compiler the
+    page starts beside its main one (the import dialog's) has `additional: true`: its `ev` lines come as for any
+    compiler, but the events do not follow it. It gets no `compilerEnded`, `done`, `settled`, `console` or `build`,
+    and the events stay on the main compiler;
   - `compilerEnded` with `why` (the page ended it; its last connection closed and it has exited; its connections
     all closed and it still ran after 5 s; or, from version 28, it has exited and a new compiler starts, some of its
     connections still open);
@@ -1107,7 +1110,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 34.
+A build that reports none is version 1. The newest is 35.
+
+### Version 35 (2026-12-12)
+
+The relay's events stay on the page's main compiler. Asked for by the owner (RESUME.md, "The relay with a second
+compiler"), after the protocol job's `importproj` unit: while the import dialog's compiler ran, the relay's rules moved
+to it as if it were the page's main compiler, so the main compiler's end went unreported and its rounds unfollowed.
+The page says which compiler is its main one: `CreateCompilerInstance`'s first argument is the page's
+`!isAdditionalCompilerProcess`, the same in every beta from 1005 to 1055. Changes from version 34:
+
+- **Fixed** (section 2.8, the relay's events): the events follow only a compiler the page starts as its main one. A
+  compiler started beside it is decoded and logged (`an additional compiler: the rules stay on compiler pid <n>`),
+  and when the page ends the main compiler, `compilerEnded` comes for it as for any end.
+- **Added** (section 2.8): the `compiler` event of an additional compiler has `additional: true`. A script that waited
+  for the next `compiler` event still gets it; one that waited for `compilerEnded`, `done` or `settled` of the import
+  compiler gets none, since the events no longer follow it.
+- **tblaunch is 35.0.** No option, no exit code and no limit changes.
 
 ### Version 34 (2026-12-12)
 

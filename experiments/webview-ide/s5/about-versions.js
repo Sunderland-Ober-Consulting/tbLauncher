@@ -3,9 +3,9 @@
 // everything but the dialog hidden and the page's ground one grey (shoot-lib's cut-out), to tell what the dialog
 // draws from what lies behind it. Each capture is written as about-<theme>-<way>-<nn>.png in --out, and
 // about-<theme>-<way>.json has the clip, the unsteady rects and what the page says of the dialog's box.
-// The capture loop of shoot-lib.js never had two plain captures agree in a row, which is why About has a noise
-// allowance (ABOUT_NOISE, known-diffs.json's `noise`); s5/about-versions-report.mjs counts the versions and marks
-// where they differ.
+// The capture loop of shoot-lib.js never had two plain captures agree in a row; on BETA 1055 the versions differ by 1
+// level inside the dialog and up to 48 on its border, which the noise rule's floor and rim allow (shoot-lib.js,
+// withinNoise); s5/about-versions-report.mjs counts the versions and marks where they differ.
 //   as s5/project.js: tblaunch ide <project> ... --script <this file> --out <dir> --read <the docs folder>, or
 //   s5/node-tb.mjs --project for the shipped IDE (wv-job.mjs's `oracle`)
 const lib = await tb.require('shoot-lib.js');

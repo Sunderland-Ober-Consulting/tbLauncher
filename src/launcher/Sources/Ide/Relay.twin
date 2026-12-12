@@ -161,8 +161,9 @@ Module Relay
     ' ================================================================================
 
     ' A relay in front of a compiler the page asked for: the port to hand the page, or 0 when the relay could not
-    ' listen (the caller then hands the compiler's own port, and the page talks to the compiler directly).
-    Public Function RelayStart(ByVal CompilerPort As Long, ByVal Pid As Long, ByVal Key As String) As Long
+    ' listen (the caller then hands the compiler's own port, and the page talks to the compiler directly). IsMain is
+    ' False for a compiler the page starts beside its main one: the event model decodes it, but its rules stay.
+    Public Function RelayStart(ByVal CompilerPort As Long, ByVal Pid As Long, ByVal Key As String, ByVal IsMain As Boolean) As Long
         If Not started Then
             started = True
             TcpSetFaultHandler AddressOf RelayFault
@@ -184,7 +185,7 @@ Module Relay
             Return 0
         End If
         HostOpts.LogLine "  relay root port " & relays(r).Port(CH_ROOT) & " for compiler pid " & Pid & " (port " & CompilerPort & ")"
-        RevRelayStarted r, Pid
+        RevRelayStarted r, Pid, IsMain
         Return relays(r).Port(CH_ROOT)
     End Function
 
