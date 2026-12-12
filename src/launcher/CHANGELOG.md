@@ -7,6 +7,16 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 36.0 (contract 36), 2026-12-13
+
+### Fixed
+
+- A project whose code is in VB6 module and class files (`.bas`, `.cls`), as a project imported from a `.vbp` is,
+  now finishes its compile. Before, `compile`, `build` and `run` waited for `.twin` files only, so such a project
+  with no `.twin` file ran into the compile limit (exit 3), and `tblaunch ide` never reported its compile as done.
+- In a project with both kinds of file, the compile now also waits for the `.bas` and `.cls` files, and `sources`
+  in `--json` lists them.
+
 ## 35.0 (contract 35), 2026-12-12
 
 ### Fixed

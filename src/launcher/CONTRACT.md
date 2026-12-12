@@ -775,7 +775,7 @@ prints the `--exe` note there.
 | `ports` | object | when Initialize was answered: `{fs, debugger, language, formImage, liveBackup}` |
 | `projectInfo` | object | when the project loaded: `{name, version, visibility}` |
 | `buildPath` | string | when the compiler handed over its settings |
-| `sources` | string[] | when the file tree was read: the source files' paths |
+| `sources` | string[] | when the file tree was read: the source files' paths, the `.twin`, `.bas` and `.cls` files (any case) outside References and Packages; `.twin` files only before version 36 |
 | `fileCount` | number | when the file tree was read |
 | `compilationStarts` | array | the ids of the `compilationStarted` events, in order |
 | `sourcesPublished` | number | when the compile finished |
@@ -862,7 +862,7 @@ from that page, section 8 lists it.
 | handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 20 s (10 s before version 31) | file | exit 2 | none |
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
-| compile | StartCompiler's reply | every source file has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3 |
+| compile | StartCompiler's reply | every source file (`.twin`, `.bas`, `.cls`: version 36; 3.2, `sources`) has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle. A project with no source file never finishes this stage | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3 |
 | settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`), and the reply to the `threads` request read, when the request was sent (version 27). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
 | build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
@@ -1110,7 +1110,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 35.
+A build that reports none is version 1. The newest is 36.
+
+### Version 36 (2026-12-13)
+
+VB6 module and class files are sources. Asked for by the owner (RESUME.md, "A round that publishes nothing"), after
+the protocol job's `vbp` unit: a project imported from a `.vbp` holds `.bas` and `.cls` files, which the compiler
+compiles and publishes as it does a `.twin`, but the compile-done rule counted `.twin` files only. Run
+`20261213-002141-40108-f6ec` (BETA 1055, tblaunch 35.0): `compile` of a project with a `.bas` and a `.cls` and no
+`.twin` gave exit 3 at the limit in 8 of 8 runs, though both files had published. The page's own walks of a
+project's code take `.twin`, `.bas` and `.cls`. Changes from version 35:
+
+- **Changed** (sections 3.2 and 5, `CompileDone.twin`): the source files are the `.twin`, `.bas` and `.cls` files,
+  in any case of the name, outside References and Packages. The compile is done once every one of them has published
+  since the latest `compilationStarted`, and `sources` lists them all. A project with `.twin` files beside `.bas` or
+  `.cls` files may now take a little longer to count as done, since it also waits for those.
+- **Fixed** (section 2.8, the relay's events): a project opened from a `.vbp` gets its `done` and `settled` events.
+- **tblaunch is 36.0.** No option, no exit code and no limit changes.
 
 ### Version 35 (2026-12-12)
 

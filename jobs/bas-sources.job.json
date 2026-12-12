@@ -1,0 +1,32 @@
+{
+  "project": "launcher-re",
+  "job": "bas-sources",
+  "version": "0.10",
+  "params": { "beta": "1055", "runs": "8", "timeout": "8", "out": "out\\c36\\after" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/bas-sources",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "mixed-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--no-probe",
+              "--lr-project", "bas-mixed", "--expect", "1", "--timeout", "{timeout}",
+              "--out", "{out}", "--cmd", "compile", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "only-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--no-probe",
+              "--lr-project", "bas-only", "--expect", "0", "--timeout", "{timeout}",
+              "--out", "{out}", "--cmd", "compile", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "only-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--no-probe",
+              "--lr-project", "bas-only", "--expect", "0", "--timeout", "{timeout}",
+              "--out", "{out}", "--cmd", "compile", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] }
+  ]
+}

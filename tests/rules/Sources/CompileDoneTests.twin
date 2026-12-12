@@ -38,6 +38,41 @@ Module CompileDoneTests
         Assert.Strict.AreEqual 1&, CompileDone.TreeFileCount()
     End Sub
 
+    ' Version 36: a VB6 module (.bas) and class (.cls) are sources as a .twin is, in any case of the name; a .frm and
+    ' a .md are files only, and a .bas in Packages is not waited for.
+    [TestCase]
+    Public Sub Tree_BasAndClsAreSources()
+        Begin "[{""name"":""Sources"",""entries"":[{""name"":""Module1.bas""},{""name"":""Cls1.CLS""},{""name"":""Form1.frm""},{""name"":""Read.md""}]}," & _
+            "{""name"":""Packages"",""specialItemId"":7,""entries"":[{""name"":""P.bas""}]}]"
+        Assert.Strict.AreEqual 2&, CompileDone.SourceCount()
+        Assert.Strict.AreEqual "twinbasic:/Sources/Module1.bas", CompileDone.SourceUri(0)
+        Assert.Strict.AreEqual "twinbasic:/Sources/Cls1.CLS", CompileDone.SourceUri(1)
+        Assert.Strict.AreEqual 5&, CompileDone.TreeFileCount()
+    End Sub
+
+    ' Version 36: a project whose only sources are VB6 files is done once they have all published (before, never).
+    [TestCase]
+    Public Sub Done_WhenTheBasAndClsHavePublished()
+        Begin "[{""name"":""Sources"",""entries"":[{""name"":""Module1.bas""},{""name"":""Cls1.cls""}]}]"
+        CompileDone.NoteStarted "1"
+        Publish "twinbasic:/Sources/Module1.bas"
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+        Publish "twinbasic:/Sources/Cls1.cls"
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+    End Sub
+
+    ' Version 36: in a project with a .twin and a .bas, the .twin's publish alone is not done (before, it was: the .bas's
+    ' rows could be missing from the result).
+    [TestCase]
+    Public Sub NotDone_UntilTheBasHasPublishedToo()
+        Begin "[{""name"":""Sources"",""entries"":[{""name"":""A.twin""},{""name"":""Errs.bas""}]}]"
+        CompileDone.NoteStarted "1"
+        Publish "twinbasic:/Sources/A.twin"
+        Assert.Strict.IsFalse CompileDone.CheckDone()
+        Publish "twinbasic:/Sources/Errs.bas"
+        Assert.Strict.IsTrue CompileDone.CheckDone()
+    End Sub
+
     [TestCase]
     Public Sub NoTree_EveryFileIsKnown()
         Clock.UseTestClock 0

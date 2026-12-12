@@ -1,0 +1,10 @@
+' Contract 36 evidence: this file is clean; the only error is in Errs.bas.
+Module Startup
+
+    Public Sub Main()
+        Dim c As New Cls1
+        c.Touch
+        Errs.Work
+    End Sub
+
+End Module

@@ -405,8 +405,8 @@ if (scenario === 'build') {
     return r;
   };
   const fileAt = (f, timeout = 10000) => tb.poll(() => tb.readFile(`${tb.out}/${f}`).then((s) => s.length, () => null), { timeout, interval: 100 });
-  // the page done opening the next project, or a box of the page's saying it failed. A relay settle is not waited
-  // for: a project with no .twin source (a VBP's .bas files) publishes nothing
+  // the page done opening the next project, or a box of the page's saying it failed. Its round is the caller's: until
+  // contract 36 a project with no .twin source (a VBP's .bas files) had no round that finished
   async function nextProject(since) {
     await until('the next compiler', (m) => m.event === 'compiler' && m.pid !== first.pid, since, 60000);
     const state = await tb.poll(async () => {
@@ -468,8 +468,10 @@ if (scenario === 'build') {
     await tb.log(`the import compiler ${extra.pid}: ${gone ? `ended (${gone.why})` : 'still running 10 s after'}`);
     await flush();
   } else if (scenario === 'vbp') {
-    await tb.writeFile(`${tb.out}/Probe.vbp`, VBP);
+    // a module and a class, so that both kinds of VB6 source are in the round (contract 36)
+    await tb.writeFile(`${tb.out}/Probe.vbp`, VBP.replace('Startup=', 'Class=Cls1; Cls1.cls\r\nStartup='));
     await tb.writeFile(`${tb.out}/Module1.bas`, BAS);
+    await tb.writeFile(`${tb.out}/Cls1.cls`, 'VERSION 1.0 CLASS\r\nBEGIN\r\n  MultiUse = -1  \'True\r\nEND\r\nAttribute VB_Name = "Cls1"\r\nOption Explicit\r\n\r\nPublic Sub Touch()\r\n    Debug.Print "touch"\r\nEnd Sub\r\n');
     await tb.ide.closeProject({ timeout: 30000 });
     await tb.log(`closed at ${ms()}`);
     const since = tb.seq();
@@ -479,6 +481,9 @@ if (scenario === 'build') {
     await tb.log(`options dialog at ${ms()}: ${JSON.stringify((await tb.ide.dialogs()).map((d) => d.title))}`);
     await tb.page.click('#OKBTN');
     await nextProject(since);
+    // the next compiler's round: settled, with the .bas and the .cls among its sources (contract 36), or none in 15 s
+    const s = await tb.poll(() => tb.events(since).find((m) => m.event === 'settled' && m.pid !== first.pid) ?? null, { timeout: 15000, interval: 50 });
+    await tb.log(`the next compiler's round: ${s ? `settled, ${s.problems} problem(s) in ${s.files} file(s)` : 'none settled in 15 s'}`);
     await flush();
   } else {
     await ask('14 ExportProject (i=0)', `root.webSocket.request1a(RequestExportProject, 0, ${JSON.stringify(`${outDir}\\exp`)}, ans)`);

@@ -201,7 +201,9 @@ for (const { c, chan, msg } of all) {
   }
 }
 
-// CompileDone's tree walk: sources are .twin files outside special items 1 and 7; files are unique paths
+// CompileDone's tree walk: sources are .twin, .bas and .cls files (contract 36) outside special items 1 and 7; files
+// are unique paths
+const SOURCE_RE = /\.(twin|bas|cls)$/i;
 function walk(entries, parent, excluded, files, sources) {
   for (const e of entries ?? []) {
     if (typeof e !== "object" || e === null) continue;
@@ -211,7 +213,7 @@ function walk(entries, parent, excluded, files, sources) {
       if (Array.isArray(e.entries)) walk(e.entries, q, excl, files, sources);
     } else {
       files.add(`twinbasic:${q}`);
-      if (!excl && q.toLowerCase().endsWith(".twin")) sources.add(`twinbasic:${q}`);
+      if (!excl && SOURCE_RE.test(q)) sources.add(`twinbasic:${q}`);
     }
   }
 }
@@ -325,7 +327,8 @@ for (const pid of pids) {
         late++;
         cur.set(x.uri, x.n);
       } else cur.set(x.uri, x.n);
-      if (!done && starts.length > 0 && [...sources].every((s) => cur.has(s))) {
+      // CompileDone.CheckDone: a tree with no source is never done
+      if (!done && starts.length > 0 && sources.size > 0 && [...sources].every((s) => cur.has(s))) {
         done = true;
         late = 0;
         expect.push(`compile done (round ${round}): ${sources.size} source(s) published since compilationStarted ${starts[starts.length - 1]}; ${problems(cur)}`);

@@ -94,8 +94,8 @@ Module CompileDone
     ' The events
     ' ================================================================================
 
-    ' fs 0's tree (its "entries"): the sources are the .twin files outside References (special item 1) and Packages
-    ' (7), which the rule waits for; every file is a node the page's problems panel can show rows for.
+    ' fs 0's tree (its "entries"): the sources are the .twin, .bas and .cls files outside References (special item 1)
+    ' and Packages (7), which the rule waits for; every file is a node the page's problems panel can show rows for.
     Public Sub ReadTree(ByVal Entries As JsonValue)
         Dim i As Long
         If Not Entries Is Nothing Then
@@ -137,9 +137,17 @@ Module CompileDone
             End If
         Else
             AddUnique cdFileUri, cdFileCount, "twinbasic:" & q
-            If Not excl And LCase$(Right$(nm, 5)) = ".twin" Then AddUnique cdSrcUri, cdSrcCount, "twinbasic:" & q
+            If Not excl And IsSourceName(nm) Then AddUnique cdSrcUri, cdSrcCount, "twinbasic:" & q
         End If
     End Sub
+
+    ' A source file by its name (version 36): .twin, and the VB6 module and class files .bas and .cls, which the compiler
+    ' compiles and publishes as it does a .twin (NOTES.md, "VB6 sources in the round"). The page's own walks of the
+    ' project's code take the same three.
+    Private Function IsSourceName(ByVal Name As String) As Boolean
+        Dim n As String = LCase$(Name)
+        Return Right$(n, 5) = ".twin" Or Right$(n, 4) = ".bas" Or Right$(n, 4) = ".cls"
+    End Function
 
     ' A compilationStarted event; IdText is its compileId as JSON ("null" when it has none).
     Public Sub NoteStarted(ByVal IdText As String)

@@ -3715,3 +3715,39 @@ and logged as before (`tracked` false). Run `20261212-043823-20172-5af3`, `impor
 logged as additional with the rules on 25712; the page's end of 25712 gave `the followed compiler ends (the page ends
 it)`; its replacement (27072) took the rules and its round was done and settled; `events-check` agreed on all four
 compilers. The import compiler still ran 10 s after the import, as #2571 has it, and gets no `compilerEnded`.
+
+## VB6 sources in the round (2026-12-13, contract 36)
+
+**The question.** The protocol job's `vbp32` failed `events-check` (run `20261212-035033-19212-b5c9`, BETA 1055): the
+project opened from `Probe.vbp` had a tree of `fs tree: 0 source(s), 483 file(s)`, its `Module1.bas` published (0
+diagnostics) after `compilationStarted` 1, and the relay logged no round done; `events-check`'s replay said done at
+once. RESUME had it as "a round that publishes nothing", which it was not: the `.bas` published, and the rule did not
+count it. `CompileDone.WalkTree` took `.twin` files as the sources, and `CheckDone` is false with none; `events-check`'s
+`walk` took `.twin` too, but its done test, `[...sources].every(...)`, was true on an empty set.
+
+**The page.** `main.js` of BETA 1055 has two walks of a project's code (`rootFolder.enumerateContent`), each taking a
+file whose lower-case name ends in `.twin`, `.bas`, `.cls` or `.md`, skipping names that start with `.` and any entry
+with a `specialItemId`, and not going into item 7. No page code waits for a compile's publishes: the rule is
+tblaunch's, and what counts as a source is what the compiler publishes for. `.md` is left out, as a file that is not
+code; whether the compiler ever publishes for one is not checked.
+
+**Before** (job `jobs/bas-sources.job.json` on tblaunch 35.0, run `20261213-002141-40108-f6ec`, 8 runs each, compile
+limit 8 s): `projects/bas-only` (`Module1.bas` with `Sub Main`, `Cls1.cls`, no `.twin`): 8 of 8 exit 3, `no finished
+compile within 8000 ms (latest compilationStarted "00000001", 0 source file(s) ...)`. `projects/bas-mixed` (a clean
+`Startup.twin`, `Errs.bas` with one error, a clean `Cls1.cls`): 8 of 8 exit 1, settled idle: the `.bas` published
+before the `.twin` or within the settle, so no run was a false clean here; nothing but the settle kept one from being.
+
+**The change** (contract 36): `CompileDone.IsSourceName` takes `.twin`, `.bas` and `.cls` in any case, outside items 1
+and 7, and `events-check.mjs` takes the same and, as `CheckDone`, is never done with no source. Three cases in
+`tests/rules/Sources/CompileDoneTests.twin` (`Tree_BasAndClsAreSources`, `Done_WhenTheBasAndClsHavePublished`,
+`NotDone_UntilTheBasHasPublishedToo`). The `vbp` scenario's project now has a class too, and the scenario waits for the
+next compiler's `settled`.
+
+**After:** the same job on the new build (run `20261213-002327-40752-411c`): `bas-only` win32 and win64 and
+`bas-mixed` win32, 24 of 24 as expected, every one settled idle, medians 2.2 to 2.6 s. The protocol job's `vbp32` (run
+`20261213-002350-14332-b06d`): `fs tree: 2 source(s)`, `Module1.bas` and `Cls1.cls` published, the round done and
+settled, the script's `settled` event came, and `events-check` agreed on all three compilers. The landing job (run
+`20261213-002408-34548-d4f3`): 19 of 19, the three new cases among the rule tests.
+
+**Not done:** a `.frm` or `.ctl` in a `.vbp`, which the page turns into other files on import; a `.bas` in a project
+that is not a VBP's, opened in `tblaunch ide`.
