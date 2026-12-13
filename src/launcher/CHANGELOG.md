@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 37.0 (contract 37), 2026-12-13
+
+### Changed
+
+- `tblaunch ide --default-settings` now also leaves out the window's saved position and size, each project's saved
+  state (open tabs, watches, console history) and the recent projects. Each reads as on a fresh install, and none is
+  written. Without `--size` the window opens at 1280x880.
+
+### Added
+
+- With `--default-settings`, a script gives the page its own recent projects by setting `window.__tbRecents` (and
+  `window.__tbVb6Recents` for VB6's), paths joined by `?`, as the docs repo's tools do for the shipped IDE.
+
 ## 36.0 (contract 36), 2026-12-13
 
 ### Fixed

@@ -11,6 +11,9 @@
 ' With --default-settings (contract 23) the keys of IDESettings that say how the IDE looks and behaves (DefaultAnswer)
 ' read as a fresh install's, whatever any store holds, and their writes are dropped: the docs repo's tools give the
 ' shipped IDE the same (scripts/lib/tb-defaults.mjs, BLANKED_KEYS), and a test compares its pictures with theirs.
+' From contract 37 so do the window's rectangle and state (Window), every project's state (ProjectState) and the
+' recent projects (RecentlyOpened): a fresh install has none, so each key of those sections reads as absent and its
+' writes are dropped (DefaultSection). The docs repo's tools give the shipped IDE no recent projects either.
 ' Every other key, the licence's included, reads as without it.
 Module IdeSettings
 
@@ -53,6 +56,17 @@ Module IdeSettings
         Return True
     End Function
 
+    ' --default-settings (contract 37): True for a section whose every key reads as absent and is never written, since a
+    ' fresh install has none of it.
+    Public Function DefaultSection(ByVal Section As String) As Boolean
+        If Not HostOpts.DefaultSettings Then Return False
+        Select Case Section
+            Case "Window", "ProjectState", "RecentlyOpened"
+                Return True
+        End Select
+        Return False
+    End Function
+
     Public Function GetS(ByVal Section As String, ByVal Key As String) As String
         On Error Resume Next
         Dim v As String
@@ -60,6 +74,7 @@ Module IdeSettings
         If Section = "IDESettings" And HostOpts.DefaultSettings Then
             If DefaultAnswer(Key, v) Then Return v
         End If
+        If DefaultSection(Section) Then Return ""
         If Len(HostOpts.SettingsApp) > 0 Then
             v = GetSetting(HostOpts.SettingsApp, Section, Key, vbNullChar)
             If v <> vbNullChar Then Return v
@@ -80,6 +95,8 @@ Module IdeSettings
                 Return False
             End If
         End If
+        ' Dropped with no line: ProjectState is saved every 5 s, and the callers of the other two log once.
+        If DefaultSection(Section) Then Return False
         If HostOpts.NoSave Then Return False
         On Error Resume Next
         SaveSetting WriteApp(), Section, Key, Value
@@ -123,8 +140,12 @@ Module IdeSettings
     End Sub
 
     ' Path moved to the front (Add) or taken out (not Add), compared without regard to case, in a list of Slots slots.
-    ' With no slots nothing is kept, and nothing is written.
+    ' With no slots nothing is kept, and nothing is written; nor with --default-settings (contract 37).
     Public Sub EditRecents(ByVal Path As String, ByVal Add As Boolean, ByVal Slots As Long)
+        If DefaultSection("RecentlyOpened") Then
+            HostOpts.LogLine "  (not written: --default-settings)"
+            Exit Sub
+        End If
         If HostOpts.NoSave Or Slots < 1 Then Exit Sub
         Dim old() As String = Recents(Slots)
         Dim r() As String

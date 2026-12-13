@@ -17,7 +17,8 @@
 ' app: reads look there first and then in twinBASIC_IDE, writes go only there.
 ' --no-save drops every write of IDE state. --default-settings (contract 23) answers the IDE's own options, layouts and
 ' the like as a fresh install's and drops their writes (IdeSettings.DefaultAnswer), as the docs repo's tools give the
-' shipped IDE; it is not a state option for StateGuard. --udf is the WebView2 profile (default
+' shipped IDE, and from contract 37 the window, project states and recent projects too (IdeSettings.DefaultSection);
+' it is not a state option for StateGuard. --udf is the WebView2 profile (default
 ' %LOCALAPPDATA%\tblaunch\ide). --answer-dialogs takes the page's alert, confirm and
 ' prompt boxes (which nobody can answer on a private desktop) into the log and
 ' accepts them. --exit-after ends the host after that many seconds, after writing

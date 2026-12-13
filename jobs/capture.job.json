@@ -1,0 +1,13 @@
+{
+  "project": "launcher-re",
+  "job": "capture",
+  "version": "0.10",
+  "params": { "beta": "1055", "out": "", "scenario": "", "src": "../projects/diag-load/src" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/capture",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "session", "plain": true, "cwd": "../probe",
+      "run": ["node", "session.mjs", "{scenario}", "--out", "{out}", "--src", "{src}"] }
+  ]
+}

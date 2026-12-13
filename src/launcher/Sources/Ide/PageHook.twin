@@ -1,0 +1,41 @@
+' The script tblaunch ide adds to every document of the IDE's page with --default-settings (contract 37), before the
+' first navigation (HostForm.WebView_Ready): in main.htm it wraps hostAppObject, as the docs repo's tools wrap the
+' shipped IDE's (scripts/lib/tb-defaults.mjs, pageHook), so that the recent lists the page reads are the page's own:
+' twinBASIC's (GetRecentsList, and from BETA 1042 ReadFileDataBase64("GetRecentsList")) answers
+' window.__tbRecents, VB6's (GetVB6RecentProjects) window.__tbVb6Recents, each a string of paths joined by "?", or ""
+' when the variable is not a string. A script sets them through tb.evaluate, as shoot_docs's setRecents does.
+'
+' The page assigns hostAppObject once (main2.js), and the setter put on window here wraps what it assigns. Every other
+' member is the host's, bound to the host object: a WebView2 host object's proxy refuses to be called with another
+' `this`. The edits of the recent list need no wrapping: IdeSettings drops them under --default-settings.
+Module PageHook
+
+    Public Function RecentsHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const own = (name) => (typeof window[name] === 'string' ? window[name] : '');" & vbLf
+        s = s & "  const wrap = (host) => new Proxy(host, {" & vbLf
+        s = s & "    get(target, name) {" & vbLf
+        s = s & "      const member = target[name];" & vbLf
+        s = s & "      if (typeof member !== 'function') return member;" & vbLf
+        s = s & "      if (name === 'GetRecentsList') return () => Promise.resolve(own('__tbRecents'));" & vbLf
+        s = s & "      if (name === 'GetVB6RecentProjects') return () => Promise.resolve(own('__tbVb6Recents'));" & vbLf
+        s = s & "      if (name === 'ReadFileDataBase64') {" & vbLf
+        s = s & "        return (...a) => (String(a[0]) === 'GetRecentsList' ? Promise.resolve(own('__tbRecents')) : member.apply(target, a));" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      return (...a) => member.apply(target, a);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  let real;" & vbLf
+        s = s & "  Object.defineProperty(window, 'hostAppObject', {" & vbLf
+        s = s & "    configurable: true," & vbLf
+        s = s & "    enumerable: true," & vbLf
+        s = s & "    get: () => real," & vbLf
+        s = s & "    set: (v) => { real = v ? wrap(v) : v; }," & vbLf
+        s = s & "  });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

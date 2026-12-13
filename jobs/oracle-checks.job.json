@@ -1,0 +1,37 @@
+{
+  "project": "launcher-re",
+  "job": "oracle-checks",
+  "version": "0.10",
+  "params": { "beta": "1055" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/oracle-checks",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "build-check", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-oc-build" },
+      "run": ["node", "phase3/build-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--out", "{jobdir}\\build-check.json"] },
+    { "name": "options-32", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-oc-np1-32" },
+      "run": ["node", "phase3/np1-options-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32",
+              "--repro", "projects\\concurrent-builds-shared-temp\\concurrent-builds-shared-temp.twinproj"] },
+    { "name": "options-64", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-oc-np1-64" },
+      "run": ["node", "phase3/np1-options-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win64",
+              "--repro", "projects\\concurrent-builds-shared-temp\\concurrent-builds-shared-temp.twinproj"] },
+    { "name": "raw-32", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-oc-np3-32" },
+      "run": ["node", "phase3/np3-raw-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32"] },
+    { "name": "raw-64", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-oc-np3-64" },
+      "run": ["node", "phase3/np3-raw-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win64"] }
+  ]
+}

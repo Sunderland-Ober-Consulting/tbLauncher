@@ -1,0 +1,44 @@
+' The probe of phase3/np3-raw-check.mjs: what the DEBUG CONSOLE's entries look like, for run --raw (contract 10). The check
+' sets the constant WHICH (it edits the value in the Const line) and runs the project once for each case.
+'   1  entries: a plain line; a line left open with ; and finished by the next Debug.Print; embedded vbCrLf; an empty line
+'      Debug.Print; a text that ends with vbCrLf
+'   2  Debug.Cls: a Debug.Cls with a line before it, a pause, then two lines. The page opens an empty entry stamped at the
+'      Debug.Cls and the first line joins it, so the first line's stamp is the Debug.Cls's, a second earlier than the second line's
+'   3  a line left open with ;, then Debug.Cls, then two lines
+Module ProbeMod
+    Private Const WHICH As Long = 1
+
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+
+    Public Sub Main()
+    End Sub
+
+    [RunAfterBuild]
+    Public Sub Probe()
+        Debug.Cls
+        If WHICH = 1 Then
+            Debug.Print "plain"
+            Debug.Print "a";
+            Debug.Print "b"
+            Debug.Print "x";
+            Debug.Print "y";
+            Debug.Print "z"
+            Debug.Print "line1" & vbCrLf & "line2" & vbCrLf & "line3"
+            Debug.Print
+            Debug.Print "after-empty"
+            Debug.Print "ends-with-crlf" & vbCrLf
+            Debug.Print "last"
+        ElseIf WHICH = 2 Then
+            Debug.Print "erased"
+            Debug.Cls
+            Sleep 1200
+            Debug.Print "first"
+            Debug.Print "second"
+        Else
+            Debug.Print "open";
+            Debug.Cls
+            Debug.Print "after"
+            Debug.Print "after2"
+        End If
+    End Sub
+End Module

@@ -1,0 +1,13 @@
+{
+  "project": "launcher-re",
+  "job": "release-check",
+  "version": "0.10",
+  "params": { "beta": "1055", "src": "" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/release-check",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--src", "{src}", "--out", "{jobdir}\\build", "--jobs", "{n}"] }
+  ]
+}

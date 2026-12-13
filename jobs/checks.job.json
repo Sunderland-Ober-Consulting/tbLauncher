@@ -1,0 +1,42 @@
+{
+  "project": "launcher-re",
+  "job": "checks",
+  "version": "0.10",
+  "params": { "beta": "1055" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/checks",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
+    { "name": "llvm-cache", "cwd": "..",
+      "run": ["python", "modules/Warden/services/llvm-cache/hold.py", "4"],
+      "scope": "machine", "version": "lease-v6-t4-3",
+      "ready": { "line": "\"serverPid\"" }, "hold": 15, "lanes": 4, "busy": "start" }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "container", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe", "LR_PREFIX": "lr-ck-cont" },
+      "run": ["node", "phase2/container-check.mjs"] },
+    { "name": "harness-file", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-ck-hf" },
+      "run": ["node", "phase2/harness-file-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "cli-table", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-ck-np0" },
+      "run": ["node", "phase2/np0-cli-table.mjs", "--oracle", "out\\launcher\\tblaunch.exe", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--cache", "{jobdir}\\cli-oracle.json", "--out", "{jobdir}\\cli-table.json"] },
+    { "name": "exe", "plain": true, "after": ["build"], "cwd": "..", "uses": ["llvm-cache"],
+      "env": { "LR_PREFIX": "lr-ck-5a" },
+      "run": ["node", "phase3/5a-exe-check.mjs", "--dir", "{jobdir}\\build\\launcher", "--out", "{jobdir}\\exe.json"] },
+    { "name": "tests-drift", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-ck-drift" },
+      "run": ["node", "tools/tests-drift-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--out", "{jobdir}\\tests-drift.json"] },
+    { "name": "no-register", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe", "LR_PREFIX": "lr-ck-reg" },
+      "run": ["node", "phase3/build-regcheck.mjs", "--out", "{jobdir}\\no-register.json"] }
+  ]
+}

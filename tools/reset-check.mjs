@@ -33,6 +33,7 @@ const MODULES = [
       phCount: ["phNames", "phFrom", "phTo"],
       noteCount: "noteList",
       tResCount: ["tResName", "tResPass", "tResDetail", "tResTimedOut"],
+      crashFileCount: "crashFiles",
     },
     // Assigned by Compile (or its first steps) before anything reads them, or filled only by a reply whose arrival a
     // reset rHave* flag records.
@@ -40,7 +41,7 @@ const MODULES = [
       "oTimeoutMs", "tStart", "tLaunch", "rStub", "rDep", "rLaa", "projectPath", "inFolder", "inPacked", "installRoot",
       "licence", "workDir", "commonDir", "langBytes", "folderBytes", "compilerPid", "rPid", "rRootPort",
       "rPorts", "rProjName", "rProjVersion", "rProjVisibility", "rBuildPath", "rExitCode",
-      "rLangKeys", "rLangChars", "rLangBytes", "rLangFnv", "chDec",
+      "rLangKeys", "rLangChars", "rLangBytes", "rLangFnv", "chDec", "projBytes",
     ],
     // Never changed after they are made.
     constant: ["noBytes"],
@@ -52,7 +53,7 @@ const MODULES = [
     counted: {
       cdSrcCount: "cdSrcUri",
       cdFileCount: "cdFileUri",
-      cdPubCount: ["cdPubUri", "cdPubDoc"],
+      cdPubCount: ["cdPubUri", "cdPubDoc", "cdPubFresh"],
       cdStartCount: "cdStartIds",
     },
     inputs: [],

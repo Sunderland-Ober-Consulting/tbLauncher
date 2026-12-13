@@ -1,0 +1,26 @@
+' Scratch probe for what a space does while the Debug Console's list is open.
+Module Startup
+
+    Public Sub Main()
+        Dim total As Long
+        Dim items As New Collection
+        Dim obj As Object
+        total = 5
+        items.Add total
+        Touch total ' BREAK
+        Pair total, 1
+    End Sub
+
+    Private Sub Touch(ByVal n As Long)
+        Debug.Print "total " & n
+    End Sub
+
+    Private Sub Pair(ByVal a As Long, ByVal b As Long)
+        Debug.Print "pair " & a & " " & b
+    End Sub
+
+    Private Sub Bump(n As Long)
+        n = n + 1
+    End Sub
+
+End Module

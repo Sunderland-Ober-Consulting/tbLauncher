@@ -1,0 +1,25 @@
+{
+  "project": "launcher-re",
+  "job": "offline",
+  "version": "0.10",
+  "params": {},
+  "env": { "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/offline",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "rebaseline", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "phase3/rebaseline.test.mjs"] },
+    { "name": "recheck", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "phase3/recheck.test.mjs"] },
+    { "name": "install-check", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "tools/install-check.test.mjs"] },
+    { "name": "pack-stripped", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "tools/pack-stripped.test.mjs"] },
+    { "name": "tblaunch-json", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "tools/tblaunch-json.test.mjs"] },
+    { "name": "write-json-atomic", "plain": true, "cwd": "..",
+      "run": ["node", "phase3/2d-write-test.mjs"] },
+    { "name": "reset-check", "plain": true, "cwd": "..",
+      "run": ["node", "tools/reset-check.mjs"] }
+  ]
+}

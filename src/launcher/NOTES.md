@@ -3751,3 +3751,39 @@ settled, the script's `settled` event came, and `events-check` agreed on all thr
 
 **Not done:** a `.frm` or `.ctl` in a `.vbp`, which the page turns into other files on import; a `.bas` in a project
 that is not a VBP's, opened in `tblaunch ide`.
+
+## The rest of the IDE state under --default-settings (2026-12-13, contract 37)
+
+**Before** (contract 23 to 36): `--default-settings` answered the keys of `IDESettings` that the docs repo's
+`BLANKED_KEYS` lists, and nothing else. `--settings tbide-test` falls back to `twinBASIC_IDE` for every key it lacks,
+and no `tbide-test` store exists, so a test run read the user's own `Window` rectangle (without `--size`), the
+`ProjectState` of any project the user had opened, and the user's `RecentlyOpened` list, through the shell's
+`GetRecentsList` and BETA 1042's `ReadFileDataBase64("GetRecentsList")` alike. The docs repo's page hook answers both
+recent lists with the page's own `window.__tbRecents`, or none, and drops their edits; its projects are temporary, so
+none has a project state.
+
+**The change:** `IdeSettings.DefaultSection` names `Window`, `ProjectState` and `RecentlyOpened` under
+`--default-settings`. `GetS` answers `""` for any key of them, so `PlaceWindow` falls to `--size` or 1280x880 and
+`RecentsText` to an empty list; `SaveS` drops their writes with no log line (`SaveProjectMetaState` comes every 5 s),
+and `EditRecents` and `SaveWindow` log one line each when they drop theirs.
+
+**The check:** `experiments/webview-ide/default-state-check.mjs` with `default-state.js`, the landing job's units
+`default-state-32` and `-64`. Three runs against a GetSetting app of the check's own (`tblaunch-dscheck-<pid>`),
+seeded with a 1000x700 window, a project state and two recents (and the error-report answer no, so the runs without
+the option do not take the user's), deleted at the end; `twinBASIC_IDE` is never written. `reads` (no option,
+`--no-save`) sees the seeded state, so the check can fail; `default` (the option, writes allowed) sees none of it and
+leaves the three sections as seeded; `writes` (neither) has its writes land. Run `20261213-011147-33100-55bc`, with the
+page hook below: 16 of 16 on each exe. A script's test for the host object is `!!window.hostAppObject`: a WebView2 host object's proxy is
+`typeof` `"function"`, and a first run that tested for `"object"` waited 60 s and failed.
+
+**The page's own recent lists** (asked for by the owner before the contract was made final): `PageHook.twin`'s script,
+added with `AddScriptToExecuteOnDocumentCreated` before the first navigation under `--default-settings`, puts a
+setter on `window.hostAppObject` in `main.htm` and wraps what main2.js assigns, as the docs repo's `pageHook` does:
+`GetRecentsList`, `ReadFileDataBase64("GetRecentsList")` and `GetVB6RecentProjects` answer `window.__tbRecents` and
+`window.__tbVb6Recents`, or `""`; every other member is the host's, bound to the host object. The host cannot read a
+page variable while the page calls it, so the hook is in the page. The edits stay dropped on the host's side
+(`IdeSettings`). `default-state.js` sets both variables, reads the three members, and unsets them: `default` must give
+its lists back, `reads` (no hook) the seeded host list.
+
+**Under Lanes 0.18.0** (the pin moved at `589407f7`), on contract 37's sources: the full landing job, 21 of 21 (run
+`20261213-011553-34652-8c01`), and the webview-ide job, 153 of 153 (run `20261213-011909-32152-611d`).

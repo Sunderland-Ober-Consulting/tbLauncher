@@ -1,0 +1,21 @@
+' The probe of phase3/np1-options-check.mjs: how many times the compiler's own run evaluates Debug.Assert's condition.
+' Compiled with LLVM in compiler.debugOptions the condition is evaluated 0 times (Debug.Assert is skipped), without it
+' once (WIP.Harness.md of the docs repo, "Measuring LLVM"). The run prints the count.
+Module ProbeMod
+    Private evaluations As Long
+
+    Private Function Bump() As Boolean
+        evaluations += 1
+        Return True
+    End Function
+
+    Public Sub Main()
+    End Sub
+
+    [RunAfterBuild]
+    Public Sub Probe()
+        Debug.Cls
+        Debug.Assert Bump()
+        Debug.Print "assert-evaluations=" & CStr(evaluations)
+    End Sub
+End Module

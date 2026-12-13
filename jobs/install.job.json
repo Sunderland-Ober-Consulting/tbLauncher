@@ -1,0 +1,15 @@
+{
+  "project": "launcher-re",
+  "job": "install",
+  "version": "0.10",
+  "params": { "beta": "1055" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/install",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "check", "plain": true, "cwd": "..",
+      "run": ["node", "build.mjs", "--check-install"] },
+    { "name": "install", "plain": true, "after": ["check"], "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--jobs", "{n}"] }
+  ]
+}

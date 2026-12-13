@@ -1,0 +1,16 @@
+{
+ "format": 1,
+ "modes": {
+  "exe+win32": {
+   "buildFails": {},
+   "samples": {
+    "Reference/Contributed/GdiPlus/Metafile.md#2": {
+     "findings": [
+      "prints \"FF000000\", the page says \"FFFF0000\""
+     ],
+     "kind": "mismatch"
+    }
+   }
+  }
+ }
+}

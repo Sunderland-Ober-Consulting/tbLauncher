@@ -1,0 +1,121 @@
+// tblaunch run --exe, synthetic projects (NOTES.md, "run --exe"). One project, %TEMP%\lr-5a-p1, whose Sub Main does
+// what the environment variable TBL_CASE says; each case is a tblaunch run with --exe --json, judged on the exe
+// object, the exit code and the time. Both tblaunch.exe (win32) and tblaunch64.exe (win64), plain and --llvm.
+//
+//   node phase3/5a-exe-check.mjs [--only <regex>] [--out <result.json>]
+//
+// Exit 0 every case as expected, 1 a case differed, 2 the tool could not run.
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { DOCS, LR, installExe, makeCopy, runTblaunch, useTblaunch } from "../phase2/lib.mjs";
+
+const { values } = parseArgs({ options: { only: { type: "string" }, out: { type: "string" }, dir: { type: "string" } } });
+const proj = path.join(os.tmpdir(), `${process.env.LR_PREFIX ?? "lr-5a"}-p1`);
+const ide = makeCopy(installExe(), `${process.env.LR_PREFIX ?? "lr-5a"}-ide`);
+
+// The project is made here when it is not there: the Settings of the filed LLVM crash reproducer (its app title,
+// LlvmUnhandledErrorCrash, is the plain error box's title) and one module whose Sub Main does what TBL_CASE says.
+const MAIN = `Module Startup
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
+
+    Public Sub Main()
+        Select Case Environ$("TBL_CASE")
+            Case "print"
+                TbRun.Out "hello é ünï"
+                TbRun.Out "second line"
+            Case "exit3"
+                TbRun.Out "before exit"
+                ExitProcess 3
+            Case "error"
+                TbRun.Out "before error"
+                Err.Raise 5, "MySrc", "my text"
+            Case "hang"
+                TbRun.Out "hanging"
+                Do
+                    Sleep 100
+                Loop
+            Case "msgbox"
+                MsgBox "hello box", vbOKOnly, "Title One"
+                TbRun.Out "after box"
+        End Select
+    End Sub
+
+    [RunAfterBuild]
+    Private Sub Built()
+        Debug.Cls
+        Debug.Print "built"
+    End Sub
+
+End Module
+`;
+if (!existsSync(path.join(proj, "Settings"))) {
+  mkdirSync(path.join(proj, "Sources"), { recursive: true });
+  copyFileSync(path.join(DOCS, "bugs", "filed", "llvm-unhandled-error-crash", "src", "Settings"), path.join(proj, "Settings"));
+  writeFileSync(path.join(proj, "Sources", "Startup.twin"), MAIN.replace(/\n/g, "\r\n"));
+}
+const NT_AV = -1073741819;
+
+const cases = [
+  { name: "print", env: "print", exit: 0, exe: { exitCode: 0, lines: ["hello é ünï", "second line"], boxes: 0, fault: false } },
+  { name: "exit3", env: "exit3", exit: 6, exe: { exitCode: 3, lines: ["before exit"], boxes: 0, fault: false } },
+  { name: "error", env: "error", exit: 6, exe: { exitCode: 0, lines: ["before error"], boxes: 1, fault: false, title: /^LlvmUnhandledErrorCrash$/, text: /^Run-time error '5'\s+my text$/ } },
+  { name: "error-llvm", env: "error", llvm: true, exit: 6, exe: { exitCode: NT_AV, lines: ["before error"], boxes: 1, fault: true, title: /_TB_ERROR_HANDLER|Run-time error/ } },
+  { name: "hang", env: "hang", args: ["--run-timeout", "5"], exit: 6, exe: { timedOut: true, lines: ["hanging"], boxes: 0, fault: false }, maxMs: 40000 },
+  { name: "msgbox", env: "msgbox", exit: 6, exe: { exitCode: 0, lines: ["after box"], boxes: 1, fault: false, title: /^Title One$/, text: /^hello box$/ } },
+];
+
+// --dir: the folder holding the tblaunch.exe and tblaunch64.exe to check (default out/launcher).
+const exeDir = values.dir ? path.resolve(values.dir) : path.join(LR, "out", "launcher");
+const builds = [
+  { exe: path.join(exeDir, "tblaunch.exe"), arch: "win32", tag: "t32" },
+  { exe: path.join(exeDir, "tblaunch64.exe"), arch: "win64", tag: "t64" },
+];
+
+const results = [];
+let bad = 0;
+for (const b of builds) {
+  useTblaunch(b.exe);
+  for (const c of cases) {
+    const id = `${b.tag}/${c.name}`;
+    if (values.only && !new RegExp(values.only).test(id)) continue;
+    const outDir = path.join(os.tmpdir(), `lr-5a-out-${b.tag}-${c.name}`);
+    rmSync(outDir, { recursive: true, force: true });
+    mkdirSync(outDir, { recursive: true });
+    const args = ["run", proj, "--exe", "--json", "--arch", b.arch, "--out", outDir, "--ide", ide, "--no-register", ...(c.llvm ? ["--llvm"] : []), ...(c.args ?? [])];
+    const t0 = Date.now();
+    const r = await runTblaunch(args, { tag: b.tag, env: { TBL_CASE: c.env } });
+    const ms = Date.now() - t0;
+    let j = null;
+    try {
+      j = JSON.parse(r.stdout);
+    } catch {}
+    const e = j?.runs?.[0]?.exe ?? null;
+    const why = [];
+    if (r.code !== c.exit) why.push(`exit ${r.code}, wanted ${c.exit}`);
+    if (!e) why.push("no exe object");
+    else {
+      const w = c.exe;
+      if (w.timedOut !== undefined && e.timedOut !== w.timedOut) why.push(`timedOut ${e.timedOut}`);
+      if (w.exitCode !== undefined && e.exitCode !== w.exitCode) why.push(`exitCode ${e.exitCode}, wanted ${w.exitCode}`);
+      if (JSON.stringify(e.lines) !== JSON.stringify(w.lines)) why.push(`lines ${JSON.stringify(e.lines)}`);
+      if (e.dialogs.length !== w.boxes) why.push(`${e.dialogs.length} boxes`);
+      if (w.title && !w.title.test(e.dialogs[0]?.title ?? "")) why.push(`box title ${JSON.stringify(e.dialogs[0]?.title)}`);
+      if (w.text && !w.text.test(e.dialogs[0]?.text ?? "")) why.push(`box text ${JSON.stringify(e.dialogs[0]?.text)}`);
+      if (!!e.fault !== w.fault) why.push(`fault ${JSON.stringify(e.fault)}`);
+    }
+    if (c.maxMs && ms > c.maxMs) why.push(`took ${ms} ms`);
+    const ok = why.length === 0;
+    if (!ok) bad++;
+    console.log(`${ok ? "PASS" : "FAIL"} ${id} (${ms} ms, exit ${r.code})${ok ? "" : ` -- ${why.join("; ")}`}`);
+    console.log(`     exe=${JSON.stringify(e)}`);
+    if (!ok || r.stderr) console.log(`     stderr=${JSON.stringify(r.stderr.slice(0, 400))}`);
+    results.push({ id, ok, why, code: r.code, ms, exe: e, stderr: r.stderr.slice(0, 400), dialogs: r.dialogs });
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+if (values.out) writeFileSync(values.out, JSON.stringify(results, null, 2));
+console.log(`${results.length - bad} of ${results.length} cases as expected`);
+process.exit(bad ? 1 : 0);

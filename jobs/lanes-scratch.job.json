@@ -1,0 +1,13 @@
+{
+  "project": "launcher-re",
+  "job": "lanes-scratch",
+  "version": "0.10",
+  "params": { "beta": "1055", "suite": "typing" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "CC_SUITE": "{suite}" },
+  "logs": "../out/drover/lanes-scratch",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "lanes", "plain": true, "cwd": "../lanes-scratch",
+      "run": ["node", "run.mjs", "--hide"] }
+  ]
+}

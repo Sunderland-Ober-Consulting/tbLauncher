@@ -569,7 +569,8 @@ shows it.
 - This repository's runners pass both (`experiments/webview-ide/run-tbide.mjs` and `compare-start.mjs`:
   `--settings tbide-test --no-save`). `run-tbide.mjs` also passes `--default-settings` (version 23): without it the
   IDE read the user's own options, while the docs repo's tools give the shipped IDE that `run-tbide`'s pictures are
-  compared with a fresh install's.
+  compared with a fresh install's. From version 37 it also leaves out the user's window, project states and recent
+  projects, which `--settings tbide-test` read from `twinBASIC_IDE` before.
 
 **The runner (`--script`, version 13).** `--script <file.js>` runs a test script that drives the page, and ends the
 run with the script's own exit code. It is how tests and the screenshot tools use `tblaunch ide`, with no remote
@@ -662,7 +663,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
 | `--no-save` | No IDE state is written |
-| `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
+| `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. From version 37, every key of the sections `Window` (the window's rectangle and state, so the window takes `--size` or 1280x880), `ProjectState` (each project's open tabs, watches and console history) and `RecentlyOpened` (the recent projects, through every member the page reads or edits them with) reads as absent, as on a fresh install, and is never written; and the recent lists the page reads are the page's own, as the docs repo's tools give the shipped IDE's page (`pageHook`): twinBASIC's (`GetRecentsList`, and `ReadFileDataBase64("GetRecentsList")` from BETA 1042) is `window.__tbRecents` and VB6's (`GetVB6RecentProjects`) `window.__tbVb6Recents`, each paths joined by `?`, or none when the variable is not a string. A script sets them with `tb.evaluate`; each read takes the variable's value then. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
 | `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either |
@@ -1110,7 +1111,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 36.
+A build that reports none is version 1. The newest is 37.
+
+### Version 37 (2026-12-13)
+
+`tblaunch ide --default-settings` covers the rest of the IDE state. Asked for by the owner (RESUME.md, "Next"): with
+version 23's option, `--settings tbide-test` still read the user's own window rectangle, project states and recent
+projects from `twinBASIC_IDE`, so a test run's window, the tabs a project reopened with and the start page's recent
+list were the user's. The docs repo's tools answer the shipped IDE's recent lists with none (`scripts/lib/tb-defaults.mjs`,
+`pageHook`), and its temporary projects have no project state. Changes from version 36:
+
+- **Changed** (section 2.8, the option table's `--default-settings` row): every key of `Window`, `ProjectState` and
+  `RecentlyOpened` reads as absent and is never written. Without `--size` the window is 1280x880. No option is added,
+  and no exit code changes.
+- **Added** (the same row; `Sources/Ide/PageHook.twin`): the page's reads of its recent lists answer
+  `window.__tbRecents` and `window.__tbVb6Recents`, the variables the docs repo's `setRecents` sets, so that a setup
+  that gives the page its own list runs the same on the shipped IDE under the docs tools and on `tblaunch ide`.
+- **tblaunch is 37.0** (`--version --json` has `"version":"37.0"`, the exe's file version is 37.0.0.0), and
+  `contractVersion` is 37.
 
 ### Version 36 (2026-12-13)
 
