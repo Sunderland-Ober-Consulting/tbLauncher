@@ -186,6 +186,9 @@
     {"name":"s4b-form64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-form64","{jobdir}\\build\\launcher\\tblaunch64.exe","form","form"]},
     {"name":"s4b-form64-norelay","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-form64-norelay","{jobdir}\\build\\launcher\\tblaunch64.exe","form","form","--no-relay"]},
     {"name":"s4b-ports64-norelay","plain":true,"cwd":"..","after":["prepare","build"],"env":{"LR_PORTPROBE":"1"},"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-ports64-norelay","{jobdir}\\build\\launcher\\tblaunch64.exe","form","form","--no-relay"]},
+    {"name":"s4b-basonly32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-basonly32","{jobdir}\\build\\launcher\\tblaunch.exe","bas-only","bas-only"]},
+    {"name":"s4b-basmixed32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-basmixed32","{jobdir}\\build\\launcher\\tblaunch.exe","bas-mixed","bas-mixed"]},
+    {"name":"s4b-vbpforms32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-vbpforms32","{jobdir}\\build\\launcher\\tblaunch.exe","vbpforms","diag"]},
     {"name":"s4b-form64-shots","plain":true,"cwd":"..","after":["s4b-form64","s4b-form64-norelay"],"run":["node","experiments/webview-ide/wv-job.mjs","shots-equal","s4b-form64-shots","s4b-form64","s4b-form64-norelay"]}
   ],
   "sets": {"win32":{"exclude":["*tblaunch64*","s4b-*64*"]},"s4b":{"only":["s4b-*"]},"pictures":{"exclude":["s4b-*"]}}

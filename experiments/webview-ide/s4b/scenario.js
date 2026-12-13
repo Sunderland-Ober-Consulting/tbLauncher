@@ -20,6 +20,9 @@
 //   form    open ChildBlue.tbform; wait for the designer to have drawn it; <--out>/shot.png (run with and without
 //           --no-relay; the two must be byte-identical)
 //   designer  (protocol work, jobs/protocol.job.json) every request of the designer channel, on the form project
+//   bas-only, bas-mixed  (contract 36) on projects/bas-only or bas-mixed: the first round settles with the problems the
+//           .bas holds (none; one in one file)
+//   vbpforms  as vbp, with a .frm and a .ctl in the .vbp: the next compiler's round settles; the tree is logged
 // Nothing here waits for silence: each wait is for the event or the page's state that proves the point, and its limit
 // only catches a hang. Every scenario but form and build first waits for the project's first round settled, the
 // licence answer and the page done opening the project. Each ends with flush(): the compiler has answered a request on
@@ -384,7 +387,15 @@ if (scenario === 'build') {
   const r = await page('window.__dot');
   await tb.log(`dot: sends before "." ${before}; changes ${JSON.stringify(r.changes)}`);
   await tb.log(`dot: sends ${JSON.stringify(r.sends)}`);
-} else if (['importfile', 'importproj', 'vbp', 'folder'].includes(scenario)) {
+} else if (scenario === 'bas-only' || scenario === 'bas-mixed') {
+  // contract 36 in a project that is not a VBP's: the first round settles once the .bas and .cls have published, with
+  // the problems they hold (bas-only: none; bas-mixed: Errs.bas's undeclared name, the .twin and .cls clean). Before 36
+  // bas-only's round never finished, and bas-mixed's could settle before Errs.bas published, as clean
+  const s = await ready();
+  const want = scenario === 'bas-only' ? { problems: 0, files: 0 } : { problems: 1, files: 1 };
+  await tb.log(`the first round: settled, ${s.problems} problem(s) in ${s.files} file(s); expected ${want.problems} in ${want.files}`);
+  if (s.problems !== want.problems || s.files !== want.files) throw new Error(`${scenario}: the first round settled with ${s.problems} problem(s) in ${s.files} file(s)`);
+} else if (['importfile', 'importproj', 'vbp', 'vbpforms', 'folder'].includes(scenario)) {
   // Root requests whose page flow starts at a host dialog (a file or folder picker, then a box of the page's): the
   // page function the dialog's answer leads to, called with a path under --out (protocol work). importfile: 13
   // ImportFile and 23 ExportFile; importproj: 38 LoadProjectForImport of a .vbp, its own compiler and the page's import
@@ -467,9 +478,23 @@ if (scenario === 'build') {
     const gone = await tb.poll(() => tb.events(before).find((m) => m.event === 'compilerEnded' && m.pid === extra.pid) ?? null, { timeout: 10000, interval: 50 });
     await tb.log(`the import compiler ${extra.pid}: ${gone ? `ended (${gone.why})` : 'still running 10 s after'}`);
     await flush();
-  } else if (scenario === 'vbp') {
-    // a module and a class, so that both kinds of VB6 source are in the round (contract 36)
-    await tb.writeFile(`${tb.out}/Probe.vbp`, VBP.replace('Startup=', 'Class=Cls1; Cls1.cls\r\nStartup='));
+  } else if (scenario === 'vbp' || scenario === 'vbpforms') {
+    // a module and a class, so that both kinds of VB6 source are in the round (contract 36); vbpforms adds a form and a
+    // user control, which the import turns into other files, and requires the next compiler's round to settle
+    const forms = scenario === 'vbpforms';
+    await tb.writeFile(`${tb.out}/Probe.vbp`, VBP.replace('Startup=', `Class=Cls1; Cls1.cls\r\n${forms ? 'Form=Form1.frm\r\nUserControl=UserControl1.ctl\r\n' : ''}Startup=`));
+    if (forms) {
+      await tb.writeFile(`${tb.out}/Form1.frm`, ['VERSION 5.00', 'Begin VB.Form Form1 ', '   Caption         =   "Form1"', '   ClientHeight    =   3015',
+        '   ClientLeft      =   60', '   ClientTop       =   405', '   ClientWidth     =   4560', '   LinkTopic       =   "Form1"', '   ScaleHeight     =   3015',
+        '   ScaleWidth      =   4560', '   Begin VB.CommandButton Command1 ', '      Caption         =   "Command1"', '      Height          =   495',
+        '      Left            =   120', '      TabIndex        =   0', '      Top             =   120', '      Width           =   1215', '   End', 'End',
+        'Attribute VB_Name = "Form1"', 'Attribute VB_GlobalNameSpace = False', 'Attribute VB_Creatable = False', 'Attribute VB_PredeclaredId = True',
+        'Attribute VB_Exposed = False', 'Option Explicit', '', 'Private Sub Command1_Click()', '    Debug.Print "click"', 'End Sub', ''].join('\r\n'));
+      await tb.writeFile(`${tb.out}/UserControl1.ctl`, ['VERSION 5.00', 'Begin VB.UserControl UserControl1 ', '   ClientHeight    =   3600',
+        '   ClientLeft      =   0', '   ClientTop       =   0', '   ClientWidth     =   4800', '   ScaleHeight     =   3600', '   ScaleWidth      =   4800', 'End',
+        'Attribute VB_Name = "UserControl1"', 'Attribute VB_GlobalNameSpace = False', 'Attribute VB_Creatable = True', 'Attribute VB_PredeclaredId = False',
+        'Attribute VB_Exposed = False', 'Option Explicit', '', 'Public Sub Touch()', '    Debug.Print "touch"', 'End Sub', ''].join('\r\n'));
+    }
     await tb.writeFile(`${tb.out}/Module1.bas`, BAS);
     await tb.writeFile(`${tb.out}/Cls1.cls`, 'VERSION 1.0 CLASS\r\nBEGIN\r\n  MultiUse = -1  \'True\r\nEND\r\nAttribute VB_Name = "Cls1"\r\nOption Explicit\r\n\r\nPublic Sub Touch()\r\n    Debug.Print "touch"\r\nEnd Sub\r\n');
     await tb.ide.closeProject({ timeout: 30000 });
@@ -484,6 +509,20 @@ if (scenario === 'build') {
     // the next compiler's round: settled, with the .bas and the .cls among its sources (contract 36), or none in 15 s
     const s = await tb.poll(() => tb.events(since).find((m) => m.event === 'settled' && m.pid !== first.pid) ?? null, { timeout: 15000, interval: 50 });
     await tb.log(`the next compiler's round: ${s ? `settled, ${s.problems} problem(s) in ${s.files} file(s)` : 'none settled in 15 s'}`);
+    if (forms) {
+      // every file of the project's own folder, as the import left it, outside References and Packages (items 1 and 7)
+      const tree = await page(`(() => {
+        const out = [];
+        const walk = (n, p, d) => { for (const [k, c] of Object.entries(n.entries ?? {})) {
+          if (c.specialItemId === 1 || c.specialItemId === 7) continue;
+          if (c.entries && d < 6) walk(c, p + "/" + k, d + 1); else out.push(p + "/" + k);
+        } };
+        walk(fs.tree.rootFolder, "", 0);
+        return out;
+      })()`);
+      await tb.log(`tree: ${JSON.stringify(tree)}`);
+      if (!s) throw new Error('vbpforms: the next compiler\'s round did not settle within 15 s');
+    }
     await flush();
   } else {
     await ask('14 ExportProject (i=0)', `root.webSocket.request1a(RequestExportProject, 0, ${JSON.stringify(`${outDir}\\exp`)}, ans)`);

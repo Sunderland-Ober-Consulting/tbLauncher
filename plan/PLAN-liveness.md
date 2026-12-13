@@ -1,6 +1,7 @@
 # PLAN-liveness: telling within a second or two that the compiler, or a program it runs, is out for the count
 
-Status: a proposal for the owner. Nothing in `src/` changes until the owner picks an increment (section 7).
+Status: a proposal for the owner. Built: R1, R2 and R6 (contract 6), R3 (contract 29), R7 (contract 38, the gap rule
+only: F1 no longer holds, NOTES.md "Liveness R7"). R4 stays unbuilt (the owner).
 Written by r34b from r34a's measurements (`experiments/r34a-liveness/RESUME.md`, trusted) and r34b's own
 (appendix A, logs `experiments/r34a-liveness/logs/r34b-*`). BETA 1010; win32 unless stated, with the key
 signals checked on win64 (appendix A, A5).

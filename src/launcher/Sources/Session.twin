@@ -157,6 +157,15 @@ Module Session
     Private lvStopEvent As String        ' R2: a stop event read after the Executing line
     Private lvStopText As String
     Private lvStopTicks As LongLong
+    ' R7 (contract 38): an LLVM build's setBuildProgress events come about every 110 ms until the one with percent10
+    ' -10, which ends that part of the build (the linker's part follows with none). Between its first event and that
+    ' one, LV_LLVM_GAP_MS with no event ends the build's wait. On BETA 1055 the largest gap in 160 builds, 80 of them
+    ' beside Warden's system load, was 428 ms (NOTES.md, "Liveness R7").
+    Private Const LV_LLVM_GAP_MS As Long = 2000
+    Private Const LV_SLICE_MS As Long = 100             ' R7: the build's wait in slices of this
+    Private Const LV_LAG_MS As Long = 500               ' R7: a slice this much later than asked is not judged
+    Private lvProgTicks As LongLong      ' R7: the latest setBuildProgress event of this build; 0 when none
+    Private lvProgEnded As Boolean       ' R7: the event with percent10 -10 was read
 
     Private Const RK_NONE As Long = 0
     Private Const RK_PREINIT As Long = 1
@@ -488,6 +497,8 @@ Module Session
         bCloseText = ""
         bT0 = 0
         bExecWaitMs = 0
+        lvProgTicks = 0
+        lvProgEnded = False
         rLlvmRefused = False
         tResCount = 0
         tSeq = 1
@@ -775,8 +786,9 @@ Module Session
         Dim ok As Boolean
         ' a phase the run stopped in (a failure, a limit) ends here, where the waiting ends
         PhaseCloseAll
-        ' (a case that never answered keeps the compiler's main thread busy, so Shutdown would hang: the job ends it)
-        If Not rFailed And phase = PH_END And chOpen(ccRoot) And Not tStalled Then
+        ' (a case that never answered keeps the compiler's main thread busy, so Shutdown would hang: the job ends it;
+        ' so does a build that R7 ended, whose compiler stopped reporting)
+        If Not rFailed And phase = PH_END And chOpen(ccRoot) And Not tStalled And lvRule <> "R7" Then
             Dim frame() As Byte = Codec.BuildRequest(9, NextId(ccRoot), shNone, 0, 0, noBytes, noBytes)
             ok = WebSocket.SendBinary(chId(ccRoot), frame, Codec.ByteCount(frame))
             If ok Then
@@ -1522,6 +1534,21 @@ Oops:
                 crashText = Left$(ConsoleText.CleanText(CrashFirstLine(o.StrValue)), 160)
                 If Len(crashText) = 0 Then crashText = "NATIVE EXCEPTION"
                 StartCrashTimer
+            End If
+        ElseIf It.Name = "setBuildProgress" Then
+            ' an LLVM build's progress, about every 110 ms (PROTOCOL-verified.md 12): liveness R7's signal
+            If phase <> PH_BUILD Then Exit Sub
+            Dim pv As JsonValue
+            Dim pText As String = "(none)"
+            If Not body Is Nothing Then Set pv = body.Find("percent10")
+            If Not pv Is Nothing Then pText = Json.Serialize(pv)
+            If Trace.IsOn() Then Trace.Log "build progress percent10=" & pText
+            lvProgTicks = Proc.NowTicks()
+            If pText = "-10" Then lvProgEnded = True
+            If Environ$("TBLAUNCH_TEST_END_COMPILER") = "llvm-stall" And Not lvProgEnded Then
+                ' test aid (NOTES.md, "Liveness R7"): the compiler suspended at its first progress event
+                If Trace.IsOn() Then Trace.Log "test hook: the compiler suspended"
+                Proc.TestSuspend cp
             End If
         ElseIf It.Name = "clearDebugConsole" Then
             ' Debug.Cls (PROTOCOL-verified.md: a bodiless event between the outputs around it)
@@ -2325,9 +2352,11 @@ Oops:
             If Trace.IsOn() Then Trace.Log "test hook: TerminateProcess on the compiler"
             Proc.TestTerminate cp
         End If
-        ok = Wait(BuildLeftMs(Harness.BuildMs()))
+        ok = BuildWait()
         If rFailed Then Exit Sub
-        If oRun And ConsoleStore.ExecSeen() Then
+        If lvRule = "R7" Then
+            ' the build's wait ended by R7: nothing more is waited for, and FinishBuild gives exit 5
+        ElseIf oRun And ConsoleStore.ExecSeen() Then
             ' the procedure is running: RunWait below waits for it, not for the reply or push 236
             bStage = BS_RUN
         ElseIf bReplied Then
@@ -2612,6 +2641,31 @@ Oops:
         Dim us As LongLong = Proc.TicksToUs(Proc.NowTicks() - TFrom)
         If us > 2000000000 Then Return 2000000
         Return CLng(us \ 1000)
+    End Function
+
+    ' The build's first wait: for the doBuild reply, push 236 or, for a run, the Executing line, to the build limit. True
+    ' when a handler stopped it. With liveness on it runs in slices of LV_SLICE_MS, and after each one an LLVM build
+    ' that has sent a progress event, and not yet the last (-10), ends with rule R7 when LV_LLVM_GAP_MS have passed
+    ' since its latest one: False, lvRule "R7". A slice that returned LV_LAG_MS or more late is not judged: this
+    ' process was not running, and the events it would have read may be waiting unread.
+    Private Function BuildWait() As Boolean
+        If Not lvOn Then Return Wait(BuildLeftMs(Harness.BuildMs()))
+        Do
+            Dim left As Long = BuildLeftMs(0)
+            If left <= 0 Then Return False
+            Dim slice As Long = IIf(left < LV_SLICE_MS, left, LV_SLICE_MS)
+            Dim t0 As LongLong = Proc.NowTicks()
+            If Wait(slice) Then Return True
+            If rFailed Or bCrashed Then Return False
+            If lvProgTicks <> 0 And Not lvProgEnded And ElapsedMs(t0) < slice + LV_LAG_MS Then
+                Dim gap As Long = ElapsedMs(lvProgTicks)
+                If gap >= LV_LLVM_GAP_MS Then
+                    If Trace.IsOn() Then Trace.Log "liveness R7: no LLVM progress event for " & CStr(gap) & " ms"
+                    LvFire "R7", gap, "build progress event", "", ""
+                    Return False
+                End If
+            End If
+        Loop
     End Function
 
     ' What is left of the build limit (Harness.BuildMs), counted from doBuild sent: one clock for the build's waits
@@ -3052,6 +3106,8 @@ Oops:
             rMessage = failing
         ElseIf Len(bCloseText) > 0 Then
             rMessage = bCloseText
+        ElseIf lvRule = "R7" Then
+            rMessage = "the build started and reported nothing for " & Harness.SecText(lvMs) & " s after its last LLVM progress event" & LvSuffix("R7")
         ElseIf Not bReplied Then
             If BuildLogRule.LogStarted() Then
                 rMessage = "the build started and reported nothing for " & Harness.SecText(Harness.BuildMs()) & " s"

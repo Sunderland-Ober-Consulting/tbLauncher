@@ -19,6 +19,9 @@
 // as failed and its trace is kept as FAIL-<label>.txt. --fail-traces keeps the failed runs' traces and the first good
 // one only. --timeout is tblaunch's compile limit (60 s unless given).
 //
+// --lr-src <name> takes the folder projects/<name>/src (llvmbuild, llvmbig), given to tblaunch as a folder: the LLVM
+// build loops of liveness R7 (experiments/r7-llvm).
+//
 // --no-probe runs without LR_THREADPROBE: the trace then has only the settle rule's own lines (contract 25: "run
 // settle check" and "run settle end (..., idle|quiet|limit)"), and the run is timed as a user's would be.
 //
@@ -46,6 +49,7 @@ const { values } = parseArgs({
     "no-probe": { type: "boolean", default: false },
     project: { type: "string", default: "generic-body-error" },
     "lr-project": { type: "string" },
+    "lr-src": { type: "string" },
     expect: { type: "string" },
     timeout: { type: "string", default: "60" },
     "fail-traces": { type: "boolean", default: false },
@@ -62,7 +66,7 @@ const lanesN = Number(values.lanes);
 const runsN = Number(values.runs);
 mkdirSync(values.out, { recursive: true });
 // --project may name a folder below bugs/ ("filed/interface-extends-itself"): the project has the last part's name
-const PROJECT_DIR = values["lr-project"] ?? values.project;
+const PROJECT_DIR = values["lr-src"] ?? values["lr-project"] ?? values.project;
 const PROJECT = path.basename(PROJECT_DIR);
 const EXPECT = values.expect === undefined ? null : Number(values.expect);
 let goodKept = false;
@@ -77,16 +81,24 @@ let failed = 0;
 const settles = {};
 
 try {
-  const src = values["lr-project"] ? path.join(LR, "projects", PROJECT, `${PROJECT}.twinproj`) : path.join(DOCS, "bugs", PROJECT_DIR, `${PROJECT}.twinproj`);
+  // --lr-src: the project's folder (projects/<name>/src), copied whole to each lane and given to tblaunch as a folder
+  const FOLDER = !!values["lr-src"];
+  const src = FOLDER
+    ? path.join(LR, "projects", PROJECT, "src")
+    : values["lr-project"]
+      ? path.join(LR, "projects", PROJECT, `${PROJECT}.twinproj`)
+      : path.join(DOCS, "bugs", PROJECT_DIR, `${PROJECT}.twinproj`);
   for (const l of lanes) {
     l.proj = path.join(l.tmp, "proj");
     mkdirSync(l.proj, { recursive: true });
-    cpSync(src, path.join(l.proj, `${PROJECT}.twinproj`));
+    if (FOLDER) cpSync(src, path.join(l.proj, "src"), { recursive: true });
+    else cpSync(src, path.join(l.proj, `${PROJECT}.twinproj`));
   }
+  const projArg = (lane) => (FOLDER ? path.join(lane.proj, "src") : path.join(lane.proj, `${PROJECT}.twinproj`));
   const items = Array.from({ length: runsN }, (_, i) => i + 1);
   await runLanes(lanes, items, async (n, lane) => {
     const traceTmp = path.join(lane.tmp, `trace-${n}.txt`);
-    const args = [values.cmd, path.join(lane.proj, `${PROJECT}.twinproj`), "--arch", values.arch, "--json", "--ide", lane.exe, "--timeout", values.timeout, "--trace", traceTmp];
+    const args = [values.cmd, projArg(lane), "--arch", values.arch, "--json", "--ide", lane.exe, "--timeout", values.timeout, "--trace", traceTmp];
     if (values.cmd === "build") args.push("--out", path.join(lane.tmp, `out${n}`));
     // `compile` has no --llvm (CONTRACT.md): it takes the compiler options themselves
     if (values.llvm) args.push(...(values.cmd === "compile" ? ["--compiler-options", "+llvm"] : ["--llvm"]));

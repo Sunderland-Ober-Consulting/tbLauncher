@@ -34,8 +34,8 @@
 //                                   --read folders from the job file (@DOCS, @S5); passes when the script ran to its
 //                                   own end
 //   s4b <name> <exe> <scenario> <project> [--page] [--no-relay] [-- <tblaunch ide arguments>]
-//                                   s4b/scenario.js on its own pack of <project> (hello, diag, run, crash, exit or
-//                                   form), with --wire, then events-check.mjs (--page: with the page's console as
+//                                   s4b/scenario.js on its own pack of <project> (hello, diag, run, crash, exit,
+//                                   form, bas-only or bas-mixed), with --wire, then events-check.mjs (--page: with the page's console as
 //                                   well); passes when the scenario ended with exit 0 (4 for build) and the events
 //                                   agree. --no-relay: passed on; no wire, no events-check, and no relay may start
 //   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
@@ -248,7 +248,7 @@ const steps = {
     if (!project) usage("s4b <name> <exe> <scenario> <project> ...");
     logFile = path.join(OUT, `${name}.txt`);
     const dir = path.join(OUT, `${name}-proj`);
-    const sources = { diag: "experiments/webview-ide/diag-proj", run: "experiments/webview-ide/run-proj", crash: "experiments/webview-ide/crash-proj", exit: "experiments/webview-ide/exit-proj", form: "repro-r1/proj-form/src" };
+    const sources = { diag: "experiments/webview-ide/diag-proj", run: "experiments/webview-ide/run-proj", crash: "experiments/webview-ide/crash-proj", exit: "experiments/webview-ide/exit-proj", form: "repro-r1/proj-form/src", "bas-only": "projects/bas-only/src", "bas-mixed": "projects/bas-mixed/src" };
     let proj;
     if (project === "hello") {
       // the install's Sample 1, as s4b-suite.sh's out/hello/HelloWorld.twinproj was

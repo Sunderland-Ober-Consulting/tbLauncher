@@ -53,6 +53,7 @@ Module Proc
     Private Declare PtrSafe Function PrInitializeProcThreadAttributeList Lib "kernel32" Alias "InitializeProcThreadAttributeList" (ByVal lpAttributeList As LongPtr, ByVal dwAttributeCount As Long, ByVal dwFlags As Long, ByRef lpSize As LongPtr) As Long
     Private Declare PtrSafe Function PrUpdateProcThreadAttribute Lib "kernel32" Alias "UpdateProcThreadAttribute" (ByVal lpAttributeList As LongPtr, ByVal dwFlags As Long, ByVal Attribute As LongPtr, ByVal lpValue As LongPtr, ByVal cbSize As LongPtr, ByVal lpPreviousValue As LongPtr, ByVal lpReturnSize As LongPtr) As Long
     Private Declare PtrSafe Sub PrDeleteProcThreadAttributeList Lib "kernel32" Alias "DeleteProcThreadAttributeList" (ByVal lpAttributeList As LongPtr)
+    Private Declare PtrSafe Function PrNtSuspendProcess Lib "ntdll" Alias "NtSuspendProcess" (ByVal hProcess As LongPtr) As Long
 
     ' A compiler. Key is the compiler's own key, the 38-character braced GUID: it
     ' lets whoever holds it command the compiler, so it is never printed. The
@@ -822,6 +823,12 @@ Module Proc
     ' TerminateProcess on the handle held, as a crash would end it; its job is left to EndCompiler.
     Public Sub TestTerminate(ByRef C As CompilerProcess)
         If C.hProcess <> 0 Then TerminateProcess C.hProcess, 1
+    End Sub
+
+    ' Test aid (TBLAUNCH_TEST_END_COMPILER=llvm-stall, liveness R7): every thread of the compiler suspended, so that an
+    ' LLVM build sends no further progress event; the process stays in its job and ends with it.
+    Public Sub TestSuspend(ByRef C As CompilerProcess)
+        If C.hProcess <> 0 Then PrNtSuspendProcess C.hProcess
     End Sub
 
     ' Waits, on the job's completion port, for the message that its last process has

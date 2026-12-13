@@ -3749,8 +3749,14 @@ next compiler's `settled`.
 settled, the script's `settled` event came, and `events-check` agreed on all three compilers. The landing job (run
 `20261213-002408-34548-d4f3`): 19 of 19, the three new cases among the rule tests.
 
-**Not done:** a `.frm` or `.ctl` in a `.vbp`, which the page turns into other files on import; a `.bas` in a project
-that is not a VBP's, opened in `tblaunch ide`.
+**Forms, user controls, and `tblaunch ide` on a project that is not a VBP's** (BETA 1055, contract 37's sources; the
+webview-ide job's units `s4b-basonly32`, `s4b-basmixed32` and `s4b-vbpforms32`, run `20261213-145139-38456-845a`, 3 of
+3). The import of a `.vbp` with a `.frm` and a `.ctl` (scenario `vbpforms`) leaves `form1.frm.twin` beside
+`form1.frm.tbform` and `usercontrol1.ctl.twin` beside `usercontrol1.ctl.tbcontrol`, the names lower-cased, with
+`module1.bas`, `cls1.cls` and an `__import_log.md`: the form's and the control's code is a `.twin`, which the rule
+already counts, so the next compiler's tree had 4 sources and its round settled, 0 problems. `projects/bas-only` and
+`bas-mixed` opened as `.twinproj` files: 2 and 3 sources, the first round settled with 0 problems and with 1 in 1 file
+(`Errs.bas`), as `compile` gives. `events-check` agreed with the relay in all three. Nothing in the rule changes.
 
 ## The rest of the IDE state under --default-settings (2026-12-13, contract 37)
 
@@ -3787,3 +3793,52 @@ its lists back, `reads` (no hook) the seeded host list.
 
 **Under Lanes 0.18.0** (the pin moved at `589407f7`), on contract 37's sources: the full landing job, 21 of 21 (run
 `20261213-011553-34652-8c01`), and the webview-ide job, 153 of 153 (run `20261213-011909-32152-611d`).
+
+## Liveness R7 (2026-12-13, contract 38)
+
+**The question** (`plan/PLAN-liveness.md` R7 and its finding F1, BETA 1010): how far apart an LLVM build's
+`setBuildProgress` events come, and whether the build limit of 10 s is too tight for an LLVM build whose cache
+server starts cold (F1: 4.4 s to the first event on an idle machine, 6.4 s with four lanes).
+
+**The measurement.** tblaunch traces each event (`build progress percent10=<n>`, contract 37's sources plus that
+line). `jobs/llvm-progress.job.json` runs `settle-loop.mjs --cmd build --llvm --no-probe` (its new `--lr-src`, a
+folder under `projects/`) on `llvmbuild` (one small module) and `llvmbig` (generated, 173 KB), win32 and win64, 20
+builds each on up to 4 lanes, under the job's `llvm-cache` lease; `experiments/r7-llvm/progress.mjs` reads the traces.
+BETA 1055, the shared limits (compile and build 10 s).
+
+| | builds | first event after doBuild, median / max | largest gap, median / max | last event to the end, max | build, median / max |
+|---|---|---|---|---|---|
+| alone (`20261213-145652-26144-7258`) | 80 | 4 / 20 ms | 42 / 428 ms | 581 ms | 123 / 4240 ms |
+| beside `system-load` (`20261213-145809-28204-cd05`, 18 lanes) | 80 | 4 / 164 ms | 47 / 178 ms | 240 ms | 134 / 2657 ms |
+
+Every build gave exit 0. Most builds find their objects in the LLVM cache: about 120 ms, two events. The builds that
+compile send 22 to 35, about 110 ms apart, as on BETA 987 (PROTOCOL-verified.md 12). **F1 no longer holds for
+tblaunch**: the server is registered before doBuild (`CacheServer.Ensure`), so its start is outside the build's
+clock, and no build came near 10 s. The cold start stays a cost of the first build on a machine with no server,
+before doBuild.
+
+**On BETA 1055 the early events' `percent10` is -2147483648**, not a percentage: in a 35-event build of `llvmbig`
+the first is 0, then a run of -2147483648, then rising percentages (397, 669, 944) and -10. The page divides it by
+10 for its progress bar. Neither checked in a wire capture nor against an older beta; R7 reads only the times and
+the -10.
+
+**The rule** (`Session.BuildWait`): the build's first wait runs in 100 ms slices; once a progress event has come,
+and until the -10 one, 2 s with no event ends the build: exit 5, `liveness` R7. A slice that came back 500 ms late is
+not judged. 2 s is 4.7 times the largest gap seen. The build limit stays as the backstop.
+
+**The test aid:** `TBLAUNCH_TEST_END_COMPILER=llvm-stall` suspends the compiler (`NtSuspendProcess`) at its first
+progress event. `experiments/r7-llvm/r7-check.mjs`, the landing job's `r7-check-32` and `-64`: the stalled build ends
+by R7 (exit 5, `ms` 2000 to 2999, its build phase within 3.5 s), the same with `--liveness off` waits for the limit
+with contract 37's message, and a plain LLVM build gives exit 0 and no `liveness`.
+
+**The first landing run** (`20261213-150153-21956-f935`) failed only the checks' own wall-time test: R7 ended the
+build 2.07 and 2.1 s after the last event, but the run took 11.6 s, against 2.7 s for a plain build. After R7 the run
+is not failed (exit 5 is FinishBuild's), so `EndSession` sent Shutdown and waited its 5 s for a compiler that was
+suspended (`--liveness off`: 18.2 s, the limit's 10 s and the same wait). A compiler R7 judges stuck is now ended with
+its job, as one with a stalled case is (`tStalled`), and the check times the build phase and asks that the stalled
+run take less than 7 s more than the plain one (`stall-end`).
+
+**After the fix:** the landing job, 23 of 23 (`20261213-150608-30568-af38`): `stall` ended 2065 and 2076 ms after the
+last event (win32, win64), its build phase 2069 and 2080 ms, the run 2.3 and 2.1 s longer than the plain one;
+`stall-off` 17.8 and 17.6 s. And `jobs/llvm-progress.job.json` on contract 38's sources beside `system-load`
+(`20261213-150908-13424-9b20`, 18 lanes): 80 of 80 builds exit 0, no R7 verdict, the largest gap 255 ms.

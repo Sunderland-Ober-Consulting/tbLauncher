@@ -866,7 +866,7 @@ from that page, section 8 lists it.
 | compile | StartCompiler's reply | every source file (`.twin`, `.bas`, `.cls`: version 36; 3.2, `sources`) has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle. A project with no source file never finishes this stage | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3 |
 | settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`), and the reply to the `threads` request read, when the request was sent (version 27). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | none |
-| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`) |
+| build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`); R7 (version 38): an LLVM build with no progress event for 2 s ends, exit 5 |
 | (inside build's limit) | a successful doBuild reply | push 236 | up to 3 s (`PUSH_WAIT_MS`), less what the limit has left | fixed | the build ends; the log decides | none |
 | (inside build's limit) | push 236 with no reply, for `build` | more console lines | 250 ms (`PUSH_SETTLE_MS`), less what the limit has left | fixed | the build ends | none |
 | (inside build's limit) | the build's success line, for `run` | the Executing line | up to 5 s after the build's own waits (`EXEC_START_MS`), less what the limit has left | fixed | exit 3 | R6: 2 s from the success line (`LV_EXEC_START_MS`), less what the limit has left, exit 3 |
@@ -880,11 +880,11 @@ The limits stay as they are with the rules on: a rule only ends a stage sooner.
 
 `--liveness on` (the default; section 2.6) turns on the rules below, which end a stage on an event, or on what the
 compiler's process is doing, instead of waiting for its limit (`plan/PLAN-liveness.md`: R1, R2 and R6 from version 6,
-R3 from version 29). `--liveness off` turns them all off, and every wait is version 5's. A rule
+R3 from version 29, R7 from version 38). `--liveness off` turns them all off, and every wait is version 5's. A rule
 that ends a stage sets the run's `liveness` field (3.2) and adds `(liveness rule Rn)` to the message; no rule has an
 exit code of its own: each gives the code the stage gives (the prefixes of the messages are unchanged).
 Source: `Session.twin`, `LvOutput`, `LvTimerProc`, `DebuggerItem`, `RunWait`, `CompileWait`; `CompileDone.twin`,
-`SpinGainedMs` (R3).
+`SpinGainedMs` (R3); `BuildWait` (R7).
 
 | Rule | Signal | Then | Message |
 |---|---|---|---|
@@ -892,8 +892,9 @@ Source: `Session.twin`, `LvOutput`, `LvTimerProc`, `DebuggerItem`, `RunWait`, `C
 | R2 | after the Executing line of a `run`, a `stopped_execution` (the procedure returned or ran `End`; after the `evaluate` response to the doBuild request), `stopped_at_error` (an unhandled error or a failed `Debug.Assert`; its `text`, e.g. "Invalid procedure call or argument") or `stopped_at_breakpoint` (`Stop`) event **whose body has a `threadId`** (the debugger's thread, `{"reason":"started","threadId":102}` for `stopped_execution`). Before the Executing line these events say nothing (the debugger's attach sends a pair). A project that has a class gets a bodiless `started_execution`/`stopped_execution` pair right after the Executing line, before the procedure runs (BETA 1010, win32 and win64, IDE run and `--exe`'s): it has no body, so it is not the end (from version 7; version 6 ended the wait there) | the wait ends at once (the event follows the procedure's last output on the same socket, so every line is read). A sentinel seen first wins, and no rule is recorded | exit 5 (a wrapped run with no sentinel): `the procedure ended before it returned (<event>[: <text>]; liveness rule R2); what it printed is printed all the same`. Unwrapped: exit 0 or 3 as before, no message |
 | R6 | the build's `[LINKER] SUCCESS created output file` line in a `run` | the Executing line must follow within 2 s of that line (healthy: at most 4 ms), else the run ends | exit 3: `no [RunAfterBuild] procedure ran: the console has no "[BUILD] Executing" line 2 s after the build's success line (liveness rule R6)` |
 | R3 (version 29) | in the compile stage, the CPU time the compiler's process has used (kernel and user, `GetProcessTimes`), looked at every 100 ms (`CPU_CHECK_MS`): what it has gained since the latest progress event, which is StartCompiler's reply, a `compilationStarted` (one read after the compile was done is not counted) or a `publishDiagnostics`. The allowance is 1.0 s plus 1.5 s for each MB of the project as tblaunch sends it (a folder's container, or the project file) until a source file has published since the latest `compilationStarted`, and 0.5 s after that (`SPIN_BASE_MS`, `SPIN_PER_MB_MS`, `SPIN_AFTER_PUBLISH_MS`). A healthy compile gains at most 46 ms for a docs-sized project and 2.05 s for 4.87 MB of source (allowance 8.3 s); a spinning one gains a second every second, on a busy machine too. No verdict when Windows gives no CPU time, and none once the compile is done | the compile stage ends when the gain reaches the allowance with the compile not done: exit 3 (2 for `run` and `run --tests`, as at the limit; 4 if a crash line was seen) | `no finished compile within N ms (...); the compiler used C ms of CPU without publishing (liveness rule R3)`: the limit's message, N the limit that was not waited for, C the gain |
+| R7 (version 38) | in the build stage, the `setBuildProgress` events on the debugger channel, which only an LLVM build sends (about every 110 ms, from the start of its LLVM part until one with `percent10` -10 ends that part; the linker's part sends none). The build's first wait (for the doBuild reply, push 236 or, for a `run`, the Executing line) runs in slices of 100 ms (`LV_SLICE_MS`); after each, the time since the latest such event is looked at, once one has come and before the -10 one. A slice that returned 500 ms or more late (`LV_LAG_MS`: tblaunch itself was not running) is not judged. On BETA 1055 the first event came at most 164 ms after doBuild and the largest gap was 428 ms, in 160 builds, 80 of them beside Warden's system load | the build's wait ends when 2 s (`LV_LLVM_GAP_MS`) pass with no event: exit 5, and nothing more is waited for (in a `run` too: no procedure is waited for); the compiler is ended with its job, with no Shutdown request and no wait for it to exit | `the build started and reported nothing for S s after its last LLVM progress event (liveness rule R7)`, S the gap; `liveness` has `baseline` `"build progress event"` |
 
-The fixed crash grace (2 s) stays as a backstop beside R1, and the compile limit beside R3. A `NATIVE EXCEPTION` line that the test hook
+The fixed crash grace (2 s) stays as a backstop beside R1, the compile limit beside R3, and the build limit beside R7. A `NATIVE EXCEPTION` line that the test hook
 `TBLAUNCH_TEST_END_COMPILER=native-exception` writes has no colour and is version 5's case.
 
 Fixed internal waits, not options: the crash grace after a `NATIVE EXCEPTION` line (2 s,
@@ -1111,7 +1112,27 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 37.
+A build that reports none is version 1. The newest is 38.
+
+### Version 38 (2026-12-13)
+
+Liveness rule R7: an LLVM build that stops reporting progress ends in 2 s. Asked for by the owner ("Go for R7"), from
+`plan/PLAN-liveness.md` R7, after measuring on BETA 1055 (`jobs/llvm-progress.job.json`, runs
+`20261213-145652-26144-7258` and, beside Warden's system load, `20261213-145809-28204-cd05`; NOTES.md, "Liveness R7"):
+in 160 LLVM builds the first progress event came at most 164 ms after doBuild, and the largest gap between two was
+428 ms. The plan's other half, a longer limit before the first event (its finding F1), is not needed: tblaunch
+registers the cache server before doBuild (section 6.4), and no build came near the 10 s limit (the longest,
+4.2 s). Changes from version 37:
+
+- **Added** (section 5.1, R7; section 5, stage `build`): with liveness on, an LLVM build that has sent a progress
+  event, and not yet its last, ends when 2 s pass with no further one: exit 5, `the build started and reported
+  nothing for S s after its last LLVM progress event (liveness rule R7)`, and the run's `liveness` is `{"rule":"R7",
+  "ms":S*1000,"baseline":"build progress event"}`. The compiler is then ended with its job, without the Shutdown
+  request and its 5 s wait. Before it, such a build waited for the build limit (10 s from doBuild), then for
+  Shutdown. With `--liveness off` nothing changes.
+- **Added** (test aid, not an option): `TBLAUNCH_TEST_END_COMPILER=llvm-stall` suspends the compiler at its first
+  progress event.
+- **tblaunch is 38.0.** No option, no exit code and no limit changes.
 
 ### Version 37 (2026-12-13)
 

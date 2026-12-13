@@ -169,8 +169,8 @@ the file over the default. --run-timeout sets --compiler-run-timeout
 and --exe-run-timeout both. tblaunch --version --json prints the limits in force (CONTRACT.md section 2.6).
 
 Liveness. With it on, events end a stage before its limit: a crash line ends it 250 ms after the last output (R1),
-the procedure's stop event ends a run's wait (R2), and the Executing line must follow the build's success line
-within 2 s (R6). The message then ends "(liveness rule Rn)", and --json's run object has liveness {rule, ms,
+the procedure's stop event ends a run's wait (R2), the Executing line must follow the build's success line
+within 2 s (R6), and an LLVM build that sends no progress event for 2 s ends (R7). The message then ends "(liveness rule Rn)", and --json's run object has liveness {rule, ms,
 baseline, event, text}. With it off, every stage waits for its limit, as contract 5 did (CONTRACT.md section 5.1).
 
 Exit codes:

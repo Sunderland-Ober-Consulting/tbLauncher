@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 38.0 (contract 38), 2026-12-13
+
+### Changed
+
+- An LLVM build that stops reporting progress now fails 2 s after its last progress report (exit 5, liveness rule
+  R7), instead of waiting out the build limit of 10 s. A healthy LLVM build reports every tenth of a second or so,
+  on a busy machine too. `--liveness off` keeps the old wait.
+
 ## 37.0 (contract 37), 2026-12-13
 
 ### Changed

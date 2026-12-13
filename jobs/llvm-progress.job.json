@@ -1,0 +1,45 @@
+{
+  "project": "launcher-re",
+  "job": "llvm-progress",
+  "version": "0.10",
+  "params": { "beta": "1055", "runs": "20", "out": "out\\r7\\quiet" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/llvm-progress",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
+    { "name": "llvm-cache", "cwd": "..",
+      "run": ["python", "modules/Warden/services/llvm-cache/hold.py", "4"],
+      "scope": "machine", "version": "lease-v6-t4-3",
+      "ready": { "line": "\"serverPid\"" }, "hold": 15, "lanes": 4, "busy": "start" }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "small-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4], "uses": ["llvm-cache"],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--llvm", "--no-probe",
+              "--lr-src", "llvmbuild", "--expect", "0", "--timeout", "10",
+              "--out", "{out}\\traces", "--cmd", "build", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "small-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4], "uses": ["llvm-cache"],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--llvm", "--no-probe",
+              "--lr-src", "llvmbuild", "--expect", "0", "--timeout", "10",
+              "--out", "{out}\\traces", "--cmd", "build", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "big-win32", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4], "uses": ["llvm-cache"],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--llvm", "--no-probe",
+              "--lr-src", "llvmbig", "--expect", "0", "--timeout", "10",
+              "--out", "{out}\\traces", "--cmd", "build", "--arch", "win32", "--lanes", "{n}", "--runs", "{runs}"] },
+    { "name": "big-win64", "plain": true, "after": ["build"], "cwd": "..", "width": [1, 4], "uses": ["llvm-cache"],
+      "run": ["node", "experiments/r58a/settle-loop.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--llvm", "--no-probe",
+              "--lr-src", "llvmbig", "--expect", "0", "--timeout", "10",
+              "--out", "{out}\\traces", "--cmd", "build", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
+
+    { "name": "analyze", "plain": true, "cwd": "..",
+      "after": [{ "name": "small-win32", "ended": true }, { "name": "small-win64", "ended": true },
+                { "name": "big-win32", "ended": true }, { "name": "big-win64", "ended": true }],
+      "run": ["node", "experiments/r7-llvm/progress.mjs", "{out}\\traces", "--json", "{out}\\progress.json"] }
+  ]
+}
