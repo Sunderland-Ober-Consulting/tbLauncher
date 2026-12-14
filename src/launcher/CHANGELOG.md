@@ -7,6 +7,24 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 39.0 (contract 39), 2026-12-14
+
+### Changed
+
+- A compiler that stops answering now fails within about 1.3 s, instead of waiting out the limit of the stage it is
+  in (liveness rule R5). From the end of the setup on, tblaunch asks the compiler for its threads four times a second.
+  A compiler that sends nothing for 1 s and uses almost no CPU time meanwhile is taken as frozen. The compile, the
+  wait for the licence, the build and the run then end with the exit code their limit gives, and the message says
+  so. A busy compiler (a long compile, a procedure that prints without end) uses CPU time and is left alone. The load
+  and the setup keep their limits.
+- `run --exe` ends an exe that has written 20,000 lines (liveness rule R8), instead of letting it print until the
+  exe run limit (10 s). The result is exit 6, as at the limit. `exe.liveness` in `--json` and the message say so.
+  Healthy programs print far less; one that prints without end reaches the cap in about 3 s.
+- An LLVM build is now ended for silence only after 10 s with no progress report, not 2 s (liveness rule R7). A large
+  package can go 3.5 s between reports on its first build, and 38.0 ended such builds although they were healthy.
+  With the default build limit of 10 s, the limit now ends a stalled LLVM build first.
+- `--liveness off` keeps the old waits for all three.
+
 ## 38.0 (contract 38), 2026-12-13
 
 ### Changed

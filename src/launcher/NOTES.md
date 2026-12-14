@@ -3842,3 +3842,179 @@ run take less than 7 s more than the plain one (`stall-end`).
 last event (win32, win64), its build phase 2069 and 2080 ms, the run 2.3 and 2.1 s longer than the plain one;
 `stall-off` 17.8 and 17.6 s. And `jobs/llvm-progress.job.json` on contract 38's sources beside `system-load`
 (`20261213-150908-13424-9b20`, 18 lanes): 80 of 80 builds exit 0, no R7 verdict, the largest gap 255 ms.
+
+## Root requests 11 and 12 (2026-12-13, BETA 1055)
+
+The first of the root requests not sent yet (RESUME.md, "Next"). The premise there, that F5 gives a process to send
+them to, was wrong: in `main.js` the page sends 11 and 12 only from the menu of a row of its running processes, which
+exists only for a process the compiler reports with push 249, and an F5 run is inside the compiler. Request 42
+CreateProcessAndWait starts such a process, and the `root` scenario already sends it. So scenario `procs` starts
+`ping.exe -n 31 127.0.0.1` with 42, reads the pid from the row (`processId` on the page's element), refuses one that is
+a compiler's, and sends 11, then 12, to that pid while its row is there and 42 is unanswered, then both to pid 0, the
+one other pid that cannot be another process. A pid is never sent after its process has ended, since Windows may have
+given it to another. Each request is followed by 32 AddinsStateList, which always answers: whether a request answered
+needs no wait for silence.
+
+Run `20261213-205705-36156-b26f` (`--only prepare --only build --only procs32`), 3 of 3. The findings are in
+PROTOCOL-verified.md section 13: 11 answers empty whatever the pid; 12 answers `i32 1` when it ended the process and
+`i32 0` for pid 0, so PROTOCOL-client.md's "0 = ok" was wrong; the 11s answered after the 32 behind them, so the root
+channel does not answer in order; push 249's second field is the name's length.
+
+## Root request 19 (2026-12-13, BETA 1055)
+
+19 SaveFailedResponse is the page's answer to push 246 SaveFailed, so the plan was a save that fails, then the box
+answered Cancel and Try Again. Scenario `savefail` points the project at a folder under `--out` with the page's
+`root.saveProjectAs` and tries every save the page can start there. None sends 246: Ctrl+S's fs 8 answers its failure
+itself (code 2, GetLastError 5) and the page shows an alert; a build and an F5 save nothing. In `main.js` nothing on
+the page starts a save that answers by push (`g_pendingSaveProject` is never set, 10 has no call site). 10 then gets
+no answer, and 19 sent with no failure pending gets none either and writes nothing, Try Again's path included.
+
+Three runs of `--only prepare --only build --only savefail32`: the first two failed on the scenario's own premise (no
+box after fs 8, then after a build: `20261213-210843-964-dc00`, `20261213-211023-28568-a1d5`); the third, with the box
+handled only if one comes, passed (`20261213-211119-24212-6a4c`). The unit now records the probes and passes when they
+end. The box itself stays unexercised: whatever sends 246 is not in the standalone IDE. Request 35 InitializeTBA, the
+in-process host, is next on the list and may show whether that host's saves are the ones.
+
+## Root requests 25 and 37 (2026-12-13, BETA 1055)
+
+37 is sent as the page sends it, through the language menu's own action (`getLanguages()`), de-de and back to en-gb;
+the option it writes goes to the run's own settings app (`--settings tbide-test --no-save`). The request is caught by
+wrapping `root.webSocket.request1` for that one call, so its answer is logged while the page's callback still runs. 25
+has no sender that runs (`debugMode` is never set), so it is sent raw with 1, then 0. After each, a round of
+`edit-burst.js`; what the compiler's text says is read from the `--wire` capture with `probe/decode-app.mjs`. The first
+version of the scenario also listed Monaco's markers, which are empty with no file open; that was taken out and both
+units run again.
+
+Runs `20261213-212113-22872-0f51` and, after that change, `20261213-212240-38284-6743`, the same in both: 37 answers code 0
+at once and the compiler's thread names come back in German, then in English; diagnostics stay English. 25 gets no
+answer and changes nothing the capture shows. Details in PROTOCOL-verified.md section 13.
+
+## Root request 35 (2026-12-13, BETA 1055)
+
+Read, not sent, as RESUME.md asked for a request with no host path of ours. `main.js` sends 35 only from
+`connectInProcess`, which only `inProcessConnect` reaches, a global the shipped shell calls in TBA mode with the
+in-process compiler's port and the host's hwnd. tblaunch has neither mode nor window, and a raw 35 would give an
+out-of-process compiler a window that is not a TBA host's, with effects nothing here could check. TBA mode on the page
+disables the build commands and Restart Compiler and adds a recovery path; it starts no save of its own, which leaves
+the TBA host (Access, by the folders it opens) as the likely source of push 246 (PROTOCOL-verified.md 13).
+
+## The webview-ide job: the first picture before the project opened, and a Stop not obeyed (2026-12-13)
+
+**Run `20261213-213340-39832-9100`: 148 of 156, 2 failed, 6 not run.**
+
+- `ck-proj-tblaunch-vs-real`: tblaunch's dark About was not About but the IDE behind a "Please wait... 100.0%" box.
+  `prepareSample` (`s5/shoot-lib.js`) took the first settled round as the project being open. That round (0 files)
+  came at 7.4 s, from the compiler before the page had read its command line: `GetCmdLine` and
+  `LoadProjectMetaState` came at 12.0 and 12.8 s, inside the About shot (9.3 to 18.6 s), and the open's progress box
+  was in the picture. shoot_docs waits for the page instead (`projectReady`: the tree has entries, `projectLoaded`, the
+  licence set, the UI not locked, the badge OPERATIONAL, no modal, and all of it still so a second later).
+  `prepareSample` now waits for that state too, after the settle, without the second of stillness (the state is the
+  proof; our rule against waits for silence).
+- `ck-set-tblaunch` threw "the program would not end" in `debugReset`, and the 6 units after it did not run. The
+  debug-menus setup's second F5 ran `Checks.WaitAWhile` (a loop of 60 s with `DoEvents`); after it the compiler sent
+  about 125 AddInRequest pushes, the last at 116.7 s, and then nothing for 41 s, through three `tbDebug_Stop` each
+  given 15 s. In the units that passed the same Stop ends it in about 1.8 s (`stopped_execution`). The unit has no
+  `--wire`, so whether the page sent the Stop, the relay passed it or the compiler took it is not known.
+
+**Run `20261213-214157-29164-a564`, after the change: 156 of 156.** The Stop failure did not come again: it joins
+the rare ones of RESUME's Next item 3. The next time it comes, a run of that unit with `--wire` shows which side lost
+the Stop.
+
+## Root requests 17, 18 and 44 (2026-12-13, BETA 1055)
+
+At the owner's word (44 ends the LLVM cache server every session shares; 17 and 18 start a process). In `main.js`
+the page sends 17 and 18 only through `root.Shell(command, muted)` and 44 only before a compiler restart.
+
+**44 does not use Warden's `llvm-cache` service.** That service's holder (`hold.py`) exits 1 when its server goes
+away, so a 44 against the service's server would fail the service for every job on the machine. `wv-job.mjs s4b` got
+`--cache-lease` instead: a lease through `tools/llvm-cache` (which starts a server under the shared start lock when
+none answers) for the run, its server's pid in `<out>/cache-server`, and after the run whether the server lives. No
+server was running when the unit started, so the one 44 ended was the lease's own. Scenario `llvmstop` sends 44 with
+it running, looks for its process with 42 of `tasklist` until it is gone (a wall limit catches one that is not), and
+sends 44 again.
+
+Scenario `shell` sends 17 and 18 raw and through `root.Shell`, with commands that write a file under `--out`, and a
+program that does not exist, each followed by 32. Run `20261213-221527-35656-d5bd` (`--only prepare --only build
+--only shell32 --only llvmstop32`), 4 of 4. Its pushes and console lines did not add up per request: one pair of
+pushes for four processes, one `CreateProcess failed` for two bad programs. The reason: 17's reports come after its
+file, and after the 32 behind it, so they fall in the next request's window. Scenario `shellone` sends each request
+alone and then a fence, 42 of `cmd.exe /c exit 7`, which reports itself with "exited with code 7": the root channel is
+in order, so what came before the fence's own lines is the request's. Forwards and reversed. Run
+`20261213-221725-21540-4d9d` (`--only prepare --only build --only shellone32`), 3 of 3, the same both ways: 17 reports
+its process (249, 248, the console's `[SHELL]` lines, `CreateProcess failed`), 18 reports nothing. Neither is
+answered. 44 answers code 0 at once and ends the server within about 340 ms, the lease's holder still registered;
+again with no server, the same answer. Details in PROTOCOL-verified.md section 13.
+
+The first run's captures were lost to the second run's `prepare` before they were decoded; the second's
+(`shellone32-wire.sock`) shows 16 pushes 249, the fences' included, all with 0 in the field `procs32` read as the
+name's length: open, in PROTOCOL-verified.md 13.
+
+## Liveness R5 and R8, and R7's gap (2026-12-14, BETA 1055, contract 39)
+
+The owner chose from `plan/PLAN-liveness.md`: R5 from StartCompiler's reply on, on the debugger connection tblaunch
+already opens, not the plan's early connection (the load and the setup keep their limits, the connection order and
+the F2 exception stay as they were); R8a with a fixed cap of 20,000 lines; R8b not built.
+
+**R5.** `Session.twin`, `LvHbStart`, `LvHbProc`, `LvFrozenText`. A `threads` request every 250 ms (seq from 1000).
+A sign of life is a frame on the debugger channel (`SMessage`) or 20 ms of CPU time gained by the compiler since the
+baseline, which is taken again at the first tick after a frame. 1 s with neither, in a wait that sets `lvHbJudge`
+(compile, licence for a build, the build's first wait, the wait for the Executing line, the run), is the verdict:
+`lvFrozen`, the loop stopped, and each wait ends as its limit would, with the R5 text added to its message. A tick
+500 ms late restarts the clock. A timer message comes only when no other message waits, so every frame that arrived is
+read before a tick judges. The `llvm-stall` hook (R7's test) leaves R5 out of its run: it suspends the compiler to
+stand for a stalled LLVM build, whose compiler goes on answering. Test hooks `freeze-compile` (at StartCompiler's
+reply, liveness on or off), `freeze-build` (after doBuild), `freeze-run` (at the Executing line).
+`experiments/r5-frozen/r5-check.mjs`, in the landing job: the three hooks end in 1.17 to 1.26 s on win32 and win64
+(baseline "debugger frame"); `freeze-compile` with `--liveness off` waits out the compile limit; a healthy build and a
+run whose procedure sleeps 1.5 s, printing nothing, end with no verdict. The check's project has a second module of
+2,000 functions: with one small module the compile was done, and its diagnostics on their way, before the hook
+suspended the compiler (exit 0 with liveness off, once in the first runs).
+
+The compiler numbers its responses on the debugger channel, so the heartbeat's replies move `buildReply.seq` (2 to 6
+in json-same): `phase2/json-same.mjs` masks `seq` now.
+
+**R8.** `ExeRun.twin`, `CountNewLines`. At each 150 ms step of the exe's wait, the bytes the exe added to its output
+file (at most 4 MB a step) are read and their line feeds counted; at 20,000 the job is ended: exit 6, `exe.liveness`
+`{rule: "R8", ms, baseline: "exe start", lines}`. The file is opened for reading with every kind of sharing and closed
+in the same step. The docs do not say what sharing `Open ... For Binary Access Write` asks for when no `Lock` clause is
+given; if it refused readers, tblaunch's read would make the exe's own `Open` fail. So the sink tblaunch packs opens
+the file `Shared` now (`Pack.twin`, both sinks). `phase3/5a-exe-check.mjs` cases `flood` (ended in about 4.4 s, the
+exe phase under 9 s), `flood-off` (`--liveness off`: the 10 s limit, 12.4 s in all) and `many` (19,999 lines, exit 0,
+no verdict), 18 of 18 on both builds, in the landing job (`exe-check`) since this contract.
+
+**R7's gap, 2 s to 10 s.** The run check's LLVM baselines (below) failed every VBCCR18 batch: "reported nothing for
+10 s" (the build limit) and, on win64, R7 at 2.06 s. `experiments/r7-llvm/vbccr-build.mjs` (`jobs/vbccr-build.job.json`,
+the owner's 60 s build limit for this measurement, `--liveness off`, run `20261214-012423-38396-f17f`) built
+VBCCR18's batches alone, staged by 3-run-check's new `--stage-to`, three times each: the 120-sample batch took 7.6 s
+(win32) and 6.7 s (win64) on its first build and 3.1 to 3.2 s on the next two; its largest gap between progress events
+was 2.48 s (win32) and 3.49 s (win64), on the first build; a 2-sample batch, 2.3 to 2.7 s, gaps under 0.2 s. All 12
+builds exit 0. So contract 38's 2 s (from small projects, largest gap 428 ms) ended healthy builds; and the 10 s
+limit holds for one such build at a time but not for four sharing the cache server. The owner chose a gap of 10 s.
+Under the default build limit (10 s from doBuild) the limit then ends a stalled LLVM build first, and `BuildWait` no
+longer judges R7 once the limit has passed (in the first run they met in the same 100 ms slice, and R7 claimed it).
+`r7-check` runs its stall case with `--build-timeout 30` (R7 at 10.05 to 10.09 s) and has a `stall-limit` case with
+the default limit. Landing runs: `20261214-010030-33468-5181` (26 of 26, before the gap change) and, after it,
+`20261214-135448-51608-b694` (the R5 and R7 checks, 4 of 4 units).
+
+**The run check's baselines for BETA 1055.** `phase3/3-run-check.mjs`:
+- `--arch win64` dropped the hidden fences a win64 sample calls (its `arch=` filter ran on every fence; the docs
+  repo's `splitArches` applies it to run samples only), so every win64 batch had compile errors (exit 1 in about a
+  second). Fixed; a batch that exits 1 now keeps its rows, which is how this showed. The docs repo builds a sample for
+  win64 only when its fence says `arch=`: 236 samples, against 1,506 for win32.
+- `--shard i/n`: the selection is packed into batches as a whole run packs it, and the batches are dealt, heaviest
+  first, to the lightest shard (a batch weighs 180 and one for each sample: it took about 3 s with 1 sample and 5 s
+  with 120); a unit stays in its shard when `--skip-expected` repacks. Excluded samples and canaries are shard 1's.
+  `phase3/merge-expect.mjs` joins the shards' files and refuses two that disagree. `tools/run-expect-job.mjs` writes
+  `jobs/run-expect.job.json` (exe win32 8 shards, win64 4, LLVM win32 4 and win64 2; LLVM loops in batches of 20,
+  `15a-llvm-loop.mjs --batch`, because a pass finds only the first death in a batch: with 120 one shard took 19 passes
+  for VBCCR18's 18 deaths and tbFileSysTools' 16).
+- A batch's folder Windows still holds is retried for a second and left with a note (an EPERM had ended a loop).
+- `--stage-to <dir>` stages the batches and stops.
+- Run `20261214-010446-35804-55b8` (installed 38.0): `phase3/exe-win32-1055.expect.json` 21 entries and
+  `exe-win64-1055.expect.json` 10, each verified shard by shard (0 new, 0 gone) but for one `ClipboardAndArrays.md#7`
+  mismatch, the clipboard being the machine's; 1,105 s for the whole job, exe shards 24 to 30 s but the one whose
+  Generics batch is split (57 s). The LLVM files of that run are not kept: they hold VBCCR18 as `buildFails` (the R7
+  and limit failures above), and they are made again with 39.0.
+- Left: the Generics batch fails inside the embedded WinDevLib package (a TB0003 counted as an error), and the run
+  then builds each of its samples alone for nothing; `Single.md#4` crashes now and then under LLVM (c0000005 at 0,
+  then passes its rerun), and its batch-mates are then not run.

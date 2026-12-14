@@ -18,14 +18,14 @@
 ' entry is checked, and only the one named by --package is applied. --package needs --harness.
 '
 ' --liveness on|off (contract 6; variable TB_LIVENESS, the option winning; default on) is in the same table: with
-' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6; R3 from contract 29, R7 from 38).
+' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6; R3 from contract 29, R7 from 38, R5 from 39; R8 is ExeRun's, from 39).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 38
+    Public Const CONTRACT_VERSION As Long = 39
     ' The version a person reads: <contract>.<n>, n counting the installs within that contract. It is set by hand, with
     ' the project's version in Settings (versionMajor.versionMinor.0.0) and a section of CHANGELOG.md; build.mjs refuses
     ' an install where the three disagree, or where the sources changed and this did not (CONTRACT.md section 9).
-    Public Const TBLAUNCH_VERSION As String = "38.0"
+    Public Const TBLAUNCH_VERSION As String = "39.0"
     Public Const FILE_VERSION As Long = 2
 
     Public Const HP_HANDSHAKE As Long = 0

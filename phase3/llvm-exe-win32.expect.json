@@ -1,0 +1,778 @@
+{
+ "format": 1,
+ "modes": {
+  "exe+llvm+win32": {
+   "buildFails": {
+    "contributed-tbRegExp: LLVM compilation error in 'StaticRegex.AppendStr'": {
+     "samples": [
+      "Reference/Contributed/tbRegExp/Match/FirstIndex.md#1",
+      "Reference/Contributed/tbRegExp/Match/Length.md#1",
+      "Reference/Contributed/tbRegExp/Match/SubMatches.md#1",
+      "Reference/Contributed/tbRegExp/Match/Value.md#1",
+      "Reference/Contributed/tbRegExp/Match/index.md#1",
+      "Reference/Contributed/tbRegExp/MatchCollection/Count.md#1",
+      "Reference/Contributed/tbRegExp/MatchCollection/Item.md#1",
+      "Reference/Contributed/tbRegExp/MatchCollection/Item.md#2",
+      "Reference/Contributed/tbRegExp/MatchCollection/NewEnum.md#1",
+      "Reference/Contributed/tbRegExp/MatchCollection/index.md#1",
+      "Reference/Contributed/tbRegExp/PatternSyntax.md#1",
+      "Reference/Contributed/tbRegExp/PatternSyntax.md#2",
+      "Reference/Contributed/tbRegExp/PatternSyntax.md#3",
+      "Reference/Contributed/tbRegExp/RegExp/DotAll.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Execute.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Execute.md#2",
+      "Reference/Contributed/tbRegExp/RegExp/Flags.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Global.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/IgnoreCase.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/IsValid.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/LastError.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/LastErrorNumber.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/MultiLine.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Pattern.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Replace.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Replace.md#2",
+      "Reference/Contributed/tbRegExp/RegExp/SearchStepLimit.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/SearchStepLimit.md#2",
+      "Reference/Contributed/tbRegExp/RegExp/Split.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/Split.md#2",
+      "Reference/Contributed/tbRegExp/RegExp/Split.md#3",
+      "Reference/Contributed/tbRegExp/RegExp/Test.md#1",
+      "Reference/Contributed/tbRegExp/RegExp/index.md#1",
+      "Reference/Contributed/tbRegExp/SubMatches/Count.md#1",
+      "Reference/Contributed/tbRegExp/SubMatches/Item.md#1",
+      "Reference/Contributed/tbRegExp/SubMatches/Item.md#2",
+      "Reference/Contributed/tbRegExp/SubMatches/Item.md#3",
+      "Reference/Contributed/tbRegExp/SubMatches/NewEnum.md#1",
+      "Reference/Contributed/tbRegExp/SubMatches/index.md#1",
+      "Reference/Contributed/tbRegExp/index.md#1",
+      "Reference/Contributed/tbRegExp/index.md#2",
+      "Reference/Contributed/tbRegExp/index.md#3"
+     ]
+    }
+   },
+   "samples": {
+    "Reference/COM-Interfaces/IDispatch.md#3": {
+     "findings": [
+      "prints \"-1 80020006\", the page says \"-1 1B6\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/COM-Interfaces/IDispatch.md#5": {
+     "findings": [
+      "prints \"80020006 Application-defined or object-defined error\", the page says \"1B6 Object doesn't support this property or method\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/COM-Interfaces/IErrorInfo.md#2": {
+     "findings": [
+      "prints \"\", the page says \"WshShell.RegRead\"",
+      "prints \"-2147352567\", the page says \"-2147024893\"",
+      "prints \"Application-defined or object-defined error\", the page says \"Invalid root in registry key \\\"NOROOT\\\\x\\\".\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/COM-Interfaces/IErrorInfo.md#4": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in Worker.Fail",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/COM-Interfaces/IUnknown.md#5": {
+     "findings": [
+      "prints \"Application-defined or object-defined error\", the page says \"No such interface supported\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/BigNumberLib/BigNumber.md#4": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in BigNumber.HandleError",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/BigNumberLib/BigNumber.md#7": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in BigNumber.HandleError",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/Fmt/FormerEntryPoint/FormerStringFormat.md#3": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FormerEntryPoint.FormerStringFormat",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/Fmt/IStringFormatIdentifier.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in StringHelper.StringFormat",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/Fmt/NumericPaddingSFI.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in NumericPaddingSFI.IStringFormatIdentifier_GetFormattedValue",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/Fmt/PublicEntryPoints/StringFormat.md#8": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in StringHelper.GetFormatSpecifiers",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/OLEGuids/IDispatchUnrestricted.md#5": {
+     "findings": [
+      "prints \"-2147352570\", the page says \"438\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB/ToolsArray.md#11": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in ToolsArray.SplitByteArray",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/ToolsDic.md#3": {
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/ToolsDic.md#4": {
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cCsv.md#1": {
+     "findings": [
+      "prints \"0\", the page says \"3\"",
+      "prints \"1\", the page says \"x,y\"",
+      "prints \"[1]\", the page says \"[]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB/cCsv.md#4": {
+     "findings": [
+      "prints \"0 False False\", the page says \"3 False True\"",
+      "prints \"1\", the page says \"say \\\"hi\\\"\"",
+      "prints \"1|1\", the page says \"Ann|x,y\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB/cCsv.md#5": {
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cJson.md#4": {
+     "kind": "dies",
+     "timeout": true
+    },
+    "Reference/Contributed/TBMANLIB/cJson.md#5": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in ToolsJsonVba.json_ParseKey",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cJson.md#6": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cToolsStr.UnicodeDecode",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cLogs.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cLogs.MakeLogData",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cTimer.md#2": {
+     "findings": [
+      "prints \"True\", the page says \"False\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB/cTimers.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cTimers.Item",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cToolsStr.md#6": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cToolsStr.MidEx",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cToolsStream.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cToolsStream.LoadFileAsText",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB/cToolsStream.md#3": {
+     "findings": [
+      "prints \"Application-defined or object-defined error#Application-defined or object-defined error\", the page says \"File could not be opened.#File could not be opened.\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Aes/cAes.md#13": {
+     "kind": "dies",
+     "timeout": true
+    },
+    "Reference/Contributed/TBMANLIB_Aes/cAes.md#15": {
+     "kind": "dies",
+     "timeout": true
+    },
+    "Reference/Contributed/TBMANLIB_Aes/cAes.md#19": {
+     "kind": "dies",
+     "timeout": true
+    },
+    "Reference/Contributed/TBMANLIB_Aes/cAes.md#4": {
+     "kind": "dies",
+     "timeout": true
+    },
+    "Reference/Contributed/TBMANLIB_Aes/cAesHelper.md#2": {
+     "kind": "dies",
+     "timeout": true
+    },
+    "Reference/Contributed/TBMANLIB_Diagnostic/DiagnosticEngine.md#4": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in StubCollector.IDiagnosticCollector_Collect",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Diagnostic/Dictionary.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in Dictionary.New",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Diagnostic/FileHelper.md#4": {
+     "findings": [
+      "prints \"Error -2147467259: Application-defined or object-defined error\", the page says \"Error -2147467259: Unspecified error\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Diagnostic/FormatHelper.md#7": {
+     "findings": [
+      "prints \"3%\", the page says \"2%\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Diagnostic/List.md#3": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in List.SetItem",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Diagnostic/List.md#5": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in List.Contains",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Dialog/cDialogFindReplace.md#7": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cDialogFindReplace.ShowFind",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Dialog/cDialogPrint.md#12": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cDialogPrint.ShowDialog",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#13": {
+     "findings": [
+      "prints 3 line(s), the page states 1"
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#19": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cXml.ParseElement",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#30": {
+     "findings": [
+      "prints \"False\", the page says \"True\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#4": {
+     "findings": [
+      "prints \": Application-defined or object-defined error\", the page says \"cXml.Parse: XML string cannot be empty\"",
+      "prints \"False\", the page says \"True\"",
+      "prints \"Parse failed: Application-defined or object-defined error\", the page says \"Parse failed: XML string cannot be empty\"",
+      "prints \"SelectElement failed: Application-defined or object-defined error\", the page says \"SelectElement failed: Document not initialized\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#41": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cXml.ParseElement",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#44": {
+     "findings": [
+      "prints 8 line(s), the page states 6"
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/cXml.md#46": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in cXml.ParseElement",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/mXPath.md#6": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in mXPath.EvaluatePredicate",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/TBMANLIB_Xml/mXml.md#2": {
+     "findings": [
+      "prints \"Application-defined or object-defined error\", the page says \"XML string cannot be empty\"",
+      "prints \"False\", the page says \"True\"",
+      "prints \"Parse failed: Application-defined or object-defined error\", the page says \"Parse failed: XML string cannot be empty\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tbFileSysTools/Drive.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in Drive.Internal_Init",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/Drives.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in Drive.Internal_Init",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/Drives.md#3": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in Drive.Internal_Init",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/File.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in File.EnsureCurrent",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemObject.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in Drive.Internal_Init",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemTools.md#11": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FileSystemTools.CreateFolder",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemTools.md#12": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FSTShared.RaiseFromLastError",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemTools.md#18": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FileSystemTools.GetFileVersion",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemTools.md#21": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in FileSystemTools.NormalizeTextFile",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemTools.md#22": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in TextCodec.ConvertFromUTF16",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/FileSystemTools.md#24": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in FileSystemTools.WriteStream",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/Files.md#2": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in Files.Item",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/Folder.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FSTShared.RaiseFromLastError",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/Folders.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FileSystemTools.CreateFolder",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/TextStream.md#4": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in FileSystemTools.GetFile",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/TextStream.md#5": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in TextStream.SkipLine",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tbFileSysTools/index.md#3": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in FileSystemTools.ReadStream",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/Json.md#1": {
+     "findings": [
+      "prints \"\", the page says \"b\"",
+      "prints \"\", the page says \"{\\\"name\\\":\\\"Ann\\\",\\\"tags\\\":[\\\"a\\\",\\\"b\\\"]}\"",
+      "prints \"\", the page says \"{\\\"name\\\":\\\"Bea\\\",\\\"tags\\\":[\\\"a\\\",\\\"b\\\"]}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#12": {
+     "findings": [
+      "prints 1 line(s), the page states 9"
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#17": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in tbx_3b275cbf4d.tbxBody",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/Json.md#18": {
+     "findings": [
+      "prints \"\", the page says \"1|\\\"x\\\"|\"",
+      "prints \"\", the page says \"{\\\"id\\\":1}|{\\\"id\\\":2}|\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#19": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in tbx_abe8f44de9.tbxBody",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/Json.md#2": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"name\\\":\\\"Ann\\\",\\\"age\\\":31,\\\"tags\\\":[\\\"a\\\",\\\"b\\\"],\\\"note\\\":null}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#20": {
+     "findings": [
+      "prints \"\", the page says \"[\\\"bar\\\",\\\"baz\\\"]\"",
+      "prints \"\", the page says \"bar\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#22": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"a\\\":{\\\"b\\\":[1,2,3]}}\"",
+      "prints \"\", the page says \"{\\\"a\\\":{\\\"b\\\":[1,2]}}\"",
+      "prints \"\", the page says \"{\\\"a\\\":{\\\"b\\\":[9,2]}}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#23": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"a\\\":{\\\"b\\\":[1,2,3]}}\"",
+      "prints \"\", the page says \"{\\\"a\\\":{\\\"b\\\":[2,3],\\\"c\\\":true}}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#26": {
+     "findings": [
+      "prints \"[399]\", the page says \"[8.95,12.99,8.99,399]\"",
+      "prints \"[]\", the page says \"[\\\"Nigel Rees\\\",\\\"Evelyn Waugh\\\",\\\"Herman Melville\\\"]\"",
+      "prints \"[]\", the page says \"[\\\"Sayings of the Century\\\",\\\"Moby Dick\\\"]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#27": {
+     "findings": [
+      "prints \"\", the page says \"20\"",
+      "prints \"\", the page says \"30\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#28": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in tbx_31ef83ca58.tbxBody",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/Json.md#3": {
+     "findings": [
+      "prints \"\", the page says \"[1,\\\"two\\\",true,null,[],{}]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#30": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"foo\\\":\\\"BAR\\\",\\\"baz\\\":\\\"qux\\\"}\"",
+      "prints \"/0\", the page says \"/foo\"",
+      "prints \"InvalidPatch\", the page says \"PatchTestFailed\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#32": {
+     "findings": [
+      "prints \"\", the page says \"[{\\\"op\\\":\\\"replace\\\",\\\"path\\\":\\\"/x\\\",\\\"value\\\":2},{\\\"op\\\":\\\"replace\\\",\\\"path\\\":\\\"/list/1\\\",\\\"value\\\":5},{\\\"op\\\":\\\"remove\\\",\\\"path\\\":\\\"/list/2\\\"},{\\\"op\\\":\\\"remove\\\",\\\"path\\\":\\\"/gone\\\"},{\\\"op\\\":\\\"add\\\",\\\"path\\\":\\\"/new\\\",\\\"value\\\":null}]\"",
+      "prints \"False\", the page says \"True\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#33": {
+     "findings": [
+      "prints \"True\", the page says \"False\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#7": {
+     "findings": [
+      "prints \"True\", the page says \"False\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/Json.md#8": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in JsonParser.Power10",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/Json.md#9": {
+     "findings": [
+      "prints \"Empty\", the page says \"Boolean\"",
+      "prints \"Empty\", the page says \"Decimal\"",
+      "prints \"Empty\", the page says \"Null\"",
+      "prints \"Empty\", the page says \"String\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonArray.md#1": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in tbx_63f3e9ff2e.tbxBody",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/JsonArray.md#3": {
+     "findings": [
+      "prints \"\", the page says \"[\\\"a\\\",\\\"mid\\\",\\\"b\\\"]\"",
+      "prints \"\", the page says \"mid\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonArray.md#4": {
+     "findings": [
+      "prints \"MissingKey: Missing array. [/0]\", the page says \"WrongType: Expected array. [/0]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonArray.md#5": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in tbx_b68b144b1f.tbxBody",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/JsonHit.md#1": {
+     "findings": [
+      "prints \"/a/0 =\", the page says \"/a/0 = 10\"",
+      "prints \"/a/1 =\", the page says \"/a/1 = 20\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonObject.md#1": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"name\\\":\\\"Ann\\\",\\\"age\\\":32,\\\"tags\\\":[\\\"x\\\",\\\"y\\\"],\\\"address\\\":{\\\"city\\\":\\\"Rome\\\"}}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonObject.md#2": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"a\\\":10,\\\"c\\\":3,\\\"d\\\":[1]}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonObject.md#4": {
+     "findings": [
+      "prints \"\", the page says \"[1,[2]]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonOptions.md#12": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"a\\\":1,\\\"b\\\":[1,2]}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonOptions.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in JsonOptions.GuardFactory",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/JsonOptions.md#4": {
+     "findings": [
+      "prints \"\", the page says \"{\\\"a\\\": 1,\\\"b\\\": [1,2]}\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonOptions.md#8": {
+     "findings": [
+      "prints 0 line(s), the page states 6"
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonPathQuery.md#1": {
+     "findings": [
+      "prints \"\", the page says \"7\"",
+      "prints \"[]\", the page says \"[1,2]\"",
+      "prints \"[]\", the page says \"[7]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonPathQuery.md#2": {
+     "findings": [
+      "prints \"\", the page says \"[\\\"a\\\",\\\"d\\\"]\"",
+      "prints \"\", the page says \"[\\\"b\\\",\\\"c\\\"]\"",
+      "prints \"\", the page says \"[\\\"d\\\",\\\"c\\\",\\\"b\\\",\\\"a\\\"]\"",
+      "prints \"[]\", the page says \"[{\\\"b\\\":\\\"j\\\"},{\\\"b\\\":\\\"kilo\\\"}]\"",
+      "prints \"[]\", the page says \"[{\\\"b\\\":\\\"j\\\"}]\"",
+      "prints \"[]\", the page says \"[{\\\"b\\\":\\\"kilo\\\"}]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonPathQuery.md#3": {
+     "findings": [
+      "prints \"\", the page says \"[{\\\"a\\\":2},{\\\"b\\\":3}]\"",
+      "prints \"[]\", the page says \"[1,2]\"",
+      "prints \"[]\", the page says \"[{\\\"a\\\":1,\\\"b\\\":1},{\\\"a\\\":\\\"x\\\",\\\"b\\\":\\\"x\\\"}]\"",
+      "prints \"[]\", the page says \"[{\\\"a\\\":2}]\"",
+      "prints \"[]\", the page says \"[{\\\"a\\\":true,\\\"b\\\":true},{\\\"a\\\":null,\\\"b\\\":null},{\\\"a\\\":1,\\\"b\\\":1},{\\\"a\\\":\\\"x\\\",\\\"b\\\":\\\"x\\\"}]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonSchema.md#2": {
+     "findings": [
+      "prints \"valid\", the page says \"required / - Missing required property 'wheels'.\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonValidationResult.md#1": {
+     "findings": [
+      "prints 8 line(s), the page states 6"
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/JsonValidationResult.md#2": {
+     "findings": [
+      "prints \"/0\", the page says \"/1\"",
+      "prints \"2\", the page says \"1\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/index.md#1": {
+     "findings": [
+      "prints \"\", the page says \"A\"",
+      "prints \"\", the page says \"B\"",
+      "prints \"\", the page says \"[{\\\"op\\\":\\\"replace\\\",\\\"path\\\":\\\"/store/book/1/price\\\",\\\"value\\\":9.5}]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/index.md#10": {
+     "box": "_TB_ERROR_HANDLER_WITH_RESUME: unhandled error in JsonSerializer.WriteVariantArray",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/index.md#11": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in JsonParser.Power10",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsJson/index.md#2": {
+     "findings": [
+      "prints \"\", the page says \"[1,2]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsJson/index.md#7": {
+     "findings": [
+      "prints \"[]\", the page says \"[{\\\"a\\\":2}]\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsPwGen/PwGen.md#6": {
+     "findings": [
+      "prints \"\", the page says \"PwGen.Generate: InvalidLength - Length must be between 1 and 4096.\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsPwGen/PwGenError.md#1": {
+     "findings": [
+      "prints \"\", the page says \"PwGen.Generate: InvalidLength - Length must be between 1 and 4096.\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsPwGen/PwGenError.md#3": {
+     "findings": [
+      "prints \"False\", the page says \"True\""
+     ],
+     "kind": "mismatch"
+    },
+    "Reference/Contributed/tsPwGen/PwGenOptions.md#2": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in PwGenOptions.GuardFactory",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Contributed/tsPwGen/PwGenRandom.md#6": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in RaisingRandom.NextInRange",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Core/Graphics-Methods.md#4": {
+     "box": "_TB_ERROR_HANDLER: unhandled error in GraphicsBase.Circle",
+     "exit": -1073741819,
+     "fault": "c0000005",
+     "kind": "dies"
+    },
+    "Reference/Default/VBA/ErrObject/Raise.md#2": {
+     "findings": [
+      "prints \"[] [Application-defined or object-defined error]\", the page says \"[MyProj.MyObject] [Out of paper]\"",
+      "prints \"[] [Application-defined or object-defined error]\", the page says \"[] [Automation error]\"",
+      "prints \"[] [Application-defined or object-defined error]\", the page says \"[] [Invalid procedure call or argument]\"",
+      "prints \"[] [Application-defined or object-defined error]\", the page says \"[] []\""
+     ],
+     "kind": "mismatch"
+    }
+   }
+  }
+ }
+}

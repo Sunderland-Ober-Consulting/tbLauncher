@@ -1,0 +1,1145 @@
+{
+  "project": "launcher-re",
+  "job": "run-expect",
+  "version": "0.10",
+  "params": {
+    "beta": "1055",
+    "max": "25",
+    "tblaunch": "out\\launcher\\tblaunch.exe",
+    "llvmBatch": "20"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/run-expect",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/Warden/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-2",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/Warden/services/llvm-cache/hold.py",
+        "4"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t4-3",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 4,
+      "busy": "start"
+    }
+  ],
+  "processes": [
+    {
+      "name": "prepare",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "-e",
+        "require('fs').rmSync(process.argv[1], {{ recursive: true, force: true }})",
+        "out\\run-expect\\{beta}"
+      ]
+    },
+    {
+      "name": "exe32-write-s1",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w1"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "1/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s1.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s1.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s2",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w2"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "2/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s2.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s2.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s3",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w3"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "3/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s3.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s3.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s4",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w4"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "4/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s4.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s4.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s5",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w5"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "5/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s5.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s5.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s6",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w6"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "6/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s6.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s6.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s7",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w7"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "7/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s7.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s7.json"
+      ]
+    },
+    {
+      "name": "exe32-write-s8",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-w8"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "8/8",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe32-s8.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-write-s8.json"
+      ]
+    },
+    {
+      "name": "exe32-merge",
+      "plain": true,
+      "after": [
+        {
+          "name": "exe32-write-s1",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s2",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s3",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s4",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s5",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s6",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s7",
+          "ended": true
+        },
+        {
+          "name": "exe32-write-s8",
+          "ended": true
+        }
+      ],
+      "cwd": "..",
+      "run": [
+        "node",
+        "phase3/merge-expect.mjs",
+        "--out",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s1.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s2.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s3.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s4.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s5.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s6.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s7.expect.json",
+        "out\\run-expect\\{beta}\\exe32-s8.expect.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s1",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v1"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "1/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s1.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s2",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v2"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "2/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s2.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s3",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v3"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "3/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s3.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s4",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v4"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "4/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s4.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s5",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v5"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "5/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s5.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s6",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v6"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "6/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s6.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s7",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v7"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "7/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s7.json"
+      ]
+    },
+    {
+      "name": "exe32-verify-s8",
+      "plain": true,
+      "after": [
+        "exe32-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe32-v8"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win32",
+        "--shard",
+        "8/8",
+        "--expect",
+        "phase3\\exe-win32-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe32-verify-s8.json"
+      ]
+    },
+    {
+      "name": "exe64-write-s1",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-w1"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "1/4",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe64-s1.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-write-s1.json"
+      ]
+    },
+    {
+      "name": "exe64-write-s2",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-w2"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "2/4",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe64-s2.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-write-s2.json"
+      ]
+    },
+    {
+      "name": "exe64-write-s3",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-w3"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "3/4",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe64-s3.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-write-s3.json"
+      ]
+    },
+    {
+      "name": "exe64-write-s4",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-w4"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "4/4",
+        "--write-expect",
+        "out\\run-expect\\{beta}\\exe64-s4.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-write-s4.json"
+      ]
+    },
+    {
+      "name": "exe64-merge",
+      "plain": true,
+      "after": [
+        {
+          "name": "exe64-write-s1",
+          "ended": true
+        },
+        {
+          "name": "exe64-write-s2",
+          "ended": true
+        },
+        {
+          "name": "exe64-write-s3",
+          "ended": true
+        },
+        {
+          "name": "exe64-write-s4",
+          "ended": true
+        }
+      ],
+      "cwd": "..",
+      "run": [
+        "node",
+        "phase3/merge-expect.mjs",
+        "--out",
+        "phase3\\exe-win64-{beta}.expect.json",
+        "out\\run-expect\\{beta}\\exe64-s1.expect.json",
+        "out\\run-expect\\{beta}\\exe64-s2.expect.json",
+        "out\\run-expect\\{beta}\\exe64-s3.expect.json",
+        "out\\run-expect\\{beta}\\exe64-s4.expect.json"
+      ]
+    },
+    {
+      "name": "exe64-verify-s1",
+      "plain": true,
+      "after": [
+        "exe64-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-v1"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "1/4",
+        "--expect",
+        "phase3\\exe-win64-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-verify-s1.json"
+      ]
+    },
+    {
+      "name": "exe64-verify-s2",
+      "plain": true,
+      "after": [
+        "exe64-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-v2"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "2/4",
+        "--expect",
+        "phase3\\exe-win64-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-verify-s2.json"
+      ]
+    },
+    {
+      "name": "exe64-verify-s3",
+      "plain": true,
+      "after": [
+        "exe64-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-v3"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "3/4",
+        "--expect",
+        "phase3\\exe-win64-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-verify-s3.json"
+      ]
+    },
+    {
+      "name": "exe64-verify-s4",
+      "plain": true,
+      "after": [
+        "exe64-merge"
+      ],
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rx-exe64-v4"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "win64",
+        "--shard",
+        "4/4",
+        "--expect",
+        "phase3\\exe-win64-{beta}.expect.json",
+        "--out",
+        "out\\run-expect\\{beta}\\exe64-verify-s4.json"
+      ]
+    },
+    {
+      "name": "llvm32-s1",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
+      "run": [
+        "node",
+        "phase3/15a-llvm-loop.mjs",
+        "--arch",
+        "win32",
+        "--shard",
+        "1/4",
+        "--fresh",
+        "--baseline",
+        "out\\run-expect\\{beta}\\llvm32-s1.expect.json",
+        "--batch",
+        "{llvmBatch}",
+        "--prefix",
+        "lr-rx-llvm32-s1",
+        "--out-prefix",
+        "..\\out\\run-expect\\{beta}\\llvm32-s1",
+        "--max",
+        "{max}",
+        "--tblaunch",
+        "{tblaunch}"
+      ]
+    },
+    {
+      "name": "llvm32-s2",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
+      "run": [
+        "node",
+        "phase3/15a-llvm-loop.mjs",
+        "--arch",
+        "win32",
+        "--shard",
+        "2/4",
+        "--fresh",
+        "--baseline",
+        "out\\run-expect\\{beta}\\llvm32-s2.expect.json",
+        "--batch",
+        "{llvmBatch}",
+        "--prefix",
+        "lr-rx-llvm32-s2",
+        "--out-prefix",
+        "..\\out\\run-expect\\{beta}\\llvm32-s2",
+        "--max",
+        "{max}",
+        "--tblaunch",
+        "{tblaunch}"
+      ]
+    },
+    {
+      "name": "llvm32-s3",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
+      "run": [
+        "node",
+        "phase3/15a-llvm-loop.mjs",
+        "--arch",
+        "win32",
+        "--shard",
+        "3/4",
+        "--fresh",
+        "--baseline",
+        "out\\run-expect\\{beta}\\llvm32-s3.expect.json",
+        "--batch",
+        "{llvmBatch}",
+        "--prefix",
+        "lr-rx-llvm32-s3",
+        "--out-prefix",
+        "..\\out\\run-expect\\{beta}\\llvm32-s3",
+        "--max",
+        "{max}",
+        "--tblaunch",
+        "{tblaunch}"
+      ]
+    },
+    {
+      "name": "llvm32-s4",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
+      "run": [
+        "node",
+        "phase3/15a-llvm-loop.mjs",
+        "--arch",
+        "win32",
+        "--shard",
+        "4/4",
+        "--fresh",
+        "--baseline",
+        "out\\run-expect\\{beta}\\llvm32-s4.expect.json",
+        "--batch",
+        "{llvmBatch}",
+        "--prefix",
+        "lr-rx-llvm32-s4",
+        "--out-prefix",
+        "..\\out\\run-expect\\{beta}\\llvm32-s4",
+        "--max",
+        "{max}",
+        "--tblaunch",
+        "{tblaunch}"
+      ]
+    },
+    {
+      "name": "llvm32-merge",
+      "plain": true,
+      "after": [
+        {
+          "name": "llvm32-s1",
+          "ended": true
+        },
+        {
+          "name": "llvm32-s2",
+          "ended": true
+        },
+        {
+          "name": "llvm32-s3",
+          "ended": true
+        },
+        {
+          "name": "llvm32-s4",
+          "ended": true
+        }
+      ],
+      "cwd": "..",
+      "run": [
+        "node",
+        "phase3/merge-expect.mjs",
+        "--out",
+        "phase3\\llvm-exe-win32-{beta}.expect.json",
+        "out\\run-expect\\{beta}\\llvm32-s1.expect.json",
+        "out\\run-expect\\{beta}\\llvm32-s2.expect.json",
+        "out\\run-expect\\{beta}\\llvm32-s3.expect.json",
+        "out\\run-expect\\{beta}\\llvm32-s4.expect.json"
+      ]
+    },
+    {
+      "name": "llvm64-s1",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
+      "run": [
+        "node",
+        "phase3/15a-llvm-loop.mjs",
+        "--arch",
+        "win64",
+        "--shard",
+        "1/2",
+        "--fresh",
+        "--baseline",
+        "out\\run-expect\\{beta}\\llvm64-s1.expect.json",
+        "--batch",
+        "{llvmBatch}",
+        "--prefix",
+        "lr-rx-llvm64-s1",
+        "--out-prefix",
+        "..\\out\\run-expect\\{beta}\\llvm64-s1",
+        "--max",
+        "{max}",
+        "--tblaunch",
+        "{tblaunch}"
+      ]
+    },
+    {
+      "name": "llvm64-s2",
+      "plain": true,
+      "after": [
+        "prepare"
+      ],
+      "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
+      "run": [
+        "node",
+        "phase3/15a-llvm-loop.mjs",
+        "--arch",
+        "win64",
+        "--shard",
+        "2/2",
+        "--fresh",
+        "--baseline",
+        "out\\run-expect\\{beta}\\llvm64-s2.expect.json",
+        "--batch",
+        "{llvmBatch}",
+        "--prefix",
+        "lr-rx-llvm64-s2",
+        "--out-prefix",
+        "..\\out\\run-expect\\{beta}\\llvm64-s2",
+        "--max",
+        "{max}",
+        "--tblaunch",
+        "{tblaunch}"
+      ]
+    },
+    {
+      "name": "llvm64-merge",
+      "plain": true,
+      "after": [
+        {
+          "name": "llvm64-s1",
+          "ended": true
+        },
+        {
+          "name": "llvm64-s2",
+          "ended": true
+        }
+      ],
+      "cwd": "..",
+      "run": [
+        "node",
+        "phase3/merge-expect.mjs",
+        "--out",
+        "phase3\\llvm-exe-win64-{beta}.expect.json",
+        "out\\run-expect\\{beta}\\llvm64-s1.expect.json",
+        "out\\run-expect\\{beta}\\llvm64-s2.expect.json"
+      ]
+    }
+  ],
+  "sets": {
+    "exe32": {
+      "exclude": [
+        "exe64-write-s1",
+        "exe64-write-s2",
+        "exe64-write-s3",
+        "exe64-write-s4",
+        "exe64-merge",
+        "exe64-verify-s1",
+        "exe64-verify-s2",
+        "exe64-verify-s3",
+        "exe64-verify-s4",
+        "llvm32-s1",
+        "llvm32-s2",
+        "llvm32-s3",
+        "llvm32-s4",
+        "llvm32-merge",
+        "llvm64-s1",
+        "llvm64-s2",
+        "llvm64-merge"
+      ]
+    },
+    "exe64": {
+      "exclude": [
+        "exe32-write-s1",
+        "exe32-write-s2",
+        "exe32-write-s3",
+        "exe32-write-s4",
+        "exe32-write-s5",
+        "exe32-write-s6",
+        "exe32-write-s7",
+        "exe32-write-s8",
+        "exe32-merge",
+        "exe32-verify-s1",
+        "exe32-verify-s2",
+        "exe32-verify-s3",
+        "exe32-verify-s4",
+        "exe32-verify-s5",
+        "exe32-verify-s6",
+        "exe32-verify-s7",
+        "exe32-verify-s8",
+        "llvm32-s1",
+        "llvm32-s2",
+        "llvm32-s3",
+        "llvm32-s4",
+        "llvm32-merge",
+        "llvm64-s1",
+        "llvm64-s2",
+        "llvm64-merge"
+      ]
+    },
+    "llvm32": {
+      "exclude": [
+        "exe32-write-s1",
+        "exe32-write-s2",
+        "exe32-write-s3",
+        "exe32-write-s4",
+        "exe32-write-s5",
+        "exe32-write-s6",
+        "exe32-write-s7",
+        "exe32-write-s8",
+        "exe32-merge",
+        "exe32-verify-s1",
+        "exe32-verify-s2",
+        "exe32-verify-s3",
+        "exe32-verify-s4",
+        "exe32-verify-s5",
+        "exe32-verify-s6",
+        "exe32-verify-s7",
+        "exe32-verify-s8",
+        "exe64-write-s1",
+        "exe64-write-s2",
+        "exe64-write-s3",
+        "exe64-write-s4",
+        "exe64-merge",
+        "exe64-verify-s1",
+        "exe64-verify-s2",
+        "exe64-verify-s3",
+        "exe64-verify-s4",
+        "llvm64-s1",
+        "llvm64-s2",
+        "llvm64-merge"
+      ]
+    },
+    "llvm64": {
+      "exclude": [
+        "exe32-write-s1",
+        "exe32-write-s2",
+        "exe32-write-s3",
+        "exe32-write-s4",
+        "exe32-write-s5",
+        "exe32-write-s6",
+        "exe32-write-s7",
+        "exe32-write-s8",
+        "exe32-merge",
+        "exe32-verify-s1",
+        "exe32-verify-s2",
+        "exe32-verify-s3",
+        "exe32-verify-s4",
+        "exe32-verify-s5",
+        "exe32-verify-s6",
+        "exe32-verify-s7",
+        "exe32-verify-s8",
+        "exe64-write-s1",
+        "exe64-write-s2",
+        "exe64-write-s3",
+        "exe64-write-s4",
+        "exe64-merge",
+        "exe64-verify-s1",
+        "exe64-verify-s2",
+        "exe64-verify-s3",
+        "exe64-verify-s4",
+        "llvm32-s1",
+        "llvm32-s2",
+        "llvm32-s3",
+        "llvm32-s4",
+        "llvm32-merge"
+      ]
+    }
+  }
+}

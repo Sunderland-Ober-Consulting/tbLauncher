@@ -357,8 +357,120 @@ section 2). The socket stayed open. What the leading `i64` and the request's byt
 
 - Every root `NotifyModalResult` (26), which the page sends for each add-in job it answers, goes unanswered too, and
   so does `ProgressLogSynchronousResponse` (20).
-- Not sent: 11, 12, 17-19, 25, 30, 35, 37, 44-46, which need a running program, a failed save, a host IPC or an add-in
-  job; 44 would end the LLVM cache server other sessions share; 17 and 18 start a process as 42 does.
+- Not sent: 30, 45 and 46, which need an add-in job, and 35, which needs the TBA host. 11, 12, 17, 18, 19, 25, 37 and
+  44 are below, and why 35 is not sent.
+
+### 17 Shell, 18 ShellMuted and 44 TerminateLlvmCacheServer (2026-12-13)
+
+The page sends 17 and 18 only through `root.Shell(command, muted)`: 18 for Open Project Folder and Open Build Folder
+(`explorer "<folder>"`), 17 for a link (`cmd.exe /c start "link" "<url>"`), after asking the host to let the compiler
+take the foreground (`AllowCompilerProcessToSetForegroundWIndow`; tblaunch's host answers true). Both carry the command
+line as UTF-8 text and nothing else. It sends 44 before a compiler restart: Restart and Flush LLVM Cache, Restart with
+Alt held, and an options change that needs it; it ignores the answer. Scenarios `shell`, `shellone` and `llvmstop`
+(units `shell32`, `shellone32`, `llvmstop32`, project `diag`; runs `20261213-221527-35656-d5bd` and
+`20261213-221725-21540-4d9d`). `shellone` sends each request alone and then a fence, 42 of `cmd.exe /c exit 7`, whose
+own pushes and console lines end what belongs to the request; forwards and reversed, the same both ways.
+
+| request | sent | result |
+|---|---|---|
+| 17 Shell | `cmd.exe /c (echo ...)> "<out>\file"` | **no answer**; the process runs (the file in about 110 ms); push 249 and 248 for it, and the console's `[SHELL] process <pid> started.` and `exited with code 0` |
+| 17 Shell | a program that does not exist | no answer, no push; the console's `[SHELL] CreateProcess failed.` |
+| 18 ShellMuted | the same command | **no answer**; the process runs; **no push and no console line** |
+| 18 ShellMuted | a program that does not exist | no answer, no push, no console line |
+| 44 TerminateLlvmCacheServer | none, a cache server running | code 0, empty, at once; **the server's process is gone within about 340 ms**, though a lease's holder was still registered with it |
+| 44 TerminateLlvmCacheServer | none, no server running | code 0, empty; nothing is started |
+
+- **Muted means no report**: 18 starts the process as 17 does, and tells the page nothing about it, a failure
+  included. Neither answers, so a sender learns of 17's process only from the pushes and of 18's not at all.
+- A Shell child starts in the project's folder, with `TEMP` the compiler's (under tblaunch, the session's own folder).
+- Through `root.Shell` the two behave as sent raw.
+- 44 ends whatever server holds the install's registration pipe, whoever started it and whoever is registered with
+  it: a server in use by other compilers on the machine is ended too. The compiler that sent it goes on and answers
+  32 at once. Its next LLVM build starts a server again (not tried).
+- **Open:** every push 249 of `shellone32` (16: the Shell children and the 42 fences) has 0 in its second `i32` and no
+  name, where `procs32`'s reading below took that field for the name's length (24 for `ping.exe -n 31 127.0.0.1`).
+  That capture is gone; a 42 of `ping` and one of `cmd /c exit 7` in one run would settle which it is.
+
+### 11 BringProcessToFront and 12 TerminateProcess (2026-12-13)
+
+Scenario `procs` (protocol job unit `procs32`, run `20261213-205705-36156-b26f`). The page sends 11 and 12 only from
+the menu of a row of its running processes ("PROCESS <pid>: RUNNING", Terminate and Bring To Front), which push 249
+ProcessStarted adds and push 248 ProcessEnded removes; `root.TerminateProcess`, the one sender that reads 12's answer,
+has no caller. F5 adds no row: the program runs inside the compiler. The scenario starts its own child with 42
+(`ping.exe -n 31 127.0.0.1`), takes the pid from the row, and sends each request to it and then to pid 0, each
+followed by 32 AddinsStateList.
+
+| request | pid | answer |
+|---|---|---|
+| 11 BringProcessToFront | the child (running) | code 0, **empty**, 0.2 ms, **after** the 32 sent behind it |
+| 12 TerminateProcess | the child (running) | code 0, **`i32 1`**: the child ended; 42 then answered, code 0, with the stdout so far and `|||` and nothing after it, and push 248 came 0.3 ms after that |
+| 11 BringProcessToFront | 0 | code 0, empty, 1.9 ms, after the 32 behind it |
+| 12 TerminateProcess | 0 | code 0, **`i32 0`** |
+
+- **12's `i32` is 1 when the process was ended and 0 when not**, as the page reads it (`if (!r) msgBox("Failed to
+  terminate process ...")`). It is not a status code with 0 for success.
+- 11 answers the same, empty, whether the pid is a running child or 0: its answer says nothing about the result.
+- **The root channel does not answer strictly in order**: both 11s answered after the 32 sent after them.
+- **Push 249's second `i32` is the name's length in bytes** (24 for `ping.exe -n 31 127.0.0.1`), not a flag; the page
+  only tests it for nonzero and decodes the rest of the frame. (Open: `shellone32`'s 249s, 42's among them, all have 0
+  there; see 17, 18 and 44 above.)
+- 42's answer comes **before** push 248 for its child (it came after 248 in the `cmd /c echo` run of the table above,
+  147 ms in: the two are not ordered).
+
+### 19 SaveFailedResponse, and where push 246 does not come from (2026-12-13)
+
+Scenario `savefail` (unit `savefail32`, project `run`, run `20261213-211119-24212-6a4c`). The page sends 19 only from
+its box for push 246 SaveFailed ("Failed to save the project...", the path in an input box, `Error <code> [<detail>]`):
+Try Again sends `19(2, the box's path)` after setting `projectFilePath` and the recents, Cancel `19(1, "")`. The page
+never sets `g_pendingSaveProject` or its close checks, and 10 WaitForSaveProjectCompletion has no call site: **the
+standalone page starts no save that answers by push**, 237 or 246. The project was pointed at a folder
+(`<out>\blocked.twinproj`) by the page's `root.saveProjectAs`, and then:
+
+| step | result |
+|---|---|
+| fs 8 SaveProject (Ctrl+S's) | code **2**, `i32 5` (ERROR_ACCESS_DENIED) at once; no push. The page's own answer to it is an `alert` ("save project failed, result code 2, GetLastErr: ERROR_ACCESS_DENIED ...") |
+| Build (`tbBuild_Start`) | built; no save, no push but 236 |
+| F5 | ran to `stopped_execution`; no save, no push |
+| 10 WaitForSaveProjectCompletion, after the failed save | no answer in 5 s |
+| 19 (1, "") with no failure pending | no answer in 5 s, no push |
+| 19 (2, `<out>\unprompted.twinproj`) with no failure pending | no answer in 5 s, no push, **no file** |
+
+- So 246, 237 and the answers to 10 and 19 belong to a save the compiler starts by itself, which nothing the standalone
+  page does starts. Not shown: that it is the in-process host's (TBA, request 35), whose host saves the project.
+- 19 goes unanswered, as 20 and 26 do: the compiler takes these "responses" as answers to a push of its own, and
+  sends nothing back.
+
+### 37 LiveUpdateLanguage and 25 SetDebugMode (2026-12-13)
+
+Scenarios `lang` and `debugmode` (units `lang32`, `debugmode32`, project `diag`, run `20261213-212113-22872-0f51`).
+
+- **37** comes from `buildLanguageData()` (the language option changed: `getLanguages()`'s menu action, then
+  `changedIdeOptions`), with `activeLanguageData` as UTF-8 JSON, the whole merged pack (18,892 bytes for de-de,
+  17,479 for en-gb). Picked through the page's own action, de-de then en-gb: **code 0, empty**, in 1.1 ms each. The
+  page's callback asks for the thread list at once, and **the compiler names its threads in the new language**:
+  `KOMPILIERER [Win32] v0.15.1055` and `HAUPTTHREAD [LEERLAUF]` after de-de, `COMPILER ...` and `MAIN_THREAD [IDLE]`
+  again after en-gb. **The diagnostics stay in English** (TB5079's and TB5103's text in the rounds after de-de); the
+  language packs hold no diagnostic text. The same JSON goes in root Initialize.
+- **25**: the page sends it right after Initialize only when `debugMode` is nonzero, and nothing on the page sets
+  `debugMode` (0 at its declaration, read once). Sent raw, `25(1, "")` and then `25(0, "")`: **no answer in 15 s**
+  either time, and nothing changed that the capture shows: each round after it settled with the same problems, with no
+  push, no console line and the same thread names.
+
+### 35 InitializeTBA: not sent (2026-12-13)
+
+Read in BETA 1055's `main.js`, not sent. Its one sender is `_RootConnection.connectInProcess`, reached only through
+the page global `inProcessConnect(port, passKey, hwnd, isWin64)`, which the shipped shell calls in TBA mode (`--tba=`,
+the compiler DLL loaded into the shell's own process; plan/facts-host.md). It connects the root socket to the
+in-process compiler's port and, once connected, sends 35 with the host's hwnd in decimal; the answer only sets
+`compilerPassKey`. tblaunch has no TBA mode and its compilers are processes of their own, so no flow of ours reaches
+it, and a raw 35 to such a compiler would hand it a window that is not a TBA host's.
+
+What TBA mode changes on the page: Build, Clean, Fusion and Restart Compiler are disabled (`!projectIsTBA`), the
+project is named `VBAProject`, the explorer opens the Access folders (`Sources/Forms`, `Reports`, `Modules`, `Class
+Modules`), and a lost compiler shows "Host process has closed or crashed unexpectedly" and keeps the IDE open for
+recovery, then exits on the next loss. **Nothing about saving changes**: the page starts no save that answers by push
+in TBA mode either, so push 246 (and 19 as its answer) would come from a save the TBA host starts in the in-process
+compiler. That is inferred, not seen.
 
 ### The requests behind the host's dialogs
 

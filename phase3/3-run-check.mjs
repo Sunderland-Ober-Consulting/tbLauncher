@@ -65,6 +65,8 @@ const { values } = parseArgs({
     "no-recheck": { type: "boolean", default: false }, // r35a: with --expect, do not run a NEW sample again before it counts
     rebaseline: { type: "string" }, // r33a: write only this run's new/gone samples into this expect file's entry for the mode
     "rebaseline-ids": { type: "string" }, // r33a: with --rebaseline, the ids to write (a regex over the judged samples' ids)
+    shard: { type: "string" }, // 2026-12-14: "i/n", this run's share of the units (see SHARD below)
+    "stage-to": { type: "string" }, // 2026-12-14: stage the batches into this folder and stop (see below)
     "harness-file": { type: "string" }, // r27a: read the exclusions (and, contract 18, tblaunch's limits) from this harness.json instead of staging's test/harness.json
     "no-exclusions": { type: "boolean", default: false }, // r26a: do not read the docs repo's test/harness.json (nor give it to tblaunch)
     "no-canaries": { type: "boolean", default: false }, // r26a: leave the exclusions' canaries out of this run (15a-llvm-loop does, but for its final run)
@@ -97,9 +99,28 @@ if (values.help) {
       "                                  selected (they leave it or join one, an emptied group is dropped); a group none of whose ids is selected is kept as it was\n" +
       "         [--no-exclusions]        do not read the docs repo's test/harness.json (git show staging:...), whose samples are otherwise left out, whose canaries run,\n" +
       "                                  and whose limits tblaunch is given with each batch's package (--harness and --package, contract 18)\n" +
-      "         [--no-canaries]          read the list and leave its samples out, but run no canary (a loop of runs takes them in its last run)",
+      "         [--no-canaries]          read the list and leave its samples out, but run no canary (a loop of runs takes them in its last run)\n" +
+      "         [--shard i/n]            run, judge and write only shard i of n of the units (units dealt by weight, a package whole); the excluded samples and the\n" +
+      "                                  canaries are shard 1's. phase3/merge-expect.mjs joins the shards' --write-expect files",
   );
   process.exit(0);
+}
+// --shard i/n: shard i (1 to n) of n, n at most 64. With --rebaseline it is refused: that writes into one file the
+// samples of one run, and a shard's file is joined with the others' by phase3/merge-expect.mjs instead.
+let SHARD = null;
+if (values.shard !== undefined) {
+  const m = /^(\d+)\/(\d+)$/.exec(values.shard);
+  const i = m ? Number(m[1]) : 0;
+  const n = m ? Number(m[2]) : 0;
+  if (!m || n < 1 || n > 64 || i < 1 || i > n) {
+    console.error(`3-run-check: --shard is i/n, 1 <= i <= n <= 64, not ${values.shard}`);
+    process.exit(2);
+  }
+  if (values.rebaseline) {
+    console.error("3-run-check: --shard and --rebaseline cannot be given together");
+    process.exit(2);
+  }
+  SHARD = { i, n };
 }
 if (values["skip-expected"] && !values.expect) {
   console.error("3-run-check: --skip-expected needs --expect");
@@ -391,10 +412,6 @@ function selectRunUnits(fences) {
       continue;
     }
     if (!fence.flags.has(MARKER) || fence.keys.has("inert")) continue;
-    // `arch=` (the docs repo's fence key): a run sample whose architectures leave out this run's is not run here, as
-    // check_examples' splitArches leaves one that names only win64 out of its win32 runs (its page shows the 64-bit
-    // output: Data-Types/Double.md's double-text-win64 prints "0" for -0 on win32)
-    if (!fencesLib.archesOf(fence).includes(values.arch)) continue;
     const inferred = classify(fence.content);
     const stated = fence.keys.get("slot");
     let slot = stated ?? inferred.slot;
@@ -413,7 +430,20 @@ function selectRunUnits(fences) {
 
 const fences = await collectFences(DOCS_DIR);
 const selected = selectRunUnits(fences);
-const { run: runAll } = partitionRun(selected);
+// `arch=` (the docs repo's fence key), mirrored from example-run.mjs splitArches: it applies to run samples only. A win32
+// run leaves out a run sample that names win64 alone (its page shows the 64-bit output: Data-Types/Double.md's
+// double-text-win64 prints "0" for -0 on win32) and keeps everything else; a win64 run keeps the run samples that name
+// win64, and the hidden fences and resource files of their pages (the helpers they call). Up to 2026-12-14 the filter was
+// applied to every fence, so a win64 run lost those helpers and their batches did not compile. The ids stay as they are
+// (check_examples gives a win64 copy `<id>@win64`).
+const { run: runParted } = partitionRun(selected);
+const runAll = (() => {
+  const inArch = (f) => isRunFence(f) && fencesLib.archesOf(f).includes(values.arch);
+  if (values.arch === "win32") return runParted.filter((f) => !isRunFence(f) || inArch(f));
+  const hidden = (f) => f.flags.has(HIDDEN_MARKER) || f.isResource;
+  const pages = new Set(runParted.filter(inArch).map((f) => f.rel));
+  return runParted.filter((f) => inArch(f) || (hidden(f) && pages.has(f.rel)));
+})();
 
 // ---- expectations (--expect / --write-expect / --skip-expected). The baseline file holds one entry per mode:
 // { format: 1, modes: { "<exe|plain>[+llvm]+<arch>": { buildFails: { "<template>: <error>": { samples: [id...] } },
@@ -549,7 +579,46 @@ let baseList = ex.kept.filter((f) => travels(f) || !(ex.notBuilt.has(f.id) || ex
   const pages = new Set(baseList.filter((f) => !travels(f)).map((f) => f.rel));
   baseList = baseList.filter((f) => !travels(f) || pages.has(f.rel));
 }
-for (const id of ex.unknown) console.log(`  note: test/harness.json lists ${id} under ${EXMODE}, which is no sample`);
+// --shard i/n (2026-12-14): this run takes the units (a projname group, or one sample: unitKey; a contributed package's
+// samples all together) dealt to shard i of n, and judges, reports and writes only their samples (scopeIds); the
+// excluded samples are counted in shard 1, and its canaries run there. Units are dealt, not batches, so that a unit stays
+// in its shard when --skip-expected leaves others out and the batches are packed again. phase3/merge-expect.mjs joins the
+// shards' files.
+let scopeIds = allRunIds;
+if (SHARD) {
+  // The whole selection is packed into batches as a whole run packs it (makeBatches, the same options), and those batches
+  // are dealt out, heaviest first, each to the lightest shard (ties by the batch's order, then by shard number). A batch
+  // weighs SHARD_BATCH_COST (a compiler started, a project and its packages loaded, a build) and one for each run sample.
+  // A unit belongs to the shard its batch was dealt to. The deal is made from this whole selection, before
+  // --skip-expected leaves anything out, so it is the same in every run of a loop; a shard then packs its own units.
+  // 180: in the run of 2026-12-14 (BETA 1055, exe win32, 8 shards) a batch took about 3 s with 1 sample and 5 s with 120,
+  // so its fixed cost is worth about 180 samples; with 30, a shard was dealt 18 small batches (54 s) against 9 or 10
+  // (25 to 31 s) for the others.
+  const SHARD_BATCH_COST = 180;
+  const whole = makeBatches(baseList, {
+    batchSize: Number(values.batch),
+    jobs: 1,
+    alone: (members) => members.some((f) => DECLARES_MAIN.test(f.content)),
+  });
+  const order = whole
+    .map((b, j) => ({ j, units: new Set(b.fences.filter((f) => !travels(f)).map(unitKey)), w: SHARD_BATCH_COST + b.fences.filter(isRunFence).length }))
+    .sort((a, b) => b.w - a.w || a.j - b.j);
+  const load = new Array(SHARD.n).fill(0);
+  const shardOfUnit = new Map();
+  for (const b of order) {
+    let s = 0;
+    for (let t = 1; t < SHARD.n; t++) if (load[t] < load[s]) s = t;
+    for (const u of b.units) if (!shardOfUnit.has(u)) shardOfUnit.set(u, s);
+    load[s] += b.w;
+  }
+  const inShard = (f) => shardOfUnit.get(unitKey(f)) === SHARD.i - 1;
+  baseList = baseList.filter((f) => travels(f) || inShard(f));
+  const pages = new Set(baseList.filter((f) => !travels(f)).map((f) => f.rel));
+  baseList = baseList.filter((f) => !travels(f) || pages.has(f.rel));
+  const kept = new Set(baseList.filter(isRunFence).map((f) => f.id));
+  scopeIds = allRunIds.filter((id) => kept.has(id) || (SHARD.i === 1 && excludedIds.has(id)));
+}
+if (!SHARD || SHARD.i === 1) for (const id of ex.unknown) console.log(`  note: test/harness.json lists ${id} under ${EXMODE}, which is no sample`);
 
 const skippedIds = new Set(); // left out by --skip-expected
 let runList = baseList;
@@ -568,7 +637,7 @@ const batches = makeBatches(runList, {
   jobs: 1,
   alone: (members) => members.some((f) => DECLARES_MAIN.test(f.content)),
 }).map((b) => ({ ...b, run: true }));
-const nRun = allRunIds.length;
+const nRun = scopeIds.length;
 console.log(
   `3-run-check: ${nRun} run samples in ${batches.length} batches (compare with: examples.bat --census)` +
     (excludedIds.size ? `; ${excludedIds.size} excluded by test/harness.json [${EXMODE}, ${values.exe ? "build/exe-run" : "build/compiler-run"}], ${ex.canaries.length} canar${ex.canaries.length === 1 ? "y" : "ies"}${values["no-canaries"] ? " (not run: --no-canaries)" : ""}` : "") +
@@ -645,6 +714,29 @@ function stageBatch(batch, index) {
   }
   writeFileSync(path.join(dir, "Sources", RUN_FILE), dispatcher.replace(/\n/g, "\r\n"), "utf8");
   return { dir, runs, outDir: path.join(work, `o${index}`) };
+}
+
+// --stage-to <dir> (2026-12-14): the batches staged as this run would stage them, copied to <dir>/b<i>, with
+// <dir>/index.json ([{batch, project, samples, dir}]); nothing is built or run. For measuring one batch's build by itself
+// (experiments/r7-llvm/vbccr-build.mjs).
+if (values["stage-to"]) {
+  const to = path.resolve(values["stage-to"]);
+  rmSync(to, { recursive: true, force: true });
+  mkdirSync(to, { recursive: true });
+  const index = [];
+  for (const [i, b] of batches.entries()) {
+    const s = stageBatch(b, i);
+    if (s.skip) {
+      console.log(`  batch ${i} (${b.project}) not staged: ${s.skip}`);
+      continue;
+    }
+    cpSync(s.dir, path.join(to, `b${i}`), { recursive: true });
+    index.push({ batch: i, project: b.project, samples: s.runs.length, dir: path.join(to, `b${i}`) });
+  }
+  writeFileSync(path.join(to, "index.json"), `${JSON.stringify(index, null, 1)}\n`, "utf8");
+  rmSync(work, { recursive: true, force: true });
+  console.log(`3-run-check: staged ${index.length} batch(es) in ${to}`);
+  process.exit(0);
 }
 
 // ------------------------------------------------------------------ running and judging
@@ -821,8 +913,17 @@ async function execute(batch, label) {
   } catch {
     // an exit before the JSON (a refused command line): stderr says why
   }
-  if (!values.keep) rmSync(staged.dir, { recursive: true, force: true });
-  if (!values.keep && values.exe) rmSync(staged.outDir, { recursive: true, force: true });
+  // A folder Windows will not let go of yet (EPERM, EBUSY: on 2026-12-14 a batch's output folder, under LLVM, ended a run)
+  // is tried again for about a second, then left for the run's own end to remove, with a note: never fatal.
+  const tidy = (dir) => {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (e) {
+      notes.push(`run ${index}: ${dir} could not be removed yet (${e.code ?? e.message}); the run's end removes it`);
+    }
+  };
+  if (!values.keep) tidy(staged.dir);
+  if (!values.keep && values.exe) tidy(staged.outDir);
   if (values.raw && !values.exe && obj?.run) checkRaw(obj.run, index);
   let code = r.code;
   let exeInfo = null;
@@ -850,7 +951,7 @@ async function execute(batch, label) {
   } else if (values.exe && code === 6) code = 5;
   const why = values.exe && exeInfo && code !== r.code
     ? `the exe did not reach the dispatcher's end: exit ${exeInfo.exitCode}${exeInfo.timedOut ? ", timed out" : ""}${exeInfo.fault ? `, fault ${exeInfo.fault.code}` : ""}${exeInfo.dialogs?.length ? `, box: ${exeInfo.dialogs.map((d) => `${d.title}: ${d.text}`).join(" | ")}` : ""}`
-    : `tblaunch run exited ${r.code}: ${obj?.message ?? r.stderr.trim()}`;
+    : `tblaunch run exited ${r.code}: ${obj?.message ?? (r.code === 1 && obj?.rows?.length ? `${obj.rows.length} diagnostic row(s), the first: ${obj.rows[0]}` : r.stderr.trim())}`;
   results.push({
     run: index,
     label,
@@ -869,6 +970,8 @@ async function execute(batch, label) {
     ms,
     message: obj?.message ?? null,
     stderr: r.stderr.trim(),
+    // exit 1 (compile errors): the compiler's rows, which say why the batch could not be run
+    ...(r.code === 1 ? { rows: obj?.rows?.slice(0, 40) ?? null } : {}),
   });
   return { staged, r, obj, code, why };
 }
@@ -1085,11 +1188,11 @@ async function runCanary(c) {
   console.log(v.finding ? `FINDING  ${v.text}` : `  canary: ${v.text}`);
   (v.finding ? canaryFindings : canaryLines).push(v.text);
 }
-if (!values["no-canaries"]) {
+if (!values["no-canaries"] && (!SHARD || SHARD.i === 1)) {
   try {
     for (const c of ex.canaries) await runCanary(c);
   } catch (e) {
-    if (!values.keep) rmSync(work, { recursive: true, force: true });
+    if (!values.keep) rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     await cacheLease.release();
     exFail(`a canary batch could not be read: ${e.message}`);
   }
@@ -1103,7 +1206,7 @@ function computeOutcomes() {
     msgsById.get(f.id).add(f.message);
   }
   const out = new Map(); // id -> { state: skipped | fail | matched | notRun | excluded | flaky, entry? } (entry as the baseline stores it)
-  for (const id of allRunIds) {
+  for (const id of scopeIds) {
     if (excludedIds.has(id)) out.set(id, { state: "excluded" });
     else if (skippedIds.has(id)) out.set(id, { state: "skipped" });
     else if (metaOf.has(id)) out.set(id, { state: "fail", entry: metaOf.get(id) });
@@ -1124,7 +1227,7 @@ const secondOf = new Map(); // id -> the second result of a sample that stays NE
 const recheckStats = { new: 0, units: 0, confirmed: 0, different: 0, flaky: 0, ms: 0 };
 if (baseline && !values["no-recheck"]) {
   const newIds = [];
-  for (const id of allRunIds) {
+  for (const id of scopeIds) {
     const o = outcomes.get(id);
     const b = baseline.byId.get(id) ?? null;
     if (o.state === "fail" && !(b && canon(b) === canon(o.entry))) newIds.push(id);
@@ -1186,7 +1289,14 @@ if (baseline && !values["no-recheck"]) {
   }
 }
 
-if (!values.keep) rmSync(work, { recursive: true, force: true });
+// the run's end: a folder Windows holds on to is noted, so that the results below are still written
+if (!values.keep) {
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (e) {
+    console.log(`  note: ${work} was not removed (${e.code ?? e.message})`);
+  }
+}
 for (const n of notes) console.log(`  note: ${n}`);
 if (!baseline) {
   for (const f of findings) {
@@ -1208,7 +1318,7 @@ const describe = (e) => {
 let report = null;
 if (baseline) {
   report = { mode: modeKey, file: values.expect, expected: [], gone: [], new: [], matched: [], skipped: [...skippedIds].sort(), excluded: [...excludedIds].sort(), notRun: [], flaky: [] };
-  for (const id of allRunIds) {
+  for (const id of scopeIds) {
     const o = outcomes.get(id);
     const b = baseline.byId.get(id) ?? null;
     if (o.state === "skipped" || o.state === "excluded") continue;
@@ -1242,10 +1352,11 @@ if (values.rebaseline) {
 }
 if (values["write-expect"]) {
   const wfile = path.resolve(LR, values["write-expect"]);
+  mkdirSync(path.dirname(wfile), { recursive: true });
   const file = readExpectFile(wfile);
   const samples = {};
   const groups = {};
-  for (const id of allRunIds) {
+  for (const id of scopeIds) {
     const o = outcomes.get(id);
     // a sample not examined in this run (left out, or not reached) keeps the baseline's entry
     const e = o.state === "fail" ? o.entry : o.state === "skipped" || o.state === "excluded" || o.state === "notRun" || o.state === "flaky" ? (baseline?.byId.get(id) ?? null) : null;
@@ -1266,6 +1377,7 @@ console.log(
 );
 if (values.raw && !values.exe) console.log(`3-run-check --raw: ${rawStats.runs} run(s), ${rawStats.lines} output line(s), ${rawStats.stamped} stamped, ${rawStats.bad} run(s) where run.raw is not run.output with the stamps stripped`);
 if (values.exe) console.log(`3-run-check --exe: Debug.Print rewritten ${rewriteStats.print} time(s), Debug.Cls ${rewriteStats.cls} (of those, in ${pkgStats.packages} package batch copies: ${pkgStats.files} file(s), Print ${pkgStats.print}, Cls ${pkgStats.cls})`);
-if (values.out) writeFileSync(path.resolve(LR, values.out), `${JSON.stringify({ mode: values.exe ? "exe" : "run", arch: values.arch, llvm: values.llvm, bisect: !values["no-bisect"], rewriteStats, pkgStats, stats, exclusions: { mode: EXMODE, stage: EXSTAGE, enabled: !values["no-exclusions"], excluded: [...excludedIds].sort(), unknown: ex.unknown, canaryLines, canaryFindings, canaryRuns }, results, isolation, notes, findings, ...(report ? { expect: report } : {}) }, null, 1)}\n`, "utf8");
+if (values.out) mkdirSync(path.dirname(path.resolve(LR, values.out)), { recursive: true });
+if (values.out) writeFileSync(path.resolve(LR, values.out),`${JSON.stringify({ mode: values.exe ? "exe" : "run", arch: values.arch, llvm: values.llvm, bisect: !values["no-bisect"], rewriteStats, pkgStats, stats, exclusions: { mode: EXMODE, stage: EXSTAGE, enabled: !values["no-exclusions"], excluded: [...excludedIds].sort(), unknown: ex.unknown, canaryLines, canaryFindings, canaryRuns }, results, isolation, notes, findings, ...(report ? { expect: report } : {}) }, null, 1)}\n`, "utf8");
 await cacheLease.release();
 process.exit(canaryFindings.length || rawStats.bad ? 1 : report ? (report.new.some((n) => !rebaselined.has(n.id)) || report.notRun.length ? 1 : 0) : findings.length ? 1 : 0);

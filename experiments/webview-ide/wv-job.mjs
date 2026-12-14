@@ -33,11 +33,14 @@
 //                                   s5/node-tb.mjs, the same script against the shipped IDE, --out <name>, its
 //                                   --read folders from the job file (@DOCS, @S5); passes when the script ran to its
 //                                   own end
-//   s4b <name> <exe> <scenario> <project> [--page] [--no-relay] [-- <tblaunch ide arguments>]
+//   s4b <name> <exe> <scenario> <project> [--page] [--no-relay] [--cache-lease] [-- <tblaunch ide arguments>]
 //                                   s4b/scenario.js on its own pack of <project> (hello, diag, run, crash, exit,
 //                                   form, bas-only or bas-mixed), with --wire, then events-check.mjs (--page: with the page's console as
 //                                   well); passes when the scenario ended with exit 0 (4 for build) and the events
-//                                   agree. --no-relay: passed on; no wire, no events-check, and no relay may start
+//                                   agree. --no-relay: passed on; no wire, no events-check, and no relay may start.
+//                                   --cache-lease: a lease on the install's LLVM cache server (tools/llvm-cache, which
+//                                   starts one under the start lock if none answers) held for the run, its server's pid
+//                                   in <out>/cache-server for the scenario; after the run, whether that server lives
 //   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
 //   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
 //                                   at least one was compared and each is byte-identical, differs by at most 3
@@ -54,6 +57,7 @@
 import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
 import { NOISE_FLOOR, NOISE_LEVELS, NOISE_RIM, NOISE_RIM_LEVELS, NOISE_SHARE, withinNoise } from "../../../../scripts/lib/shot-change.mjs";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { acquireLlvmCache } from "../../tools/llvm-cache/llvm-cache.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -265,7 +269,22 @@ const steps = {
     const args = ["--size", "1280x880", ...pass, ...(relay ? ["--wire", wire] : ["--no-relay"]), "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, proj];
     // the run's output in a file of its own: events-check reads it (the page's console), and the step's log grows
     const runOut = path.join(OUT, `${name}.out`);
+    const lease = has("--cache-lease") ? await acquireLlvmCache({ install: path.dirname(install.exe), log: say }) : null;
+    if (lease) {
+      say(`cache lease: server ${lease.serverPid} on ${lease.pipe}, ${lease.started ? "started by the lease" : "found"}`);
+      writeFileSync(path.join(out, "cache-server"), JSON.stringify({ serverPid: lease.serverPid, started: lease.started }));
+    }
     const r = await runTbide(name, exe, 60, args, runOut);
+    if (lease) {
+      let lives = true;
+      try {
+        process.kill(lease.serverPid, 0);
+      } catch {
+        lives = false;
+      }
+      say(`cache lease: server ${lease.serverPid} ${lives ? "still running" : "gone"} after the run`);
+      await lease.release();
+    }
     const code = exitOf(r.text);
     // a built project ends the IDE from the page (--buildAndExit): exit 4, the page exited before the script ended
     const exitOk = code === 0 || (code === 4 && scenario === "build");

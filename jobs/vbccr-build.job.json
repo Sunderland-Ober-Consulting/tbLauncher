@@ -1,0 +1,23 @@
+{
+  "project": "launcher-re",
+  "job": "vbccr-build",
+  "version": "0.10",
+  "params": { "beta": "1055", "runs": "3", "out": "out\\vbccr-build" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/vbccr-build",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
+    { "name": "llvm-cache", "cwd": "..",
+      "run": ["python", "modules/Warden/services/llvm-cache/hold.py", "4"],
+      "scope": "machine", "version": "lease-v6-t4-3",
+      "ready": { "line": "\"serverPid\"" }, "hold": 15, "lanes": 4, "busy": "start" }
+  ],
+  "processes": [
+    { "name": "measure", "plain": true, "cwd": "..", "uses": ["llvm-cache"],
+      "run": ["node", "experiments/r7-llvm/vbccr-build.mjs", "--out", "{out}", "--runs", "{runs}"] }
+  ]
+}

@@ -1,13 +1,15 @@
-// Liveness R7 (contract 38): an LLVM build that stops sending progress events ends 2 s after its last one, and only
-// then. `tblaunch build --llvm` of projects/llvmbuild/src, on one lane, in three cases:
-//   stall      TBLAUNCH_TEST_END_COMPILER=llvm-stall suspends the compiler at its first progress event: exit 5,
-//              liveness {rule R7, baseline "build progress event", ms 2000 to 2999}, the message "the build started
-//              and reported nothing for <s> s after its last LLVM progress event (liveness rule R7)"; its build
-//              phase ends within 3.5 s, and the stopped compiler is ended without a Shutdown wait (stall-end: the
-//              run takes less than 7 s more than plain)
-//   stall-off  the same with --liveness off: exit 5 at the build limit, no liveness member, contract 37's message
-//   plain      no hook: exit 0, no liveness member
-// The build limit is the shared default (10 s). Exit 0 when every case is as above, 1 otherwise.
+// Liveness R7 (contract 38; its gap 10 s from contract 39, 2 s before): an LLVM build that stops sending progress events
+// ends 10 s after its last one, and only then. `tblaunch build --llvm` of projects/llvmbuild/src, on one lane:
+//   stall       TBLAUNCH_TEST_END_COMPILER=llvm-stall suspends the compiler at its first progress event, with a build
+//               limit of 30 s (under the default 10 s, which runs from doBuild, the limit comes first): exit 5,
+//               liveness {rule R7, baseline "build progress event", ms 10000 to 10999}, the message "the build started
+//               and reported nothing for <s> s after its last LLVM progress event (liveness rule R7)"; its build
+//               phase ends within 11.5 s, and the stopped compiler is ended without a Shutdown wait (stall-end: the
+//               run takes less than 15 s more than plain)
+//   stall-limit the same with the default limit: exit 5 at the limit, no liveness member, the limit's message
+//   stall-off   the same with --liveness off: exit 5 at the build limit, no liveness member, contract 37's message
+//   plain       no hook: exit 0, no liveness member
+// Exit 0 when every case is as above, 1 otherwise.
 //
 //   node experiments/r7-llvm/r7-check.mjs --exe <tblaunch.exe> [--arch win32|win64] [--ide <twinBASIC.exe>]
 //
@@ -57,35 +59,38 @@ try {
   };
 
   {
-    const r = await run("stall", [], "llvm-stall");
+    const r = await run("stall", ["--build-timeout", "30"], "llvm-stall");
     const p = [];
     const lv = r.j?.liveness;
     if (r.code !== 5) p.push(`exit ${r.code}, not 5`);
     if (lv?.rule !== "R7") p.push(`liveness ${JSON.stringify(lv ?? null)}, not R7`);
     else {
       if (lv.baseline !== "build progress event") p.push(`baseline ${lv.baseline}`);
-      if (!(lv.ms >= 2000 && lv.ms < 3000)) p.push(`ms ${lv.ms}, not 2000 to 2999`);
+      if (!(lv.ms >= 10000 && lv.ms < 11000)) p.push(`ms ${lv.ms}, not 10000 to 10999`);
     }
     const m = r.j?.message ?? "";
     if (!m.startsWith(PREFIX) || !m.endsWith("after its last LLVM progress event (liveness rule R7)")) p.push(`message "${m}"`);
-    // the rule's 2 s, where the limit's 10 s would have run from doBuild: the build phase ends at about 2 s; and the
+    // the rule's 10 s, where the limit's 30 s would have run from doBuild: the build phase ends at about 10 s; and the
     // stopped compiler is ended with its job, not sent Shutdown and waited for 5 s, so the run is the plain run's
     // time and the gap, not 5 s more
     const ph = r.j?.phases?.build;
     const buildMs = ph ? Math.round(ph.to - ph.from) : null;
     if (buildMs === null) p.push("no build phase in the JSON");
-    else if (buildMs >= 3000 + 500) p.push(`the build phase took ${buildMs} ms`);
+    else if (buildMs >= 11000 + 500) p.push(`the build phase took ${buildMs} ms`);
     stallWall = r.wall;
     judge("stall", p, `exit ${r.code}, ${r.wall} ms (build phase ${buildMs} ms), liveness ${JSON.stringify(lv ?? null)}, message "${m}"${r.j ? "" : ` (stdout: ${r.text})`}`);
   }
-  {
-    const r = await run("stall-off", ["--liveness", "off"], "llvm-stall");
+  for (const [name, extra] of [
+    ["stall-limit", []],
+    ["stall-off", ["--liveness", "off"]],
+  ]) {
+    const r = await run(name, extra, "llvm-stall");
     const p = [];
     const m = r.j?.message ?? "";
     if (r.code !== 5) p.push(`exit ${r.code}, not 5`);
-    if (r.j?.liveness) p.push(`liveness ${JSON.stringify(r.j.liveness)} with --liveness off`);
+    if (r.j?.liveness) p.push(`liveness ${JSON.stringify(r.j.liveness)}${name === "stall-off" ? " with --liveness off" : ": the limit should come first"}`);
     if (m !== `${PREFIX}10 s`) p.push(`message "${m}"`);
-    judge("stall-off", p, `exit ${r.code}, ${r.wall} ms, message "${m}"${r.j ? "" : ` (stdout: ${r.text})`}`);
+    judge(name, p, `exit ${r.code}, ${r.wall} ms, message "${m}"${r.j ? "" : ` (stdout: ${r.text})`}`);
   }
   {
     const r = await run("plain", [], null);
@@ -93,14 +98,14 @@ try {
     if (r.code !== 0) p.push(`exit ${r.code}, not 0: ${r.j?.message ?? r.text}`);
     if (r.j?.liveness) p.push(`liveness ${JSON.stringify(r.j.liveness)} on a healthy build`);
     judge("plain", p, `exit ${r.code}, ${r.wall} ms`);
-    // the stalled run: the plain run, the 2 s gap, and less than the 5 s a Shutdown wait would add
+    // the stalled run: the plain run, the 10 s gap, and less than the 5 s a Shutdown wait would add
     const q = stallWall - r.wall;
-    judge("stall-end", q >= 2000 + 5000 ? [`the stalled run took ${q} ms more than the plain one: was the stopped compiler sent Shutdown?`] : [], `the stalled run took ${q} ms more than the plain one`);
+    judge("stall-end", q >= 10000 + 5000 ? [`the stalled run took ${q} ms more than the plain one: was the stopped compiler sent Shutdown?`] : [], `the stalled run took ${q} ms more than the plain one`);
   }
 } finally {
   const left = await processesUnder(lane.root);
   if (left.length) await killPids(left.map((p) => p.pid));
   for (const d of laneFolders(NAME, process.pid, 1)) rmSync(d, { recursive: true, force: true });
 }
-console.log(`SUMMARY r7-check ${values.arch}: ${bad ? `${bad} case(s) failed` : "all 4 cases as expected"}`);
+console.log(`SUMMARY r7-check ${values.arch}: ${bad ? `${bad} case(s) failed` : "all 5 cases as expected"}`);
 process.exit(bad ? 1 : 0);

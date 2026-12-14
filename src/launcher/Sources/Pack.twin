@@ -668,7 +668,7 @@ Module Pack
         b.Append "            Exit Sub" & vbLf
         b.Append "        End If" & vbLf
         b.Append "        Dim f As Integer = FreeFile" & vbLf
-        b.Append "        Open file For Binary Access Write As #f" & vbLf
+        b.Append "        Open file For Binary Access Write Shared As #f" & vbLf
         b.Append "        Put #f, LOF(f) + 1, bytes" & vbLf
         b.Append "        Close #f" & vbLf
         b.Append "    End Sub" & vbLf & vbLf
@@ -752,7 +752,7 @@ Module Pack
         b.Append "            ReDim bytes(n - 1)" & vbLf
         b.Append "            WideCharToMultiByte 65001, 0, StrPtr(text), Len(text), VarPtr(bytes(0)), n, 0, 0" & vbLf
         b.Append "            Dim f As Integer = FreeFile" & vbLf
-        b.Append "            Open file For Binary Access Write As #f" & vbLf
+        b.Append "            Open file For Binary Access Write Shared As #f" & vbLf
         b.Append "            Put #f, LOF(f) + 1, bytes" & vbLf
         b.Append "            Close #f" & vbLf
         b.Append "        End If" & vbLf

@@ -669,8 +669,17 @@ async function peRightClick(text, { atEnd = false } = {}) {
 
 // The sample setup's prepare (shoot_docs's Lane.open waits for the compile, then prepareSample), the dark theme.
 // Returns the settled event and the page options that differed from their defaults.
+// The project open and the IDE idle: shoot_docs's projectReady, without its second of stillness (the state is the
+// proof). The first settled round is not enough: under load the compiler settles a round before the page has read its
+// command line and opened the project, whose "Please wait..." box then lands in the first picture (ck-proj-tblaunch's
+// About, 2026-12-13).
+const PROJECT_READY = `(() => { try {
+  return Object.keys(fs.tree.rootFolder.entries).length > 0 && context.projectLoaded.value && licenceIsSet === true
+    && !(lockUICount > 0) && /OPERATIONAL/.test(compilerStatusOuter.innerText) && modalDialogs.length === 0;
+} catch { return false; } })()`;
 async function prepareSample() {
   const settled = await tb.waitFor('settled', { since: 0, timeout: 60000 });
+  if (!(await waitFor(() => tb.evaluate(PROJECT_READY), { timeout: 60000, interval: 100 }))) throw new Error('no project became ready within 60 s');
   const differed = JSON.parse(await tb.evaluate(PAGE_DEFAULTS));
   // the Project Explorer starts in the file view whatever the IDE saved (in the page only)
   await tb.evaluate('switchToProjectExplorerFileMode()');

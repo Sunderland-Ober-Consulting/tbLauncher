@@ -135,7 +135,7 @@ if (values.list) {
   process.exit(0);
 }
 
-const VOLATILE = new Set(["ms", "at", "from", "to", "compilerPid", "rootPort", "pid", "firstPushToLastReplyMs", "doBuildToDone", "launchToDone", "startToDone", "contractVersion"]); // contractVersion: r45a, old and new differ by the bump (--version is np0's)
+const VOLATILE = new Set(["ms", "at", "from", "to", "compilerPid", "rootPort", "pid", "firstPushToLastReplyMs", "doBuildToDone", "launchToDone", "startToDone", "contractVersion", "seq"]); // contractVersion: r45a, old and new differ by the bump (--version is np0's); seq: the compiler numbers every response on the debugger channel, and from contract 39 the heartbeat's (liveness R5) are among them, so buildReply's seq depends on how many came before it
 
 // The JSON with every volatile number replaced, and the temp folders' numbers masked in every string.
 function maskJson(v, key) {

@@ -149,7 +149,7 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 |---|---|---|---|
 | 22 | RequestPreInitialize (FIRST message) | `request1a`: `i32 = currentDPI*96`, then ASCII `"<trace 0/1>,<llvmThreads (default 1)>,<llvmSlowThresholdMs (default 10000)>,<llvmKeepCacheAlive 0/1>,<licenceKey>"` (this is the `0,1,10000,1,<key>` seen in the capture) | `i32 compilerProcessId` (frame = 8 + 4 = 12 bytes) |
 | 0 | RequestInitialize | `request2a`: `i32 flags` (bit0 showAdvancedHoverInfo, 1 showHiddenMembers, 2 useHandlesImplementsSyntax, 3 showDebuggerMemUsage, 4 refreshExplorerIconCache), `i32 0`, `len(a)`, a = packages string: `"<entry>?<entry>?..."` for IDE-shipped packages (from `hostAppObject.GetPackagesList`; entries look like `{GUID}_Name`) and `"!<id>?"` for user packages, then b = the UTF-8 **language/localisation JSON** (`activeLanguageData`, ~15 KB). | `i32 fileSystemPort, i32 debuggerPort, i32 lspPort, i32 formImagePort, i32 liveBackupPort` (**int32, not uint16**), then the 38-char `{GUID}` serverID (frame = 8+20+38 = 66 bytes) (@1034479, @1034971) |
-| 25 | RequestSetDebugMode | `request1a(debugMode, "")`; only sent if debugMode set | - |
+| 25 | RequestSetDebugMode | `request1a(debugMode, "")`; only sent if debugMode set, which nothing sets | none (1 and 0 tried; PROTOCOL-verified 13) |
 | 1 | RequestLoadProject | UTF-8 path of `.twinproj` | text `"v1|||v2|||v3|||v4|||isPackage|||name|||description|||licence|||visibility"` (`setCurrentProjectInfo`, @1042955+); error codes -4..-6 re-try with flipped DEP/LAA |
 | 2 | RequestLoadProjectFromMemory | `request2(a=first arg of loadProjectFromMemory, b=third arg, else second arg, else "")` (@1052702; both are strings, meaning unverified) | like LoadProject |
 | 41 | RequestInMemoryFileSystemBase64 | empty | UTF-8 base64 of the whole in-memory project |
@@ -167,11 +167,11 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 23 | RequestExportFile | `request2a(i32, 0, a=item path, b=folder)` | code 0 at once; the file goes to b + name with no separator (PROTOCOL-verified 13) |
 | 9 | RequestShutdown | - (no call site in main.js) | none: the compiler exits (PROTOCOL-verified 13) |
 | 10 | RequestWaitForSaveProjectCompletion | no call site | none (PROTOCOL-verified 13) |
-| 11 | RequestBringProcessToFront | `request1(i32 pid as 4 raw bytes)` | - |
-| 12 | RequestTerminateProcess | `request1(i32 pid as 4 raw bytes)` | `i32 result` (0 = ok) |
+| 11 | RequestBringProcessToFront | `request1(i32 pid as 4 raw bytes)` | code 0, empty, whatever the pid (PROTOCOL-verified 13) |
+| 12 | RequestTerminateProcess | `request1(i32 pid as 4 raw bytes)` | `i32 result`: 1 = ended, 0 = failed (PROTOCOL-verified 13) |
 | 16 | RequestTerminate | no call site | none: the compiler exits (PROTOCOL-verified 13) |
 | 17 / 18 | RequestShell / RequestShellMuted | UTF-8 command line | - |
-| 19 | RequestSaveFailedResponse | `request1a(i32 1=cancel / 2=retry, UTF-8 new path or "")` | - |
+| 19 | RequestSaveFailedResponse | `request1a(i32 1=cancel / 2=retry, UTF-8 new path or "")` | none; unprompted, it does nothing (PROTOCOL-verified 13) |
 | 20 | RequestProgressLogSynchronousResponse | none | none (PROTOCOL-verified 13) |
 | 26-29 | RequestNotifyModalResult / ...String / ...Variant / ...Failed | `request1a(i32 result, UTF-8 jobId)`; String: `request2(a=value, b=jobId)`; Variant: `request2(a=JSON, b=jobId)`; Failed: `request1a(0, jobId)` | - |
 | 30 | RequestQueueJob | `request2a(i, j, a, b)`; **from BETA 1045** `request2aX(seq, i, j, k, a, b)` (2.1), a different layout under the same opcode | - |
@@ -179,9 +179,9 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 32 | RequestAddinsStateList | none | UTF-8 JSON array |
 | 33 | RequestNotifyChangedActiveEditor | `request2a(i, j, a, b)` | - |
 | 34 | RequestNotifyChangedTheme | UTF-8 theme name | **none** (PROTOCOL-verified 13) |
-| 35 | RequestInitializeTBA | UTF-8 decimal hwnd (in-process/TBA only) | - |
+| 35 | RequestInitializeTBA | UTF-8 decimal hwnd (in-process/TBA only) | not sent: only the TBA host's `inProcessConnect` leads to it (PROTOCOL-verified 13) |
 | 36 | RequestAllowFocusOnIDE | empty | - |
-| 37 | RequestLiveUpdateLanguage | UTF-8 language JSON | - |
+| 37 | RequestLiveUpdateLanguage | UTF-8 language JSON | code 0, empty; the compiler's own strings (thread names) follow it (PROTOCOL-verified 13) |
 | 39 | RequestReadFileDirect | UTF-8 path in a loaded project, `/<project>/<folder>/<file>` | **code 1** and the file bytes; code 0 and nothing for a path it does not find (PROTOCOL-verified 13) |
 | 42 | RequestCreateProcessAndWait | UTF-8 command (no caller in main.js from 1055) | UTF-8 `<stdout>\|\|\|<stderr>`, no exit code |
 | 43 | RequestCreateFusionExe | none | UTF-8 text |
@@ -200,7 +200,7 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 252 | ReverseRequestSettingsFileChanged | none; IDE flags a compiler restart |
 | 251 | ReverseRequestIPC | UTF-8 text; forwarded on the debugger channel as DAP command `x` |
 | 250 | ReverseRequestKeyValidationResult | `i32 result` (4 pro, 2 ultimate, 1 personal, -1 expired/revoked, else community), then the UTF-8 licence key |
-| 249 | ReverseRequestProcessStarted | `i32 pid, i32 hasName`, then UTF-8 name if `hasName` |
+| 249 | ReverseRequestProcessStarted | `i32 pid, i32 nameLength` (bytes; the page tests it only for nonzero), then the UTF-8 name |
 | 248 | ReverseRequestProcessEnded | `i32 pid` |
 | 247 | ReverseRequestMsgBox | UTF-8 text |
 | 246 | ReverseRequestSaveFailed | `i32 errorCode, i32 len`, then `len` bytes UTF-8 detail |

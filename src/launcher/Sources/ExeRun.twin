@@ -22,6 +22,13 @@
 ' Long) and no record yet is asked again, up to six times at 250 ms.
 '
 ' --run-timeout ends the exe: the job is terminated (a timed-out exe has no exit code and no fault).
+'
+' Liveness rule R8 (contract 39; plan/PLAN-liveness.md R8a): with --liveness on, each step also reads what the exe has
+' added to its output file since the last step and counts the line feeds; at LV_EXE_LINES lines the job is terminated
+' as at the limit, and the run says so (an exe that prints without end: TBMANLIB_Aes under LLVM writes about 7,000
+' lines a second, healthy docs batches at most about 650 lines in all). The file is opened for reading only, with every
+' kind of sharing, and closed in the same step; the sink tblaunch packs opens it Shared (Pack.twin), so neither open
+' refuses the other.
 Module ExeRun
 
     Private Const GENERIC_ALL_ACCESS As Long = &H10000000
@@ -31,6 +38,8 @@ Module ExeRun
     Private Const WAIT_STEP_MS As Long = 150
     Private Const FAULT_RETRIES As Long = 6
     Private Const FAULT_RETRY_MS As Long = 250
+    Private Const LV_EXE_LINES As Long = 20000          ' R8: the lines an exe may write before it is ended
+    Private Const LV_READ_STEP As Long = 4194304        ' R8: the most bytes of new output counted in one step
 
     Private Type ExStartup
         cb As Long
@@ -83,6 +92,11 @@ Module ExeRun
     Private rLines() As String
     Private rLineCount As Long
     Private rTimeoutMs As Long
+    Private rFlooded As Boolean          ' R8 ended the exe
+    Private rFloodMs As Long             ' from the resume to that end
+    Private rFloodLines As Long          ' the lines counted then
+    Private lvPos As LongLong            ' R8: the bytes of the output file counted so far
+    Private lvLines As Long              ' R8: the line feeds among them
 
     ' The enumerations' collectors.
     Private tops() As LongPtr
@@ -109,6 +123,12 @@ Module ExeRun
         rLineCount = 0
         ReDim rLines(0)
         rTimeoutMs = TimeoutMs
+        rFlooded = False
+        rFloodMs = 0
+        rFloodLines = 0
+        lvPos = 0
+        lvLines = 0
+        Dim lvOn As Boolean = Harness.LivenessOn()
         If Not Install.FileExists(Exe) Then
             Why = "the build wrote no exe at " & Exe
             Return False
@@ -222,6 +242,18 @@ Module ExeRun
         Do
             If WaitForSingleObject(pi.hProcess, WAIT_STEP_MS) = 0 Then Exit Do
             CloseBoxes hDesk, seen, seenCount
+            If lvOn Then
+                CountNewLines outFile
+                If lvLines >= LV_EXE_LINES Then
+                    rFlooded = True
+                    rFloodMs = CLng(GetTickCount64() - t0)
+                    rFloodLines = lvLines
+                    If Trace.IsOn() Then Trace.Log "exe: liveness R8, " & CStr(lvLines) & " lines after " & CStr(rFloodMs) & " ms; the job is ended"
+                    TerminateJobObject hJob, 1
+                    WaitForSingleObject pi.hProcess, 5000
+                    Exit Do
+                End If
+            End If
             If GetTickCount64() - t0 >= TimeoutMs Then
                 rTimedOut = True
                 TerminateJobObject hJob, 1
@@ -235,7 +267,7 @@ Module ExeRun
         Dim kt As LongLong
         Dim ut As LongLong
         GetProcessTimes pi.hProcess, created, ex, kt, ut
-        If Not rTimedOut Then
+        If Not rTimedOut And Not rFlooded Then
             GetExitCodeProcess pi.hProcess, rExit
             ' a box may have opened in the last step
             CloseBoxes hDesk, seen, seenCount
@@ -452,6 +484,33 @@ Module ExeRun
 
     ' ---- what it wrote --------------------------------------------------------------------------
 
+    ' R8: what the exe has added to OutFile since the last call, at most LV_READ_STEP bytes of it, read and its line feeds
+    ' added to lvLines. The file is opened for reading with every kind of sharing and closed again here: one that cannot be
+    ' opened yet (the exe has written nothing) or read is looked at again in the next step.
+    Private Sub CountNewLines(ByVal OutFile As String)
+        Dim h As LongPtr = CreateFileW(StrPtr(OutFile), &H80000000, 7, 0, 3, &H80, 0)
+        If h = -1 Then Exit Sub
+        Dim total As LongLong
+        If GetFileSizeEx(h, total) = 0 Or total <= lvPos Then
+            CloseHandle h
+            Exit Sub
+        End If
+        Dim want As Long = LV_READ_STEP
+        If total - lvPos < CLngLng(want) Then want = CLng(total - lvPos)
+        Dim buf() As Byte
+        ReDim buf(want - 1)
+        Dim got As Long = 0
+        If SetFilePointerEx(h, lvPos, 0, 0) <> 0 Then
+            If ReadFile(h, VarPtr(buf(0)), want, got, 0) = 0 Then got = 0
+        End If
+        CloseHandle h
+        Dim i As Long
+        For i = 0 To got - 1
+            If buf(i) = 10 Then lvLines += 1
+        Next
+        lvPos += got
+    End Sub
+
     ' What the exe wrote, as lines. A file of more than OUT_HEAD_BYTES + OUT_TAIL_BYTES is read as its first
     ' OUT_HEAD_BYTES and its last OUT_TAIL_BYTES, each cut at a line end, and the middle is dropped (a note says
     ' how much): an exe that prints without end (TBMANLIB_Aes under LLVM) writes hundreds of megabytes in the 180 s
@@ -582,12 +641,13 @@ Module ExeRun
 
     Public Function Verdict() As Long
         If Not rStarted Then Return 0
-        If rTimedOut Or rExit <> 0 Or rHaveFault Or rBoxCount > 0 Then Return 6
+        If rTimedOut Or rFlooded Or rExit <> 0 Or rHaveFault Or rBoxCount > 0 Then Return 6
         Return 0
     End Function
 
     Public Function Message() As String
         If Not rStarted Then Return ""
+        If rFlooded Then Return "the exe wrote " & CStr(rFloodLines) & " lines in " & FloodSecs() & " s, and was ended (liveness rule R8)."
         If rTimedOut Then Return "the exe was still running after --run-timeout (" & CStr(rTimeoutMs \ 1000) & " s), and was ended."
         If rExit <> 0 Then Return "the exe exited with code " & ExitText() & "."
         If rHaveFault Then Return "the exe exited with code 0, and the event log records that it faulted."
@@ -600,6 +660,11 @@ Module ExeRun
         Dim r As String = Mid$(P, InStrRev(P, "\") + 1)
         If LCase$(Right$(r, 4)) = ".exe" Then r = Left$(r, Len(r) - 4)
         Return r
+    End Function
+
+    ' rFloodMs in seconds with one decimal ("3.2").
+    Private Function FloodSecs() As String
+        Return CStr(rFloodMs \ 1000) & "." & CStr((rFloodMs Mod 1000) \ 100)
     End Function
 
     Private Function ExitText() As String
@@ -622,7 +687,9 @@ Module ExeRun
     Public Function Text() As String
         If Not rStarted Then Return ""
         Dim b As New JsonBuf
-        If rTimedOut Then
+        If rFlooded Then
+            b.Append "--- exe: wrote " & CStr(rFloodLines) & " lines, ended (liveness rule R8)"
+        ElseIf rTimedOut Then
             b.Append "--- exe: still running after --run-timeout, ended"
         Else
             b.Append "--- exe: exit " & ExitText()
@@ -638,13 +705,14 @@ Module ExeRun
         Return b.Value()
     End Function
 
-    ' The `exe` field of --json: {"file","exitCode","timedOut","dialogs":[{"title","text"}],"fault":{"code","module","offset"}|null,"lines"}.
+    ' The `exe` field of --json: {"file","exitCode","timedOut","dialogs":[{"title","text"}],"fault":{"code","module","offset"}|null,"lines"},
+    ' and "liveness":{"rule":"R8","ms","baseline":"exe start","lines"} when R8 ended the exe (contract 39).
     Public Function JsonField(ByVal Ran As Boolean) As String
         If Not Ran Then Return ",""exe"":null"
         Dim b As New JsonBuf
         Dim i As Long
         b.Append ",""exe"":{""file"":" & Json.Quote(rFile) & ",""started"":" & IIf(rStarted, "true", "false")
-        If rStarted And Not rTimedOut Then b.Append ",""exitCode"":" & CStr(rExit) Else b.Append ",""exitCode"":null"
+        If rStarted And Not rTimedOut And Not rFlooded Then b.Append ",""exitCode"":" & CStr(rExit) Else b.Append ",""exitCode"":null"
         b.Append ",""timedOut"":" & IIf(rTimedOut, "true", "false") & ",""dialogs"":["
         For i = 0 To rBoxCount - 1
             If i > 0 Then b.Append ","
@@ -661,7 +729,9 @@ Module ExeRun
             If i > 0 Then b.Append ","
             b.Append Json.Quote(rLines(i))
         Next
-        b.Append "]}"
+        b.Append "]"
+        If rFlooded Then b.Append ",""liveness"":{""rule"":""R8"",""ms"":" & CStr(rFloodMs) & ",""baseline"":""exe start"",""lines"":" & CStr(rFloodLines) & "}"
+        b.Append "}"
         Return b.Value()
     End Function
 

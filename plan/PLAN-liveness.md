@@ -1,7 +1,9 @@
 # PLAN-liveness: telling within a second or two that the compiler, or a program it runs, is out for the count
 
 Status: a proposal for the owner. Built: R1, R2 and R6 (contract 6), R3 (contract 29), R7 (contract 38, the gap rule
-only: F1 no longer holds, NOTES.md "Liveness R7"). R4 stays unbuilt (the owner).
+only: F1 no longer holds, NOTES.md "Liveness R7"), R5 and R8a (contract 39, NOTES.md "Liveness R5 and R8"). R4 stays
+unbuilt (the owner). R5 was built from StartCompiler's reply on, on the normal debugger connection, not with the early
+connection of section 4 (the owner, 2026-12-14): the load and the setup keep their limits. R8b is not built (the owner).
 Written by r34b from r34a's measurements (`experiments/r34a-liveness/RESUME.md`, trusted) and r34b's own
 (appendix A, logs `experiments/r34a-liveness/logs/r34b-*`). BETA 1010; win32 unless stated, with the key
 signals checked on win64 (appendix A, A5).

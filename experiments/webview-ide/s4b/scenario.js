@@ -23,6 +23,21 @@
 //   bas-only, bas-mixed  (contract 36) on projects/bas-only or bas-mixed: the first round settles with the problems the
 //           .bas holds (none; one in one file)
 //   vbpforms  as vbp, with a .frm and a .ctl in the .vbp: the next compiler's round settles; the tree is logged
+//   procs   (protocol work) 11 BringProcessToFront and 12 TerminateProcess, on a child the scenario starts with 42
+//           CreateProcessAndWait, and on pid 0
+//   savefail  (protocol work) 19 SaveFailedResponse: the project pointed at a folder, then each save the page can start
+//           (fs 8, a build, F5), 10, and 19 unprompted; a box for push 246, if one comes, answered Cancel, then Try
+//           Again with a path that works (none came on BETA 1055)
+//   lang    (protocol work) 37 LiveUpdateLanguage: the language set to de-de by the page's own menu action, then back to
+//           en-gb; the answer, and a round after each (the text of its diagnostics and threads is in the capture)
+//   debugmode  (protocol work) 25 SetDebugMode, sent raw (the page's debugMode is always 0): 1, a round, then 0
+//   shell   (protocol work) 17 Shell and 18 ShellMuted: commands that write a file under --out, raw and through
+//           root.Shell, and a program that does not exist (17's reports come late: the pushes and console lines it
+//           logs fall in the next request's window; shellone gives each request its own)
+//   shellone  (protocol work) the same requests one at a time, each followed by a fence (42 of "cmd /c exit 7"): which
+//           of them report their process in pushes 249/248 and the console; forwards, then reversed
+//   llvmstop  (protocol work) 44 TerminateLlvmCacheServer, with the server of wv-job.mjs's --cache-lease running, then
+//           again with it gone
 // Nothing here waits for silence: each wait is for the event or the page's state that proves the point, and its limit
 // only catches a hang. Every scenario but form and build first waits for the project's first round settled, the
 // licence answer and the page done opening the project. Each ends with flush(): the compiler has answered a request on
@@ -283,6 +298,307 @@ if (scenario === 'build') {
     const got = await tb.readFile(`${tb.out}/${f}`).then((s) => `${s.length} chars`, () => 'missing');
     await tb.log(`file ${f}: ${got}`);
   }
+} else if (scenario === 'procs') {
+  // 11 BringProcessToFront and 12 TerminateProcess (protocol work). The page sends them only from the menu of a row of
+  // its running processes, which push 249 ProcessStarted adds with the child's pid and push 248 ProcessEnded removes.
+  // The child is the scenario's own: 42 CreateProcessAndWait of a ping that runs for 30 s. Each request is followed by
+  // 32 AddinsStateList, which always answers: whether the request had answered by then is logged, and again at the end.
+  // No pid but that child's and 0 is ever sent, and the child's never once it has ended.
+  const first = await ready();
+  const compilers = () => tb.events().filter((m) => m.event === 'compiler').map((m) => m.pid);
+  await page(`(() => {
+    window.__pr = { answers: {}, p42: null };
+    const t0 = performance.now();
+    window.__pr.at = () => Math.round(performance.now() - t0);
+    window.__pr.rec = (key) => (code, payload) => { const b = new Uint8Array(payload ?? new ArrayBuffer(0));
+      window.__pr.answers[key] = { code, bytes: b.length, hex: [...b.slice(0, 16)].map((x) => x.toString(16).padStart(2, "0")).join(" "),
+        i32: b.length >= 4 ? new DataView(b.buffer, b.byteOffset).getInt32(0, true) : null, at: window.__pr.at() }; };
+    window.__pr.rows = () => [...runningProcessesContainer.childNodes].map((e) => ({ pid: e.processId, text: e.textContent }));
+    root.webSocket.request1(RequestCreateProcessAndWait, "ping.exe -n 31 127.0.0.1", (code, payload) => {
+      window.__pr.p42 = { code, at: window.__pr.at(), text: new TextDecoder().decode(new Uint8Array(payload ?? new ArrayBuffer(0)).slice(0, 300)) }; });
+  })()`);
+  const rows = await tb.poll(async () => { const r = await page('window.__pr.rows()'); return r.length ? r : null; }, { timeout: 15000, interval: 50 });
+  if (!rows) throw new Error('procs: no running process row within 15 s of 42');
+  await tb.log(`rows: ${JSON.stringify(rows)} at ${ms()}`);
+  const pid = rows[0].pid;
+  if (rows.length !== 1 || !Number.isInteger(pid) || pid <= 0 || compilers().includes(pid)) throw new Error(`procs: the row's pid ${pid} is not the child alone`);
+  // a request, then 32 after it; logged: its answer as at 32's, the row list then
+  async function send(key, op, p) {
+    await page(`new Promise((done) => {
+      root.webSocket.request1(${op}, intToUint8Array(${p}), window.__pr.rec(${JSON.stringify(key)}));
+      root.webSocket.request0(RequestAddinsStateList, (c) => { window.__pr.answers[${JSON.stringify(key + ' then 32')}] = { code: c, at: window.__pr.at() }; done(); });
+    })`);
+    await tb.log(`${key}: ${JSON.stringify(await page(`({ answer: window.__pr.answers[${JSON.stringify(key)}] ?? null, then32: window.__pr.answers[${JSON.stringify(key + ' then 32')}], rows: window.__pr.rows(), p42: window.__pr.p42 })`))} at ${ms()}`);
+  }
+  // the child is still running: its row is there, and 42 has not answered
+  const still = async () => (await page(`!window.__pr.p42 && window.__pr.rows().some((r) => r.pid === ${pid})`));
+  if (!(await still())) throw new Error('procs: the child ended before 11');
+  await send('11 BringProcessToFront (the child)', 'RequestBringProcessToFront', pid);
+  if (!(await still())) throw new Error('procs: the child ended before 12');
+  await send('12 TerminateProcess (the child)', 'RequestTerminateProcess', pid);
+  // the child gone: its row removed (push 248), and 42's answer
+  const gone = await tb.poll(() => page(`!window.__pr.rows().some((r) => r.pid === ${pid}) && window.__pr.p42`), { timeout: 15000, interval: 50 });
+  await tb.log(`after 12: ${gone ? `row gone, 42 answered ${JSON.stringify(gone)}` : `not both within 15 s: ${JSON.stringify(await page('({ rows: window.__pr.rows(), p42: window.__pr.p42 })'))}`} at ${ms()}`);
+  await send('11 BringProcessToFront (pid 0)', 'RequestBringProcessToFront', 0);
+  await send('12 TerminateProcess (pid 0)', 'RequestTerminateProcess', 0);
+  await flush();
+  await tb.log(`answers at the end: ${JSON.stringify(await page('window.__pr.answers'))}`);
+  const alive = await tb.poll(() => tb.events().find((m) => m.event === 'compilerEnded' && m.pid === first.pid) ?? null, { timeout: 100, interval: 50 });
+  await tb.log(`the compiler ${first.pid}: ${alive ? 'ended' : 'still running'}`);
+} else if (scenario === 'savefail') {
+  // 19 SaveFailedResponse (protocol work): the page sends it only from its box for push 246 SaveFailed, Try Again with
+  // the box's path (i = 2) or Cancel (i = 1, ""). The project is pointed by the page's saveProjectAs (5) at a path
+  // under --out that is a folder. fs 8 SaveProject, Ctrl+S's save, fails there with an answer of its own (code 2 and
+  // GetLastError) and no push, so it is logged once; a save the compiler starts itself sends 246, and a build is
+  // tried as that save. The box is answered by its own buttons.
+  await ready();
+  const outDir = tb.out.replace(/\//g, '\\');
+  const pushes = (since) => tb.events(since).filter((m) => m.event === 'ev' && /root push /.test(text(m))).map((m) => text(m).slice(0, 200));
+  await tb.writeFile(`${tb.out}/blocked.twinproj/keep.txt`, 'x');
+  await page(`(() => {
+    window.__sf = { saves: [] };
+    const t0 = performance.now();
+    window.__sf.at = () => Math.round(performance.now() - t0);
+    window.__sf.box = () => { const i = document.querySelector(".dialogFilePathInput"); if (!i) return null;
+      const c = i.closest(".modalDialogContainer"); return { text: c.innerText.slice(0, 400), input: i.value, buttons: [...c.querySelectorAll(".msgBoxButtons *")].filter((b) => !b.children.length && b.textContent.trim()).map((b) => b.textContent.trim()) }; };
+    window.__sf.press = (caption, path) => { const i = document.querySelector(".dialogFilePathInput"); const c = i.closest(".modalDialogContainer");
+      if (path !== undefined) i.value = path;
+      const b = [...c.querySelectorAll(".msgBoxButtons *")].find((x) => !x.children.length && x.textContent.trim() === caption);
+      if (!b) return false; b.click(); return true; };
+    window.__sf.save = () => { const k = window.__sf.saves.length; window.__sf.saves.push({ sent: window.__sf.at(), answer: null });
+      fs.webSocket.request0(8, (code, payload) => { window.__sf.saves[k].answer = { code, bytes: payload ? payload.byteLength : 0, at: window.__sf.at() }; }); return k; };
+  })()`);
+  await page(`new Promise((done) => root.saveProjectAs(${JSON.stringify(`${outDir}\\blocked.twinproj`)}, done))`);
+  await tb.log(`saveProjectAs (a folder) answered; page path ${JSON.stringify(await page('projectFilePath'))} at ${ms()}`);
+  // fs 8 there: its own answer, no box expected
+  let since = tb.seq();
+  const k0 = await page('window.__sf.save()');
+  await tb.poll(() => page(`window.__sf.saves[${k0}].answer`), { timeout: 15000, interval: 50 });
+  await tb.log(`fs 8 SaveProject (a folder): ${JSON.stringify(await page(`window.__sf.saves[${k0}]`))}; box ${JSON.stringify(await page('window.__sf.box()'))}; pushes ${JSON.stringify(pushes(since))}`);
+  // the page's alert for it, accepted by --answer-dialogs, is in the log; nothing else is open
+  // a build: the box for push 246, or the build's verdict with no box
+  async function build(round) {
+    const s = tb.seq();
+    await page('executeIdeCommand("tbBuild_Start")');
+    const got = await tb.poll(async () => {
+      const box = await page('window.__sf.box()');
+      if (box) return { box };
+      const b = tb.events(s).find((m) => m.event === 'build');
+      return b ? { build: `${b.verdict}: ${b.detail}` } : null;
+    }, { timeout: 60000, interval: 50 });
+    await tb.log(`${round}: ${JSON.stringify(got)}; pushes ${JSON.stringify(pushes(s))} at ${ms()}`);
+    return { got, since: s };
+  }
+  // after a box is answered: the box gone, then the build's verdict or 15 s
+  async function after(round, s) {
+    const gone = await tb.poll(() => page('!window.__sf.box()'), { timeout: 15000, interval: 50 });
+    const b = await tb.poll(() => tb.events(s).find((m) => m.event === 'build') ?? null, { timeout: 15000, interval: 50 });
+    await tb.log(`${round}: box ${gone ? 'gone' : 'still there'}; build ${b ? `${b.verdict}: ${b.detail}` : 'no verdict within 15 s'}; modal dialogs ${await page('modalDialogs.length')}; pushes ${JSON.stringify(pushes(s))} at ${ms()}`);
+  }
+  // A box, whenever one comes: Cancel the first time, Try Again with a path that works the next
+  let boxes = 0;
+  const retry = `${outDir}\\retry.twinproj`;
+  async function answerBox(round, s) {
+    boxes++;
+    if (boxes === 1) await tb.log(`${round}: Cancel pressed: ${await page('window.__sf.press("Cancel")')}`);
+    else await tb.log(`${round}: Try Again pressed with ${retry}: ${await page(`window.__sf.press("Try Again", ${JSON.stringify(retry)})`)}`);
+    await after(round, s);
+  }
+  const fileLen = (f, timeout) => tb.poll(() => tb.readFile(`${tb.out}/${f}`).then((x) => x.length, () => null), { timeout, interval: 100 });
+  // a root request: its answer, or a box, within `timeout`
+  async function rootAsk(what, js, timeout = 5000) {
+    const s = tb.seq();
+    const got = await page(`new Promise((done) => {
+      const end = setTimeout(() => done({ timeout: true }), ${timeout});
+      const poll = setInterval(() => { if (window.__sf.box()) { clearInterval(poll); clearTimeout(end); done({ box: window.__sf.box() }); } }, 100);
+      const ans = (code, payload) => { clearInterval(poll); clearTimeout(end); const b = new Uint8Array(payload ?? new ArrayBuffer(0));
+        done({ code, bytes: b.length, text: new TextDecoder().decode(b.slice(0, 200)) }); };
+      ${js}
+    })`);
+    await tb.log(`${what}: ${JSON.stringify(got)}; pushes ${JSON.stringify(pushes(s))} at ${ms()}`);
+    if (got.box) await answerBox(what, s);
+    return got;
+  }
+  let r = await build('build');
+  if (r.got?.box) await answerBox('build', r.since);
+  // F5: the run's end, or a box
+  since = tb.seq();
+  await page('executeIdeCommand("tbDebug_StartOrContinue")');
+  const f5 = await tb.poll(async () => {
+    const box = await page('window.__sf.box()');
+    if (box) return { box };
+    return tb.events(since).some((m) => m.event === 'ev' && /debugger event stopped_execution/.test(text(m))) ? { stopped: true } : null;
+  }, { timeout: 30000, interval: 50 });
+  await tb.log(`F5: ${JSON.stringify(f5)}; pushes ${JSON.stringify(pushes(since))} at ${ms()}`);
+  if (f5?.box) await answerBox('F5', since);
+  await rootAsk('10 WaitForSaveProjectCompletion (after a failed save)', 'root.webSocket.request0(RequestWaitForSaveProjectCompletion, ans)');
+  // 19 with no failure pending, as the box sends it
+  await rootAsk('19 SaveFailedResponse (1, "") unprompted', 'root.webSocket.request1a(RequestSaveFailedResponse, 1, "", ans)');
+  const unprompted = `${outDir}\\unprompted.twinproj`;
+  await rootAsk(`19 SaveFailedResponse (2, ${unprompted}) unprompted`, `root.webSocket.request1a(RequestSaveFailedResponse, 2, ${JSON.stringify(unprompted)}, ans)`);
+  await tb.log(`file unprompted.twinproj: ${(await fileLen('unprompted.twinproj', 5000)) ?? 'missing after 5 s'}`);
+  if (boxes > 1) await tb.log(`file retry.twinproj: ${(await fileLen('retry.twinproj', 10000)) ?? 'missing after 10 s'}; page path ${JSON.stringify(await page('projectFilePath'))}`);
+  await tb.log(`boxes: ${boxes}`);
+  await flush();
+} else if (scenario === 'lang' || scenario === 'debugmode') {
+  // 37 LiveUpdateLanguage and 25 SetDebugMode (protocol work). The page sends 37 from buildLanguageData, after a
+  // language is picked (getLanguages()'s action: the option, saveIDEOptions, changedIdeOptions); 25 right after
+  // Initialize, only when debugMode is set, which nothing sets. After each, a round of edit-burst.js (a line typed and
+  // deleted): the problems the page holds, and the lines and pushes since the request.
+  await ready();
+  const pushes = (since) => tb.events(since).filter((m) => m.event === 'ev' && /root push /.test(text(m))).map((m) => text(m).slice(0, 200));
+  // the diagnostics' and the thread list's text are read from the --wire capture (probe/decode-app.mjs)
+  async function round(what, since) {
+    // edit-burst.js returns after its last edit, the deletion; the round after it is the one wanted (the burst scenario)
+    await page(await tb.readFile(W + '/edit-burst.js'));
+    const after = tb.seq();
+    const s = await tb.poll(() => tb.events(after).find((m) => m.event === 'settled') ?? null, { timeout: 30000, interval: 50 });
+    const evs = tb.events(since);
+    await tb.log(`${what}: round ${s ? `settled, ${s.problems} problem(s) in ${s.files} file(s)` : 'none settled in 30 s'}; pushes ${JSON.stringify(pushes(since))}; console ${JSON.stringify(evs.filter((m) => m.event === 'console').map((m) => text(m).slice(0, 160)).slice(0, 20))}; events ${evs.length} at ${ms()}`);
+  }
+  const ask = async (what, js) => {
+    const since = tb.seq();
+    const r = await page(`new Promise((done) => {
+      const end = setTimeout(() => done({ timeout: true }), 15000);
+      const ans = (code, payload) => { clearTimeout(end); const b = new Uint8Array(payload ?? new ArrayBuffer(0));
+        done({ code, bytes: b.length, text: new TextDecoder().decode(b.slice(0, 200)) }); };
+      ${js}
+    })`);
+    await tb.log(`${what}: ${JSON.stringify(r)} at ${ms()}`);
+    return since;
+  };
+  await round('before', tb.seq());
+  if (scenario === 'lang') {
+    await tb.log(`languages: ${JSON.stringify(await page('getLanguages().map((l) => l.name)'))}; option ${JSON.stringify(await page('liveIDEOptions["language"] ?? null'))}`);
+    // the page's own path: the menu action, whose 37 the page answers itself; the answer is caught by wrapping request1
+    const pick = async (code) => {
+      const since = tb.seq();
+      const r = await page(`new Promise((done) => {
+        const ws = root.webSocket; const orig = ws.request1; const end = setTimeout(() => { ws.request1 = orig; done({ timeout: true, sent: !!window.__l37 }); }, 15000);
+        window.__l37 = null;
+        ws.request1 = function (op, data, cb) {
+          if (op !== RequestLiveUpdateLanguage) return orig.apply(this, arguments);
+          ws.request1 = orig;
+          window.__l37 = { bytes: new TextEncoder().encode(data).length, menu: JSON.parse(data).MenuCaptionFile };
+          return orig.call(this, op, data, (code, payload) => { clearTimeout(end); done({ code, bytes: payload ? payload.byteLength : 0, sent: window.__l37 }); if (cb) cb(code, payload); });
+        };
+        const l = getLanguages().find((x) => customLanguages.find((c) => c.friendlyName === x.name)?.name.toLowerCase() === ${JSON.stringify(code)});
+        if (!l) { ws.request1 = orig; clearTimeout(end); done({ noLanguage: true }); return; }
+        l.action();
+      })`);
+      await tb.log(`37 via the ${code} menu action: ${JSON.stringify(r)}; File menu now ${JSON.stringify(await page('rootMenuFile.innerText'))} at ${ms()}`);
+      return since;
+    };
+    await round('after de-de', await pick('de-de'));
+    await round('after en-gb', await pick('en-gb'));
+  } else {
+    await round('after 25 (1)', await ask('25 SetDebugMode (1)', 'root.webSocket.request1a(RequestSetDebugMode, 1, "", ans)'));
+    await round('after 25 (0)', await ask('25 SetDebugMode (0)', 'root.webSocket.request1a(RequestSetDebugMode, 0, "", ans)'));
+  }
+  await flush();
+} else if (scenario === 'shell') {
+  // 17 Shell and 18 ShellMuted (protocol work). The page sends them only through root.Shell(command, muted): 18 for
+  // Open Project Folder and Open Build Folder, 17 for a link, after asking the host to let the compiler take the
+  // foreground. Each command writes a file under --out: the file with its text is the proof that the process ran.
+  // Each is sent raw with a callback that records any answer, and once through root.Shell itself; then 32
+  // AddinsStateList, which always answers: whether the request had answered by then is logged. The running-process
+  // pushes (249, 248) that came for each are logged too.
+  await ready();
+  const outDir = tb.out.replace(/\//g, '\\');
+  await page(`(() => {
+    window.__sh = { answers: {} };
+    const t0 = performance.now();
+    window.__sh.at = () => Math.round(performance.now() - t0);
+    window.__sh.rec = (key) => (code, payload) => { const b = new Uint8Array(payload ?? new ArrayBuffer(0));
+      window.__sh.answers[key] = { code, bytes: b.length, text: new TextDecoder().decode(b.slice(0, 200)), hex: [...b.slice(0, 16)].map((x) => x.toString(16).padStart(2, "0")).join(" "), at: window.__sh.at() }; };
+  })()`);
+  const cmdFor = (tag) => `cmd.exe /c (echo proto${tag}& cd& echo %TEMP%)> "${outDir}\\shell${tag}.txt"`;
+  const written = (tag) => tb.readFile(`${tb.out}/shell${tag}.txt`).then((s) => (s.trim() ? s : null), () => null);
+  async function shell(key, tag, js) {
+    const since = tb.seq();
+    await page(js);
+    await tb.log(`${key}: sent at ${ms()}`);
+    const got = tag ? await tb.poll(() => written(tag), { timeout: 15000, interval: 100 }) : null;
+    if (tag) await tb.log(`${key}: ${got ? `shell${tag}.txt ${JSON.stringify(got.trim().split(/\r?\n/))}` : `no shell${tag}.txt within 15 s`} at ${ms()}`);
+    await page(`new Promise((done) => root.webSocket.request0(RequestAddinsStateList, (c) => { window.__sh.answers[${JSON.stringify(`${key} then 32`)}] = { code: c, at: window.__sh.at() }; done(); }))`);
+    const pushes = tb.events(since).filter((m) => m.event === 'ev' && /root push Process/.test(text(m))).map(text);
+    await tb.log(`${key}: ${JSON.stringify(await page(`({ answer: window.__sh.answers[${JSON.stringify(key)}] ?? null, then32: window.__sh.answers[${JSON.stringify(`${key} then 32`)}] })`))}; process pushes ${JSON.stringify(pushes)} at ${ms()}`);
+  }
+  await shell('18 ShellMuted (raw)', '18', `root.webSocket.request1(RequestShellMuted, ${JSON.stringify(cmdFor('18'))}, window.__sh.rec("18 ShellMuted (raw)"))`);
+  await shell('17 Shell (raw)', '17', `root.webSocket.request1(RequestShell, ${JSON.stringify(cmdFor('17'))}, window.__sh.rec("17 Shell (raw)"))`);
+  await shell('18 through root.Shell(c, true)', '18p', `root.Shell(${JSON.stringify(cmdFor('18p'))}, true)`);
+  await shell('17 through root.Shell(c, false)', '17p', `root.Shell(${JSON.stringify(cmdFor('17p'))}, false)`);
+  await shell('17 Shell (no such program)', null, `root.webSocket.request1(RequestShell, "proto-no-such-program-17.exe", window.__sh.rec("17 Shell (no such program)"))`);
+  await shell('18 ShellMuted (no such program)', null, `root.webSocket.request1(RequestShellMuted, "proto-no-such-program-18.exe", window.__sh.rec("18 ShellMuted (no such program)"))`);
+  await flush();
+  await tb.log(`answers at the end: ${JSON.stringify(await page('window.__sh.answers'))}`);
+  await pageConsole();
+} else if (scenario === 'shellone') {
+  // Which of 17 and 18 report their process (push 249/248, the console's [SHELL] lines): each request alone, then a
+  // fence, 42 CreateProcessAndWait of "cmd /c exit 7", which reports itself ("exited with code 7"). The root channel
+  // is in order, so what the request caused before the fence's own lines is the request's. Wait: the request's file
+  // (where it writes one), then the fence's answer and its console line. The sequence runs forwards, then reversed.
+  await ready();
+  const outDir = tb.out.replace(/\//g, '\\');
+  const lines = () => page(`${CONSOLE}.lines`);
+  const cmdFor = (tag) => `cmd.exe /c (echo proto${tag})> "${outDir}\\one${tag}.txt"`;
+  const written = (tag) => tb.readFile(`${tb.out}/one${tag}.txt`).then((s) => (s.trim() ? s : null), () => null);
+  const steps = [
+    ['18 raw', '18', (c) => `root.webSocket.request1(RequestShellMuted, ${JSON.stringify(c)}, () => { window.__one = "answered"; })`],
+    ['17 raw', '17', (c) => `root.webSocket.request1(RequestShell, ${JSON.stringify(c)}, () => { window.__one = "answered"; })`],
+    ['18 root.Shell', '18p', (c) => `root.Shell(${JSON.stringify(c)}, true)`],
+    ['17 root.Shell', '17p', (c) => `root.Shell(${JSON.stringify(c)}, false)`],
+    ['17 no such program', null, () => 'root.webSocket.request1(RequestShell, "proto-no-such-17.exe", () => { window.__one = "answered"; })'],
+    ['18 no such program', null, () => 'root.webSocket.request1(RequestShellMuted, "proto-no-such-18.exe", () => { window.__one = "answered"; })'],
+  ];
+  let n = 0;
+  for (const [pass, list] of [['forwards', steps], ['reversed', [...steps].reverse()]]) {
+    for (const [key, tag0, js] of list) {
+      const tag = tag0 && `${tag0}-${++n}`;
+      const before = (await lines()).length;
+      const since = tb.seq();
+      await page(`window.__one = null; ${js(tag ? cmdFor(tag) : '')}`);
+      const file = tag ? await tb.poll(() => written(tag), { timeout: 15000, interval: 100 }) : null;
+      const fence = await page(`new Promise((done) => { const end = setTimeout(() => done("no answer in 15 s"), 15000);
+        root.webSocket.request1(RequestCreateProcessAndWait, "cmd.exe /c exit 7", (c) => { clearTimeout(end); done(c); }); })`);
+      const fenced = await tb.poll(async () => { const l = (await lines()).slice(before); return l.some((x) => /exited with code 7/.test(x)) ? l : null; }, { timeout: 15000, interval: 100 });
+      const evs = tb.events(since).filter((m) => m.event === 'ev' && /root push Process/.test(text(m))).map(text);
+      await tb.log(`${pass} ${key}: file ${tag ? (file ? 'written' : 'NOT written in 15 s') : '-'}; answer ${JSON.stringify(await page('window.__one'))}; fence ${JSON.stringify(fence)}; console ${JSON.stringify(fenced ?? 'no fence line in 15 s')}; pushes ${JSON.stringify(evs)} at ${ms()}`);
+    }
+  }
+  await flush();
+} else if (scenario === 'llvmstop') {
+  // 44 TerminateLlvmCacheServer (protocol work). The page sends it before a compiler restart: Restart and Flush LLVM
+  // Cache, Restart with Alt held, and an options change that asks for it. wv-job.mjs's --cache-lease holds a lease on
+  // the install's cache server for the whole run (its holder stays registered, so the server cannot end by itself) and
+  // writes <out>/cache-server: {serverPid, started}. 44 is sent with the server running; then the server's process is
+  // looked for with 42 CreateProcessAndWait of tasklist until it is gone (a wall limit of 30 s catches a server 44 did
+  // not end); then 44 again, with no server of ours. After each, 32, and the compiler's state.
+  const current = await ready();
+  const lease = JSON.parse(await tb.readFile(`${tb.out}/cache-server`));
+  await tb.log(`lease: ${JSON.stringify(lease)}`);
+  const tasklist = (filter) => page(`new Promise((done) => root.webSocket.request1(RequestCreateProcessAndWait, ${JSON.stringify(`tasklist /FI "${filter}" /NH`)}, (c, p) => done(new TextDecoder().decode(new Uint8Array(p ?? new ArrayBuffer(0))).trim())))`);
+  const alive = async () => /twinBASIC_win64\.exe/i.test(await tasklist(`PID eq ${lease.serverPid}`));
+  await tb.log(`server ${lease.serverPid} before 44: ${(await alive()) ? 'running' : 'not running'}; twinBASIC_win64.exe: ${JSON.stringify(await tasklist('IMAGENAME eq twinBASIC_win64.exe'))}`);
+  async function send44(key) {
+    const r = await page(`new Promise((done) => {
+      const end = setTimeout(() => done({ timeout: true }), 15000);
+      root.webSocket.request0(RequestTerminateLlvmCacheServer, (code, payload) => { clearTimeout(end); const b = new Uint8Array(payload ?? new ArrayBuffer(0));
+        done({ code, bytes: b.length, hex: [...b.slice(0, 16)].map((x) => x.toString(16).padStart(2, "0")).join(" ") }); });
+    })`);
+    await tb.log(`${key}: ${JSON.stringify(r)} at ${ms()}`);
+    const c32 = await page('new Promise((done) => { const end = setTimeout(() => done("no answer in 15 s"), 15000); root.webSocket.request0(RequestAddinsStateList, (c) => { clearTimeout(end); done(c); }); })');
+    await tb.log(`${key}: then 32 answered ${JSON.stringify(c32)} at ${ms()}`);
+  }
+  await send44('44 TerminateLlvmCacheServer (server running)');
+  const gone = await tb.poll(async () => ((await alive()) ? null : true), { timeout: 30000, interval: 200 });
+  await tb.log(`server ${lease.serverPid}: ${gone ? 'gone' : 'still running 30 s after 44'} at ${ms()}`);
+  await tb.log(`twinBASIC_win64.exe now: ${JSON.stringify(await tasklist('IMAGENAME eq twinBASIC_win64.exe'))}`);
+  await send44('44 TerminateLlvmCacheServer (again)');
+  const ended = tb.events().find((m) => m.event === 'compilerEnded' && m.pid === current.pid);
+  await tb.log(`the compiler ${current.pid}: ${ended ? `ended ${JSON.stringify(ended)}` : 'still running'}`);
+  if (!ended) await flush();
+  await pageConsole();
 } else if (/^raw\d+$/.test(scenario)) {
   // An opcode with no call site in main.js (9, 10, 16, 21), sent bare on the page's root socket: the answer, or what
   // becomes of the compiler and its connection.

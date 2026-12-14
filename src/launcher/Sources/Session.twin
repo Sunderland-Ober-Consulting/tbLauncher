@@ -159,13 +159,34 @@ Module Session
     Private lvStopTicks As LongLong
     ' R7 (contract 38): an LLVM build's setBuildProgress events come about every 110 ms until the one with percent10
     ' -10, which ends that part of the build (the linker's part follows with none). Between its first event and that
-    ' one, LV_LLVM_GAP_MS with no event ends the build's wait. On BETA 1055 the largest gap in 160 builds, 80 of them
-    ' beside Warden's system load, was 428 ms (NOTES.md, "Liveness R7").
-    Private Const LV_LLVM_GAP_MS As Long = 2000
+    ' one, LV_LLVM_GAP_MS with no event ends the build's wait. On BETA 1055 the largest gap in 160 builds of small projects,
+    ' 80 of them beside Warden's system load, was 428 ms (NOTES.md, "Liveness R7"); contract 38's 2 s. A 120-sample VBCCR18
+    ' batch built alone has gaps of 2.5 s (win32) and 3.5 s (win64) on its first build, so 2 s ended healthy builds:
+    ' contract 39 has 10 s, about three times that (NOTES.md, "Liveness R5 and R8"). The build limit (10 s by default)
+    ' also runs from doBuild, so under the defaults the limit ends a stalled LLVM build first; R7 ends one sooner only
+    ' under a longer build limit.
+    Private Const LV_LLVM_GAP_MS As Long = 10000
     Private Const LV_SLICE_MS As Long = 100             ' R7: the build's wait in slices of this
     Private Const LV_LAG_MS As Long = 500               ' R7: a slice this much later than asked is not judged
     Private lvProgTicks As LongLong      ' R7: the latest setBuildProgress event of this build; 0 when none
     Private lvProgEnded As Boolean       ' R7: the event with percent10 -10 was read
+    ' R5 (contract 39): from StartCompiler's reply on, a `threads` request on the debugger channel every LV_HB_MS
+    ' (LvHbProc). Any frame on that channel, or LV_FROZEN_CPU_MS of CPU time gained by the compiler, shows it alive; a
+    ' compiler that shows neither for LV_FROZEN_MS is frozen, and the wait it is in (compile, licence, build, run: those
+    ' that set lvHbJudge) ends as its limit would. A flood starves the channel but uses CPU; a spin answers; an idle
+    ' compiler (licence, LLVM build) answers: every reply came in under 1 ms in about 200 requests (plan R5).
+    Private Const LV_HB_MS As Long = 250
+    Private Const LV_FROZEN_MS As Long = 1000
+    Private Const LV_FROZEN_CPU_MS As Long = 20
+    Private lvHbTimer As LongPtr
+    Private lvHbSeq As Long              ' R5: the next request's seq (from 1000: the page's own are small)
+    Private lvHbAlive As LongLong        ' R5: the latest sign of life: a debugger frame, or CPU gained
+    Private lvHbFresh As Boolean         ' R5: a frame came since the last tick: the CPU baseline is taken again
+    Private lvHbCpu As Long              ' R5: the compiler's CPU time at the baseline; -1 when Windows gave none
+    Private lvHbTick As LongLong         ' R5: the last tick, to tell a late one (this process was not running)
+    Private lvHbJudge As Boolean         ' R5: the wait running now ends on a verdict
+    Private lvFrozen As Boolean          ' R5: the verdict was given
+    Private lvHbOff As Boolean           ' R5: no verdict in this run (the llvm-stall test hook fired)
 
     Private Const RK_NONE As Long = 0
     Private Const RK_PREINIT As Long = 1
@@ -469,6 +490,15 @@ Module Session
         lvLastOut = 0
         If lvTimer <> 0 Then KillTimer 0, lvTimer
         lvTimer = 0
+        LvHbStop
+        lvHbSeq = 1000
+        lvHbAlive = 0
+        lvHbFresh = False
+        lvHbCpu = -1
+        lvHbTick = 0
+        lvHbJudge = False
+        lvFrozen = False
+        lvHbOff = False
         lvStopEvent = ""
         lvStopText = ""
         lvStopTicks = 0
@@ -593,7 +623,9 @@ Module Session
         waitingFor = "the compile"
         If Not CompileDone.IsDone() Then
             If Trace.IsOn() Then Trace.Log "run compile begin"
+            lvHbJudge = lvOn
             ok = CompileWait()
+            lvHbJudge = False
             If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(CompileDone.IsDone())
             If rFailed Then Exit Sub
             If Not ok And Not CompileDone.IsDone() Then
@@ -724,7 +756,9 @@ Module Session
         Do
             Dim left As Long = oTimeoutMs - ElapsedMs(t0)
             If left <= 0 Then Return False
-            If Wait(IIf(left < CPU_CHECK_MS, left, CPU_CHECK_MS)) Then Return True
+            Dim stopped As Boolean = Wait(IIf(left < CPU_CHECK_MS, left, CPU_CHECK_MS))
+            If lvFrozen Then Return False
+            If stopped Then Return True
             Dim cpu As Long = CompilerCpuMs()
             If Trace.IsOn() Then Trace.Log "run compile cpu " & CStr(cpu) & " ms, " & CStr(CompileDone.PublishEvents()) & " publishes so far"
             If lvOn Then
@@ -764,7 +798,7 @@ Module Session
     Private Function NeverSettledMessage() As String
         Dim m As String = "no finished compile within " & CStr(oTimeoutMs) & " ms (" & CompileDone.PendingText() & ")"
         If lvRule = "R3" Then m = m & "; the compiler used " & CStr(lvMs) & " ms of CPU without publishing" & LvSuffix("R3")
-        Return m
+        Return m & LvFrozenText()
     End Function
 
     Private Function PortOf(ByVal Ch As Long) As Long
@@ -786,9 +820,10 @@ Module Session
         Dim ok As Boolean
         ' a phase the run stopped in (a failure, a limit) ends here, where the waiting ends
         PhaseCloseAll
+        LvHbStop
         ' (a case that never answered keeps the compiler's main thread busy, so Shutdown would hang: the job ends it;
-        ' so does a build that R7 ended, whose compiler stopped reporting)
-        If Not rFailed And phase = PH_END And chOpen(ccRoot) And Not tStalled And lvRule <> "R7" Then
+        ' so does a build that R7 ended, whose compiler stopped reporting, and a compiler R5 found frozen)
+        If Not rFailed And phase = PH_END And chOpen(ccRoot) And Not tStalled And lvRule <> "R7" And Not lvFrozen Then
             Dim frame() As Byte = Codec.BuildRequest(9, NextId(ccRoot), shNone, 0, 0, noBytes, noBytes)
             ok = WebSocket.SendBinary(chId(ccRoot), frame, Codec.ByteCount(frame))
             If ok Then
@@ -1202,6 +1237,11 @@ Oops:
         If ch < 0 Then Exit Sub
         If phase = PH_END Then Exit Sub
         RunClockCheck
+        If ch = ccDebugger Then
+            ' R5: a frame on the debugger channel is a sign of life (LvHbProc takes the CPU baseline again at its next tick)
+            lvHbAlive = Proc.NowTicks()
+            lvHbFresh = True
+        End If
         Dim frame() As Byte = Codec.Slice(Data, 0, Length)
         If ch = ccRoot Or ch = ccFs Then
             BinaryFrame ch, frame, Length
@@ -1348,6 +1388,12 @@ Oops:
                 End If
                 Mark "StartCompiler reply"
                 LvProgress "StartCompiler reply"
+                If lvOn Then LvHbStart
+                If Environ$("TBLAUNCH_TEST_END_COMPILER") = "freeze-compile" Then
+                    ' test aid (NOTES.md, "Liveness R5"), with liveness on or off: the compiler suspended here
+                    If Trace.IsOn() Then Trace.Log "test hook: the compiler suspended at StartCompiler's reply"
+                    Proc.TestSuspend cp
+                End If
                 startReplied = True
                 StageCheck
             Case RK_PACKAGE
@@ -1549,6 +1595,9 @@ Oops:
                 ' test aid (NOTES.md, "Liveness R7"): the compiler suspended at its first progress event
                 If Trace.IsOn() Then Trace.Log "test hook: the compiler suspended"
                 Proc.TestSuspend cp
+                ' the hook stands for a stalled LLVM build, whose compiler goes on answering: R5 is left out of the run,
+                ' or it would find the suspended compiler frozen before R7's gap (contract 39)
+                lvHbOff = True
             End If
         ElseIf It.Name = "clearDebugConsole" Then
             ' Debug.Cls (PROTOCOL-verified.md: a bodiless event between the outputs around it)
@@ -1751,6 +1800,72 @@ Oops:
 Oops:
         Guard.Die "the liveness timer procedure (Session.twin)"
     End Sub
+
+    ' R5: the heartbeat starts at StartCompiler's reply (liveness on only), and the clock of the latest sign of life with it.
+    Private Sub LvHbStart()
+        If lvHbTimer <> 0 Then Exit Sub
+        lvHbAlive = Proc.NowTicks()
+        lvHbTick = lvHbAlive
+        lvHbFresh = True
+        lvHbTimer = SetTimer(0, 0, LV_HB_MS, AddressOf LvHbProc)
+    End Sub
+
+    Private Sub LvHbStop()
+        If lvHbTimer <> 0 Then
+            KillTimer 0, lvHbTimer
+            lvHbTimer = 0
+        End If
+    End Sub
+
+    ' R5's tick. Windows calls this, so it handles its own errors (Guard.twin). A timer message comes only when no other
+    ' message is waiting, so every frame that had arrived is read by now. A tick LV_LAG_MS or more late gives no verdict:
+    ' this process was not running, and the clock starts again. Otherwise the compiler's CPU time is read: LV_FROZEN_CPU_MS
+    ' gained since the baseline is a sign of life; LV_FROZEN_MS since the latest sign, in a wait that judges, is the verdict.
+    ' Then the next request goes out. Nothing is sent or judged while the cases of --tests run (they use the channel) or
+    ' between the stages (PH_END).
+    Private Sub LvHbProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        On Error GoTo Oops
+        If rFailed Or lvFrozen Then
+            KillTimer 0, TimerId
+            If TimerId = lvHbTimer Then lvHbTimer = 0
+            Exit Sub
+        End If
+        Dim late As Boolean = ElapsedMs(lvHbTick) >= LV_HB_MS + LV_LAG_MS
+        lvHbTick = Proc.NowTicks()
+        If phase <> PH_COMPILE And phase <> PH_BUILD Then Exit Sub
+        If Not chOpen(ccDebugger) Then Exit Sub
+        Dim cpu As Long = CompilerCpuMs()
+        If late Then
+            lvHbAlive = lvHbTick
+            lvHbFresh = True
+        End If
+        If lvHbFresh Or cpu < 0 Or lvHbCpu < 0 Then
+            lvHbFresh = False
+            lvHbCpu = cpu
+        ElseIf cpu - lvHbCpu >= LV_FROZEN_CPU_MS Then
+            lvHbAlive = lvHbTick
+            lvHbCpu = cpu
+        ElseIf lvHbJudge And Not lvHbOff And ElapsedMs(lvHbAlive) >= LV_FROZEN_MS Then
+            Dim silent As Long = ElapsedMs(lvHbAlive)
+            If Trace.IsOn() Then Trace.Log "liveness R5: nothing on the debugger channel for " & CStr(silent) & " ms, and " & CStr(cpu - lvHbCpu) & " ms of CPU gained"
+            LvFire "R5", silent, "debugger frame", "", ""
+            lvFrozen = True
+            KillTimer 0, TimerId
+            If TimerId = lvHbTimer Then lvHbTimer = 0
+            If inRun Then WebSocket.StopLoop
+            Exit Sub
+        End If
+        If WebSocket.SendText(chId(ccDebugger), "{""seq"":" & CStr(lvHbSeq) & ",""type"":""request"",""command"":""threads"",""arguments"":{}}") Then lvHbSeq += 1
+        Exit Sub
+Oops:
+        Guard.Die "the liveness heartbeat (Session.twin)"
+    End Sub
+
+    ' "; the compiler answered nothing ... (liveness rule R5)" after a stage's message, when R5 ended it; else "".
+    Private Function LvFrozenText() As String
+        If lvRule <> "R5" Then Return ""
+        Return "; the compiler sent nothing on the debugger channel for " & Harness.SecText(lvMs) & " s, no answer to a heartbeat request included, and gained less than " & CStr(LV_FROZEN_CPU_MS) & " ms of CPU time (liveness rule R5)"
+    End Function
 
     ' The "liveness" member of the run object, when a rule ended a stage: {rule, ms, baseline[, event][, text]}.
     Private Function LivenessJson() As String
@@ -2275,7 +2390,9 @@ Oops:
             waitingFor = "the licence result (root push 250)"
             PhaseBegin "licence"
             If Trace.IsOn() Then Trace.Log "run build: waiting for the licence result"
+            lvHbJudge = lvOn And Not ForTests
             ok = Wait(Harness.LicenceMs())
+            lvHbJudge = False
             If rFailed Then Return False
             If bCrashed Then
                 phase = PH_END
@@ -2289,7 +2406,11 @@ Oops:
                     rMessage = "cannot run the tests: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s"
                 Else
                     rExit = 5
-                    rMessage = "cannot build: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s, so no build was asked for"
+                    If lvFrozen Then
+                        rMessage = "cannot build: the compiler stopped answering before it answered the licence key's validation, so no build was asked for" & LvFrozenText()
+                    Else
+                        rMessage = "cannot build: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s, so no build was asked for"
+                    End If
                 End If
                 Return False
             End If
@@ -2352,10 +2473,18 @@ Oops:
             If Trace.IsOn() Then Trace.Log "test hook: TerminateProcess on the compiler"
             Proc.TestTerminate cp
         End If
+        If hook = "freeze-build" Then
+            ' test aid (NOTES.md, "Liveness R5"): the compiler suspended right after doBuild went out
+            If Trace.IsOn() Then Trace.Log "test hook: the compiler suspended after doBuild"
+            Proc.TestSuspend cp
+        End If
+        lvHbJudge = lvOn
         ok = BuildWait()
+        lvHbJudge = False
         If rFailed Then Exit Sub
-        If lvRule = "R7" Then
-            ' the build's wait ended by R7: nothing more is waited for, and FinishBuild gives exit 5
+        If lvRule = "R7" Or lvFrozen Then
+            ' the build's wait ended by R7 or R5: nothing more is waited for, and FinishBuild gives exit 5 (a run's
+            ' FinishBuild gives exit 3 when the Executing line had not come)
         ElseIf oRun And ConsoleStore.ExecSeen() Then
             ' the procedure is running: RunWait below waits for it, not for the reply or push 236
             bStage = BS_RUN
@@ -2378,7 +2507,7 @@ Oops:
             ok = Wait(BuildLeftMs(PUSH_SETTLE_MS))
             If rFailed Then Exit Sub
         End If
-        If oRun Then
+        If oRun And Not lvFrozen Then
             If HasSuccessLine() Then
                 RunWait
                 If rFailed Then Exit Sub
@@ -2655,8 +2784,13 @@ Oops:
             If left <= 0 Then Return False
             Dim slice As Long = IIf(left < LV_SLICE_MS, left, LV_SLICE_MS)
             Dim t0 As LongLong = Proc.NowTicks()
-            If Wait(slice) Then Return True
+            Dim stopped As Boolean = Wait(slice)
+            If lvFrozen Then Return False
+            If stopped Then Return True
             If rFailed Or bCrashed Then Return False
+            ' the limit, once passed, is the verdict: R7 is not judged after it (its gap and the limit can both pass in
+            ' the same last slice, and the limit is the older rule)
+            If BuildLeftMs(0) <= 0 Then Return False
             If lvProgTicks <> 0 And Not lvProgEnded And ElapsedMs(t0) < slice + LV_LAG_MS Then
                 Dim gap As Long = ElapsedMs(lvProgTicks)
                 If gap >= LV_LLVM_GAP_MS Then
@@ -2721,15 +2855,22 @@ Oops:
             If BuildLeftMs(0) < bExecWaitMs Then bExecWaitMs = BuildLeftMs(0)
         End If
         bWaitT0 = t0
+        lvHbJudge = lvOn
         Do While Not ConsoleStore.ExecSeen()
             If ElapsedMs(t0) >= bExecWaitMs Then Exit Do
-            If bCrashed Then Exit Do
+            If bCrashed Or lvFrozen Then Exit Do
             ok = Wait(100)
             If rFailed Then Exit Sub
         Loop
         If Not ConsoleStore.ExecSeen() Then
-            If lvR6 And Not bCrashed Then LvFire "R6", ElapsedMs(bOkTicks), "success line", "", ""
+            lvHbJudge = False
+            If lvR6 And Not bCrashed And Not lvFrozen Then LvFire "R6", ElapsedMs(bOkTicks), "success line", "", ""
             Exit Sub
+        End If
+        If Environ$("TBLAUNCH_TEST_END_COMPILER") = "freeze-run" Then
+            ' test aid (NOTES.md, "Liveness R5"): the compiler suspended at the Executing line
+            If Trace.IsOn() Then Trace.Log "test hook: the compiler suspended at the Executing line"
+            Proc.TestSuspend cp
         End If
         tExec = bExecTicks
         ' for a run, the build ends at the Executing line, and the procedure's run starts there
@@ -2743,6 +2884,11 @@ Oops:
                 LvFire "R2", MsLong(bExecTicks, lvStopTicks), "Executing line", lvStopEvent, lvStopText
                 Exit Do
             End If
+            If lvFrozen Then
+                ' R5: the compiler is frozen; the run is over as at its limit
+                bRunTimedOut = True
+                Exit Do
+            End If
             If ElapsedMs(bLastOut) >= oQuietMs Then Exit Do
             If ElapsedMs(tExec) >= oRunTimeoutMs Then
                 bRunTimedOut = True
@@ -2751,6 +2897,7 @@ Oops:
             ok = Wait(100)
             If rFailed Then Exit Sub
         Loop
+        lvHbJudge = False
         Mark "run done"
         ' the quiet stretch the wait ended in: from the later of the Executing line and the last output
         Dim tQuiet As LongLong = bExecTicks
@@ -2895,6 +3042,8 @@ Oops:
             rExit = 3
             If lvRule = "R6" Then
                 rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build's success line" & LvSuffix("R6")
+            ElseIf lvRule = "R5" Then
+                rMessage = "no [RunAfterBuild] procedure ran: the compiler stopped answering before the console had a ""[BUILD] Executing"" line" & LvFrozenText()
             Else
                 rMessage = "no [RunAfterBuild] procedure ran: the console has no ""[BUILD] Executing"" line " & Harness.SecText(bExecWaitMs) & " s after the build"
             End If
@@ -2916,6 +3065,8 @@ Oops:
                 Dim how As String = lvEvent
                 If Len(lvText) > 0 Then how = how & ": " & lvText
                 rMessage = "the procedure ended before it returned (" & how & "; liveness rule R2); what it printed is printed all the same"
+            ElseIf lvRule = "R5" Then
+                rMessage = "the procedure did not return: the compiler stopped answering while it ran" & LvFrozenText() & "; what it printed is printed all the same"
             Else
                 rMessage = "the procedure ended before it returned (End, or an error that ended the run), or it was still running and silent after " & CStr(oQuietMs) & " ms; what it printed is printed all the same"
             End If
@@ -3108,6 +3259,8 @@ Oops:
             rMessage = bCloseText
         ElseIf lvRule = "R7" Then
             rMessage = "the build started and reported nothing for " & Harness.SecText(lvMs) & " s after its last LLVM progress event" & LvSuffix("R7")
+        ElseIf lvRule = "R5" Then
+            rMessage = "the compiler stopped answering during the build" & LvFrozenText()
         ElseIf Not bReplied Then
             If BuildLogRule.LogStarted() Then
                 rMessage = "the build started and reported nothing for " & Harness.SecText(Harness.BuildMs()) & " s"

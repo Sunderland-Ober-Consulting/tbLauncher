@@ -40,6 +40,17 @@ const MAIN = `Module Startup
             Case "msgbox"
                 MsgBox "hello box", vbOKOnly, "Title One"
                 TbRun.Out "after box"
+            Case "flood"
+                Dim i As Long
+                Do
+                    i = i + 1
+                    TbRun.Out "line " & CStr(i)
+                Loop
+            Case "many"
+                Dim k As Long
+                For k = 1 To 19999
+                    TbRun.Out "line " & CStr(k)
+                Next
         End Select
     End Sub
 
@@ -54,8 +65,9 @@ End Module
 if (!existsSync(path.join(proj, "Settings"))) {
   mkdirSync(path.join(proj, "Sources"), { recursive: true });
   copyFileSync(path.join(DOCS, "bugs", "filed", "llvm-unhandled-error-crash", "src", "Settings"), path.join(proj, "Settings"));
-  writeFileSync(path.join(proj, "Sources", "Startup.twin"), MAIN.replace(/\n/g, "\r\n"));
 }
+// written every time, so that a project left by an older version of this check gets the cases added since
+writeFileSync(path.join(proj, "Sources", "Startup.twin"), MAIN.replace(/\n/g, "\r\n"));
 const NT_AV = -1073741819;
 
 const cases = [
@@ -65,6 +77,11 @@ const cases = [
   { name: "error-llvm", env: "error", llvm: true, exit: 6, exe: { exitCode: NT_AV, lines: ["before error"], boxes: 1, fault: true, title: /_TB_ERROR_HANDLER|Run-time error/ } },
   { name: "hang", env: "hang", args: ["--run-timeout", "5"], exit: 6, exe: { timedOut: true, lines: ["hanging"], boxes: 0, fault: false }, maxMs: 40000 },
   { name: "msgbox", env: "msgbox", exit: 6, exe: { exitCode: 0, lines: ["after box"], boxes: 1, fault: false, title: /^Title One$/, text: /^hello box$/ } },
+  // liveness R8 (contract 39): 20,000 lines end the exe, well before the exe run limit (10 s); with --liveness off the
+  // limit ends it; 19,999 lines are a healthy run
+  { name: "flood", env: "flood", exit: 6, exe: { timedOut: false, exitCode: null, minLines: 20000, boxes: 0, fault: false, r8: true }, maxMs: 30000 },
+  { name: "flood-off", env: "flood", args: ["--liveness", "off"], exit: 6, exe: { timedOut: true, minLines: 20001, boxes: 0, fault: false, r8: false } },
+  { name: "many", env: "many", exit: 0, exe: { exitCode: 0, countLines: 19999, boxes: 0, fault: false, r8: false } },
 ];
 
 // --dir: the folder holding the tblaunch.exe and tblaunch64.exe to check (default out/launcher).
@@ -100,7 +117,16 @@ for (const b of builds) {
       const w = c.exe;
       if (w.timedOut !== undefined && e.timedOut !== w.timedOut) why.push(`timedOut ${e.timedOut}`);
       if (w.exitCode !== undefined && e.exitCode !== w.exitCode) why.push(`exitCode ${e.exitCode}, wanted ${w.exitCode}`);
-      if (JSON.stringify(e.lines) !== JSON.stringify(w.lines)) why.push(`lines ${JSON.stringify(e.lines)}`);
+      if (w.lines && JSON.stringify(e.lines) !== JSON.stringify(w.lines)) why.push(`lines ${JSON.stringify(e.lines)}`);
+      if (w.minLines !== undefined && e.lines.length < w.minLines) why.push(`${e.lines.length} lines, wanted at least ${w.minLines}`);
+      if (w.countLines !== undefined && (e.lines.length !== w.countLines || e.lines.at(-1) !== `line ${w.countLines}`)) why.push(`${e.lines.length} lines, the last ${JSON.stringify(e.lines.at(-1))}`);
+      if (w.r8 === true) {
+        const lv = e.liveness;
+        if (lv?.rule !== "R8" || lv.baseline !== "exe start" || !(lv.lines >= 20000) || !(lv.ms > 0 && lv.ms < 9000)) why.push(`liveness ${JSON.stringify(lv)}`);
+        if (!/^the exe wrote \d+ lines in [\d.]+ s, and was ended \(liveness rule R8\)\.$/.test(r.stderr.trim().split(/\r?\n/).find((l) => l.includes("R8"))?.replace(/^tblaunch: /, "") ?? ""))
+          why.push("no R8 message on stderr");
+      }
+      if (w.r8 === false && e.liveness) why.push(`liveness ${JSON.stringify(e.liveness)}`);
       if (e.dialogs.length !== w.boxes) why.push(`${e.dialogs.length} boxes`);
       if (w.title && !w.title.test(e.dialogs[0]?.title ?? "")) why.push(`box title ${JSON.stringify(e.dialogs[0]?.title)}`);
       if (w.text && !w.text.test(e.dialogs[0]?.text ?? "")) why.push(`box text ${JSON.stringify(e.dialogs[0]?.text)}`);
@@ -110,7 +136,7 @@ for (const b of builds) {
     const ok = why.length === 0;
     if (!ok) bad++;
     console.log(`${ok ? "PASS" : "FAIL"} ${id} (${ms} ms, exit ${r.code})${ok ? "" : ` -- ${why.join("; ")}`}`);
-    console.log(`     exe=${JSON.stringify(e)}`);
+    console.log(`     exe=${JSON.stringify(e && e.lines.length > 20 ? { ...e, lines: `${e.lines.length} lines, the last ${JSON.stringify(e.lines.at(-1))}` } : e)}`);
     if (!ok || r.stderr) console.log(`     stderr=${JSON.stringify(r.stderr.slice(0, 400))}`);
     results.push({ id, ok, why, code: r.code, ms, exe: e, stderr: r.stderr.slice(0, 400), dialogs: r.dialogs });
     rmSync(outDir, { recursive: true, force: true });
