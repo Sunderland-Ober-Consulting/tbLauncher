@@ -549,6 +549,17 @@ shows it.
 - `--ide` is the install's `twinBASIC.exe`, as for every verb.
 - `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
   So are `--buildAndExit32` and `--buildAndExit64`, the page's own options.
+- **`--buildAndExit32/64` without `--script` ends when the build cannot succeed** (version 41). The page calls `Exit`
+  only after a build that worked, and otherwise waits for ever. tblaunch ends the run then, with one line on standard
+  error that starts `tblaunch ide: `:
+  - exit 5 when the compiler has answered the build and no exe was written, or LLVM refused a procedure (section 2.2;
+    with an exe written or not): `the build failed: <why>`, or `the build did not start`. It is read from the relay's
+    events, so with `--no-relay` such a run goes on as before version 41;
+  - exit 8 when the page asks for a Safe Mode compiler (`CreateCompilerInstance` with `noCompile`), which it does after
+    repeated compiler crashes: `the compiler crashed repeatedly and the IDE went to Safe Mode: nothing was built`. That
+    compiler is not started. With `--no-relay` too.
+  - Exit 0 is still the page's: the exe was written. An error in code that nothing calls does not stop the IDE's build.
+  - Without `--buildAndExit32/64` nothing ends the IDE: in Safe Mode it stays open, as the shipped one does.
 - `--help` or `-h` prints `ide`'s section of the usage text (section 2) to standard output, exit 0, and starts
   nothing (from version 9.1 to 13: the whole usage text).
 - **Any other argument that starts with `-` is refused**: exit 2, the message and `usage: tblaunch ide [<project>]
@@ -614,6 +625,10 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
     compiler ends first gets `compilerEnded` and no `settled`;
   - `console` with `text` (each console line), `build` with `verdict` (`built`, `failed`, `refused`, `notStarted`)
     and `detail`, `ev` with `text` (each `ev` line of the log);
+  - `safeMode` with `crashed` (version 41): the page has asked for a Safe Mode compiler, which compiles nothing, and
+    `pid` is that compiler's. It comes just before that compiler's `compiler` event, with `--no-relay` too. `crashed` is
+    true when the page lost a compiler it had not ended itself in the 60 s before, and false when the target was picked
+    by hand. The page can ask twice in a row, ending the first. The script decides what it means: no exit code changes;
   - `modelStopped` with `where` and `error`: the event model stopped on an error of its own; no relay event follows
     it, and `tb.waitFor` on a relay event fails (rejects) from then on;
   - and `cdp` with `name` and `params` (a subscribed protocol event).
@@ -701,7 +716,8 @@ upload) is not decoded. Source: `Sources/Ide/RelayEvents.twin`. There is no `--j
 `tblaunch decode` (2.9).
 
 **Exit codes:** 0 the page called `Exit`, or `--exit-after` ran out; 1 it could not start (no install, the page
-server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts. With
+server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts; from version
+41, with `--buildAndExit32/64` and no `--script`, 5 the build failed and 8 the IDE went to Safe Mode (above). With
 `--script` (version 13) the code is the script's (above): its `tb.exit` code, 0 when it returns, 1 when it throws or
 the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first.
 
@@ -1115,7 +1131,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 40.
+A build that reports none is version 1. The newest is 41.
+
+### Version 41 (2026-12-18)
+
+`ide --buildAndExit32/64` ends when its build cannot succeed, and scripts hear of Safe Mode. Asked for by the owner
+(PLAN-launcher.md, Phase 4: "It must also catch Safe Mode"), who approved the exit codes on 2026-12-18. NOTES.md, "Safe
+Mode after real crashes" and "Contract 41". Changes from version 40, all in section 2.8:
+
+- **Added**: with `--buildAndExit32/64` and no `--script`, exit 8 when the page goes to Safe Mode after repeated
+  compiler crashes, and exit 5 when the build fails, each with one line on standard error. Before it, the page waited
+  for ever in both cases, and the run ended only by `--exit-after`, with exit 0. A build LLVM refused a procedure of is
+  exit 5 although its exe is written; before, it was 0.
+- **Added**: the event `safeMode` with `crashed`, for a `--script` run. Nothing else of such a run changes.
+- **tblaunch is 41.0.** `compile`, `build` and `run` are unchanged: they restart no compiler, and a crash is exit 4.
 
 ### Version 40 (2026-12-18)
 

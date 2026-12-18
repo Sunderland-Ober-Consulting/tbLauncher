@@ -3,7 +3,7 @@
   "job": "run-expect",
   "version": "0.10",
   "params": {
-    "beta": "1055",
+    "beta": "1063",
     "max": "25",
     "tblaunch": "out\\launcher\\tblaunch.exe",
     "llvmBatch": "20",

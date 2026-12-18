@@ -4081,3 +4081,143 @@ of `Common.bas`), meant to make the package cold for a server that has built it.
 - For twinBASIC: an inefficiency more than a defect. The LLVM cache server compiles the same procedures once for
   each build that asks for them at once, so the first builds of a fresh server are about four times the CPU when four
   arrive together.
+
+## BETA 1063 re-check (contract 40)
+
+2026-12-18, the owner's word ("Go for 1063 re-check"), as "BETA 1055 re-check": `jobs/beta-recheck.job.json` `--param
+beta=1063`, results in `out/recheck/1063/`. 1059 and 1060 were skipped. 1063 uses the LLVM cache server's registration
+pipe v6, as 1055 does (the UTF-16 name in both compiler DLLs), so the lease is unchanged. Lanes was 0.21.1 (pin and
+the machine's Warden).
+
+**B1** (the 39.0 sources against 1063's compiler; `20261218-153737-31360-36e4`): the tbbuild oracle, 414 answers at 93%
+load. The compare gave 401 same, 3 explained and 10 unexplained, every one of the 10 tbbuild's exit 3 (its limit)
+against an answer from tblaunch, as on 1055. The oracle again for those pairs (`--param only=`, 20 pairs with their
+other arch; `20261218-160006-45300-aeeb`, 65% load): 20 of 20 same. So **414 pairs, 411 same, 3 explained, 0
+unexplained**. compile-check passed. (The first compare's files are kept as `b1-first.json` and `b1-oracle-first.json`.)
+
+**The list change** (`2da82bcb`): `CompilerVersion.CHECKED_BETAS`, `phase2/lib.mjs`, a ws-check case, CONTRACT section 1
+and Version 40, CHANGELOG 40.0. The job files' default `beta` is 1063, but `run-expect` and `rebaseline`, which name
+their baseline file by it and moved once the baselines for 1063 were made (below).
+
+**B2** (the 40.0 sources; `20261218-160153-18172-9e2a`, 2,186 s):
+
+| check | result |
+|---|---|
+| row-order-check | 416 of 416 |
+| compile-check | passed |
+| ws-check | 537 of 537; Sample 6 `compilerVersion 0.15.1063`, 20 of 20 |
+| spawn-matrix, kill-check | all passed |
+| handshake-check | 55 of 55 |
+| flake-loop | 0 timeouts, 0 other |
+| codec | PASS |
+| folder-check | 749 of 763 at first; 767 of 768 after the fix below (`20261218-163923-13148-d87c`): `interface-extends-itself` win32, as on 1055 |
+| corpus, `--skip-oracle` against B1's cache | **414 pairs, 411 same, 3 explained, 0 unexplained** |
+| build-mode corpus | 399 same, 6 explained, 9 unexplained; registry: 112 guarded builds, 0 differences |
+| np4 text checks | 3 of 4: the known early-publish note on `fixture-package` (tblaunch and tbrun both "7 of 12 cases failed") |
+
+- **folder-check and `buildReply.seq`:** new on 1063, the `doBuild` reply's `seq`, the compiler's count of the messages
+  it has sent, differs between two builds of one project (folder 5 and file 6, 14 and 8, in either direction): 11 build
+  pairs and both build-import checks failed on that field alone. `json-same` already counts `seq` as volatile;
+  `folder-check`'s `normRun` now compares `buildReply` without it. The field is passed through as received (CONTRACT,
+  "the `doBuild` reply as received"), so nothing in tblaunch changes.
+- **The build-mode corpus's 9 unexplained, each a cause met before:** the four known since 1042
+  (`private-desktop-window-activation-delay` win32 and win64, `declare-dll-stack-not-checked` and
+  `declare-fastcall-static-binding-32bit` win32); one 512-byte unit of size on Sample 1b win32 and on Sample 6 win32;
+  and the IDE page's `[PACKAGE CHECK]` line in tbbuild's log, back since the package server has newer packages:
+  `VBCCR18 1.8.0.96 -- v1.8.0.146 is available` on `_Standard EXE (+VBCCR)` win64 (its explained entry's regex still
+  names the sample's old folder, "plus VBCCR v1.8") and `VBA_JSON 2.3.1.2` on Sample 27 win32 and win64.
+
+**The landing job** on the 40.0 sources (`20261218-164617-20436-8575`): 25 of 26. `3-run` on 1063: 1,501 ran, 1,501
+matched, no finding (`TBMANLIB_Diagnostic/List.md#3`, written for 1063, matches now); Generics' batch is a note, its
+embedded WinDevLib still has the six TB0003 on 1063. `json-same`: 20 differences, all the note that the installed 39.0
+gives for an unchecked BETA 1063.
+
+**about-versions** (`20261218-165032-36412-8f5d`): About's border reaches 48 levels, the band's limit, on all three hosts
+(shipped IDE, tblaunch 32-bit and 64-bit), as on 1055: no margin, still within it. Up to 8 versions in 12 captures
+(tblaunch 32-bit, dark, cut).
+
+**The webview-ide job** (`20261218-165503-10888-a5b5`): 156 of 156 in 480 s.
+
+**The run checks' baselines for 1063** (the owner's word; installed 40.0; `jobs/run-expect.job.json` `--param
+beta=1063`, run `20261218-170521-29332-45b5`, 1,827 s): every merge and every exe verify passed; the write shards exit 1
+on their findings, as always, and `llvm32-s1` on the GdiPlus canary that builds (the owner's exclusion). Against
+1055's files:
+
+| file | 1055 | 1063 |
+|---|---|---|
+| `exe-win32` | 16 mismatches; Generics' group (5) | the same samples |
+| `exe-win64` | 10 mismatches | the same samples |
+| `llvm-exe-win32` | 167 (103 dies, 64 mismatches); a silent VBCCR18 batch (18) and a wnc-form sample at 10 s | 170 (106, 64); Generics' group (5) |
+| `llvm-exe-win64` | 37 (29, 8) | the same samples |
+
+On LLVM win32 the VBCCR18 batch that went silent for 30 s on 1055 built: three of its samples (`CheckBoxW.md#2`, `#5`,
+`CommonDialog.md#2`) and `listview-textbackground` are entries of their own now, and `tbFileSysTools/TextStream.md#4`
+passes. `run-expect` and `rebaseline` default to 1063 now (`tools/run-expect-job.mjs` too; the job file it writes
+differs from the committed one in that alone).
+
+**Not done:** no LLVM build mode of the corpus.
+
+## Push 249's second field (2026-12-18, BETA 1063)
+
+`procs32` read push 249's second `i32` as the name's length (24 for `ping.exe -n 31 127.0.0.1`), and `shellone32`
+found 0 in all 16 of its 249s, the fences' 42s of `cmd.exe /c exit 7` among them. Scenario `p249` (unit `p249-32`)
+sends 42s one at a time in one run, each waited for until it answers: a ping that ends by itself, the cmd, procs's own
+ping ended with 12, the cmd again; the second run added a cmd that lives 2 s and `ping.exe /?`, which exits at once.
+Runs `20261218-192925-15032-5376` and `20261218-193013-49724-24de`, each 3 of 3, the captures decoded with
+`probe/decode-app.mjs`.
+
+The field is the name's length in bytes, and the name is the command line as sent; it is 0, with no name, when the
+child had already ended, whatever the program (the cmd that lived got its 34 bytes, `ping.exe /?` got 0). Such a
+child's 249 and 248 come within about 1 ms of each other. Table in PROTOCOL-verified.md section 13, "Push 249
+ProcessStarted's name". `probe/applayer.mjs` and `Codec.twin` still call the field `hasName`; renaming it in
+`Codec.twin` would change what `tblaunch decode` writes, which is put to the owner first, so it stays.
+
+## Safe Mode after real crashes (2026-12-18, BETA 1063)
+
+Phase 4's Safe Mode criterion, measured with a project that really crashes the compiler: `projects/crash-compile`, the
+docs repo's reproducer `generic-array-type-argument-crash` (`Dim b As Box(Of Long())`, c0000005 in the compile).
+Scenarios `crashloop` and `crashbuild` of `s4b/scenario.js`, units `s4b-crashloop32`, `s4b-crashbuild32` and
+`s4b-crashbuild64` of `jobs/webview-ide.job.json`; runs `20261218-222301-9736-0fea` (the first two) and
+`20261218-222401-34892-5d9e` (all three).
+
+| run | compilers that crashed | Safe Mode's compiler asked for | a compile settled |
+|---|---|---|---|
+| opened, win32 | 3 | 10.5 s and 13.0 s after the start | none |
+| `--buildAndExit32` | 3 | 10.5 s and 12.9 s | none |
+| `--buildAndExit64` | 2 | 9.8 s | none |
+
+- **The number of crashes is not fixed.** `autoRestartHistory` (four entries within 60 s) also counts the page's own
+  start: two entries as it loads, with no connection made yet. On win32 the page then ended its first compiler itself,
+  which emptied the list and left one entry; on win64 it did not, and the two stayed. So 3 crashes there, 2 here.
+- **What the host sees** is `CreateCompilerInstance` with its third argument True. On win64 it came twice: the first
+  Safe Mode compiler was ended by the page at once, and another started. A person who picks `nocompile` in the
+  toolbar's list sends the same call (`s4b-safe32`), with no crash before it: there the page ended the compiler
+  itself. A crashed compiler has exited by itself ("its last connection closed, and it has exited"); the last crash
+  can read "the page ends it", since the page's taskkill can come first.
+- **With `--buildAndExit32/64` the page hangs in Safe Mode.** It sends `doBuild` to Safe Mode's compiler too, which
+  does not answer (10 s watched), and the page calls `Exit` only on push BuildCompleted: it stays at "Please wait...
+  100.0%". So tblaunch runs for ever, or ends with exit 0 when `--exit-after` is given. The same hang as the filed
+  behaviour for a build that fails (the docs repo's `build-and-exit-silent`).
+- `events-check.mjs` had no rule for a build whose compiler ended before it answered; it has one now.
+
+## Contract 41: an unattended build ends, and scripts hear of Safe Mode (2026-12-18, BETA 1063)
+
+**Code.** `HostOpts.UnattendedBuild`: `--buildAndExit32/64` with no script. `HostState.StartCompiler` sees Safe Mode (a
+main compiler with `noCompile`): an unattended build starts none and ends with exit 8, and a script gets `safeMode`.
+`crashed` is not a count of crashes, since the page's count varies: it is whether the page replaced a main compiler it
+had not ended (`mainPid` still set), or ended one that had already exited, in the last 60 s. `RelayEvents.BuildEvent`
+ends an unattended build whose verdict is not `built` (exit 5). `HostForm.EndUnattended` ends the run on a timer, since
+both are called from inside a callback.
+
+**LLVM refusals.** A build with a procedure LLVM refused writes its exe, and the page may call `Exit` for it before or
+after the build's answer is read. Both ways give 5: `HostForm`'s exit looks at `BuildLogRule.LogRefusals` too.
+
+**Checks**, units of `jobs/webview-ide.job.json` (run `20261218-223347-53216-5c3d`, 18 of 18): `s4b-ua-built32/64` (exit
+0), `-failed32/64` (5), `-llvm32` (5, the exe written; `projects/llvm-refused`, the docs repo's
+`udt-method-assign-me-codegen` with `+llvm`), `-safe32/64` (8, no exe). Each must end by itself, not by
+`--exit-after`. `s4b-crashloop32` and `s4b-crashbuild32/64` check `crashed: true`, `s4b-safe32/64` `crashed: false`.
+
+On these sources the landing job passed 26 of 26 (`20261218-223504-39424-f86f`) and the whole webview-ide job 166 of
+166 (`20261218-223801-55792-e43e`).
+
+**Left as it was:** `--exit-after` gives exit 0 when it ends an unattended build that has not finished.

@@ -250,6 +250,8 @@ for (const pid of pids) {
   check(same(av, w.versions), `${tag}: ${av.length ? av.join(", ") : "no compiler version"} ${firstDiff(av, w.versions)}`);
   const a3 = seq(pid, /^(doBuild |build (built |failed: |refused by LLVM: |did not start))/).map((t) => (/^build (failed|refused|did not start)/.test(t) ? "build not built" : t));
   const b3 = w.builds.map(logged);
+  // a build the compiler never answered: logged when the event model saw that compiler end, not when the run ended
+  if (w.building && seq(pid, /^the followed compiler ends /).length) b3.push(`${w.builds.at(-1).replace("requested", "not answered")} at the end`);
   check(same(a3, b3), `${tag}: builds ${JSON.stringify(a3)} ${firstDiff(a3, b3)}`);
   const a4 = seq(pid, /^console: /).map((t) => t.slice(9));
   const b4 = w.console.map((t) => logged(`console: ${t}`).slice(9));

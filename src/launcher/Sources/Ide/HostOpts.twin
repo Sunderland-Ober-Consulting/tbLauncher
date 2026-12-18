@@ -37,7 +37,9 @@
 ' script's folder\out). --out and --read need --script.
 '
 ' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
-' start (no install, the page server, the WebView2); 2 a mistake in the command line. With --script: the code the
+' start (no install, the page server, the WebView2); 2 a mistake in the command line; with --buildAndExit32/64 and no
+' --script (contract 41), 5 the build failed, 8 the compiler crashed repeatedly and the page went to Safe Mode (the
+' page itself calls Exit only after a build that worked). With --script: the code the
 ' script passes to tb.exit (0 when it returns without calling it), 1 when it throws or the runner fails, 3 when
 ' --exit-after comes first, 4 when the page ends the IDE first (its Exit).
 Module HostOpts
@@ -58,6 +60,7 @@ Module HostOpts
     Public SizeGiven As Boolean
     Public HelpAsked As Boolean
     Public NoRelay As Boolean
+    Public BuildAndExit As Boolean    ' --buildAndExit32 or --buildAndExit64
     Public WireFile As String
     Public ScriptFile As String
     Public OutDir As String
@@ -67,6 +70,11 @@ Module HostOpts
     Private parseResult As String
     Private t0 As Double
     Private freq As LongLong
+
+    ' A build asked for on the command line with no script to judge it: tblaunch ends the run when it cannot succeed.
+    Public Function UnattendedBuild() As Boolean
+        Return BuildAndExit And Len(ScriptFile) = 0
+    End Function
 
     ' Milliseconds on the performance counter.
     Public Function NowMs() As Double
@@ -155,6 +163,7 @@ Module HostOpts
                     i += 1
                 Case "--buildandexit32", "--buildandexit64"
                     PassOn = PassOn & " " & a(i)
+                    BuildAndExit = True
                     i += 1
                 Case Else
                     ' anything else that looks like an option is a mistake: refused before any window exists

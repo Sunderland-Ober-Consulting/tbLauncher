@@ -387,9 +387,8 @@ own pushes and console lines end what belongs to the request; forwards and rever
 - 44 ends whatever server holds the install's registration pipe, whoever started it and whoever is registered with
   it: a server in use by other compilers on the machine is ended too. The compiler that sent it goes on and answers
   32 at once. Its next LLVM build starts a server again (not tried).
-- **Open:** every push 249 of `shellone32` (16: the Shell children and the 42 fences) has 0 in its second `i32` and no
-  name, where `procs32`'s reading below took that field for the name's length (24 for `ping.exe -n 31 127.0.0.1`).
-  That capture is gone; a 42 of `ping` and one of `cmd /c exit 7` in one run would settle which it is.
+- Every push 249 of `shellone32` (16: the Shell children and the 42 fences) has 0 in its second `i32` and no name:
+  each of those children had ended before its 249 was sent. See push 249 below.
 
 ### 11 BringProcessToFront and 12 TerminateProcess (2026-12-13)
 
@@ -412,10 +411,34 @@ followed by 32 AddinsStateList.
 - 11 answers the same, empty, whether the pid is a running child or 0: its answer says nothing about the result.
 - **The root channel does not answer strictly in order**: both 11s answered after the 32 sent after them.
 - **Push 249's second `i32` is the name's length in bytes** (24 for `ping.exe -n 31 127.0.0.1`), not a flag; the page
-  only tests it for nonzero and decodes the rest of the frame. (Open: `shellone32`'s 249s, 42's among them, all have 0
-  there; see 17, 18 and 44 above.)
+  only tests it for nonzero and decodes the rest of the frame. It is 0, with no name, when the child had ended before
+  the push: see push 249 below.
 - 42's answer comes **before** push 248 for its child (it came after 248 in the `cmd /c echo` run of the table above,
   147 ms in: the two are not ordered).
+
+### Push 249 ProcessStarted's name (2026-12-18, BETA 1063)
+
+Scenario `p249` (protocol job unit `p249-32`, runs `20261218-192925-15032-5376` and `20261218-193013-49724-24de`):
+children of 42 CreateProcessAndWait, one at a time, in one run.
+
+| child | from 249 to 248 | second `i32` | name |
+|---|---|---|---|
+| `ping.exe -n 3 127.0.0.1` | 1.8 s | 23 | `ping.exe -n 3 127.0.0.1` |
+| `cmd.exe /c exit 7` | 0.9 ms | 0 | none |
+| `ping.exe -n 31 127.0.0.1`, ended by 12 | 25 to 28 ms | 24 | `ping.exe -n 31 127.0.0.1` |
+| `cmd.exe /c exit 7` | 0.9 to 1.3 ms | 0 | none |
+| `cmd.exe /c ping.exe -n 3 127.0.0.1` | 1.9 s | 34 | `cmd.exe /c ping.exe -n 3 127.0.0.1` |
+| `ping.exe /?` | 0.9 ms | 0 | none |
+
+The same in both runs (the last two only in the second).
+
+- **The second `i32` is the name's length in bytes, and the name is the command line as sent.** It is 0 and the frame
+  ends there when the child had already ended: which program it is does not matter (a cmd that lives gets its name, a
+  ping that exits at once gets none).
+- A child that ends at once gets its 249 and its 248 within about 1 ms, so the 249 is sent after the child has ended.
+  That the compiler reads the name from the running process, and finds none once it is gone, is inferred, not seen.
+- The page's row reads `PROCESS <pid>: RUNNING` whatever the name: the name is not shown. A child that ends at once
+  is gone before the scenario sees a row for it.
 
 ### 19 SaveFailedResponse, and where push 246 does not come from (2026-12-13)
 

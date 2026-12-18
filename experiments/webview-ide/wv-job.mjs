@@ -41,6 +41,10 @@
 //                                   --cache-lease: a lease on the install's LLVM cache server (tools/llvm-cache, which
 //                                   starts one under the start lock if none answers) held for the run, its server's pid
 //                                   in <out>/cache-server for the scenario; after the run, whether that server lives
+//   unattended <name> <exe> <project> <32|64> <code> [--cache-lease]
+//                                   --buildAndExit32/64 on the project with no script (contract 41): passes when the
+//                                   run ended by itself with that code, its standard error names the reason (5: the
+//                                   build, 8: Safe Mode; empty for 0), and an exe was written for 0 and none for 8
 //   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
 //   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
 //                                   at least one was compared and each is byte-identical, differs by at most 3
@@ -195,6 +199,31 @@ function keepUnsettled(name, dir) {
   if (logFile && existsSync(logFile)) copyFileSync(logFile, path.join(to, path.basename(logFile)));
 }
 
+// a project of the s4b and unattended steps, packed (hello: the install's Sample 1) into <name>-proj: its file
+function ownProject(name, exe, project) {
+  const dir = path.join(OUT, `${name}-proj`);
+  const sources = {
+    diag: "experiments/webview-ide/diag-proj",
+    run: "experiments/webview-ide/run-proj",
+    crash: "experiments/webview-ide/crash-proj",
+    exit: "experiments/webview-ide/exit-proj",
+    form: "repro-r1/proj-form/src",
+    "bas-only": "projects/bas-only/src",
+    "bas-mixed": "projects/bas-mixed/src",
+    "crash-compile": "projects/crash-compile/src",
+    "llvm-refused": "projects/llvm-refused/src",
+  };
+  if (project === "hello") {
+    // as s4b-suite.sh's out/hello/HelloWorld.twinproj was
+    mkdirSync(dir, { recursive: true });
+    const proj = path.join(dir, "HelloWorld.twinproj");
+    copyFileSync(path.join(path.dirname(install.exe), "projects", "Sample 1.    HelloWorld", "projectName.twinproj"), proj);
+    return proj;
+  }
+  if (!sources[project]) usage(`no project ${project}`);
+  return packProject(exe, path.join(ROOT, sources[project]), dir, `${project}.twinproj`);
+}
+
 const steps = {
   prepare() {
     rmSync(OUT, { recursive: true, force: true });
@@ -251,16 +280,7 @@ const steps = {
     const [name, exe, scenario, project] = positional;
     if (!project) usage("s4b <name> <exe> <scenario> <project> ...");
     logFile = path.join(OUT, `${name}.txt`);
-    const dir = path.join(OUT, `${name}-proj`);
-    const sources = { diag: "experiments/webview-ide/diag-proj", run: "experiments/webview-ide/run-proj", crash: "experiments/webview-ide/crash-proj", exit: "experiments/webview-ide/exit-proj", form: "repro-r1/proj-form/src", "bas-only": "projects/bas-only/src", "bas-mixed": "projects/bas-mixed/src" };
-    let proj;
-    if (project === "hello") {
-      // the install's Sample 1, as s4b-suite.sh's out/hello/HelloWorld.twinproj was
-      mkdirSync(dir, { recursive: true });
-      proj = path.join(dir, "HelloWorld.twinproj");
-      copyFileSync(path.join(path.dirname(install.exe), "projects", "Sample 1.    HelloWorld", "projectName.twinproj"), proj);
-    } else if (sources[project]) proj = packProject(exe, path.join(ROOT, sources[project]), dir, `${project}.twinproj`);
-    else usage(`no project ${project}`);
+    const proj = ownProject(name, exe, project);
     const out = path.join(OUT, `${name}-out`);
     mkdirSync(out, { recursive: true });
     writeFileSync(path.join(out, "scenario"), `${scenario}\n`);
@@ -287,11 +307,33 @@ const steps = {
     }
     const code = exitOf(r.text);
     // a built project ends the IDE from the page (--buildAndExit): exit 4, the page exited before the script ended
-    const exitOk = code === 0 || (code === 4 && scenario === "build");
+    const exitOk = code === 0 || (code === 4 && (scenario === "build" || scenario === "crashbuild"));
     const relayed = / relay root port \d+ for compiler /.test(r.text);
     if (!relay) verdict(exitOk && !relayed, `${name}: ${scenario} with no relay, exit ${code}${relayed ? "; but a relay was started" : ""}`);
     const check = await child(process.execPath, [path.join(E, "events-check.mjs"), path.join(OUT, name, "tbide.log"), wire, ...(has("--page") ? [runOut] : [])], { file: logFile });
     verdict(exitOk && check.code === 0, `${name}: ${scenario}, exit ${code}; events-check exit ${check.code}`);
+  },
+
+  async unattended() {
+    const [name, exe, project, bits, want] = positional;
+    if (!want) usage("unattended <name> <exe> <project> <32|64> <code>");
+    logFile = path.join(OUT, `${name}.txt`);
+    const proj = ownProject(name, exe, project);
+    const lease = has("--cache-lease") ? await acquireLlvmCache({ install: path.dirname(install.exe), log: say }) : null;
+    const r = await runTbide(name, exe, 60, [`--buildAndExit${bits}`, proj]);
+    await lease?.release();
+    const code = exitOf(r.text);
+    const err = readFileSync(path.join(OUT, name, "stderr.txt"), "utf8").trim();
+    const limit = /--exit-after reached/.test(r.text);
+    const built = path.join(path.dirname(proj), "Build");
+    const exes = existsSync(built) ? readdirSync(built).filter((n) => /\.exe$/i.test(n)) : [];
+    const said = {
+      0: () => err === "" && exes.length === 1,
+      5: () => /^tblaunch ide: the build (failed: .|did not start)/m.test(err),
+      8: () => /^tblaunch ide: the compiler crashed repeatedly and the IDE went to Safe Mode: nothing was built$/m.test(err) && !exes.length,
+    }[want];
+    if (!said) usage(`no rule for exit ${want}`);
+    verdict(code === Number(want) && !limit && said(), `${name}: exit ${code} (${want} wanted)${limit ? ", by --exit-after" : ""}; standard error ${JSON.stringify(err)}; exes ${JSON.stringify(exes)}`);
   },
 
   "shots-equal"() {

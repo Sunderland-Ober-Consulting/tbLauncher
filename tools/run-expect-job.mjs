@@ -110,7 +110,7 @@ const job = {
   // VBCCR18's 18 and tbFileSysTools' 16. The plain exe modes keep 3-run-check's 120: their batch costs 3 to 5 s whatever
   // its size.
   // warm: the packages llvm-warm builds once, alone, before the LLVM shards (comma-separated)
-  params: { beta: "1055", max: "25", tblaunch: "out\\launcher\\tblaunch.exe", llvmBatch: "20", warm: "VBCCR18" },
+  params: { beta: "1063", max: "25", tblaunch: "out\\launcher\\tblaunch.exe", llvmBatch: "20", warm: "VBCCR18" },
   env: { TB_BETA: "{beta}", NODE_NO_WARNINGS: "1" },
   logs: "../out/drover/run-expect",
   needs: [{ tree: ".." }],

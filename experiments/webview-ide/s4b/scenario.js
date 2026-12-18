@@ -17,6 +17,8 @@
 //           have started no compile by then. Every compiler sends compilationStarted 0 as the debugger connects; one
 //           that compiles starts compile 1 before its licence answer (its settle can come after it, under load), which
 //           the scenario checks of its first compiler
+//   crashloop  a project whose compile crashes the compiler (projects/crash-compile): the page's restarts, until Safe
+//           Mode's dialog; crashbuild: the same with --buildAndExit32/64, and what the page's build does in Safe Mode
 //   form    open ChildBlue.tbform; wait for the designer to have drawn it; <--out>/shot.png (run with and without
 //           --no-relay; the two must be byte-identical)
 //   designer  (protocol work, jobs/protocol.job.json) every request of the designer channel, on the form project
@@ -36,6 +38,7 @@
 //           logs fall in the next request's window; shellone gives each request its own)
 //   shellone  (protocol work) the same requests one at a time, each followed by a fence (42 of "cmd /c exit 7"): which
 //           of them report their process in pushes 249/248 and the console; forwards, then reversed
+//   p249    (protocol work) push 249's second i32: 42 of a ping and of "cmd /c exit 7" in one run, one at a time
 //   llvmstop  (protocol work) 44 TerminateLlvmCacheServer, with the server of wv-job.mjs's --cache-lease running, then
 //           again with it gone
 // Nothing here waits for silence: each wait is for the event or the page's state that proves the point, and its limit
@@ -166,6 +169,8 @@ if (scenario === 'build') {
   await tb.log(`target: ${JSON.stringify(v)}`);
   await until('the compiler ended', (m) => m.event === 'compilerEnded' && m.pid === first.pid, since);
   const next = await until('the Safe Mode compiler', (m) => m.event === 'compiler' && m.pid !== first.pid, since);
+  const told = tb.events(since).filter((m) => m.event === 'safeMode');
+  if (told.length !== 1 || told[0].pid !== next.pid || told[0].crashed !== false) throw new Error(`safe: one safeMode event of compiler ${next.pid} with crashed false wanted: ${JSON.stringify(told)}`);
   await until("its fs tree", (m) => m.event === 'ev' && m.pid === next.pid && /^fs tree: /.test(text(m)), since);
   await until("its version", (m) => m.event === 'ev' && m.pid === next.pid && /^compiler version /.test(text(m)), since);
   await until('its licence answer', (m) => m.event === 'ev' && m.pid === next.pid && LICENCE.test(text(m)), since);
@@ -174,6 +179,55 @@ if (scenario === 'build') {
   if (started) throw new Error(`safe: the Safe Mode compiler started ${started} compile(s)`);
   const rounds = tb.events(since).filter((m) => (m.event === 'done' || m.event === 'settled') && m.pid === next.pid);
   if (rounds.length) throw new Error(`safe: the Safe Mode compiler reported ${rounds.length} done/settled event(s)`);
+} else if (scenario === 'crashloop' || scenario === 'crashbuild') {
+  // A project whose compile crashes the compiler, opened from the command line (projects/crash-compile): the page
+  // restarts the compiler at each crash, then goes to Safe Mode. Logged as they change: the page's restart history
+  // (autoRestartHistory, in ms of the page's clock), its target and its dialogs; and every compiler's start and end.
+  // crashbuild is the same with --buildAndExit32/64: the page asks each compiler for a build, Safe Mode's too.
+  const LOOK = `(() => typeof autoRestartHistory === "undefined" || typeof buildConfigSelector === "undefined" ? null : JSON.stringify({
+    history: autoRestartHistory.map((x) => Math.round(x)), target: buildConfigSelector.value, licence: licenceIsSet,
+    dialogs: [...document.querySelectorAll(".modalDialogContainer")].map((m) => m.innerText.replace(/\\s+/g, " ").trim().slice(0, 90)) }))()`;
+  let last = null;
+  let seen = 0;
+  async function look() {
+    const now = await tb.evaluate(LOOK);
+    if (now && now !== last) await tb.log(`page at ${ms()}: ${(last = now)}`);
+    for (const m of tb.events().slice(seen)) {
+      seen++;
+      if (['compiler', 'compilerEnded', 'done', 'settled', 'build'].includes(m.event)) await tb.log(`event ${JSON.stringify(m)}`);
+      else if (m.event === 'console') await tb.log(`console: ${text(m)}`);
+    }
+    return now && JSON.parse(now);
+  }
+  const safe = await tb.poll(async () => ((await look())?.target === 'nocompile' ? true : null), { timeout: 40000, interval: 50 });
+  if (!safe) throw new Error(`${scenario}: the page was not in Safe Mode within 40 s`);
+  // Safe Mode's compiler: the first one after the last that ended; its licence answer, then the page done loading
+  const next = await tb.poll(async () => {
+    await look();
+    const lic = tb.events().filter((m) => m.event === 'ev' && LICENCE.test(text(m))).pop();
+    const comp = tb.events().filter((m) => m.event === 'compiler').pop();
+    const ended = tb.events().some((m) => m.event === 'compilerEnded' && m.pid === comp?.pid);
+    return comp && !ended && lic?.pid === comp.pid ? comp : null;
+  }, { timeout: 15000, interval: 50 });
+  if (!next) throw new Error(`${scenario}: no Safe Mode compiler with a licence answer within 15 s`);
+  await tb.log(`Safe Mode's compiler ${next.pid} has its licence at ${ms()}`);
+  const told = tb.events().filter((m) => m.event === 'safeMode');
+  if (told.at(-1)?.pid !== next.pid || told.some((m) => m.crashed !== true)) throw new Error(`${scenario}: a safeMode event of compiler ${next.pid} with crashed true wanted: ${JSON.stringify(told)}`);
+  if (scenario === 'crashbuild') {
+    // what the page's build does there: its verdict, or the page's Exit, which ends this script (exit 4). 10 s is the
+    // measurement's end, not a wait for silence to mean something
+    const b = await tb.poll(async () => {
+      await look();
+      return tb.events().find((m) => m.event === 'build' && m.pid === next.pid) ?? null;
+    }, { timeout: 10000, interval: 50 });
+    await tb.log(`the build in Safe Mode: ${b ? JSON.stringify(b) : 'no verdict in 10 s'}`);
+  } else if (!(await tb.poll(async () => ((await look())?.dialogs.some((d) => /SafeMode/i.test(d)) ? true : null), { timeout: 15000, interval: 50 }))) {
+    throw new Error('crashloop: no Safe Mode dialog within 15 s');
+  }
+  await flush();
+  await look();
+  const settled = tb.events().filter((m) => m.event === 'settled');
+  await tb.log(`crash loop: ${tb.events().filter((m) => m.event === 'compiler').length} compilers, ${tb.events().filter((m) => m.event === 'compilerEnded').length} ended, ${settled.length} settled`);
 } else if (scenario === 'form') {
   // no relay events to wait on with --no-relay: the page's own state, then the picture
   if (!(await tb.poll(() => page('document.readyState === "complete" && typeof executeIdeCommand === "function" && [...document.querySelectorAll("*")].some((e) => e.children.length === 0 && e.textContent.trim() === "ChildBlue.tbform")'), { timeout: 60000, interval: 100 }))) {
@@ -565,6 +619,47 @@ if (scenario === 'build') {
       const evs = tb.events(since).filter((m) => m.event === 'ev' && /root push Process/.test(text(m))).map(text);
       await tb.log(`${pass} ${key}: file ${tag ? (file ? 'written' : 'NOT written in 15 s') : '-'}; answer ${JSON.stringify(await page('window.__one'))}; fence ${JSON.stringify(fence)}; console ${JSON.stringify(fenced ?? 'no fence line in 15 s')}; pushes ${JSON.stringify(evs)} at ${ms()}`);
     }
+  }
+  await flush();
+} else if (scenario === 'p249') {
+  // Push 249 ProcessStarted's second i32 (protocol work): procs32 read 24 there for "ping.exe -n 31 127.0.0.1" (its
+  // length), shellone32 read 0 in every 249, its fences' "cmd.exe /c exit 7" among them. Both kinds of 42
+  // CreateProcessAndWait in one run, one at a time, each waited for until 42 answers: a ping that ends by itself, the
+  // fence's cmd, procs's own ping (ended with 12 TerminateProcess once its row is there), the cmd again, then a cmd
+  // that lives 2 s and a ping that exits at once. The
+  // Process pushes that came for each are logged, with the page's row for it; the frames are in the --wire capture.
+  await ready();
+  await page(`(() => {
+    window.__p = {};
+    window.__p.rows = () => [...runningProcessesContainer.childNodes].map((e) => ({ pid: e.processId, text: e.textContent }));
+  })()`);
+  const steps = [
+    ['ping -n 3', 'ping.exe -n 3 127.0.0.1', false],
+    ['cmd exit 7', 'cmd.exe /c exit 7', false],
+    ['ping -n 31, ended by 12', 'ping.exe -n 31 127.0.0.1', true],
+    ['cmd exit 7 again', 'cmd.exe /c exit 7', false],
+    // the first run gave the pings their length and name and each cmd 0, its 248 within 1 ms: the child's life or cmd?
+    ['cmd that runs 2 s', 'cmd.exe /c ping.exe -n 3 127.0.0.1', false],
+    ['ping that exits at once', 'ping.exe /?', false],
+  ];
+  for (const [key, cmd, end] of steps) {
+    const since = tb.seq();
+    await page(`(() => { window.__p.ans = null; window.__p.row = null;
+      root.webSocket.request1(RequestCreateProcessAndWait, ${JSON.stringify(cmd)}, (c, p) => {
+        window.__p.ans = { code: c, text: new TextDecoder().decode(new Uint8Array(p ?? new ArrayBuffer(0)).slice(0, 120)) }; }); })()`);
+    // the child's row, while it runs (a cmd may end before the page has drawn it: then none)
+    const row = await tb.poll(async () => { const r = await page('window.__p.ans ? "ended" : (window.__p.rows()[0] ?? null)'); return r; }, { timeout: 15000, interval: 20 });
+    if (end) {
+      if (!row || row === 'ended') throw new Error(`p249: no row for ${key} within 15 s`);
+      const r12 = await page(`new Promise((done) => root.webSocket.request1(RequestTerminateProcess, intToUint8Array(${row.pid}), (c, p) => done({ code: c, bytes: (p ?? new ArrayBuffer(0)).byteLength })))`);
+      await tb.log(`${key}: 12 for ${row.pid} answered ${JSON.stringify(r12)} at ${ms()}`);
+    }
+    const ans = await tb.poll(() => page('window.__p.ans'), { timeout: 15000, interval: 50 });
+    if (!ans) throw new Error(`p249: 42 of ${key} did not answer within 15 s`);
+    // its push 248, which removes the row (it may come after 42's answer)
+    const gone = await tb.poll(() => tb.events(since).some((m) => m.event === 'ev' && /root push ProcessEnded/.test(text(m))) || null, { timeout: 15000, interval: 50 });
+    const pushes = tb.events(since).filter((m) => m.event === 'ev' && /root push Process/.test(text(m))).map(text);
+    await tb.log(`${key}: ${JSON.stringify(cmd)} (${cmd.length} bytes) row ${JSON.stringify(row)}; 42 ${JSON.stringify(ans)}; ${gone ? '' : 'no 248 in 15 s; '}pushes ${JSON.stringify(pushes)} at ${ms()}`);
   }
   await flush();
 } else if (scenario === 'llvmstop') {

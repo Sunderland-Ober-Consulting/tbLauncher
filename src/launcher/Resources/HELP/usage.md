@@ -402,7 +402,7 @@ Options:
 - --read <dir>
   with --script: one more folder the script may read under; may be given more than once
 - --buildAndExit32
-  the page's own option, passed on as twinBASIC.exe passes it; so is --buildAndExit64
+  the page's own option: builds the project for win32 and exits; so is --buildAndExit64, for win64
 
 Exit codes:
 
@@ -412,6 +412,10 @@ Exit codes:
   it could not start
 - 2
   a mistake in the command line
+- 5
+  with --buildAndExit32 or --buildAndExit64: the build failed
+- 8
+  with --buildAndExit32 or --buildAndExit64: the compiler crashed repeatedly and the IDE went to Safe Mode
 - with --script
   the script's code
 

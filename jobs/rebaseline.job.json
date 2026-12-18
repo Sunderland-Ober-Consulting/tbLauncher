@@ -3,7 +3,7 @@
   "job": "rebaseline",
   "version": "0.10",
   "params": {
-    "beta": "1055",
+    "beta": "1063",
     "arch": "win32",
     "only": "Generics/",
     "tblaunch": "out\\launcher\\tblaunch.exe"

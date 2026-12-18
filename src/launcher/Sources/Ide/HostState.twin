@@ -12,6 +12,12 @@ Module HostState
 
     Private compilers() As Proc.CompilerProcess
     Private compilerCount As Long
+    Private mainPid As Long               ' the page's main compiler, until the page ends it
+    Private lastLostMs As Double = -1     ' when the page last replaced or ended a main compiler that had gone by itself
+
+    ' The page counts a compiler it lost for this long (main.js, autoRestartHistory).
+    Private Const LOST_MS As Double = 60000
+    Public Const SAFE_MODE_TEXT As String = "the compiler crashed repeatedly and the IDE went to Safe Mode: nothing was built"
 
     ' The install, from --ide, TB_IDE or the Desktop. "" when it is good, else why not.
     Public Function FindInstall() As String
@@ -57,7 +63,20 @@ Module HostState
     ' page connects to the compiler itself, so one whose root port the browser refuses is ended and another started;
     ' its other channels' ports are not known here. IsMain is False for a compiler the page starts beside its main one
     ' (the import dialog's): the relay's rules do not move to it.
+    ' NoCompile is Safe Mode (contract 41): the page asks for it after repeated crashes, and when a person picks it. A
+    ' Safe Mode compiler compiles nothing and never answers a build, so with --buildAndExit32/64 and no script none is
+    ' started and the run ends with exit 8; a script gets the event safeMode.
     Public Function StartCompiler(ByVal Arch As String, ByVal NoCompile As Boolean, ByVal Dep As Boolean, ByVal Laa As Boolean, ByVal OwnerHwnd As LongPtr, ByVal IsMain As Boolean) As Long
+        If IsMain Then
+            ' the page starts the next one without having ended the last: it lost that one
+            If mainPid <> 0 Then lastLostMs = HostOpts.NowMs()
+            mainPid = 0
+            If NoCompile And HostOpts.UnattendedBuild() Then
+                HostOpts.LogLine "  Safe Mode: no compiler started, the run ends"
+                HostForm.EndUnattended 8, SAFE_MODE_TEXT
+                Return 0
+            End If
+        End If
         Dim stub As String
         If LCase$(Arch) = "win64" Then
             stub = "twinBASIC_win64"
@@ -100,6 +119,14 @@ Module HostState
         LatestKey = c.Key
         LatestPid = c.Pid
         HostOpts.LogLine "  compiler " & stub & " pid " & c.Pid & " port " & c.Port & IIf(IsMain, "", ", an additional one") & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
+        If IsMain Then
+            mainPid = c.Pid
+            If NoCompile Then
+                Dim crashed As Boolean = lastLostMs >= 0 And HostOpts.NowMs() - lastLostMs < LOST_MS
+                HostOpts.LogLine "  Safe Mode" & IIf(crashed, " after a compiler that ended by itself", ", with no compiler lost before it")
+                Runner.RunRelayEvent "safeMode", c.Pid, """crashed"":" & IIf(crashed, "true", "false")
+            End If
+        End If
         If Not HostOpts.NoRelay Then
             Dim relayPort As Long = Relay.RelayStart(c.Port, c.Pid, c.Key, IsMain)
             If relayPort <> 0 Then Return relayPort
@@ -112,6 +139,11 @@ Module HostState
         Dim i As Long
         For i = 0 To compilerCount - 1
             If compilers(i).Pid = Pid And compilers(i).hJob <> 0 Then
+                If Pid = mainPid Then
+                    ' the page can end a compiler that has already crashed
+                    If Not CompilerRunning(Pid) Then lastLostMs = HostOpts.NowMs()
+                    mainPid = 0
+                End If
                 Relay.RelayEnd Pid
                 Proc.EndChild compilers(i)
                 Return True

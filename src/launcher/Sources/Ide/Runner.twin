@@ -28,7 +28,8 @@
 ' The relay's events reach the page as {event, pid, ...} (RelayEvents calls RunRelayEvent): compiler (a compiler's relay
 ' started; the events follow it, unless it has additional: true, a compiler beside the page's main one), compilerEnded {why: the page ended it, or its last connection closed}, done and
 ' settled {round, problems, files; settled's byLimit}, console {text}, build {verdict: built | failed | refused |
-' notStarted, detail}, ev {text}, each line the log gets, and modelStopped {where, error} (the event model stopped on
+' notStarted, detail}, safeMode {crashed} (contract 41; HostState sends it, with --no-relay too, just before the
+' compiler event of the same pid), ev {text}, each line the log gets, and modelStopped {where, error} (the event model stopped on
 ' an error of its own: no relay event follows, and the bootstrap's waits on them fail).
 ' The script starts once the bootstrap is ready and the IDE's WebView2 is (its page may still be loading).
 Module Runner

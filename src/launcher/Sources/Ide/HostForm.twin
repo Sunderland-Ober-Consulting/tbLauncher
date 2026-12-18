@@ -18,6 +18,8 @@ Class HostForm
     Private host As HostApp
     Private ready As Boolean
     Private lastState As Long = -1
+    Private endText As String     ' EndUnattended's message and exit code
+    Private endCode As Long
     Private exitCode As Long
 
     Sub New()
@@ -248,7 +250,14 @@ Class HostForm
             Case "exit"
                 ' the page ends the IDE (File > Exit, --buildAndExit after a build): with a script still running, exit
                 ' 4, not a script's 0
-                If Runner.RunActive() Then Runner.RunPageExited Else Quit 0
+                If Runner.RunActive() Then
+                    Runner.RunPageExited
+                ElseIf HostOpts.UnattendedBuild() And Len(BuildLogRule.LogRefusals()) > 0 Then
+                    ' an exe with a procedure LLVM refused: a failed build, as for `tblaunch build` (contract 2.2)
+                    EndUnattended 5, "the build failed: " & BuildLogRule.LogRefusals()
+                ElseIf Len(endText) = 0 Then
+                    Quit 0
+                End If
             Case "title": Me.Caption = CStr(Arg)
             Case "minimize": Me.WindowState = vbMinimized
             Case "maximize": Me.WindowState = vbMaximized
@@ -264,8 +273,21 @@ Class HostForm
         End Select
     End Sub
 
+    ' A --buildAndExit32/64 run with no script that cannot succeed: the message on standard error, and the exit code.
+    ' The page and the relay call this from inside a callback, so the run ends on a timer. The first call counts.
+    Public Sub EndUnattended(ByVal Code As Long, ByVal Text As String)
+        If Len(endText) > 0 Then Exit Sub
+        endText = "tblaunch ide: " & Text
+        endCode = Code
+        HostFiles.After 1, "unattended-end"
+    End Sub
+
     Public Sub TimerFired(ByVal Which As String)
         Select Case Which
+            Case "unattended-end"
+                HostOpts.LogLine endText
+                ErrOut endText
+                Quit endCode
             Case "exit-after"
                 HostOpts.LogLine "--exit-after reached"
                 If Runner.RunActive() Then

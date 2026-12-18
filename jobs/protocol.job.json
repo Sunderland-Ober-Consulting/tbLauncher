@@ -56,6 +56,7 @@
     {"name":"debugmode32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","debugmode32","{jobdir}\\build\\launcher\\tblaunch.exe","debugmode","diag"]},
     {"name":"shell32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","shell32","{jobdir}\\build\\launcher\\tblaunch.exe","shell","diag"]},
     {"name":"shellone32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","shellone32","{jobdir}\\build\\launcher\\tblaunch.exe","shellone","diag"]},
+    {"name":"p249-32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","p249-32","{jobdir}\\build\\launcher\\tblaunch.exe","p249","diag"]},
     {"name":"llvmstop32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","llvmstop32","{jobdir}\\build\\launcher\\tblaunch.exe","llvmstop","diag","--cache-lease"]}
   ]
 }

@@ -7,6 +7,22 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 41.0 (contract 41), 2026-12-18
+
+### Changed
+
+- `ide --buildAndExit32` and `--buildAndExit64` no longer wait for ever when the build cannot succeed. The run ends
+  and says why in one line on standard error:
+  - exit 5: the build failed, or LLVM refused a procedure (even when an exe was written, as for `tblaunch build`);
+  - exit 8: the compiler crashed repeatedly and the IDE went to Safe Mode, where nothing is built.
+- Exit 0 still means that the IDE built the project. With `--no-relay`, a failed build is not noticed and the run waits
+  as before; Safe Mode is.
+
+### Added
+
+- Test scripts (`ide --script`) get a `safeMode` event when the IDE goes to Safe Mode. Its `crashed` says whether a
+  compiler crashed before it or somebody picked it.
+
 ## 40.0 (contract 40), 2026-12-18
 
 ### Changed

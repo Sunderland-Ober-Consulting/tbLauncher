@@ -758,6 +758,14 @@ Module RelayEvents
 
     Private Sub BuildEvent(ByVal Pid As Long, ByVal Verdict As String, ByVal Detail As String)
         Runner.RunRelayEvent "build", Pid, """verdict"":" & Fmt.JsonQuote(Verdict) & ",""detail"":" & Fmt.JsonQuote(Detail)
+        ' the page calls Exit only after a build that worked, and waits for ever after one that did not
+        If Verdict <> "built" And HostOpts.UnattendedBuild() Then
+            If Verdict = "notStarted" Then
+                HostForm.EndUnattended 5, "the build did not start" & IIf(Len(Detail) > 0, ": " & Detail, "")
+            Else
+                HostForm.EndUnattended 5, "the build failed" & IIf(Len(Detail) > 0, ": " & Detail, "")
+            End If
+        End If
     End Sub
 
     ' ================================================================================

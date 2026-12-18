@@ -200,7 +200,7 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 252 | ReverseRequestSettingsFileChanged | none; IDE flags a compiler restart |
 | 251 | ReverseRequestIPC | UTF-8 text; forwarded on the debugger channel as DAP command `x` |
 | 250 | ReverseRequestKeyValidationResult | `i32 result` (4 pro, 2 ultimate, 1 personal, -1 expired/revoked, else community), then the UTF-8 licence key |
-| 249 | ReverseRequestProcessStarted | `i32 pid, i32 nameLength` (bytes; the page tests it only for nonzero), then the UTF-8 name |
+| 249 | ReverseRequestProcessStarted | `i32 pid, i32 nameLength` (bytes; the page tests it only for nonzero), then the UTF-8 name: the command line as sent; 0 and no name when the child had ended before the push (PROTOCOL-verified.md 13) |
 | 248 | ReverseRequestProcessEnded | `i32 pid` |
 | 247 | ReverseRequestMsgBox | UTF-8 text |
 | 246 | ReverseRequestSaveFailed | `i32 errorCode, i32 len`, then `len` bytes UTF-8 detail |
