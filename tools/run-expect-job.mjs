@@ -7,7 +7,9 @@
 // joins them into phase3/<mode>-<beta>.expect.json, and the shards run again against it (--expect). For each LLVM mode:
 // each shard runs the exclusion loop (15a-llvm-loop.mjs --shard, its own baseline from empty, its own final --expect run),
 // and merge-expect.mjs joins the shards' baselines. The LLVM units use Warden's llvm-cache service, which takes as many at
-// once as its lanes. `prepare` empties out/run-expect/<beta>/ first, so that no file of an earlier run is joined.
+// once as its lanes; before them `llvm-warm` builds the packages of param `warm` once, alone (phase3/llvm-warm.mjs), since
+// several shards' first LLVM builds of one package at once stalled. `prepare` empties out/run-expect/<beta>/ first, so
+// that no file of an earlier run is joined.
 // The tblaunch is the installed one (param tblaunch), so that the files are made by the tblaunch the regression runs use.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -30,6 +32,16 @@ const processes = [
     // Drover reads {name} as a placeholder: the literal braces are doubled
     run: ["node", "-e", "require('fs').rmSync(process.argv[1], {{ recursive: true, force: true }})", DIR],
   },
+  // the LLVM cache server warmed for the packages whose first LLVM builds, made by several shards at once, stalled
+  // (phase3/llvm-warm.mjs); the LLVM shards wait for it to end, whatever its exit
+  {
+    name: "llvm-warm",
+    plain: true,
+    after: ["prepare"],
+    cwd: "..",
+    uses: ["llvm-cache"],
+    run: ["node", "phase3/llvm-warm.mjs", "--packages", "{warm}", "--tblaunch", "{tblaunch}"],
+  },
 ];
 const sets = {};
 for (const m of MODES) {
@@ -43,7 +55,7 @@ for (const m of MODES) {
       units.push({
         name: `${m.name}-s${i}`,
         plain: true,
-        after: ["prepare"],
+        after: ["prepare", { name: "llvm-warm", ended: true }],
         cwd: "..",
         uses: ["llvm-cache"],
         run: ["node", "phase3/15a-llvm-loop.mjs", "--arch", m.arch, "--shard", shard, "--fresh", "--baseline", base, "--batch", "{llvmBatch}",
@@ -86,7 +98,7 @@ for (const m of MODES) {
     }
   }
   processes.push(...units);
-  sets[m.name] = units.map((u) => u.name);
+  sets[m.name] = [...units.map((u) => u.name), ...(m.llvm ? ["llvm-warm"] : [])];
 }
 const all = processes.map((p) => p.name);
 const job = {
@@ -97,7 +109,8 @@ const job = {
   // many dying samples cost an iteration (about 60 s) each: on 2026-12-14, with 120, one shard took 19 iterations for
   // VBCCR18's 18 and tbFileSysTools' 16. The plain exe modes keep 3-run-check's 120: their batch costs 3 to 5 s whatever
   // its size.
-  params: { beta: "1055", max: "25", tblaunch: "out\\launcher\\tblaunch.exe", llvmBatch: "20" },
+  // warm: the packages llvm-warm builds once, alone, before the LLVM shards (comma-separated)
+  params: { beta: "1055", max: "25", tblaunch: "out\\launcher\\tblaunch.exe", llvmBatch: "20", warm: "VBCCR18" },
   env: { TB_BETA: "{beta}", NODE_NO_WARNINGS: "1" },
   logs: "../out/drover/run-expect",
   needs: [{ tree: ".." }],

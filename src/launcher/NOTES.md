@@ -4015,6 +4015,69 @@ the default limit. Landing runs: `20261214-010030-33468-5181` (26 of 26, before 
   mismatch, the clipboard being the machine's; 1,105 s for the whole job, exe shards 24 to 30 s but the one whose
   Generics batch is split (57 s). The LLVM files of that run are not kept: they hold VBCCR18 as `buildFails` (the R7
   and limit failures above), and they are made again with 39.0.
-- Left: the Generics batch fails inside the embedded WinDevLib package (a TB0003 counted as an error), and the run
-  then builds each of its samples alone for nothing; `Single.md#4` crashes now and then under LLVM (c0000005 at 0,
-  then passes its rerun), and its batch-mates are then not run.
+- Run `20261214-140648-19900-b42f` (installed 39.0, the LLVM units only, 1,344 s; shards 283 to 1,059 s):
+  `phase3/llvm-exe-win32-1055.expect.json` 154 entries (88 `dies`, 6 of them timeouts, 60 `mismatch`) and
+  `llvm-exe-win64-1055.expect.json` 25 (17, 2, 6). R7 no longer ends VBCCR18; the build limit does: one `buildFails`
+  group each, `contributed-VBCCR18: ... the build started and reported nothing for 10 s` (56 samples win32, 54
+  win64), with up to four LLVM shards sharing the cache server (alone, a cold build of its 120-sample batch takes
+  7.6 s). Committed as they are (the owner); a longer VBCCR18 build limit in the docs repo's `harness.json`
+  (`packageTimeouts`) waits for the docs session, and the two files are made again after it. Shard 1's GdiPlus canary
+  builds: the exclusion is the owner's on purpose (the package is known broken), not stale.
+- 2026-12-18. The docs session gave VBCCR18 a build limit of 30 s (`packageTimeouts`, docs `03d88ac5`). A first
+  remake (run `20261218-004224-24764-b21b`) was spoiled: 18 of the 43 trees of the docs tools' package cache had lost
+  their files on 2026-12-17 (a temporary-files cleaner, the docs session thinks), and the run skipped every batch
+  that embeds one (60 to 106 samples a shard not run). It also showed the stall: in every shard where VBCCR18 failed,
+  its first VBCCR18 batch, built while the other shards built theirs, went silent for 30 s; every later batch built in
+  7 to 13 s, and the same samples passed when run again. So `run-expect` has `llvm-warm` (`phase3/llvm-warm.mjs`),
+  which builds VBCCR18's largest batch once alone, win32 and win64, before the LLVM shards. Run
+  `20261218-012946-36312-9603` (cache refilled, warm-up 8.9 and 8.1 s): `llvm-exe-win32-1055.expect.json` 167 entries
+  (97 dies, 6 of them timeouts, 64 mismatches) and 2 `buildFails` groups, one VBCCR18 batch of 18 samples silent for
+  30 s and one wnc-form sample at 10 s; `llvm-exe-win64-1055.expect.json` 37 entries (27, 2, 8), none. VBCCR18 has 26
+  entries (win32) and 29 (win64) judged. A lead, not narrowed: several LLVM builds at once of a package the cache
+  server has not built yet stall (RESUME.md has it among the defects met).
+- 2026-12-18. The cache moved to `%LOCALAPPDATA%\tb-twinserv` (docs `ff061109`), each tree with a manifest of its
+  files beside it. 3-run-check reads it through the docs repo's own `scripts/lib/twinserv-cache.mjs`
+  (`twinservCacheDir`, `treeComplete`), and refuses a run (exit 2) when a package its batches or canaries embed is
+  missing or incomplete, naming each; before, it skipped their batches.
+- 2026-12-18. A batch whose errors are all inside an embedded package (Generics on win32: six TB0003 in WinDevLib) is
+  never split, in `--exe` either, where exit 1 counted as bad and each sample was built alone for the same rows. It is
+  one `buildFails` group, named by the template and the first row with the project's own name taken out (it was
+  `DocSamples<N>`, a different N in each batch), so a regression run leaves it out. `exe-win32-1055.expect.json`'s five
+  Generics `dies` entries became that group through `jobs/rebaseline.job.json` (`3-run-check --only <re> --expect f
+  --rebaseline f` for an exe mode; run `20261218-021143-33580-6e0c`, one batch, 11 s where the split took 57 s). In
+  the plain mode such a batch was "not run", which a run with `--expect` counts as a failure: it is the same group now.
+- Left: `Single.md#4` crashes now and then under LLVM (c0000005 at 0, then passes its rerun), and its batch-mates are
+  then not run.
+
+## The LLVM stall of a package's first builds at once, narrowed
+
+2026-12-18, `jobs/llvm-stall.job.json` (`experiments/r7-llvm/stall-narrow.mjs`): VBCCR18's 120-sample batch, win32,
+`tblaunch build --llvm` with the docs' `harness.json` and `--package VBCCR18` (its 30 s limit), installed 39.0,
+compilers of BETA 1055. The cache server was BETA 1063's both times: the `llvm-cache` service starts the newest
+install's server whatever `TB_BETA` says, and it served the 1055 compilers without a fault.
+
+Each case builds copies of the batch whose VBCCR18 carries a salt (a public function returning a fresh GUID at the end
+of `Common.bas`), meant to make the package cold for a server that has built it.
+
+- **The salt does not make a build cold.** Run `20261218-021405-26652-4db0`: the first build on a fresh server (its CPU
+  0.1 s) took 6.5 s in the build phase and 18.7 s of the server's CPU, with 35 progress events. Every later build, a
+  new salt or not, took 1.2 to 4.2 s and about 0.3 s of the server's CPU each: one alone 1.3 s, two at once 1.8 to
+  2.3 s, four at once 3.1 to 4.2 s, the same for four of one salt, four of four salts and four warm. The server seems
+  to cache by procedure: a salted copy compiles only its new function.
+- **What is cold is a server that has compiled nothing yet, and several builds at once each do its first work.** Run
+  `20261218-021642-4148-1653` (`--first 4`: four builds at once of one salt as the first the fresh server saw, its CPU
+  0.7 s): 16.4 to 17.6 s each in the build phase, 50 s of the server's CPU (one alone took 18.7 s), 104 to 143 progress
+  events each, the largest gap 4.5 s. The rest of that run was as the first run's. The work is not shared between
+  the builds that ask for it at once.
+- **So it is not a hang here**: every build reported progress and passed. The run-expect job's failures were reported
+  as silence for 30 s, which this job did not reproduce; the duplicated work, under up to four LLVM shards and the
+  other jobs of a busy machine, is the likely cause, inferred and not seen. The warm-up (`llvm-warm`, one build alone before the shards) is the remedy, and stays.
+- **The first work is the code a build brings, not what every build has.** Run `20261218-035238-30544-d501`
+  (`--project llvmbuild --rounds 1`: two modules of small procedures, the same VB (Forms) package and App object
+  references as a VBCCR18 batch, no other package): four builds at once as a fresh server's first (its CPU 0 s) took
+  20 to 130 ms each in the build phase and 0.1 s of the server's CPU in all; every later case 21 to 50 ms. So a fresh
+  server costs nothing by itself; what four first builds at once repeat is compiling VBCCR18's procedures (and the
+  parts of the VB package they use), which a later build finds cached.
+- For twinBASIC: an inefficiency more than a defect. The LLVM cache server compiles the same procedures once for
+  each build that asks for them at once, so the first builds of a fresh server are about four times the CPU when four
+  arrive together.

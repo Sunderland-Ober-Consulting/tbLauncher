@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "compile-race",
   "version": "0.10",
-  "params": { "beta": "1055", "runs": "100", "out": "out\\r59a\\race" },
+  "params": { "beta": "1063", "runs": "100", "out": "out\\r59a\\race" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/compile-race",
   "needs": [ { "tree": ".." } ],

@@ -1,0 +1,64 @@
+{
+  "project": "launcher-re",
+  "job": "rebaseline",
+  "version": "0.10",
+  "params": {
+    "beta": "1055",
+    "arch": "win32",
+    "only": "Generics/",
+    "tblaunch": "out\\launcher\\tblaunch.exe"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/rebaseline",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/Warden/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-2",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "exe",
+      "plain": true,
+      "cwd": "..",
+      "env": {
+        "LR_PREFIX": "lr-rb-exe"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "{tblaunch}",
+        "--exe",
+        "--arch",
+        "{arch}",
+        "--only",
+        "{only}",
+        "--expect",
+        "phase3\\exe-{arch}-{beta}.expect.json",
+        "--rebaseline",
+        "phase3\\exe-{arch}-{beta}.expect.json",
+        "--out",
+        "{jobdir}\\rebaseline-exe.json"
+      ]
+    }
+  ]
+}

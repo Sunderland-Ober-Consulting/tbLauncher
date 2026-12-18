@@ -23,10 +23,11 @@ Module CompilerVersion
     ' build against 1010's compiler, then this program's own rebuild), 1042 (the 20.0 build against 1042's
     ' compiler, then this program's own rebuild; NOTES.md, "BETA 1042 re-check"), 1052 (the 21.0 build against 1052's
     ' compiler, then this program's own rebuild, both under Drover; NOTES.md, "BETA 1052 re-check"), 1055 (the 31.0 build against 1055's
-    ' compiler under Drover, then this program's own rebuild; NOTES.md, "BETA 1055 re-check"). A
+    ' compiler under Drover, then this program's own rebuild; NOTES.md, "BETA 1055 re-check"), 1063 (the 39.0 sources
+    ' against 1063's compiler under Drover, then this program's own rebuild; NOTES.md, "BETA 1063 re-check"). A
     ' beta is added after its re-check and not before; phase2/lib.mjs has the same list for the
     ' checks.
-    Private Const CHECKED_BETAS As String = "995,997,1005,1007,1010,1042,1052,1055"
+    Private Const CHECKED_BETAS As String = "995,997,1005,1007,1010,1042,1052,1055,1063"
     Private Const THREAD_PREFIX As String = "COMPILER "
 
     ' Why this compiler may not be used, or "" when it may. Ver is what FromThreadName gave ("" when nothing was read).

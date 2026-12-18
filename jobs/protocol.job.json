@@ -3,7 +3,7 @@
   "job": "tblaunch-protocol",
   "version": "0.10",
   "params": {
-    "beta": "1055",
+    "beta": "1063",
     "out": "out/proto-checks"
   },
   "env": {

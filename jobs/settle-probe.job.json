@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "settle-probe",
   "version": "0.10",
-  "params": { "beta": "1055", "runs": "40", "out": "out\\r58a\\full" },
+  "params": { "beta": "1063", "runs": "40", "out": "out\\r58a\\full" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/settle-probe",
   "needs": [ { "tree": ".." } ],

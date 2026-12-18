@@ -176,12 +176,18 @@ const { RUN_DONE, RUN_FILE, dispatcherText, expectedOutput, isRunFence, judgeOut
 const { DOCS_DIR } = await import(pathToFileURL(path.join(DOCS, "lib", "repo-paths.mjs")).href);
 
 const TEMPLATES = path.join(DOCS, "test", "example-projects");
-// check_examples' cache: read here, never filled. Under Drover (jobs/) TEMP is the unit's own and holds none, so the
-// user's temp folder under LOCALAPPDATA, which Drover leaves alone, is looked in next.
-const TWINSERV_CACHE =
-  [path.join(tmpdir(), "tb-twinserv"), process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Temp", "tb-twinserv")].find(
-    (p) => p && existsSync(p),
-  ) ?? path.join(tmpdir(), "tb-twinserv");
+// The docs tools' TWINSERV package cache, read here and never filled (2026-12-18: moved to %LOCALAPPDATA%\tb-twinserv,
+// each tree with a manifest of its files beside it). Its folder and its test of a complete tree are the docs repo's own
+// (scripts/lib/twinserv-cache.mjs, twinservCacheDir and treeComplete): a tree with no manifest, or whose files differ
+// from it, counts as missing. Before anything runs, every package the batches' templates embed is checked, and the run
+// is refused (exit 2) when one is missing: on 2026-12-17 half the trees had been emptied, and the run skipped their
+// batches and could make no baseline (packagesMissing, below).
+const cacheLib = await lib("twinserv-cache.mjs");
+const TWINSERV_CACHE = cacheLib.twinservCacheDir();
+const packageReady = (key) => {
+  const p = cacheLib.cachePaths(key, TWINSERV_CACHE);
+  return cacheLib.treeComplete(p.tree, p.manifest);
+};
 const only = values.only ? new RegExp(values.only) : null;
 const DECLARES_MAIN = /^[ \t]*(?:(?:Public|Private|Friend)[ \t]+)?Sub[ \t]+Main[ \t]*\(/im; // mirrored
 const PROMOTE_TO_CLASS = { module: "class", sub: "method" }; // mirrored
@@ -660,13 +666,18 @@ const work = path.join(tmpdir(), `${PREFIX}-run-check`);
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
+/** The packages a template embeds: [{folder, key}], none when it has no Settings of its own. */
+function embeddedOf(project) {
+  const settingsOf = templateSettingsPath(TEMPLATES, project);
+  return settingsOf ? embeddedPackages(JSON.parse(readFileSync(settingsOf, "utf8"))) : [];
+}
+
 function stageBatch(batch, index) {
   const dir = path.join(work, `b${index}`);
-  const embedded = [];
-  const settingsOf = templateSettingsPath(TEMPLATES, batch.project);
-  if (settingsOf) embedded.push(...embeddedPackages(JSON.parse(readFileSync(settingsOf, "utf8"))));
+  const embedded = embeddedOf(batch.project);
+  // checked for the whole run before it starts (packagesMissing); this catches a tree that went while it ran
   for (const p of embedded) {
-    if (!existsSync(path.join(TWINSERV_CACHE, p.key, "Settings"))) {
+    if (!packageReady(p.key)) {
       return { skip: `needs the embedded package ${p.folder} (${p.key}) in ${TWINSERV_CACHE}; examples.bat caches it` };
     }
   }
@@ -714,6 +725,30 @@ function stageBatch(batch, index) {
   }
   writeFileSync(path.join(dir, "Sources", RUN_FILE), dispatcher.replace(/\n/g, "\r\n"), "utf8");
   return { dir, runs, outDir: path.join(work, `o${index}`) };
+}
+
+// packagesMissing (2026-12-18): every package that this run's batches, and its canaries when they run, embed is complete
+// in the cache, or the run is refused before anything is built (exit 2), with each missing package named. A batch whose
+// package was missing used to be skipped, and its samples counted as not run.
+{
+  const projects = new Set(batches.map((b) => b.project));
+  if (!values["no-canaries"] && (!SHARD || SHARD.i === 1)) for (const c of ex.canaries) for (const f of c.fences ?? []) projects.add(f.project);
+  const missing = new Map(); // key -> {folder, templates}
+  for (const project of projects) {
+    for (const p of embeddedOf(project)) {
+      if (packageReady(p.key)) continue;
+      const m = missing.get(p.key) ?? { folder: p.folder, templates: new Set() };
+      m.templates.add(project);
+      missing.set(p.key, m);
+    }
+  }
+  if (missing.size) {
+    console.error(`3-run-check: ${missing.size} package(s) this run embeds are missing or incomplete in ${TWINSERV_CACHE}:`);
+    for (const [key, m] of missing) console.error(`  ${m.folder} (${key}), for ${[...m.templates].sort().join(", ")}`);
+    console.error("3-run-check: the docs tools fill the cache: run the docs repo's examples.bat (or check_examples --only over a page of each template)");
+    rmSync(work, { recursive: true, force: true });
+    process.exit(2);
+  }
 }
 
 // --stage-to <dir> (2026-12-14): the batches staged as this run would stage them, copied to <dir>/b<i>, with
@@ -1033,22 +1068,31 @@ async function solve(batch, label) {
   stats.batches++;
   if (x.code === 0 && x.obj) return judge(x.staged, x.obj);
   const { list, hidden } = unitsOf(batch);
+  // Errors only inside an embedded package (Generics on win32, BETA 1052 to 1055: six TB0003 in WinDevLib): nothing was
+  // built, and no sample is the cause, so the batch is never split, in --exe either (where exit 1 is otherwise bad and
+  // each sample was built alone for the same rows). It is one buildFails group, named by the template and the first row
+  // with the project's own name taken out (it differs from batch to batch), so that a regression run leaves it out.
+  // That is only where a baseline is read or written: with none (the landing job's run), a finding fails the run, so
+  // such samples are not run, as check_examples counts them ("compiled clean, but its project had errors elsewhere").
+  const errorRows = (x.obj?.rows ?? []).filter((r) => typeof r === "string" && /^\{ERROR\}/i.test(r));
+  if (x.code === 1 && errorRows.length && errorRows.every((r) => /^\{ERROR\} \/[^/]+\/Packages\//i.test(r))) {
+    notes.push(`${label} (${batch.project}, ${x.staged.runs.length} sample(s)) not built: its ${errorRows.length} error(s) are all inside an embedded package`);
+    stats.unrun += x.staged.runs.length;
+    if (!baseline && !values["write-expect"]) {
+      for (const f of x.staged.runs) unrunIds.add(f.id);
+      return;
+    }
+    stats.batchFailures++;
+    const first = errorRows[0].replace(/^\{ERROR\} \/[^/]+\//i, "{ERROR} /");
+    for (const f of x.staged.runs) addFinding(f, "its batch could not be built", `errors only inside an embedded package: ${first}`, { kind: "buildFails", group: `${batch.project}: errors only inside an embedded package: ${first.slice(0, 120)}` });
+    return;
+  }
   if (!isBad(x.code) || values["no-bisect"]) {
     stats.batchFailures++;
     notes.push(`${label} (${batch.project}, ${x.staged.runs.length} sample(s)): ${x.why}`);
     // under --no-bisect, what the batch printed before it failed still judges the samples that ran
     const captured = values.exe ? x.obj?.exe?.lines : x.obj?.run?.output;
     if (values["no-bisect"] && captured?.length) return judge(x.staged, x.obj, x.why);
-    // errors only inside an embedded package (Generics on BETA 1052: six TB0003 in WinDevLib): nothing was built, and
-    // check_examples counts such samples as not run ("compiled clean, but its project had errors elsewhere"), not as
-    // findings. tbrun stops the same way, exit 1 with the same rows.
-    const errorRows = (x.obj?.rows ?? []).filter((r) => typeof r === "string" && /^\{ERROR\}/i.test(r));
-    if (x.code === 1 && errorRows.length && errorRows.every((r) => /^\{ERROR\} \/[^/]+\/Packages\//i.test(r))) {
-      notes.push(`${label} (${batch.project}) not run: its ${errorRows.length} error(s) are all inside an embedded package`);
-      stats.unrun += x.staged.runs.length;
-      for (const f of x.staged.runs) unrunIds.add(f.id);
-      return;
-    }
     stats.unrun += x.staged.runs.length;
     for (const f of x.staged.runs) addFinding(f, "its batch could not be run", x.why, buildMeta(batch.project, x.why));
     return;

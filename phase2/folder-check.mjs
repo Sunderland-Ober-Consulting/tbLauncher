@@ -650,6 +650,10 @@ function normRun(run, out) {
   for (const [k, v] of Object.entries(run)) if (!BUILD_IGNORE.has(k)) o[k] = underOut(v, out);
   if (o.buildLog) o.buildLog = maskedLog(o.buildLog);
   if (o.compiler && typeof o.compiler === "object") o.compiler = { ...o.compiler, pid: undefined };
+  // the doBuild reply's `seq` is the compiler's count of the messages it has sent so far, which on BETA 1063 differs
+  // between two builds of one project (5 and 6, 14 and 8; the 1063 re-check's B2): compared without it, as json-same
+  // has it among its volatile keys
+  if (o.buildReply && typeof o.buildReply === "object") o.buildReply = { ...o.buildReply, seq: undefined };
   return o;
 }
 const diffKeys = (a, b) => (!a && !b ? [] : !a || !b ? ["(one side printed no JSON)"] : [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])));
