@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 42.0 (contract 42), 2026-12-18
+
+### Added
+
+- `tblaunch ide` takes `--no-save-ide-settings` and `--no-update-recent-files`, as `twinBASIC.exe` does, and gives them
+  to the IDE's page. `--no-save-ide-settings` also does what `--no-save` does: no IDE state is written at all, where the
+  shipped IDE still saves a few settings.
+
 ## 41.0 (contract 41), 2026-12-18
 
 ### Changed

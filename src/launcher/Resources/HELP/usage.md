@@ -403,6 +403,10 @@ Options:
   with --script: one more folder the script may read under; may be given more than once
 - --buildAndExit32
   the page's own option: builds the project for win32 and exits; so is --buildAndExit64, for win64
+- --no-save-ide-settings
+  the page's own option, given to the page; also --no-save
+- --no-update-recent-files
+  the page's own option, given to the page: adds no project to the recent files
 
 Exit codes:
 

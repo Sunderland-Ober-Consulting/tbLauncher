@@ -29,6 +29,10 @@ const cases = [
   [["ide", "--exit-after", "soon"], /--exit-after needs seconds/],
   // standard output is a file here, so this is a tool: without --no-save or --settings it may not start
   [["ide", "--exit-after", "5"], /standard output is not a console.*--no-save or --settings/],
+  // the page's own options (contract 42): the recent list alone does not keep the state from being written, and the one
+  // that resets the settings is refused
+  [["ide", "--no-update-recent-files", "--exit-after", "5"], /standard output is not a console.*--no-save or --settings/],
+  [["ide", "--no-save-ide-settings", "--reset-ide-settings"], /unknown option --reset-ide-settings/],
   // a mistake before --help is still refused, as Opts.Parse does for the other verbs
   [["ide", "--bogus", "--help"], /unknown option --bogus/],
   // the relay's options (stage 4)

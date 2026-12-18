@@ -507,7 +507,8 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
-[--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64]`
+[--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings]
+[--no-update-recent-files]`
 
 **It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
 and tools start it only on a private desktop (the docs repo's `launchOnDesktop`, or a broker lease), and pass
@@ -548,7 +549,8 @@ shows it.
   only), and closes its relay's listeners then.
 - `--ide` is the install's `twinBASIC.exe`, as for every verb.
 - `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
-  So are `--buildAndExit32` and `--buildAndExit64`, the page's own options.
+  So are `--buildAndExit32` and `--buildAndExit64`, the page's own options, and from version 42
+  `--no-save-ide-settings` and `--no-update-recent-files`. `--reset-ide-settings`, the page's too, is refused.
 - **`--buildAndExit32/64` without `--script` ends when the build cannot succeed** (version 41). The page calls `Exit`
   only after a build that worked, and otherwise waits for ever. tblaunch ends the run then, with one line on standard
   error that starts `tblaunch ide: `:
@@ -565,7 +567,7 @@ shows it.
 - **Any other argument that starts with `-` is refused**: exit 2, the message and `usage: tblaunch ide [<project>]
   [<options>]; tblaunch ide --help lists them` on standard error, nothing on standard output. The command line is
   checked before any window, page server or WebView2 exists (`IdeCmd.Start`), so a refusal shows nothing.
-  `experiments/webview-ide/ide-refusals.mjs` checks 18 cases (from version 13; 13 in version 11, eight in version 9) and three
+  `experiments/webview-ide/ide-refusals.mjs` checks 20 cases (from version 42; 18 from version 13, 13 in version 11, eight in version 9) and three
   `--help` lines, which must print `ide`'s section.
 
 **The IDE state.**
@@ -678,6 +680,8 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
 | `--no-save` | No IDE state is written |
+| `--no-save-ide-settings` | (version 42) Given to the page, which then saves most of its settings no more, as under the shipped IDE. It is `--no-save` too, since the page still saves some (`NEWFRONTPAGE`, `OBJECT_BROWSER`, `PUBLISHER`, the licence answers), so it is a state option for the rule above |
+| `--no-update-recent-files` | (version 42) Given to the page, which then adds no project to the recent list. By itself it is not a state option for the rule above |
 | `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. From version 37, every key of the sections `Window` (the window's rectangle and state, so the window takes `--size` or 1280x880), `ProjectState` (each project's open tabs, watches and console history) and `RecentlyOpened` (the recent projects, through every member the page reads or edits them with) reads as absent, as on a fresh install, and is never written; and the recent lists the page reads are the page's own, as the docs repo's tools give the shipped IDE's page (`pageHook`): twinBASIC's (`GetRecentsList`, and `ReadFileDataBase64("GetRecentsList")` from BETA 1042) is `window.__tbRecents` and VB6's (`GetVB6RecentProjects`) `window.__tbVb6Recents`, each paths joined by `?`, or none when the variable is not a string. A script sets them with `tb.evaluate`; each read takes the variable's value then. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
@@ -1131,7 +1135,18 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 41.
+A build that reports none is version 1. The newest is 42.
+
+### Version 42 (2026-12-18)
+
+`ide` takes the two options the docs repo's tools give every IDE they start. Asked for by the owner (Phase 4: the docs
+repo's lanes with tblaunch in place of `twinBASIC.exe`; plan/PLAN-phase4-lanes.md, A2). Changes from version 41, all in
+section 2.8:
+
+- **Added**: `--no-save-ide-settings` and `--no-update-recent-files`, given to the page as `twinBASIC.exe` gives them.
+  Before, each was an unknown option (exit 2). `--no-save-ide-settings` is `--no-save` as well, which is stricter than
+  the shipped IDE. `--reset-ide-settings` is still refused.
+- **tblaunch is 42.0.** The other verbs are unchanged.
 
 ### Version 41 (2026-12-18)
 

@@ -4,10 +4,12 @@
 '         [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>]
 '         [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...]
 '
-'   [--buildAndExit32 | --buildAndExit64]
+'   [--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings] [--no-update-recent-files]
 '
 ' <project> is handed to the page through GetCmdLine, as twinBASIC.exe hands its
 ' argument, and so are --buildAndExit32 and --buildAndExit64, the page's own options.
+' --no-save-ide-settings and --no-update-recent-files (contract 42) are the page's own too, which a tool gives the shipped
+' IDE: both are handed on, and the first is --no-save as well, since the page still saves some keys under it.
 ' --help or -h prints tblaunch's usage (exit 0). Any other token that starts with - is refused
 ' (exit 2), and IdeCmd.Start checks the
 ' command line before any window, page server or WebView2 exists: a mistyped test
@@ -160,6 +162,11 @@ Module HostOpts
                     i += 1
                 Case "--answer-dialogs"
                     AnswerDialogs = True
+                    i += 1
+                Case "--no-save-ide-settings", "--no-update-recent-files"
+                    ' the page knows them in lower case only
+                    PassOn = PassOn & " " & LCase$(a(i))
+                    If LCase$(a(i)) = "--no-save-ide-settings" Then NoSave = True
                     i += 1
                 Case "--buildandexit32", "--buildandexit64"
                     PassOn = PassOn & " " & a(i)
