@@ -666,6 +666,10 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   `revealed({timeout})`.
 - `tb.page` and `tb.ide` only add to `tb`: no member of an earlier version is removed or changed, and no helper has a
   top-level alias on `tb`.
+- **The browser's arguments** (version 43): without `--script` the IDE's WebView2 gets the shipped shell's,
+  `--disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security`, so its page can read answers from
+  other origins that send no CORS header, as the IDE's AI conversations do. So can whatever an add-in loads into the
+  page. With `--script` it does not get them, since the script's page shares its browser process.
 - With `--script` the IDE's WebView2 (and the runner's) gets the browser arguments `--force-device-scale-factor=1
   --disable-lcd-text`, so that the page's pixels are the same on every machine, as the docs repo's `shoot_docs.mjs`
   starts the shipped IDE. The pictures are byte-identical to the shipped IDE's
@@ -679,7 +683,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 | Option | Meaning |
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
-| `--no-save` | No IDE state is written |
+| `--no-save` | No IDE state is written. From version 43 what the page saved is kept in memory for the run and is what it reads back, the recent projects excepted: after a compiler crash the page reads the project's state again |
 | `--no-save-ide-settings` | (version 42) Given to the page, which then saves most of its settings no more, as under the shipped IDE. It is `--no-save` too, since the page still saves some (`NEWFRONTPAGE`, `OBJECT_BROWSER`, `PUBLISHER`, the licence answers), so it is a state option for the rule above |
 | `--no-update-recent-files` | (version 42) Given to the page, which then adds no project to the recent list. By itself it is not a state option for the rule above |
 | `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. From version 37, every key of the sections `Window` (the window's rectangle and state, so the window takes `--size` or 1280x880), `ProjectState` (each project's open tabs, watches and console history) and `RecentlyOpened` (the recent projects, through every member the page reads or edits them with) reads as absent, as on a fresh install, and is never written; and the recent lists the page reads are the page's own, as the docs repo's tools give the shipped IDE's page (`pageHook`): twinBASIC's (`GetRecentsList`, and `ReadFileDataBase64("GetRecentsList")` from BETA 1042) is `window.__tbRecents` and VB6's (`GetVB6RecentProjects`) `window.__tbVb6Recents`, each paths joined by `?`, or none when the variable is not a string. A script sets them with `tb.evaluate`; each read takes the variable's value then. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
@@ -1135,7 +1139,18 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 42.
+A build that reports none is version 1. The newest is 43.
+
+### Version 43 (2026-12-19)
+
+Two differences from the shipped IDE that the docs repo's lanes found. Asked for by the owner (Phase 4;
+plan/PLAN-phase4-lanes.md, C1 and C2). Changes from version 42, all in section 2.8:
+
+- **Changed**: without `--script` the IDE's WebView2 gets the shipped shell's browser arguments, web security off among
+  them. Before, it got none, and the IDE's AI conversations failed ("Failed to fetch"). A `--script` run is unchanged.
+- **Changed**: with `--no-save` (and `--no-save-ide-settings`) what the page saves is kept in memory for the run and read
+  back. Before, it was dropped, so a project's state was lost when its compiler restarted. Nothing more is written.
+- **tblaunch is 43.0.** The other verbs are unchanged.
 
 ### Version 42 (2026-12-18)
 

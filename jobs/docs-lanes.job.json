@@ -2,10 +2,11 @@
   "project": "launcher-re",
   "job": "docs-lanes",
   "version": "0.10",
-  "params": { "beta": "1063", "ide": ".", "addin": "." },
+  "params": { "beta": "1063", "ide": ".", "addin": ".", "times": "1" },
   "env": {
     "TB_BETA": "{beta}",
     "NODE_NO_WARNINGS": "1",
+    "LR_LANES_TIMES": "{times}",
     "LR_LANES_OUT": "{root}\\..\\out\\docs-lanes"
   },
   "logs": "../out/drover/docs-lanes",
@@ -68,6 +69,11 @@
     { "name": "addin-tblaunch-settings", "plain": true, "cwd": "..", "width": [1, 2], "after": ["prepare", "build"],
       "holds": ["lane-settings"],
       "run": ["node", "experiments/docs-lanes/lanes-job.mjs", "run", "addin-tblaunch-settings", "addin", "{addin}", "settings", "{n}",
+              "{jobdir}\\install", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "browser-shipped", "plain": true, "cwd": "..", "after": ["prepare"],
+      "run": ["node", "experiments/docs-lanes/lanes-job.mjs", "browser", "browser-shipped"] },
+    { "name": "browser-tblaunch", "plain": true, "cwd": "..", "after": ["prepare", "build"],
+      "run": ["node", "experiments/docs-lanes/lanes-job.mjs", "browser", "browser-tblaunch",
               "{jobdir}\\install", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
   ],
   "sets": {

@@ -14,8 +14,15 @@
 //                        come), or `<i>/<n>`, every n-th of the others. A part with no lane passes. On the shipped
 //                        install, or with <dir> on prepare's copy. Its output goes to LR_LANES_OUT/<name>.txt too, and
 //                        tblaunch's logs to LR_LANES_OUT/<name>-logs/. Exits with the runner's code
+//   browser <name> [<dir> <tblaunch.exe>]
+//                        the program with no project, started by the docs repo's launchIde: the command line of its
+//                        WebView2's browser process, and whether its page can read an answer from another origin that
+//                        sends no CORS header. Passes when the page can, and the process has the shipped shell's arguments
+//
+// LR_LANES_TIMES=<n>: `run` runs its lanes n times over, one after another, and fails when any run failed.
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, createWriteStream, mkdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
@@ -74,18 +81,53 @@ if (step === "prepare") {
     env.LR_SHIM_LOGS = path.join(OUT, `${name}-logs`);
   }
   const log = createWriteStream(path.join(OUT, `${name}.txt`));
-  const p = spawn(process.execPath, [`scripts/${suite}_test.mjs`, "--only", `^(${names.join("|")})$`, "--jobs", jobs, "--ide", ide], {
-    cwd: docs,
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  for (const s of [p.stdout, p.stderr])
-    s.on("data", (d) => {
-      process.stdout.write(d);
-      log.write(d);
+  const once = () =>
+    new Promise((resolve) => {
+      const args = [`scripts/${suite}_test.mjs`, "--only", `^(${names.join("|")})$`, "--jobs", jobs, "--ide", ide];
+      const p = spawn(process.execPath, args, { cwd: docs, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      for (const s of [p.stdout, p.stderr])
+        s.on("data", (d) => {
+          process.stdout.write(d);
+          log.write(d);
+        });
+      p.on("close", (code) => resolve(code ?? 1));
     });
-  p.on("close", (code) => log.end(() => process.exit(code ?? 1)));
+  let worst = 0;
+  for (let i = 0; i < Number(process.env.LR_LANES_TIMES || 1); i++) worst = Math.max(worst, await once());
+  log.end(() => process.exit(worst));
+} else if (step === "browser") {
+  const [name, dir, tblaunch] = a;
+  const { attachIde, launchIde, shutdownIdeAsync } = await import(
+    pathToFileURL(path.join(docs, "scripts/lib/tb-ide.mjs")).href
+  );
+  if (dir) {
+    process.env.LR_TBLAUNCH = path.resolve(tblaunch);
+    process.env.LR_SHIM_LOGS = path.join(OUT, `${name}-logs`);
+  }
+  const server = createServer((req, res) => res.end("other origin"));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const appdata = path.join(process.env.TEMP, `${name}-appdata`);
+  mkdirSync(appdata, { recursive: true });
+  const run = await launchIde({ exe: dir ? path.join(copyOf(dir), "twinBASIC.exe") : install.exe, env: { APPDATA: appdata } });
+  let ok = false;
+  try {
+    const c = await attachIde(run.port);
+    const profile = run.folders[1].toLowerCase();
+    const q = "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { $_.CommandLine }";
+    const r = spawnSync("powershell", ["-NoProfile", "-Command", q], { encoding: "utf8", windowsHide: true });
+    const lines = r.stdout.split(/\r?\n/).filter((l) => l.toLowerCase().includes(profile) && !/ --type=/.test(l));
+    const url = JSON.stringify(`http://127.0.0.1:${server.address().port}/`);
+    const read = await c.evaluate(`fetch(${url}).then((r) => r.text(), (e) => "failed: " + e.message)`, { awaitPromise: true });
+    for (const l of lines) console.log(`browser: ${l}`);
+    console.log(`another origin: ${read}`);
+    const wanted = ["--disable-features=msEnhancedTrackingPreventionEnabled", "--disable-web-security"];
+    ok = read === "other origin" && lines.length > 0 && lines.every((l) => wanted.every((w) => l.split(" ").includes(w)));
+    c.close();
+  } finally {
+    await shutdownIdeAsync(run);
+    server.close();
+  }
+  process.exit(ok ? 0 : 1);
 } else {
   console.error(`no step ${step}`);
   process.exit(2);

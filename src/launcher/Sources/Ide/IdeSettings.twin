@@ -5,7 +5,8 @@
 '
 ' By default the state is shared with the shipped IDE (PLAN-launcher, decision 2).
 ' With --settings <app>, reads look in <app> first and then in twinBASIC_IDE, and
-' writes go to <app> only. --no-save drops every write. LicenceKey is read from
+' writes go to <app> only. --no-save writes nothing; from contract 43 what it did not write is kept for the run, and
+' read back first, since the page reads a project's state again after its compiler has crashed. LicenceKey is read from
 ' twinBASIC_IDE and never written: the launcher never edits a licence.
 '
 ' With --default-settings (contract 23) the keys of IDESettings that say how the IDE looks and behaves (DefaultAnswer)
@@ -19,6 +20,8 @@ Module IdeSettings
 
     Public Const SHIPPED_APP As String = "twinBASIC_IDE"
     Private Const RECENT_SLOTS As Long = 21
+
+    Private unsaved As New Collection    ' under --no-save: what was not written, by <section>\<key>
 
     Private Function WriteApp() As String
         If Len(HostOpts.SettingsApp) > 0 Then Return HostOpts.SettingsApp
@@ -75,6 +78,12 @@ Module IdeSettings
             If DefaultAnswer(Key, v) Then Return v
         End If
         If DefaultSection(Section) Then Return ""
+        If HostOpts.NoSave Then
+            Err.Clear
+            v = unsaved.Item(Section & "\" & Key)
+            If Err.Number = 0 Then Return v
+            Err.Clear
+        End If
         If Len(HostOpts.SettingsApp) > 0 Then
             v = GetSetting(HostOpts.SettingsApp, Section, Key, vbNullChar)
             If v <> vbNullChar Then Return v
@@ -97,8 +106,13 @@ Module IdeSettings
         End If
         ' Dropped with no line: ProjectState is saved every 5 s, and the callers of the other two log once.
         If DefaultSection(Section) Then Return False
-        If HostOpts.NoSave Then Return False
         On Error Resume Next
+        If HostOpts.NoSave Then
+            unsaved.Remove Section & "\" & Key
+            unsaved.Add Value, Section & "\" & Key
+            Return False
+        End If
+        Err.Clear
         SaveSetting WriteApp(), Section, Key, Value
         Return Err.Number = 0
     End Function

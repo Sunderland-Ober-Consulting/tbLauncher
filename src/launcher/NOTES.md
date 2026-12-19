@@ -4221,3 +4221,16 @@ On these sources the landing job passed 26 of 26 (`20261218-223504-39424-f86f`) 
 166 (`20261218-223801-55792-e43e`).
 
 **Left as it was:** `--exit-after` gives exit 0 when it ends an unattended build that has not finished.
+
+## Contract 42: the docs tools' two options, and every docs lane (2026-12-18 and 19, BETA 1063)
+
+**Code.** `HostOpts.ParseArgs` takes `--no-save-ide-settings` and `--no-update-recent-files` into `PassOn`, which
+`GetCmdLine` gives the page, and the first sets `NoSave`. `ide-refusals` has two more cases (20).
+
+**Checks.** The landing job passed 26 of 26 (`20261218-233616-51992-d077`). `jobs/docs-lanes.job.json` runs the docs
+repo's IDE and add-in lanes on the shipped IDE and on tblaunch, through a stand-in `twinBASIC.exe`: 783 of 816 tests
+passed on tblaunch and 807 on the shipped IDE. plan/PLAN-phase4-lanes.md has each difference and its cause.
+
+**The shipped shell's browser arguments** are `--disable-features=msEnhancedTrackingPreventionEnabled
+--disable-web-security` (the `browser` step of `experiments/docs-lanes/lanes-job.mjs`, from its msedgewebview2's command
+line). tblaunch gives none, and its page cannot read another origin's answer.

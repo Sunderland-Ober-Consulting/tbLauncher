@@ -375,7 +375,7 @@ Options:
 - --settings <app>
   reads the IDE's state from that app first, and writes it only there
 - --no-save
-  writes no IDE state
+  writes no IDE state; the page still reads back, during the run, what it saved
 - --default-settings
   reads the IDE's options, layouts, window, project states and recent projects as a
   fresh install's, and writes none of them

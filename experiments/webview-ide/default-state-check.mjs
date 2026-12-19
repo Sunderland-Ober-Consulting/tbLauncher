@@ -136,6 +136,7 @@ try {
   check(String(reads.result.recentsShell).split("?").includes(SEEDED), "reads: the recents (GetRecentsList) have the seeded project");
   check(reads.result.state === SEED.ProjectState[SEEDED], "reads: the seeded project's state");
   check(same(sorted(reads.after), seededApp), "reads: --no-save wrote nothing");
+  check(reads.result.written === '{"written":1}', `reads: the state --no-save did not write is read back, got ${JSON.stringify(reads.result.written)}`);
   check(
     String(reads.result.own.recents1042).split("?").includes(SEEDED) && String(reads.result.own.recentsShell).split("?").includes(SEEDED),
     "reads: with no page hook the page's own recent list is not read (the host's is)",
@@ -153,6 +154,7 @@ try {
     def.result.width > reads.result.width + 200 && def.result.height > reads.result.height + 100,
     `default: the window is not the seeded one (${def.result.width}x${def.result.height}, seeded ${reads.result.width}x${reads.result.height})`,
   );
+  check(def.result.written === "", `default: a state the page saved is not read back, got ${JSON.stringify(def.result.written)}`);
   check(same(sorted(def.after), seededApp), "default: the app is as seeded after the run (window, project state and recents not written)");
 
   seed();

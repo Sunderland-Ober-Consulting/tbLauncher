@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 43.0 (contract 43), 2026-12-19
+
+### Fixed
+
+- The IDE's AI conversations work under `tblaunch ide`. Its page could not read answers from other sites; now the
+  browser gets the same arguments as the shipped IDE's, which turn its web security off. Not with `--script`.
+- With `--no-save`, a project keeps its state (open folders and tabs) when its compiler restarts after a crash. It is
+  kept in memory for the run, and still not written.
+
 ## 42.0 (contract 42), 2026-12-18
 
 ### Added

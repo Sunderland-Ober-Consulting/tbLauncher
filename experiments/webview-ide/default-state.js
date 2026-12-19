@@ -49,5 +49,7 @@ await tb.evaluate(
   })()`,
   { awaitPromise: true },
 );
+// Read back: what --no-save did not write is kept for the run (contract 43).
+read.written = await tb.evaluate(`hostAppObject.LoadProjectMetaState(${JSON.stringify(WRITTEN)})`, { awaitPromise: true });
 await tb.writeFile("result.json", JSON.stringify(read), "utf8");
 tb.exit(0);

@@ -86,14 +86,23 @@ Class HostForm
         IdeSettings.SaveS "Window", "RealTitlebar", IIf(HostFrame.Frameless, "0", "1")
     End Sub
 
+    ' The shipped shell's, read from its browser's command line (BETA 1063). The page reads answers from other origins,
+    ' which send no CORS header: the AI models' services.
+    Private Const SHELL_BROWSER_ARGS As String = "--disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security"
+
     ' Create comes before Form_Load, so the command line is read here first (Parse runs once;
     ' a mistake in it is Form_Load's to report).
     Private Sub WebView_Create() Handles WebView.Create
         HostOpts.Parse
         Dim udf As String = HostOpts.ProfileFolder()
         WebView.EnvironmentOptions.UserDataFolder = udf
-        ' with --script, the pixels are made the same on every machine (Runner.twin)
-        If Runner.RunActive() Then WebView.EnvironmentOptions.AdditionalBrowserArguments = Runner.RUN_BROWSER_ARGS
+        ' with --script, the pixels are made the same on every machine (Runner.twin); else the shipped shell's arguments
+        ' (contract 43). Not both: the script's page shares this browser, and keeps its web security.
+        If Runner.RunActive() Then
+            WebView.EnvironmentOptions.AdditionalBrowserArguments = Runner.RUN_BROWSER_ARGS
+        Else
+            WebView.EnvironmentOptions.AdditionalBrowserArguments = SHELL_BROWSER_ARGS
+        End If
         HostOpts.LogLine "WebView2 profile " & udf
     End Sub
 
