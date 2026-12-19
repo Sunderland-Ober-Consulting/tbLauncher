@@ -203,12 +203,18 @@ Class HostApp
         Return Oops("GetFileText", "")
     End Function
 
-    ' The shell runs the compiler's `settings` verb on the package and hands on what it prints.
+    ' The text of the package's Settings. tblaunch reads the file itself (contract 46), which gives what the shell gets
+    ' from the compiler's `settings` verb, character for character (experiments/annoyances/probe.mjs), without starting
+    ' a program for each package. What it cannot read goes to the verb: a damaged package gets the compiler's own box.
     Public Function ReadProjectSettings(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "ReadProjectSettings", a, b, c, d, e
         Dim out As String
         Dim why As String
+        If Install.FileExists(Text(a)) Then
+            If Container.ReadSettings(Text(a), out, why) Then Return Answer(out)
+            HostOpts.LogLine "  not read here (" & why & "): the settings verb"
+        End If
         If Not Proc.RunCapture("the settings verb", HostState.IdeBinDir & "\twinBASIC_win32_LAA.exe", "settings """ & Text(a) & """", HostState.IdeBinDir, 10000, out, why) Then
             HostOpts.LogLine "  settings verb failed: " & why
         End If
@@ -234,6 +240,7 @@ Class HostApp
         Dim t As String = Text(a)
         If t = "GetRecentsList" Then Return Answer(RecentsText(IdeSettings.HistorySlots()))
         If Left$(t, 15) = "AddRecentsList:" Then
+            HostState.NextProject Mid$(t, 16)      ' the page is about to load it (loadProjectNow)
             IdeSettings.EditRecents Mid$(t, 16), True, IdeSettings.HistorySlots()
             Return Answer("")
         End If
@@ -333,6 +340,7 @@ Class HostApp
     Public Function AddRecentsList(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "AddRecentsList", a, b, c, d, e
+        HostState.NextProject Text(a)      ' the page is about to load it, up to BETA 1034
         IdeSettings.EditRecents Text(a), True, IdeSettings.SHELL_RECENT_SLOTS
         Return Empty
     Failed:
@@ -368,7 +376,9 @@ Class HostApp
     Public Function OpenProject(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenProject", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT))
+        Dim chosen As String = HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT)
+        If Len(chosen) > 0 Then HostState.NextProject chosen
+        Return Answer(chosen)
     Failed:
         Return Oops("OpenProject", "")
     End Function

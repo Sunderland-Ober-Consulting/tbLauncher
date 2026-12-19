@@ -114,7 +114,8 @@ async function start(name, exe, args, { box, code, err, redirect = true, quiet =
 }
 
 const PAGE_SERVER = ["", "_LAA", "_noDEP", "_noDEP_LAA"].map((v) => `bin/twinBASIC_win32${v}.exe`);
-const VARIANT = ["bin/twinBASIC_win32_noDEP_LAA.exe"];
+// the variant HelloWorld needs, which tblaunch starts at once (contract 46); the shipped IDE asks for _noDEP_LAA first
+const VARIANT = ["bin/twinBASIC_win32_noDEP.exe"];
 const DLL = ["bin/twinBASIC_win32.dll"];
 const EXE_BOX = missing("\\bin\\twinBASIC_win32.exe", END_EXIT);
 const DLL_BOX = missing("\\bin\\twinBASIC_win32.dll", END_EXIT);
@@ -135,12 +136,12 @@ if (step === "boxes") {
     err: /^tblaunch ide: no such file: .*nowhere/,
   });
   await without(VARIANT, async () => {
-    const box = missing("\\bin\\twinBASIC_win32_noDEP_LAA.exe", END_STAY);
+    const box = missing("\\bin\\twinBASIC_win32_noDEP.exe", END_STAY);
     await start("no compiler variant: the shipped box, the IDE stays", exe, ide(hello), { box, code: "stays", err: "" });
     await start("--buildAndExit32 with no compiler: no box, exit 1", exe, ide("--buildAndExit32", hello), {
       box: null,
       code: 1,
-      err: /^tblaunch ide: the compiler could not be started: no such file: .*_noDEP_LAA\.exe\r?\n$/,
+      err: /^tblaunch ide: the compiler could not be started: no such file: .*_noDEP\.exe\r?\n$/,
     });
   });
 } else {

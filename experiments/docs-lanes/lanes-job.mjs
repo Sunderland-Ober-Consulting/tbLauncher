@@ -5,8 +5,10 @@
 //
 //   prepare              LR_LANES_OUT emptied; the user's settings of the help add-in exported there (the lanes clear
 //                        and restore that key, so this is the copy to go back to if a run is killed)
-//   copy <dir> <exe>     a whole copy of the install in <dir>\twinBASIC_IDE_BETA_<n>, its twinBASIC.exe replaced by
-//                        <exe>, tblaunch's windowed build (contract 44)
+//   copy <dir> <exe> [<other>]
+//                        a whole copy of the install in <dir>\twinBASIC_IDE_BETA_<n>, its twinBASIC.exe replaced by
+//                        <exe>, tblaunch's windowed build (contract 44), or by the job's param `exe` when it is given:
+//                        another build, to compare with
 //   run <name> <suite> <only> <part> <jobs> [<dir>]
 //                        the docs repo's scripts/<suite>_test.mjs (ide or addin) on the lanes of the suite's lanes.mjs
 //                        that <only> matches and that are in <part>: `settings`, the lanes that name applications whose
@@ -50,8 +52,8 @@ if (step === "prepare") {
 } else if (step === "copy") {
   const copy = copyOf(a[0]);
   cpSync(path.dirname(install.exe), copy, { recursive: true });
-  copyFileSync(path.resolve(a[1]), path.join(copy, "twinBASIC.exe"));
-  console.log(`the copy of BETA ${beta} with tblaunch as its twinBASIC.exe: ${copy}`);
+  copyFileSync(path.resolve(a[2] || a[1]), path.join(copy, "twinBASIC.exe"));
+  console.log(`the copy of BETA ${beta} with tblaunch as its twinBASIC.exe (${a[2] || a[1]}): ${copy}`);
 } else if (step === "run") {
   const [name, suite, only, part, jobs, dir] = a;
   const all = (await import(pathToFileURL(path.join(docs, "test", suite, "lanes.mjs")).href)).default;

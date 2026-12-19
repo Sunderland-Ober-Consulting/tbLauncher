@@ -2,9 +2,9 @@
 ' common Open and Save As dialogs over comdlg32 and the folder browser, with the
 ' titles and filters the shipped shell uses. Each answers the chosen path, or ""
 ' when cancelled. A multiple choice in Open answers "<folder>?<name1>?<name2>..."
-' (the page adds the backslash). With --answer-dialogs no dialog is shown and the
-' answer is "": on a private desktop nobody could answer one. With --script, an
-' answer the script gave (tb.answerDialog) is taken first, and no dialog is shown.
+' (the page adds the backslash). With --answer-dialogs, --script or --buildAndExit32/64
+' (contract 46) no dialog is shown and the answer is "": there is nobody to answer one
+' (HostBox.Wanted). With --script, an answer the script gave (tb.answerDialog) is taken first.
 Module HostDialogs
 
     Private Type OPENFILENAMEW
@@ -66,7 +66,7 @@ Module HostDialogs
     Public Function OpenFile(ByVal Title As String, ByVal Filter As String, Optional ByVal Multi As Boolean = False) As String
         Dim scripted As String
         If Runner.RunTakeDialogAnswer(Title, scripted) Then Return scripted
-        If HostOpts.AnswerDialogs Then Return Refused(Title)
+        If Not HostBox.Wanted() Then Return Refused(Title)
         Dim ofn As OPENFILENAMEW
         Dim fileBuf As String = String$(FILE_BUFFER, vbNullChar)
         Dim f As String = FilterText(Filter)
@@ -89,7 +89,7 @@ Module HostDialogs
     Public Function SaveFile(ByVal Title As String, ByVal Filter As String, ByVal DefaultName As String, ByVal DefaultExt As String) As String
         Dim scripted As String
         If Runner.RunTakeDialogAnswer(Title, scripted) Then Return scripted
-        If HostOpts.AnswerDialogs Then Return Refused(Title)
+        If Not HostBox.Wanted() Then Return Refused(Title)
         Dim ofn As OPENFILENAMEW
         Dim fileBuf As String = Left$(DefaultName & String$(FILE_BUFFER, vbNullChar), FILE_BUFFER)
         Dim f As String = FilterText(Filter)
@@ -109,7 +109,7 @@ Module HostDialogs
     Public Function ChooseFolder(ByVal Title As String) As String
         Dim scripted As String
         If Runner.RunTakeDialogAnswer(Title, scripted) Then Return scripted
-        If HostOpts.AnswerDialogs Then Return Refused(Title)
+        If Not HostBox.Wanted() Then Return Refused(Title)
         Dim bi As BROWSEINFOW
         Dim display As String = String$(260, vbNullChar)
         bi.hwndOwner = HostForm.hWnd
@@ -126,7 +126,7 @@ Module HostDialogs
     End Function
 
     Private Function Refused(ByVal Title As String) As String
-        HostOpts.LogLine "  (no dialog under --answer-dialogs: """ & Title & """ answered as cancelled)"
+        HostOpts.LogLine "  (no dialog, nobody is there to answer it: """ & Title & """ answered as cancelled)"
         Return ""
     End Function
 

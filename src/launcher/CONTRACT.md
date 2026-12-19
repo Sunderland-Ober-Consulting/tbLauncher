@@ -520,7 +520,18 @@ shows it.
   (`plan/facts-host.md`).
 - The page is served by the install's page server, `bin\twinBASIC_win32.exe --ide=<tblaunch's pid>`.
 - The compilers the page asks for are `bin\<variant>.exe [--nocompile] --compiler=<the window's handle>`, the variant
-  as the page names it.
+  as the page names it, but for the project's own (below).
+- **The project's own variant** (version 46). The page asks for a large-address-aware win32 compiler first, whatever
+  the project is, and one without `project.largeAddressAware` refuses it, so that the shipped IDE starts two compilers. When
+  tblaunch knows which project the page is about to load, it reads the project's settings and starts the variant they
+  need, as `compile` does (6.1), and sets the page's two flags for it (`liveDEPOption`, `liveLAAOption`). It leaves the
+  page's restart history as the refusal did, so Safe Mode comes after as many crashes as before.
+  - It knows from the page's `AddRecentsList`, from its own Open Project dialog, and for the first compiler from the
+    command line. Each counts for the next main compiler only.
+  - The page's own choice stands when it asks for something else than it was last given (its retry after a refusal), for
+    a `.vbp`, for a file that cannot be read, and for a compiler beside the main one.
+- **User packages** (version 46): tblaunch reads their settings itself (`ReadProjectSettings`), where the shipped IDE
+  starts a compiler program for each. A package it cannot read goes to the compiler's `settings` verb, as before.
 - **The page talks to its compilers through tblaunch's relay** (from version 11; version 10 and before: directly).
   `CreateCompilerInstance` answers the relay's root port, and the key is the compiler's own. Each connection the
   page makes gets one of its own to the compiler, and every byte passes both ways unchanged, the WebSocket upgrade
@@ -637,7 +648,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 - `tb.answerDialog(path)` answers the host's next native dialog (open, save, choose folder) with `path` instead of
   showing it (`""` is cancelled; a multi-select open dialog takes `"<folder>?<name1>?<name2>"`). Answers queue in the
   order given, one per dialog, across the kinds of dialog, and each is logged. It is how a script opens another
-  project with File > Open Project.
+  project with File > Open Project. With no answer queued, the dialog is cancelled and logged (version 46; shown before).
 - `tb.log(text)` writes a `script:` line to the log. `tb.sleep(ms)` waits on a host timer. `tb.window(state)` makes
   the IDE window `maximized`, `normal` or `minimized`, as a user would (the page hears of it as it does from the
   window's buttons). `tb.exit(code)` ends the run with that code, given to `ExitProcess` as it is (a 32-bit integer).
@@ -720,7 +731,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 | `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. From version 37, every key of the sections `Window` (the window's rectangle and state, so the window takes `--size` or 1280x880), `ProjectState` (each project's open tabs, watches and console history) and `RecentlyOpened` (the recent projects, through every member the page reads or edits them with) reads as absent, as on a fresh install, and is never written; and the recent lists the page reads are the page's own, as the docs repo's tools give the shipped IDE's page (`pageHook`): twinBASIC's (`GetRecentsList`, and `ReadFileDataBase64("GetRecentsList")` from BETA 1042) is `window.__tbRecents` and VB6's (`GetVB6RecentProjects`) `window.__tbVb6Recents`, each paths joined by `?`, or none when the variable is not a string. A script sets them with `tb.evaluate`; each read takes the variable's value then. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide`. From version 45 the WEBPAGE panel's own is `<dir>\webpanel` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
-| `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either |
+| `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either: they are cancelled, and from version 46 so they are with `--script` and `--buildAndExit32/64` |
 | `--exit-after <s>` | Ends the run after that many seconds, exit 0; with `--script` (version 13), exit 3 |
 | `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process). Refused with `--script` (exit 2): the script captures what it needs |
 | `--size <w>x<h>` | The window's outer size in logical pixels. Without it, the window takes the rectangle and state the IDE saved (the `Window` key), else 1280x880, and saves them at the end unless `--no-save` is given |
@@ -1171,7 +1182,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 45.
+A build that reports none is version 1. The newest is 46.
+
+### Version 46 (2026-12-19)
+
+The annoyances of the shipped host that were left. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 4;
+plan/CONTRACT-46-draft.md). Changes from version 45, all in section 2.8:
+
+- **Changed**: `ide` starts the compiler variant the project's settings need at once. Before, a project without
+  `project.largeAddressAware` got two compilers, and a script one `compiler` and one `compilerEnded` event more.
+- **Changed**: the settings of the user packages are read by tblaunch itself, not by a compiler program for each.
+- **Changed**: with `--script` and no answer queued, and with `--buildAndExit32/64`, a native file or folder dialog is
+  cancelled and logged. Before, it was shown, and with nobody to answer it the page waited for ever.
+- **tblaunch is 46.0.** No option, exit code or JSON changes, and the other verbs are unchanged.
 
 ### Version 45 (2026-12-19)
 

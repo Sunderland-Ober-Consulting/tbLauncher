@@ -41,6 +41,13 @@
 //                                   --cache-lease: a lease on the install's LLVM cache server (tools/llvm-cache, which
 //                                   starts one under the start lock if none answers) held for the run, its server's pid
 //                                   in <out>/cache-server for the scenario; after the run, whether that server lives
+//                                   <project> none: no project is opened.
+//                                   --also <project>: another pack beside it, its file named in <out>/also for the
+//                                   scenario. --real-dialogs: without --answer-dialogs; the step fails when a native
+//                                   dialog opened, or when the log names none refused
+//   packages <name> <exe>           scenario packages with four user packages in the run's own APPDATA (made from
+//                                   projects/, one of them cut short): passes when the page has the three good ones'
+//                                   settings as their own Settings say and only the cut one went to the verb
 //   unattended <name> <exe> <project> <32|64> <code> [--cache-lease]
 //                                   --buildAndExit32/64 on the project with no script (contract 41): passes when the
 //                                   run ended by itself with that code, its standard error names the reason (5: the
@@ -90,7 +97,7 @@ const pass = dd < 0 ? [] : rest.slice(dd + 1);
 const many = (flag) => own.flatMap((a, i) => (a === flag ? [own[i + 1]] : []));
 const has = (flag) => own.includes(flag);
 const opt = (flag) => (has(flag) ? own[own.indexOf(flag) + 1] : null);
-const flagged = new Set(["--stage", "--pack", "--slow", "--expect"]);
+const flagged = new Set(["--stage", "--pack", "--slow", "--expect", "--also"]);
 const positional = own.filter((a, i) => !a.startsWith("--") && !flagged.has(own[i - 1]));
 
 let logFile = null;
@@ -181,8 +188,8 @@ function ending(text, n) {
 }
 const exitOf = (text) => Number(/^exit (-?\d+) after/m.exec(text)?.[1] ?? Number.NaN);
 
-async function runTbide(name, exe, secs, args, file = logFile) {
-  return child(process.execPath, [path.join(E, "run-tbide.mjs"), name, "--secs", String(secs), "--tblaunch", exe, "--", ...args], { file });
+async function runTbide(name, exe, secs, args, file = logFile, own = []) {
+  return child(process.execPath, [path.join(E, "run-tbide.mjs"), name, "--secs", String(secs), "--tblaunch", exe, ...own, "--", ...args], { file });
 }
 
 // the captures of a picture that never settled, out of the next run's way (prepare empties OUT, not OUT-kept)
@@ -200,8 +207,8 @@ function keepUnsettled(name, dir) {
 }
 
 // a project of the s4b and unattended steps, packed (hello: the install's Sample 1) into <name>-proj: its file
-function ownProject(name, exe, project) {
-  const dir = path.join(OUT, `${name}-proj`);
+function ownProject(name, exe, project, folder = "proj") {
+  const dir = path.join(OUT, `${name}-${folder}`);
   const sources = {
     diag: "experiments/webview-ide/diag-proj",
     run: "experiments/webview-ide/run-proj",
@@ -212,7 +219,10 @@ function ownProject(name, exe, project) {
     "bas-mixed": "projects/bas-mixed/src",
     "crash-compile": "projects/crash-compile/src",
     "llvm-refused": "projects/llvm-refused/src",
+    "diag-load": "projects/diag-load/src",
+    "diag-load-laa": "projects/diag-load-laa/src",
   };
+  if (project === "none") return null;
   if (project === "hello") {
     // as s4b-suite.sh's out/hello/HelloWorld.twinproj was
     mkdirSync(dir, { recursive: true });
@@ -284,9 +294,10 @@ const steps = {
     const out = path.join(OUT, `${name}-out`);
     mkdirSync(out, { recursive: true });
     writeFileSync(path.join(out, "scenario"), `${scenario}\n`);
+    if (opt("--also")) writeFileSync(path.join(out, "also"), ownProject(name, exe, opt("--also"), "also"));
     const wire = path.join(OUT, `${name}-wire.sock`);
     const relay = !has("--no-relay");
-    const args = ["--size", "1280x880", ...pass, ...(relay ? ["--wire", wire] : ["--no-relay"]), "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, proj];
+    const args = ["--size", "1280x880", ...pass, ...(relay ? ["--wire", wire] : ["--no-relay"]), "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, ...(proj ? [proj] : [])];
     // the run's output in a file of its own: events-check reads it (the page's console), and the step's log grows
     const runOut = path.join(OUT, `${name}.out`);
     const lease = has("--cache-lease") ? await acquireLlvmCache({ install: path.dirname(install.exe), log: say }) : null;
@@ -294,7 +305,12 @@ const steps = {
       say(`cache lease: server ${lease.serverPid} on ${lease.pipe}, ${lease.started ? "started by the lease" : "found"}`);
       writeFileSync(path.join(out, "cache-server"), JSON.stringify({ serverPid: lease.serverPid, started: lease.started }));
     }
-    const r = await runTbide(name, exe, 60, args, runOut);
+    const r = await runTbide(name, exe, 60, args, runOut, has("--real-dialogs") ? ["--real-dialogs"] : []);
+    if (has("--real-dialogs")) {
+      const native = /; dialogs (\[.*\])$/m.exec(r.text)?.[1];
+      if (native !== "[]") verdict(false, `${name}: a native dialog opened: ${native}`);
+      if (!/no dialog, nobody is there to answer it/.test(r.text)) verdict(false, `${name}: the log names no dialog refused`);
+    }
     if (lease) {
       let lives = true;
       try {
@@ -312,6 +328,38 @@ const steps = {
     if (!relay) verdict(exitOk && !relayed, `${name}: ${scenario} with no relay, exit ${code}${relayed ? "; but a relay was started" : ""}`);
     const check = await child(process.execPath, [path.join(E, "events-check.mjs"), path.join(OUT, name, "tbide.log"), wire, ...(has("--page") ? [runOut] : [])], { file: logFile });
     verdict(exitOk && check.code === 0, `${name}: ${scenario}, exit ${code}; events-check exit ${check.code}`);
+  },
+
+  async packages() {
+    const [name, exe] = positional;
+    if (!exe) usage("packages <name> <exe>");
+    logFile = path.join(OUT, `${name}.txt`);
+    const proj = ownProject(name, exe, "diag");
+    const dir = path.join(OUT, `${name}-packages`);
+    const good = ["debug1", "debug2", "diag-load"];
+    const ids = good.map((p) => {
+      packProject(exe, path.join(ROOT, "projects", p, "src"), dir, `${p}.twinpack`);
+      return JSON.parse(readFileSync(path.join(ROOT, "projects", p, "src", "Settings"), "utf8"))["project.id"];
+    });
+    const whole = readFileSync(path.join(dir, "debug1.twinpack"));
+    writeFileSync(path.join(dir, "cut.twinpack"), whole.subarray(0, 60));
+    const out = path.join(OUT, `${name}-out`);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, "scenario"), "packages\n");
+    const args = ["--size", "1280x880", "--script", path.join(E, "s4b", "scenario.js"), "--out", out, "--read", E, proj];
+    const r = await runTbide(name, exe, 60, args, logFile, ["--packages", dir]);
+    const code = exitOf(r.text);
+    const seen = JSON.parse(readFileSync(path.join(out, "packages.json"), "utf8"));
+    const wrong = good.filter((p, i) => {
+      const want = JSON.parse(readFileSync(path.join(ROOT, "projects", p, "src", "Settings"), "utf8"));
+      const { fullResolvedPath, fullUnresolvedPath, ...has } = seen[ids[i]] ?? {};
+      return JSON.stringify(has) !== JSON.stringify(want) || !fullResolvedPath?.endsWith(`${p}.twinpack`);
+    });
+    const verbs = r.text.match(/not read here \(.*\): the settings verb/g) ?? [];
+    verdict(
+      code === 0 && !wrong.length && Object.keys(seen).length === good.length && verbs.length === 1 && /cut\.twinpack/.test(verbs[0]),
+      `${name}: exit ${code}; ${Object.keys(seen).length} packages, wrong: ${wrong.join(", ") || "none"}; to the verb: ${verbs.length}`,
+    );
   },
 
   async unattended() {

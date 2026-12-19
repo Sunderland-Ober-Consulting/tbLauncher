@@ -14,6 +14,10 @@ Module HostState
     Private compilerCount As Long
     Private mainPid As Long               ' the page's main compiler, until the page ends it
     Private lastLostMs As Double = -1     ' when the page last replaced or ended a main compiler that had gone by itself
+    Private awaited As String         ' the project the page is about to load, for its next main compiler (NextProject)
+    Private givenOnce As Boolean          ' a main compiler has been asked for; givenDep and givenLaa are the last one's
+    Private givenDep As Boolean
+    Private givenLaa As Boolean
 
     ' The page counts a compiler it lost for this long (main.js, autoRestartHistory).
     Private Const LOST_MS As Double = 60000
@@ -70,9 +74,53 @@ Module HostState
         Return "http://localhost:" & CStr(PageServer.Port) & "/" & PageServer.Key & "/main.htm"
     End Function
 
+    ' The page is about to load the project at Path (contract 46): the next main compiler is the variant it needs. A
+    ' .vbp, which the page imports with a variant of its own choice, and "" forget what was said before.
+    Public Sub NextProject(ByVal Path As String)
+        If LCase$(Right$(Path, 4)) = ".vbp" Then Path = ""
+        awaited = Path
+    End Sub
+
+    ' The variant a main compiler gets (contract 46). The page asks for large address awareness at first whatever the
+    ' project is, and one without it refuses that compiler (LoadProject -5), which the page ends to start another. So
+    ' when the project is known, Dep and Laa become what its settings say, as Session starts a compiler, and the page is
+    ' told (HostForm's "variant"): its own two flags are all it keeps about the variant. The page's choice stands when
+    ' nothing was announced, the file cannot be read, or it asks for something else than it was last given: it has then
+    ' had a refusal, and knows better. A win64 compiler is always large address aware and refuses no project for that, so
+    ' there Laa stays the page's.
+    Private Sub ChooseVariant(ByVal Win64 As Boolean, ByRef Dep As Boolean, ByRef Laa As Boolean)
+        Dim file As String = awaited
+        awaited = ""
+        ' with --no-update-recent-files the page announces nothing, but its first load is the command line's project
+        If Len(file) = 0 And Not givenOnce Then file = HostOpts.Project
+        Dim pageWins As Boolean = givenOnce And (Dep <> givenDep Or Laa <> givenLaa)
+        If Len(file) > 0 And Not pageWins And LCase$(Right$(file, 4)) <> ".vbp" Then
+            Dim json As String
+            Dim why As String
+            If Not Install.FileExists(file) Then
+                HostOpts.LogLine "  the project's settings are not read (no such file): the page's variant"
+            ElseIf Not Container.ReadSettings(file, json, why) Then
+                HostOpts.LogLine "  the project's settings are not read (" & why & "): the page's variant"
+            Else
+                Dim needDep As Boolean = Proc.SettingsFlag(json, "project.depAware")
+                Dim needLaa As Boolean = Proc.SettingsFlag(json, "project.largeAddressAware")
+                If Win64 Then needLaa = Laa
+                If needDep <> Dep Or needLaa <> Laa Then
+                    Dep = needDep
+                    Laa = needLaa
+                    HostOpts.LogLine "  the project's own variant: DEP " & IIf(Dep, "on", "off") & ", LAA " & IIf(Laa, "on", "off")
+                    HostFiles.Later "variant", IIf(Dep, "true", "false") & "," & IIf(Laa, "true", "false")
+                End If
+            End If
+        End If
+        givenOnce = True
+        givenDep = Dep
+        givenLaa = Laa
+    End Sub
+
     ' A compiler for the page: the variant from Arch, Dep and Laa, as the shipped shell
-    ' names them. The root port for the page (the relay's, else the compiler's own), or 0
-    ' when it could not start (the page then hides its progress box and stops; nothing retries). With --no-relay the
+    ' names them, but for a main compiler whose project is known (ChooseVariant). The root port for the page (the
+    ' relay's, else the compiler's own), or 0 when it could not start (the page then hides its progress box and stops; nothing retries). With --no-relay the
     ' page connects to the compiler itself, so one whose root port the browser refuses is ended and another started;
     ' its other channels' ports are not known here. IsMain is False for a compiler the page starts beside its main one
     ' (the import dialog's): the relay's rules do not move to it.
@@ -89,6 +137,7 @@ Module HostState
                 HostForm.EndUnattended 8, SAFE_MODE_TEXT
                 Return 0
             End If
+            ChooseVariant LCase$(Arch) = "win64", Dep, Laa
         End If
         Dim stub As String
         If LCase$(Arch) = "win64" Then

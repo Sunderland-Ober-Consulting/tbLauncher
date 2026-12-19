@@ -4307,3 +4307,34 @@ timer is not cancelled on uncovering. Seen under tblaunch only; the code is the 
 webview-ide job. Landing 26 of 26 (`20261219-153731-50580-ff8e`), webview-ide 175 of 175 (`20261219-153736-48508-22d0`),
 the docs lanes on tblaunch 803 passed, 8 failed, 7 skipped (`20261219-154519-45756-1fec`, kept in `out/docs-lanes-run7/`): 44.0's
 counts and its lanes, the 8 the same but for `break-into`'s one, another test of that lane. `help-offline` still does not start.
+By hand, the owner, 2026-12-19, on the installed 45.0: the panel works, and behaves as the shipped IDE's.
+
+## Contract 46: the annoyances (2026-12-19, BETA 1063)
+
+**What the shipped IDE does,** and the design, are in plan/CONTRACT-46-draft.md (`jobs/annoyances-probe.job.json`).
+
+**Code.** `HostState.ChooseVariant` picks a main compiler's variant from the settings of the project the page announced
+(`NextProject`), and `HostForm`'s action `variant` sets the page's two flags to it. `HostApp.ReadProjectSettings` reads a
+package with `Container`, and only what that refuses goes to the `settings` verb. `HostDialogs` follows `HostBox.Wanted`.
+
+**The page's restart history.** `autoRestartHistory` gets two entries as the page loads, with no compiler yet. The refusal
+used to clear them, leaving one. With the refusal gone Safe Mode came after 2 crashes instead of 3, so the action also sets
+the list to one entry. `s4b-crashloop32` now asserts 3. On win64 nothing was refused for LAA, so there the page's LAA flag is
+left alone, and with it the history. With no project open the page has no compiler at all (`s4b-start32`).
+
+**What it saves.** The first compiler, its refusal and its end took 0.56 s in `ck-cm-tblaunch` (45.0); they are gone. A user
+package's settings take about 1 ms to read (`s4b-packages32`); the one damaged package there, through the verb, took 467 ms.
+The docs tools open a project from the menu with the page's `OpenProject` replaced and `--no-update-recent-files`, so
+nothing is announced and that open still has its refusal: `troubleshooting-missing`'s test of the missing variant passes.
+
+**Checks.** Units `s4b-variant*`, `s4b-start32`, `s4b-dialog32`, `s4b-packages*`. Dialogs under `--buildAndExit32/64` follow the
+same rule and have no check of their own. Landing 26 of 26 (`20261219-170453-26320-61f7`). webview-ide 180 of 182
+(`20261219-170454-35420-f6f7`): `s4b-boxes32` and `-64` removed the variant no longer started, and pass with the one
+HelloWorld needs removed (`20261219-171852-28900-5fcd`). The docs lanes on tblaunch: 800 passed, 7 skipped
+(`20261219-170458-33520-45f1`, kept in `out/docs-lanes-run8/`), where 45.0 had 803 and 7. What differs:
+
+- `projects-import-crash`: the page still said "Please wait... 5%" 3 s after the compiler's restart, the lane's fixed wait.
+  Then 6 of 6 passed on both programs (`20261219-174530-38712-9d44`, `out/docs-lanes-run9/`): the load of the full run.
+- `break-into`: "the package's file did not open" after a break. It fails by chance: 4 of 14 runs on 46
+  (`20261219-175036-19392-d354`), 5 of 14 on the installed 45.0 (`20261219-175036-47180-72ba`), 1 of 6 on the shipped IDE.
+  `docs-lanes` has the param `exe` for such a comparison.

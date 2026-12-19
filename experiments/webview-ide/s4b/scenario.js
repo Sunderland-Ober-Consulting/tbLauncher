@@ -39,6 +39,13 @@
 //   shellone  (protocol work) the same requests one at a time, each followed by a fence (42 of "cmd /c exit 7"): which
 //           of them report their process in pushes 249/248 and the console; forwards, then reversed
 //   p249    (protocol work) push 249's second i32: 42 of a ping and of "cmd /c exit 7" in one run, one at a time
+//   variant  (contract 46) the project is refused by no compiler: the first load, after a restart, and after Open
+//           Project of the project <out>/also names and back, one compiler each, the page's two flags as it was given
+//           them. Then the page's flag set wrong by hand, as if the host had guessed wrong: the page asks for that
+//           compiler and gets it, is refused once, and its own retry opens the project. Without <out>/also, the first two only
+//   start   (contract 46) no project at first, then Open Project of <out>/also, which lacks LAA: one compiler
+//   dialog  (contract 46, with --real-dialogs) a native dialog asked for with no answer queued answers "", at once
+//   packages  (contract 46) the user packages' settings as the page holds them, to <out>/packages.json
 //   llvmstop  (protocol work) 44 TerminateLlvmCacheServer, with the server of wv-job.mjs's --cache-lease running, then
 //           again with it gone
 // Nothing here waits for silence: each wait is for the event or the page's state that proves the point, and its limit
@@ -223,6 +230,10 @@ if (scenario === 'build') {
     await tb.log(`the build in Safe Mode: ${b ? JSON.stringify(b) : 'no verdict in 10 s'}`);
   } else if (!(await tb.poll(async () => ((await look())?.dialogs.some((d) => /SafeMode/i.test(d)) ? true : null), { timeout: 15000, interval: 50 }))) {
     throw new Error('crashloop: no Safe Mode dialog within 15 s');
+  } else {
+    // contract 46: the page's refused first compiler is gone, and the crashes it takes are still the shipped IDE's three
+    const before = tb.events().slice(0, tb.events().indexOf(told[0])).filter((m) => m.event === 'compiler').length;
+    if (before !== 3) throw new Error(`crashloop: Safe Mode after ${before} compiler(s), 3 wanted`);
   }
   await flush();
   await look();
@@ -947,6 +958,67 @@ if (scenario === 'build') {
     await nextProject(since);
     await flush();
   }
+} else if (scenario === 'variant') {
+  const also = await tb.readFile(tb.out + '/also').then((s) => s.trim(), () => null);
+  const REFUSED = /^root reply LoadProject\S* code -[456]/;
+  // the compilers started and the loads refused since `since`, and the page's flags
+  async function load(what, since, { laa, compilers = 1, refused = 0 }) {
+    const seen = tb.events(since);
+    const started = seen.filter((m) => m.event === 'compiler').length;
+    const said = seen.filter((m) => m.event === 'ev' && REFUSED.test(text(m))).length;
+    const flags = await page('({ dep: liveDEPOption, laa: liveLAAOption })');
+    await tb.log(`${what}: ${started} compiler(s), ${said} refused, flags ${JSON.stringify(flags)}`);
+    if (started !== compilers || said !== refused || flags.dep || flags.laa !== laa) throw new Error(`variant: ${what}: ${compilers} compiler(s), ${refused} refused and LAA ${laa} wanted`);
+  }
+  const own = await (async () => { await ready(); return page('projectFilePath'); })();
+  await load('from the command line', 0, { laa: false });
+  let since = tb.seq();
+  await page('void restartCompilerSafely()');
+  await until('the restarted compiler settled', (m) => m.event === 'settled', since);
+  await opened();
+  await load('restarted', since, { laa: false });
+  if (!also) {
+    await flush();
+    await tb.exit(0);
+  }
+  since = tb.seq();
+  await tb.ide.openProject(also);
+  await opened();
+  await load('opened, with LAA', since, { laa: true });
+  since = tb.seq();
+  await tb.ide.openProject(own);
+  await opened();
+  await load('opened, without LAA', since, { laa: false });
+  since = tb.seq();
+  await page('void (liveLAAOption = true)');
+  await tb.ide.openProject(own);
+  await opened();
+  await load('the page wins, and tries again', since, { laa: false, compilers: 2, refused: 1 });
+  await flush();
+} else if (scenario === 'start') {
+  const also = (await tb.readFile(tb.out + '/also')).trim();
+  await tb.ide.waitDialog('New / Open', { timeout: 60000 });
+  const idle = tb.events().filter((m) => m.event === 'compiler').length;
+  await tb.ide.closeDialog('Cancel');
+  await tb.ide.openProject(also);
+  await opened();
+  const started = tb.events().filter((m) => m.event === 'compiler').length;
+  const refused = tb.events().filter((m) => m.event === 'ev' && /^root reply LoadProject\S* code -[456]/.test(text(m))).length;
+  await tb.log(`start: ${idle} compiler(s) with no project, ${started} once it is open, ${refused} refused`);
+  if (idle !== 0 || started !== 1 || refused !== 0) throw new Error('start: no compiler, then one, and no refusal wanted');
+  await flush();
+} else if (scenario === 'dialog') {
+  await ready();
+  for (const call of ['SaveProjectAs("x")', 'OpenProject("")', 'ChooseFolder("a folder", "")']) {
+    const v = await page(`hostAppObject.${call}.then((v) => JSON.stringify(v))`);
+    await tb.log(`${call}: ${v}`);
+    if (v !== '""') throw new Error(`dialog: ${call} answered ${v}`);
+  }
+  await flush();
+} else if (scenario === 'packages') {
+  await ready();
+  await tb.writeFile('packages.json', await page('JSON.stringify(g_UserPackagesInfo)'), 'utf8');
+  await flush();
 } else throw new Error(`no scenario "${scenario}"`);
 await tb.log(`scenario ${scenario} done at ${ms()}`);
 await tb.exit(0);

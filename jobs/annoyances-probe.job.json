@@ -1,0 +1,28 @@
+{
+  "project": "launcher-re",
+  "job": "annoyances-probe",
+  "version": "0.10",
+  "params": { "beta": "1063" },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/annoyances-probe",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "settings-1", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/annoyances/probe.mjs", "settings", "1", "4"] },
+    { "name": "settings-2", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/annoyances/probe.mjs", "settings", "2", "4"] },
+    { "name": "settings-3", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/annoyances/probe.mjs", "settings", "3", "4"] },
+    { "name": "settings-4", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/annoyances/probe.mjs", "settings", "4", "4"] },
+    { "name": "save", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/annoyances/probe.mjs", "save"] }
+  ]
+}

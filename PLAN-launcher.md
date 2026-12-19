@@ -530,6 +530,8 @@ compiles nothing, so the status and the counts stand still, as they do after a c
 - RESUME.md, *Start here* item 6, has what is known, and what was read in main.js but not
   tested.
 
+**The annoyances are done** (contract 46, 2026-12-19; plan/CONTRACT-46-draft.md says where each stands).
+
 The annoyances to remove come next. Each becomes a default or an option, and each is checked
 against the shipped behaviour first. facts-harness.md has the full list (W1-W39).
 

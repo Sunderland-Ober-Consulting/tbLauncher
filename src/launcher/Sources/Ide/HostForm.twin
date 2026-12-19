@@ -324,6 +324,12 @@ Class HostForm
             Case "restore": Me.WindowState = vbNormal
             Case "post": Post CStr(Arg)
             Case "timer": TimerFired CStr(Arg)
+            Case "variant"
+                ' the page's two flags become the variant it was given (HostState.ChooseVariant): Arg is "<dep>,<laa>".
+                ' Its restart history becomes what the refusal would have left, one entry: the page counts two
+                ' disconnects of its own as it loads, and would go to Safe Mode a crash sooner with those kept
+                Dim flag() As String = Split(CStr(Arg), ",")
+                If ready Then WebView.ExecuteScript "if (typeof liveDEPOption === 'boolean' && typeof liveLAAOption === 'boolean') { liveDEPOption = " & flag(0) & "; liveLAAOption = " & flag(1) & "; if (typeof autoRestartHistory === 'object') autoRestartHistory = [performance.now()]; }"
             Case "titlebar": HostFrame.SetFrameless Me.hWnd, Not CBool(Arg)
             Case "focus": If ready Then WebView.MoveFocus
             Case "devtools": If ready Then WebView.OpenDevToolsWindow

@@ -2,13 +2,14 @@
 // TEMP and WebView2 profile under experiments/webview-ide/out/<run>/ (or $LR_WV_OUT/<run>/), IDE state read from the shared store
 // but never written (--settings tbide-test --no-save), and the page's dialogs answered into the log.
 //
-//   node experiments/webview-ide/run-tbide.mjs <run> [--secs N] [--keep-appdata] [--window-shot <s>] [--close-at <s>] [--real-dialogs] [--eval <s> <js>] [--tblaunch <exe>] [-- <tblaunch ide arguments>]
+//   node experiments/webview-ide/run-tbide.mjs <run> [--secs N] [--keep-appdata] [--window-shot <s>] [--close-at <s>] [--real-dialogs] [--packages <dir>] [--eval <s> <js>] [--tblaunch <exe>] [-- <tblaunch ide arguments>]
 //
 // --secs is tbide's --exit-after (default 15); the runner's hard cap is that plus 10 s. The page is written to
 // out/<run>/shot.png at the end (not with --script, which captures what it needs). --keep-appdata uses the real %APPDATA% (the user packages there) instead.
+// --packages <dir> copies the folder's .twinpack files into the private APPDATA, as the user packages the IDE finds.
 // Never on the user's desktop.
 import { launchOnDesktop, desktopWindows, captureWindow, postWindowMessage, attachIde } from "../../../../scripts/lib/tb-ide.mjs";
-import { mkdirSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +27,13 @@ const secs = si >= 0 ? Number(own[si + 1]) : 15;
 const out = path.join(process.env.LR_WV_OUT ? path.resolve(process.env.LR_WV_OUT) : path.join(here, "out"), run);
 if (existsSync(out)) throw new Error(`${out} exists`);
 for (const d of ["appdata", "temp", "udf"]) mkdirSync(path.join(out, d), { recursive: true });
+
+const pi = own.indexOf("--packages");
+if (pi >= 0) {
+  const to = path.join(out, "appdata", "twinBASIC", "packages");
+  mkdirSync(to, { recursive: true });
+  for (const n of readdirSync(own[pi + 1])) if (/\.twinpack$/i.test(n)) copyFileSync(path.join(own[pi + 1], n), path.join(to, n));
+}
 
 const ti = own.indexOf("--tblaunch");
 const exe = ti >= 0 ? path.resolve(own[ti + 1]) : path.join(root, "out", "launcher", "tblaunch.exe");

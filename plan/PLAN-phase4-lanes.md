@@ -15,6 +15,11 @@ within the lane's 30 s ("its files not listed", no compile seen). The archive is
 about 60 MB and took 8 to 10 s. **So nothing tells the two programs apart here yet**, and the limit and the archive are the
 docs session's. Whether the compile is only slow or never ends is not known.
 
+## Every lane on contract 46
+
+Run `20261219-170458-33520-45f1` (2,379 s; outputs in `out/docs-lanes-run8/`): tblaunch passed 800 tests and skipped 7, where
+45.0 passed 803. The difference is chance: NOTES.md, "Contract 46". The criterion is met as before, but for `help-offline`.
+
 ## Every lane on contract 44
 
 Run `20261219-023821-42116-2df0` (1,492 s; outputs in `out/docs-lanes-run5/`), with tblaunch's windowed build as the copy's

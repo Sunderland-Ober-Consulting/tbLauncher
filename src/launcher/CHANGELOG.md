@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 46.0 (contract 46), 2026-12-19
+
+### Faster
+
+- `tblaunch ide` opens most projects about half a second sooner. A project that is not large address aware no longer
+  starts a compiler that refuses it before the one that takes it.
+- `tblaunch ide` no longer starts a program for each of your packages when it starts.
+
+### Changed
+
+- With `--script`, `--buildAndExit32` or `--buildAndExit64`, a file or folder dialog that nothing answers is cancelled,
+  with a line in the log. Before, it was shown and the run waited for ever.
+
 ## 45.0 (contract 45), 2026-12-19
 
 ### Added

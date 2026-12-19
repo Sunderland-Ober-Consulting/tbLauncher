@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "docs-lanes",
   "version": "0.10",
-  "params": { "beta": "1063", "ide": ".", "addin": ".", "times": "1" },
+  "params": { "beta": "1063", "ide": ".", "addin": ".", "times": "1", "exe": "" },
   "env": {
     "TB_BETA": "{beta}",
     "NODE_NO_WARNINGS": "1",
@@ -22,7 +22,7 @@
     { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
       "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
     { "name": "copy", "plain": true, "cwd": "..", "after": ["prepare", "build"],
-      "run": ["node", "experiments/docs-lanes/lanes-job.mjs", "copy", "{jobdir}\\install", "{jobdir}\\build\\launcher\\twinBASIC.exe"] },
+      "run": ["node", "experiments/docs-lanes/lanes-job.mjs", "copy", "{jobdir}\\install", "{jobdir}\\build\\launcher\\twinBASIC.exe", "{exe}"] },
     { "name": "ide-shipped-1", "plain": true, "cwd": "..", "width": [1, 2], "after": ["prepare"],
       "holds": [{ "name": "lane-settings", "mode": "shared" }],
       "run": ["node", "experiments/docs-lanes/lanes-job.mjs", "run", "ide-shipped-1", "ide", "{ide}", "1/4", "{n}"] },

@@ -388,7 +388,7 @@ Options:
 - --log <file>
   copies the log to the file
 - --answer-dialogs
-  accepts the page's alert boxes, into the log
+  accepts the page's alert boxes and cancels file dialogs, into the log
 - --exit-after <s>
   ends after this many seconds
 - --shot <png>
