@@ -19,9 +19,14 @@ Module HostState
     Private Const LOST_MS As Double = 60000
     Public Const SAFE_MODE_TEXT As String = "the compiler crashed repeatedly and the IDE went to Safe Mode: nothing was built"
 
-    ' The install, from --ide, TB_IDE or the Desktop. "" when it is good, else why not.
+    ' The install, from --ide, TB_IDE or the Desktop; for a file named twinBASIC.exe, --ide or its own folder (contract
+    ' 44). "" when it is good, else why not.
     Public Function FindInstall() As String
-        IdePath = Install.ResolveIde(HostOpts.IdeArg)
+        If HostOpts.IsTheIde() And Len(HostOpts.IdeArg) = 0 Then
+            IdePath = ExePath()
+        Else
+            IdePath = Install.ResolveIde(HostOpts.IdeArg)
+        End If
         If Len(IdePath) = 0 Then Return "no twinBASIC install found (give --ide <twinBASIC.exe>, or set TB_IDE)"
         IdePath = Install.FullPath(IdePath)
         If Not Install.FileExists(IdePath) Then Return "no such file: " & IdePath
@@ -32,6 +37,14 @@ Module HostState
         Dim unread As String
         Dim ver As String = DllVersion.ReadVersion(IdeBinDir & "\twinBASIC_win32.dll", unread)
         If Len(ver) > 0 Then Codec.SetBeta DllVersion.BetaNumber(DllVersion.BetaOf(ver))
+        Return ""
+    End Function
+
+    ' The file of the install that no start can do without and that is not there, "\bin\twinBASIC_win32.exe"; "" when
+    ' both are. Without the DLL the page server ends before its handshake and names nothing.
+    Public Function MissingForStart() As String
+        If Not Install.FileExists(IdeBinDir & "\twinBASIC_win32.exe") Then Return "\bin\twinBASIC_win32.exe"
+        If Not Install.FileExists(IdeBinDir & "\twinBASIC_win32.dll") Then Return "\bin\twinBASIC_win32.dll"
         Return ""
     End Function
 
@@ -88,11 +101,15 @@ Module HostState
         End If
         Dim dll As String = "twinBASIC_win32.dll"
         If Left$(stub, 15) = "twinBASIC_win64" Then dll = "twinBASIC_win64.dll"
-        Dim why As String = DllVersion.Gate(IdeBinDir & "\" & dll)
-        If Len(why) > 0 Then
-            HostOpts.LogLine "  compiler refused: " & why
-            Return 0
+        Dim rel As String
+        If Not Install.FileExists(IdeBinDir & "\" & stub & ".exe") Then
+            rel = "\bin\" & stub & ".exe"
+        ElseIf Not Install.FileExists(IdeBinDir & "\" & dll) Then
+            rel = "\bin\" & dll
         End If
+        If Len(rel) > 0 Then Return NoCompiler("failed", "no such file: " & IdeInstallDir & rel, HostBox.MissingText(rel, False), IsMain)
+        Dim why As String = DllVersion.Gate(IdeBinDir & "\" & dll)
+        If Len(why) > 0 Then Return NoCompiler("refused", why, "", IsMain)
         Dim args As String = "--compiler=" & CStr(OwnerHwnd)
         If NoCompile Then args = "--nocompile " & args
         Dim c As Proc.CompilerProcess
@@ -101,8 +118,7 @@ Module HostState
         Dim i As Long
         For i = 1 To BrowserPorts.PORT_TRIES
             If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why, True) Then
-                HostOpts.LogLine "  compiler failed: " & why
-                Return 0
+                Return NoCompiler("failed", why, "", IsMain)
             End If
             If Not HostOpts.NoRelay Then Exit For
             If Not BrowserPorts.PortToReplace(c.Port) Then Exit For
@@ -110,8 +126,7 @@ Module HostState
             Proc.EndChild c
         Next
         If c.hProcess = 0 Then
-            HostOpts.LogLine "  compiler failed: it got a port the browser refuses " & CStr(BrowserPorts.PORT_TRIES) & " times in a row"
-            Return 0
+            Return NoCompiler("failed", "it got a port the browser refuses " & CStr(BrowserPorts.PORT_TRIES) & " times in a row", "", IsMain)
         End If
         ReDim Preserve compilers(0 To compilerCount)
         compilers(compilerCount) = c
@@ -132,6 +147,20 @@ Module HostState
             If relayPort <> 0 Then Return relayPort
         End If
         Return c.Port
+    End Function
+
+    ' StartCompiler's answer when it has no compiler to give: 0, after which the page does nothing more. So the person is
+    ' told in a box (BoxText, or Why when it is empty), from the message loop, since this is a call of the page's; and an
+    ' unattended build, which the page would leave waiting for ever, ends with exit 1 (contract 44).
+    Private Function NoCompiler(ByVal What As String, ByVal Why As String, ByVal BoxText As String, ByVal IsMain As Boolean) As Long
+        HostOpts.LogLine "  compiler " & What & ": " & Why
+        If IsMain And HostOpts.UnattendedBuild() Then
+            HostForm.EndUnattended 1, "the compiler could not be started: " & Why
+            Return 0
+        End If
+        If Len(BoxText) = 0 Then BoxText = "ERROR: the compiler could not be started:" & vbCrLf & "    " & Why
+        HostFiles.Later "box", BoxText
+        Return 0
     End Function
 
     ' Ends the compiler with that pid, if it is one of ours. True when it was.

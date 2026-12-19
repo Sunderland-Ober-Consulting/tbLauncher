@@ -78,8 +78,9 @@ Class HostApp
     End Function
 
     ' The page ends a compiler with `taskkill /PID <pid> /F`; that is done here by the
-    ' compiler's job, and only for a compiler this host started. Other commands (Help
-    ' links: cmd /c start "link" "<url>") are not run.
+    ' compiler's job, and only for a compiler this host started. The page's other use is a
+    ' link (the Help menu's, the licence purchase, the VIP supporters'), LinkOf: it is opened in the
+    ' default browser (contract 44). No other command is run, and it is answered False.
     Public Function Shell(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "Shell", a, b, c, d, e
@@ -95,10 +96,36 @@ Class HostApp
                 Return Empty
             End If
         End If
-        HostOpts.LogLine "  not run"
-        Return Empty
+        Dim url As String = LinkOf(cmd)
+        If Len(url) = 0 Then
+            HostOpts.LogLine "  not run"
+            Return Answer(False)
+        End If
+        HostOpts.LogLine "  open " & url
+        ' a test opens no browser: with a script, or under the docs repo's tools
+        If Len(HostOpts.ScriptFile) > 0 Or Environ$("TB_ADDIN_TEST") = "1" Then Return Answer(True)
+        Dim verb As String = "open"
+        Return Answer(ShellExecuteW(0, StrPtr(verb), StrPtr(url), 0, 0, 1) > 32)
     Failed:
         Return Oops("Shell", Empty)
+    End Function
+
+    ' The URL of the page's command for a link, cmd.exe /c start "link" "<url>", when it is an http or https one; ""
+    ' for any other command. Some URLs come from a server (the VIP supporters'), so one with a quote, a space or a
+    ' control character is not taken.
+    Private Function LinkOf(ByVal Cmd As String) As String
+        Const HEAD As String = "cmd.exe /c start ""link"" """
+        If LCase$(Left$(Cmd, Len(HEAD))) <> HEAD Or Right$(Cmd, 1) <> """" Then Return ""
+        If Len(Cmd) < Len(HEAD) + 2 Then Return ""
+        Dim url As String = Mid$(Cmd, Len(HEAD) + 1, Len(Cmd) - Len(HEAD) - 1)
+        If LCase$(Left$(url, 7)) <> "http://" And LCase$(Left$(url, 8)) <> "https://" Then Return ""
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To Len(url)
+            c = AscW(Mid$(url, i, 1))
+            If (c >= 0 And c <= 32) Or c = 34 Then Return ""
+        Next
+        Return url
     End Function
 
     Public Function AllowCompilerProcessToSetForegroundWIndow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant

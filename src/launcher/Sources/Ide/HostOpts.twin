@@ -10,6 +10,8 @@
 ' argument, and so are --buildAndExit32 and --buildAndExit64, the page's own options.
 ' --no-save-ide-settings and --no-update-recent-files (contract 42) are the page's own too, which a tool gives the shipped
 ' IDE: both are handed on, and the first is --no-save as well, since the page still saves some keys under it.
+' A tblaunch whose file is named twinBASIC.exe (contract 44) is `ide` with no verb: the same options from the first
+' argument on, its own folder as the install unless --ide is given, and no log on standard output (IsTheIde).
 ' --help or -h prints tblaunch's usage (exit 0). Any other token that starts with - is refused
 ' (exit 2), and IdeCmd.Start checks the
 ' command line before any window, page server or WebView2 exists: a mistyped test
@@ -73,6 +75,12 @@ Module HostOpts
     Private t0 As Double
     Private freq As LongLong
 
+    ' Whether this program stands in for the install's twinBASIC.exe: its file has that name (contract 44).
+    Public Function IsTheIde() As Boolean
+        Dim exe As String = ExePath()
+        Return LCase$(Mid$(exe, InStrRev(exe, "\") + 1)) = "twinbasic.exe"
+    End Function
+
     ' A build asked for on the command line with no script to judge it: tblaunch ends the run when it cannot succeed.
     Public Function UnattendedBuild() As Boolean
         Return BuildAndExit And Len(ScriptFile) = 0
@@ -109,8 +117,8 @@ Module HostOpts
             LocalFree argv
         End If
         Dim v As String
-        ' a(0) is the program and a(1) the verb, ide
-        i = 2
+        ' a(0) is the program and a(1) the verb, ide, which a twinBASIC.exe has not
+        i = IIf(IsTheIde(), 1, 2)
         Do While i < n
             ' --help or -h: tblaunch's whole usage, as after every other verb (Opts.Parse: the same test, token by
             ' token, so a mistake before it is still refused; IdeCmd.Start prints it)
@@ -205,11 +213,18 @@ Module HostOpts
     ' "" when the IDE state may be written; else why not. A tool that starts tblaunch ide (its standard output is a file
     ' or a pipe, not a console) must pass --no-save or --settings <app>, so that the user's own IDE state is never
     ' written by a test (the docs repo's IDE_FLAGS rule; launcher-re 21, 2026-10-18). A person at a console may use the
-    ' shipped IDE's state, as twinBASIC.exe does.
+    ' shipped IDE's state, as twinBASIC.exe does. As twinBASIC.exe (IsTheIde) so may one with no standard output at all,
+    ' which is what a start from Explorer gives a windowed program: the handle is none, or no file's (FILE_TYPE_UNKNOWN).
+    ' The NUL device is a file here, so a tool that throws the output away is still a tool.
     Public Function StateGuard() As String
         If NoSave Or Len(SettingsApp) > 0 Then Return ""
         Dim mode As Long
-        If GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), mode) <> 0 Then Return ""
+        Dim h As LongPtr = GetStdHandle(STD_OUTPUT_HANDLE)
+        If GetConsoleMode(h, mode) <> 0 Then Return ""
+        If IsTheIde() Then
+            If h = 0 Or h = INVALID_HANDLE_VALUE Then Return ""
+            If GetFileType(h) = 0 Then Return ""
+        End If
         Return "standard output is not a console, so a tool is starting this: pass --no-save or --settings <app>, so that the user's IDE state is not written"
     End Function
 
@@ -221,10 +236,10 @@ Module HostOpts
         Return Trim$(s)
     End Function
 
-    ' One line to standard output and to --log, prefixed with milliseconds since start.
+    ' One line to standard output (not as twinBASIC.exe, which writes nothing there) and to --log, prefixed with milliseconds since start.
     Public Sub LogLine(ByVal Text As String)
         Dim line As String = Format$(NowMs() - t0, "0.0") & " " & Text
-        WriteOut line & vbCrLf
+        If Not IsTheIde() Then WriteOut line & vbCrLf
         If Len(LogFile) > 0 Then
             On Error Resume Next
             Dim f As Integer = FreeFile

@@ -138,6 +138,8 @@ for (const b of builds) {
     console.log(`${ok ? "PASS" : "FAIL"} ${id} (${ms} ms, exit ${r.code})${ok ? "" : ` -- ${why.join("; ")}`}`);
     console.log(`     exe=${JSON.stringify(e && e.lines.length > 20 ? { ...e, lines: `${e.lines.length} lines, the last ${JSON.stringify(e.lines.at(-1))}` } : e)}`);
     if (!ok || r.stderr) console.log(`     stderr=${JSON.stringify(r.stderr.slice(0, 400))}`);
+    // with --json the reason of a run that never reached the exe is in the JSON, not on standard error
+    if (!ok) console.log(`     json=${JSON.stringify(j) ?? JSON.stringify(r.stdout.slice(0, 4000))}`);
     results.push({ id, ok, why, code: r.code, ms, exe: e, stderr: r.stderr.slice(0, 400), dialogs: r.dialogs });
     rmSync(outDir, { recursive: true, force: true });
   }

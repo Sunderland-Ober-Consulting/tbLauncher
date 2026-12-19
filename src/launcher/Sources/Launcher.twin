@@ -20,6 +20,11 @@ Module Launcher
         On Error GoTo Oops
         Dim args() As String = Arguments()
         Dim code As Long
+        If HostOpts.IsTheIde() Then
+            ' the file is named twinBASIC.exe (contract 44): `ide`, with no verb
+            IdeCmd.Start
+            Exit Sub
+        End If
         If IsImpexpCommand(args) Then ExitProcess RunImpexp(args)
         If UBound(args) < 1 Then
             ErrOut "tblaunch: no command given"

@@ -364,6 +364,9 @@ on. <project> opens at the start. The page reaches each compiler through tblaunc
 The IDE's state (its options, layouts, window, project states and recent files) is the installed IDE's, unless
 --settings, --no-save or --default-settings says otherwise.
 
+A tblaunch whose file is named twinBASIC.exe is this verb, with no verb on its command line: it takes the same
+options, uses the install it lies in unless --ide is given, and prints no log.
+
 --script runs a test script (JavaScript, with tb: cdp on the page, files, the relay's events) in a second WebView2
 that is never shown; the exit code is the script's (3: --exit-after came first, 4: the page exited). It reads under
 its folder, --out and each --read, and writes under --out (default <its folder>\out).
@@ -413,7 +416,7 @@ Exit codes:
 - 0
   the page called Exit, or --exit-after ended it
 - 1
-  it could not start
+  it could not start; or, with --buildAndExit32 or --buildAndExit64, its compiler could not
 - 2
   a mistake in the command line
 - 5

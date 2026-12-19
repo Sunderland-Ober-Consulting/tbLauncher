@@ -21,6 +21,8 @@ Class HostForm
     Private endText As String     ' EndUnattended's message and exit code
     Private endCode As Long
     Private exitCode As Long
+    Private failedText As String  ' why the start failed (StartFailed)
+    Private placed As Boolean     ' the window has its rectangle, so there is one to save
 
     Sub New()
     End Sub
@@ -33,10 +35,16 @@ Class HostForm
             Exit Sub
         End If
         why = HostState.FindInstall()
+        Dim rel As String
+        If Len(why) = 0 Then
+            rel = HostState.MissingForStart()
+            If Len(rel) > 0 Then why = "no such file: " & HostState.IdeInstallDir & rel
+        End If
         If Len(why) = 0 Then why = HostState.StartPageServer()
         If Len(why) > 0 Then
-            HostOpts.LogLine "tblaunch ide: " & why
-            Quit 1
+            ' the box runs a message loop, in which the WebView2 may become ready: nothing is done with it then
+            failedText = why
+            StartFailed IIf(Len(rel) > 0, HostBox.MissingText(rel, True), "")
             Exit Sub
         End If
         HostOpts.LogLine "install " & HostState.IdeInstallDir
@@ -44,8 +52,19 @@ Class HostForm
         Me.Caption = "twinBASIC"
         HostFrame.Hook Me.hWnd
         PlaceWindow
+        placed = True
         If HostOpts.ExitAfterMs > 0 Then HostFiles.After HostOpts.ExitAfterMs, "exit-after"
         If Runner.RunActive() Then Runner.RunBegin
+    End Sub
+
+    ' A start that failed, with failedText: the message in the log and on standard error, the box (Text, or the message
+    ' when it is empty), and exit 1.
+    Private Sub StartFailed(ByVal Text As String)
+        HostOpts.LogLine "tblaunch ide: " & failedText
+        ErrOut "tblaunch ide: " & failedText
+        If Len(Text) = 0 Then Text = "ERROR: the IDE could not be started:" & vbCrLf & "    " & failedText & vbCrLf & vbCrLf & "The application will now exit."
+        HostBox.Show Text, 0
+        Quit 1
     End Sub
 
     ' --size in logical pixels (15 twips each at any DPI); else the rectangle and state the
@@ -68,9 +87,9 @@ Class HostForm
     End Sub
 
     ' The rectangle (when the window is normal) and the state, as the shipped shell keeps
-    ' them; not with --size, which is a test's.
+    ' them; not with --size, which is a test's, and not after a start that failed before the window had a rectangle.
     Private Sub SaveWindow()
-        If HostOpts.SizeGiven Then Exit Sub
+        If HostOpts.SizeGiven Or Not placed Then Exit Sub
         If IdeSettings.DefaultSection("Window") Then
             HostOpts.LogLine "window: not saved (--default-settings)"
             Exit Sub
@@ -107,11 +126,13 @@ Class HostForm
     End Sub
 
     Private Sub WebView_Error(ByVal code As Long, ByVal msg As String) Handles WebView.Error
-        HostOpts.LogLine "tblaunch ide: the WebView2 failed: " & Hex$(code) & " " & msg
-        Quit 1
+        If Len(failedText) > 0 Then Exit Sub
+        failedText = "the WebView2 failed: " & Hex$(code) & " " & msg
+        HostFiles.Later "start-failed"
     End Sub
 
     Private Sub WebView_Ready() Handles WebView.Ready
+        If Len(failedText) > 0 Then Exit Sub
         HostOpts.LogLine "WebView2 ready, browser pid " & WebView.BrowserProcessId
         If WebView.SupportsUserAgentFeatures Then WebView.UserAgent = "twinBASIC"
         ' F5 is the IDE's Run key, not the browser's Reload.
@@ -267,6 +288,8 @@ Class HostForm
                 ElseIf Len(endText) = 0 Then
                     Quit 0
                 End If
+            Case "box": HostBox.Show CStr(Arg), Me.hWnd
+            Case "start-failed": StartFailed ""
             Case "title": Me.Caption = CStr(Arg)
             Case "minimize": Me.WindowState = vbMinimized
             Case "maximize": Me.WindowState = vbMaximized

@@ -1,0 +1,27 @@
+{
+  "project": "launcher-re",
+  "job": "drop-in-probe",
+  "version": "0.10",
+  "params": { "beta": "1063" },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1",
+    "LR_PROBE_OUT": "{root}\\..\\out\\drop-in-probe"
+  },
+  "logs": "../out/drover/drop-in-probe",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "shell", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/drop-in-probe.mjs", "shell"] },
+    { "name": "missing-win64-variant", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/drop-in-probe.mjs", "missing", "bin/twinBASIC_win64_noDEP.exe"] },
+    { "name": "missing-win64-dll", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/drop-in-probe.mjs", "missing", "bin/twinBASIC_win64.dll"] },
+    { "name": "missing-page", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/drop-in-probe.mjs", "page", "ide/main.htm"] }
+  ]
+}

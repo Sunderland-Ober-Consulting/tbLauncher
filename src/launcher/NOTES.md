@@ -4234,3 +4234,39 @@ passed on tblaunch and 807 on the shipped IDE. plan/PLAN-phase4-lanes.md has eac
 **The shipped shell's browser arguments** are `--disable-features=msEnhancedTrackingPreventionEnabled
 --disable-web-security` (the `browser` step of `experiments/docs-lanes/lanes-job.mjs`, from its msedgewebview2's command
 line). tblaunch gives none, and its page cannot read another origin's answer.
+
+## Contract 43: the shipped shell's browser arguments, and unsaved state read back (2026-12-19, BETA 1063)
+
+**Code.** `HostForm.SHELL_BROWSER_ARGS`, given to the IDE's WebView2 without `--script`. With it the script's page would
+get them too, since the two share one browser process. `IdeSettings.unsaved` keeps what `--no-save` did not write, by
+section and key, and `GetS` looks there first; the recent projects and the keys of `--default-settings` are as before.
+
+**Checks.** `default-state-check` reads a saved project state back under `--no-save` (kept) and `--default-settings`
+(absent). The `browser` units of `jobs/docs-lanes.job.json` check the browser's command line and a cross-origin fetch.
+Landing 26 of 26 (`20261219-012706-30996-c8d8`), webview-ide 166 of 166 (`20261219-013105-52684-2b7c`), the docs lanes
+798 of 816 tests (`20261219-004546-36020-bcb7`; plan/PLAN-phase4-lanes.md has the rest, each with its cause).
+
+**Three jobs started at once wait for one checkout,** and Drover's 30-minute wait limit ended two of them before they
+began: start the next job when the one before it has ended.
+
+## Contract 44: boxes, links, and tblaunch as twinBASIC.exe (2026-12-19, BETA 1063)
+
+**What the shipped IDE does** is in plan/CONTRACT-44-draft.md (`jobs/drop-in-probe.job.json`).
+
+**Code.** `HostBox` has the boxes; `HostState.MissingForStart` and `NoCompiler` and `HostForm.StartFailed` use it. A
+compiler's box goes through `HostFiles.Later`, after the page has its 0. `HostForm.Form_Load` shows a start's box at once:
+its message loop can make the WebView2 ready, so `WebView_Ready` does nothing once `failedText` is set. `HostApp.LinkOf`
+reads the page's link command, and `ShellExecuteW` runs inside the host call, as the file dialogs do. `HostOpts.IsTheIde`
+is the name rule: `Launcher.Main`, `ParseArgs`, `StateGuard`, `LogLine` and `FindInstall` ask it. `StateGuard` takes a
+handle of `FILE_TYPE_UNKNOWN` for no standard output. `SaveWindow` waits for `placed`: before, a failed start saved the
+form's default rectangle.
+
+**Not boxed:** a mistake in the command line. As a windowed `twinBASIC.exe` it is exit 2 with a message on standard error
+only, which a person who started it from an icon does not see.
+
+**Checks.** `experiments/webview-ide/ide-boxes.mjs`, units `s4b-boxes32`, `-boxes64` and `s4b-as-ide` of the webview-ide
+job. Landing 26 of 26 (`20261219-022657-25468-6239`), webview-ide 169 of 169 (`20261219-022952-34484-f0fd`). The docs lanes
+(`20261219-023821-42116-2df0`, 1,492 s, kept in `out/docs-lanes-run5/`) ran the windowed build itself in place of the
+stand-in: 803 passed, 8 failed, 7 skipped; the shipped IDE 808, 3 and 7. The 8: B2, B3, B4, B6, B7, C3, and `symbols` and
+one of `break-into`, which fail on the shipped IDE as well. B5 is closed. `help-offline` started on neither (the docs
+site's build was old). Not run: a start from the icon, and a link that really opens; those are the owner's.

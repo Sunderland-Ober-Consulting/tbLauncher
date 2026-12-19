@@ -107,6 +107,14 @@ const TARGETS = {
       settings: { ...COMMON, "project.depAware": true },
       patch: HIGH_ENTROPY_VA,
     },
+    // the windowed build (contract 44), `tblaunch ide` in place of the install's twinBASIC.exe: the same sources, so an
+    // install keeps no project of it
+    {
+      out: "twinBASIC.exe",
+      arch: "win32",
+      settings: { ...COMMON, "project.isConsoleApplication": false, "project.depAware": true },
+      noProject: true,
+    },
   ],
   probe: [
     {
@@ -338,7 +346,9 @@ async function build(job, lane) {
   const dir = path.join(outRoot, job.target);
   mkdirSync(dir, { recursive: true });
   // An install's projects go into out/launcher/ with its exes, at the end, and only when the install is written.
-  if (isInstall && job.target === "launcher") installing.push({ name, project });
+  if (job.noProject) {
+    // nothing to keep
+  } else if (isInstall && job.target === "launcher") installing.push({ name, project });
   else keep(project, path.join(dir, `${name}.twinproj`));
   const outDir = path.join(work, "built", name);
   mkdirSync(outDir, { recursive: true });

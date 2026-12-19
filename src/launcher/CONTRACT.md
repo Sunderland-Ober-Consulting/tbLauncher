@@ -547,6 +547,25 @@ shows it.
   gave no handshake. Each replacement is logged. Source: `Sources/Ide/BrowserPorts.twin`.
 - tblaunch ends a compiler when the page asks (`Shell("taskkill /PID n /F")`, honoured for a compiler of tblaunch's
   only), and closes its relay's listeners then.
+- **The page's links** (version 44): `Shell('cmd.exe /c start "link" "<url>"')` with an `http` or `https` URL opens it
+  in the default browser (`ShellExecuteW`, no `cmd.exe`) and answers True, or False when Windows refuses. A URL with a
+  quote, a space or a control character is not taken. With `--script`, or with `TB_ADDIN_TEST=1` in the environment,
+  the log says `open <url>`, the answer is True, and nothing is opened. Any other command is logged, not run, and
+  answered False.
+- **Message boxes** (version 44), titled `twinBASIC IDE`, for a person: none with `--script`, `--answer-dialogs` or
+  `--buildAndExit32/64`. Source: `Sources/Ide/HostBox.twin`.
+  - A file of the install is missing: `ERROR: failed to load the twinBASIC EXE:` (or `DLL:`), the file's path in the
+    install and `The file could not be found.  See https://twinbasic.com/missing`, as the shipped IDE says it. For
+    `bin\twinBASIC_win32.exe` and `bin\twinBASIC_win32.dll`, looked for before the page server starts, tblaunch ends
+    after OK, exit 1. For a compiler the page asks for, its variant or its DLL, the IDE stays open with no compiler.
+  - Any other failed start (no install, the page server, the WebView2) and any other compiler that cannot be started,
+    the version gate's refusal included: a box with the message the log has.
+- **As `twinBASIC.exe`** (version 44): a tblaunch whose file has that name, in any case, is `ide`. Its command line
+  has no verb, and without `--ide` the install is the folder it lies in; `TB_IDE` and the Desktop are not looked at.
+  It writes no log to standard output (`--log` works), and `--help` and standard error are as ever. No other verb can
+  be reached. `build.mjs` builds it as a windowed program, `out/launcher/twinBASIC.exe`, 32-bit as the shipped one: the
+  console program renamed works too, and opens a console when it is started from its icon. No tool puts it into an
+  install: a person does, and keeps the shipped file.
 - `--ide` is the install's `twinBASIC.exe`, as for every verb.
 - `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
   So are `--buildAndExit32` and `--buildAndExit64`, the page's own options, and from version 42
@@ -560,6 +579,7 @@ shows it.
   - exit 8 when the page asks for a Safe Mode compiler (`CreateCompilerInstance` with `noCompile`), which it does after
     repeated compiler crashes: `the compiler crashed repeatedly and the IDE went to Safe Mode: nothing was built`. That
     compiler is not started. With `--no-relay` too.
+  - exit 1 (version 44) when the compiler cannot be started: `the compiler could not be started: <why>`.
   - Exit 0 is still the page's: the exe was written. An error in code that nothing calls does not stop the IDE's build.
   - Without `--buildAndExit32/64` nothing ends the IDE: in Safe Mode it stays open, as the shipped one does.
 - `--help` or `-h` prints `ide`'s section of the usage text (section 2) to standard output, exit 0, and starts
@@ -578,7 +598,8 @@ shows it.
   IDE state, the window's position included, goes through `IdeSettings.SaveS`, which `--no-save` turns off.
 - **It is enforced** (`HostOpts.StateGuard`): when standard output is not a console (a file or a pipe: a tool is
   starting it) and neither option is given, `ide` is refused with exit 2 before anything starts. A person at a
-  console may use the shipped IDE's state.
+  console may use the shipped IDE's state. As `twinBASIC.exe` (version 44) so may one with no standard output at all,
+  as a start from Explorer has it; a file, a pipe and the NUL device are a tool's.
 - This repository's runners pass both (`experiments/webview-ide/run-tbide.mjs` and `compare-start.mjs`:
   `--settings tbide-test --no-save`). `run-tbide.mjs` also passes `--default-settings` (version 23): without it the
   IDE read the user's own options, while the docs repo's tools give the shipped IDE that `run-tbide`'s pictures are
@@ -709,8 +730,8 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 - there is no `--stub`;
 - the version gate (`DllVersion.Gate`) is applied to each compiler the page asks for, not to the page server.
 
-A compiler the gate refuses, or that gives no handshake, is answered with port 0: the page then stops, as the shipped
-shell's page does. Every child ends with tblaunch, however tblaunch ends. Source: `Proc.StartChild`,
+A compiler the gate refuses, whose file is missing, or that gives no handshake, is answered with port 0: the page then
+stops, as the shipped shell's page does (and from version 44 a box says why, above). Every child ends with tblaunch, however tblaunch ends. Source: `Proc.StartChild`,
 `Proc.RunCapture`, `Proc.EndChild`; `Sources/Ide/`.
 
 **How it ends.** Closing the window asks the page (`WINDOW-CLOSE`). The page saves or asks, then calls `Exit`, and
@@ -724,7 +745,8 @@ upload) is not decoded. Source: `Sources/Ide/RelayEvents.twin`. There is no `--j
 `tblaunch decode` (2.9).
 
 **Exit codes:** 0 the page called `Exit`, or `--exit-after` ran out; 1 it could not start (no install, the page
-server, the WebView2); 2 a mistake in the command line or the state guard, found before anything starts; from version
+server, the WebView2; from version 44 the message is on standard error too, and with `--buildAndExit32/64` and no
+`--script` a compiler that cannot be started is exit 1 as well); 2 a mistake in the command line or the state guard, found before anything starts; from version
 41, with `--buildAndExit32/64` and no `--script`, 5 the build failed and 8 the IDE went to Safe Mode (above). With
 `--script` (version 13) the code is the script's (above): its `tb.exit` code, 0 when it returns, 1 when it throws or
 the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first.
@@ -1139,7 +1161,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 43.
+A build that reports none is version 1. The newest is 44.
+
+### Version 44 (2026-12-19)
+
+`ide` for a person, and as the install's `twinBASIC.exe`. Approved by the owner on 2026-12-19 (Phase 4;
+plan/CONTRACT-44-draft.md, with what the shipped IDE does). Changes from version 43, all in section 2.8:
+
+- **Added**: a message box for a start that failed and for a compiler that could not be started; the shipped text for
+  a missing file. Before, only the log had the message. A tool that gives none of `--script`, `--answer-dialogs` and
+  `--buildAndExit32/64` now gets a box where it got an exit at once.
+- **Added**: a tblaunch whose file is named `twinBASIC.exe` is `ide`.
+- **Added**: `Shell` opens the page's `http` and `https` links, and answers True or False. Before, it ran none.
+- **Changed**: `--buildAndExit32/64` with no script ends with exit 1 when the compiler cannot be started. Before, the
+  page waited for ever.
+- **Changed**: the message of exit 1 is on standard error as well as in the log.
+- **Fixed**: a failed start saved a default window rectangle over the IDE's.
+- **tblaunch is 44.0.** The other verbs are unchanged. `build.mjs launcher` builds a third file, `twinBASIC.exe`.
 
 ### Version 43 (2026-12-19)
 

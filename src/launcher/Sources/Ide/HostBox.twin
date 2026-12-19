@@ -1,0 +1,42 @@
+' The host's own message boxes (contract 44): a start that failed, and a compiler that could not be started. Their title,
+' and their text for a missing file, are the shipped shell's (plan/CONTRACT-44-draft.md). Nothing else is said in a box.
+'
+' A run that nobody watches has no boxes (Wanted): the log, and standard error for a failed start, have the same message.
+Module HostBox
+
+    Private Const BOX_TITLE As String = "twinBASIC IDE"
+    Private Const MB_OK As Long = 0
+    Private Const MB_ICONERROR As Long = &H10
+
+    Private showing As Boolean
+
+    ' Whether there is somebody to press OK: not with --script, --answer-dialogs or --buildAndExit32/64.
+    Public Function Wanted() As Boolean
+        Return Len(HostOpts.ScriptFile) = 0 And Not HostOpts.AnswerDialogs And Not HostOpts.BuildAndExit
+    End Function
+
+    ' The shipped text for a missing file of the install. Rel is its path in the install, "\bin\twinBASIC_win32.exe".
+    ' Exiting: the program ends after OK; else the IDE stays open with no compiler.
+    Public Function MissingText(ByVal Rel As String, ByVal Exiting As Boolean) As String
+        Dim s As String = "ERROR: failed to load the twinBASIC " & UCase$(Right$(Rel, 3)) & ":" & vbCrLf & "    " & Rel & vbCrLf & vbCrLf
+        s = s & "The file could not be found.  See https://twinbasic.com/missing" & vbCrLf & vbCrLf
+        If Exiting Then Return s & "The application will now exit."
+        Return s & "Please close the IDE, and restore any missing files."
+    End Function
+
+    ' Shows the box and returns when it is closed, when somebody is there (Wanted). Never from inside a call of the
+    ' page's or an event of the WebView2: there, HostFiles.Later "box". One box at a time: another asked for while one is
+    ' open is only logged.
+    Public Sub Show(ByVal Text As String, ByVal Owner As LongPtr)
+        If Not Wanted() Then Exit Sub
+        If showing Then
+            HostOpts.LogLine "box: not shown, one is open: " & HostOpts.Brief(Text, 400)
+            Exit Sub
+        End If
+        HostOpts.LogLine "box: " & HostOpts.Brief(Text, 400)
+        showing = True
+        MessageBoxW Owner, StrPtr(Text), StrPtr(BOX_TITLE), MB_OK Or MB_ICONERROR
+        showing = False
+    End Sub
+
+End Module

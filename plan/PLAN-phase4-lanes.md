@@ -5,7 +5,21 @@ with tblaunch in place of `twinBASIC.exe` on a private install copy, and the own
 list of what stands between.
 
 **Read first, then run** (2026-12-18 and 19): BETA 1063, the docs repo at `b5fed8a3`. The A and B gaps were read from the
-code, the C gaps found by running every lane on contract 42.
+code, the C gaps found by running every lane on contract 42; contract 43 closed C1 and C2.
+
+## Every lane on contract 44
+
+Run `20261219-023821-42116-2df0` (1,492 s; outputs in `out/docs-lanes-run5/`), with tblaunch's windowed build as the copy's
+`twinBASIC.exe` and no stand-in: tblaunch passed 803 tests, failed 8 and skipped 7; the shipped IDE 808, 3 and 7. The 8:
+B2, B3, B4, B6, B7, C3, `symbols` and one of `break-into` (both programs fail those two). **So the criterion is met**, but
+for `help-offline`, which did not start on either.
+
+## Every lane on contract 43
+
+Run `20261219-004546-36020-bcb7` (2,471 s; outputs in `out/docs-lanes-run4/`): tblaunch passed 798 tests, failed 11 and
+skipped 7; the shipped IDE 805, 4 and 7. `integration`, `projects-import-crash` and `forms` pass whole. The 11: the seven
+of the shipped shell itself (B2 to B7), C3, `symbols` (both fail it) and two of `break-into` (chance: two on the shipped
+IDE as well). `help-offline` did not start on either, as before.
 
 ## Every lane on contract 42
 
@@ -33,14 +47,13 @@ its sources: `build.bat` there first). The 26:
 | `break-into` | 1 | chance: 2 runs of 3 failed on each program when repeated |
 | `forms` | 1 | not settled: an IDE defect that shows now and then, in five tries. It failed in 2 runs of 4 here and in 0 of 4 on the shipped IDE, so it shows less often on tblaunch |
 
-- **C1: the browser's arguments.** The shipped program starts its WebView2 with
-  `--disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security`; tblaunch gives neither. So the page
-  cannot read an answer from another origin ("Failed to fetch"), which the IDE's AI conversations need. `facts-host.md`
-  says "no browser arguments": wrong, read from the process's command line. Turning web security off is the owner's word.
-- **C2: the project's state after a crash.** With the state not written, `LoadProjectMetaState` gives "" after the
-  compiler's restart. The shipped IDE still saves ProjectState under `--no-save-ide-settings`, and so finds it again.
-  The same holds for `--no-save`. A fix: what is not written is kept in memory for the run. Inferred from the log; the
-  lane on such a build settles it.
+- **C1 (closed, contract 43): the browser's arguments.** The shipped program starts its WebView2 with
+  `--disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security`; tblaunch gave neither. So the page
+  could not read an answer from another origin ("Failed to fetch"), which the IDE's AI conversations need. A `--script`
+  run still gives neither: the script's page shares the IDE's browser process.
+- **C2 (closed, contract 43): the project's state after a crash.** With the state not written, `LoadProjectMetaState`
+  gave "" after the compiler's restart. The shipped IDE still saves ProjectState under `--no-save-ide-settings`, and so finds it again.
+  What is not written is now kept in memory for the run.
 - **C3: the window's side border.** The test takes `screenX` to equal `clientX`; here it is 7 more, since tblaunch's
   window keeps its left, right and bottom borders so that they resize it (`HostFrame`). Nothing is wrong in the page.
 - **Add-ins load and work**, the help add-in's window, WebView2 and settings included, and so do the docs repo's page
@@ -104,11 +117,13 @@ Both matter for the criterion's other half, the owner's day of use.
 
 ## Steps proposed
 
-1. C1 and C2 in one contract, at the owner's word, then the landing job and their lanes.
-2. The missing-file boxes (B4, B5), since a person gets no message now.
-3. The owner decides on C3 (leave it, as an expected difference, is the proposal) and on the built-in form (A1, A4, B1).
-4. `help-offline` on both, after a `build.bat` in the docs repo.
-5. The owner's day of use, with `Shell` and the WEBPAGE panel (above) first.
+**C3 is accepted as an expected difference, and tblaunch is to act as `ide` when its file is named `twinBASIC.exe`** (the
+owner, 2026-12-19).
+
+1. Contract 44, [CONTRACT-44-draft.md](CONTRACT-44-draft.md): built, which closes A1, A4, B1, B5 and `Shell`'s links.
+2. The WEBPAGE panel: a design first.
+3. `help-offline` on both, after a `build.bat` in the docs repo.
+4. The owner's day of use, with `Shell` and the WEBPAGE panel (above) first.
 
 The add-in lanes bring the add-in that root requests 30, 45 and 46 wait for: once one loads, those can be captured
 with `--wire`, if the owner asks.

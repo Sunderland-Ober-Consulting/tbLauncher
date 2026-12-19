@@ -7,6 +7,28 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 44.0 (contract 44), 2026-12-19
+
+### Added
+
+- `tblaunch ide` shows a message box when it cannot start, or cannot start a compiler. For a missing file of the
+  twinBASIC install the box is the shipped IDE's, with the file's name. There is no box with `--script`,
+  `--answer-dialogs`, `--buildAndExit32` or `--buildAndExit64`.
+- The links of the IDE's Help menu, and its other web links, open in your browser.
+- tblaunch can take the place of an install's `twinBASIC.exe`. A tblaunch whose file has that name is `tblaunch ide`
+  on the install it lies in, with the same options and no log on standard output. Build it as a windowed program
+  (the project setting *Is Console Application* off), or a console opens beside the IDE. Keep the shipped file.
+
+### Changed
+
+- `ide --buildAndExit32` and `--buildAndExit64` end with exit 1 when the compiler cannot be started. Before, they
+  waited for ever.
+- The message of a failed start is on standard error too.
+
+### Fixed
+
+- A start that failed saved a default window position over the IDE's own.
+
 ## 43.0 (contract 43), 2026-12-19
 
 ### Fixed
