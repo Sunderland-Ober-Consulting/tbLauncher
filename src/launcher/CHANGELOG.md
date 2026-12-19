@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 45.0 (contract 45), 2026-12-19
+
+### Added
+
+- The WEBPAGE panel works under `tblaunch ide`: the address box, Back, Forward, Refresh, the zoom and Use Mobile Mode.
+  Two things differ from the shipped IDE. No site is loaded until you open the panel, where the shipped IDE loads the
+  saved address at every start. And the browser's web security stays on in the panel. Its sign-ins are tblaunch's own, so
+  a site asks you to sign in once more.
+
 ## 44.0 (contract 44), 2026-12-19
 
 ### Added
@@ -28,6 +37,8 @@ the record of each install.
 ### Fixed
 
 - A start that failed saved a default window position over the IDE's own.
+- `run` now and then reported a good build as failed ("the build started and reported nothing for 10 s", after a
+  fraction of a second), on a busy machine. `build` could too, more rarely.
 
 ## 43.0 (contract 43), 2026-12-19
 

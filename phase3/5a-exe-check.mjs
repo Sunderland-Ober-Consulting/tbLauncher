@@ -72,6 +72,8 @@ const NT_AV = -1073741819;
 
 const cases = [
   { name: "print", env: "print", exit: 0, exe: { exitCode: 0, lines: ["hello é ünï", "second line"], boxes: 0, fault: false } },
+  // push 236 read before the log's success line (a test hook): the run waits for that line
+  { name: "early-push", env: "print", hook: "early-push", exit: 0, exe: { exitCode: 0, lines: ["hello é ünï", "second line"], boxes: 0, fault: false } },
   { name: "exit3", env: "exit3", exit: 6, exe: { exitCode: 3, lines: ["before exit"], boxes: 0, fault: false } },
   { name: "error", env: "error", exit: 6, exe: { exitCode: 0, lines: ["before error"], boxes: 1, fault: false, title: /^LlvmUnhandledErrorCrash$/, text: /^Run-time error '5'\s+my text$/ } },
   { name: "error-llvm", env: "error", llvm: true, exit: 6, exe: { exitCode: NT_AV, lines: ["before error"], boxes: 1, fault: true, title: /_TB_ERROR_HANDLER|Run-time error/ } },
@@ -103,7 +105,7 @@ for (const b of builds) {
     mkdirSync(outDir, { recursive: true });
     const args = ["run", proj, "--exe", "--json", "--arch", b.arch, "--out", outDir, "--ide", ide, "--no-register", ...(c.llvm ? ["--llvm"] : []), ...(c.args ?? [])];
     const t0 = Date.now();
-    const r = await runTblaunch(args, { tag: b.tag, env: { TBL_CASE: c.env } });
+    const r = await runTblaunch(args, { tag: b.tag, env: { TBL_CASE: c.env, ...(c.hook ? { TBLAUNCH_TEST_END_COMPILER: c.hook } : {}) } });
     const ms = Date.now() - t0;
     let j = null;
     try {

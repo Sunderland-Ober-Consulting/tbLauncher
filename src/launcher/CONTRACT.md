@@ -560,6 +560,16 @@ shows it.
     after OK, exit 1. For a compiler the page asks for, its variant or its DLL, the IDE stays open with no compiler.
   - Any other failed start (no install, the page server, the WebView2) and any other compiler that cannot be started,
     the version gate's refusal included: a box with the message the log has.
+- **The WEBPAGE panel** (version 45): the site in it is shown by a second WebView2 of the same window, which follows the
+  page's panel. Source: `Sources/Ide/WebPanel.twin`.
+  - It is made when the panel is first shown. While the panel stays closed there is no second browser, and no site is
+    visited (the shipped IDE loads the saved address at every start). Closing the panel hides it.
+  - A site gets no host object, no web messages and no browser shortcut keys, and runs with web security on (the shipped
+    IDE turns it off there).
+  - Its profile is `%LOCALAPPDATA%\tblaunch\webpanel`, or `webpanel` in `--udf`'s folder. With
+    `WEBVIEW2_USER_DATA_FOLDER` set, both WebView2s share that folder, and the panel's then has the IDE page's browser
+    arguments.
+  - Its failing is logged, and ends neither the IDE nor a script's run; the next address makes another.
 - **As `twinBASIC.exe`** (version 44): a tblaunch whose file has that name, in any case, is `ide`. Its command line
   has no verb, and without `--ide` the install is the folder it lies in; `TB_IDE` and the Desktop are not looked at.
   It writes no log to standard output (`--log` works), and `--help` and standard error are as ever. No other verb can
@@ -708,7 +718,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 | `--no-save-ide-settings` | (version 42) Given to the page, which then saves most of its settings no more, as under the shipped IDE. It is `--no-save` too, since the page still saves some (`NEWFRONTPAGE`, `OBJECT_BROWSER`, `PUBLISHER`, the licence answers), so it is a state option for the rule above |
 | `--no-update-recent-files` | (version 42) Given to the page, which then adds no project to the recent list. By itself it is not a state option for the rule above |
 | `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. From version 37, every key of the sections `Window` (the window's rectangle and state, so the window takes `--size` or 1280x880), `ProjectState` (each project's open tabs, watches and console history) and `RecentlyOpened` (the recent projects, through every member the page reads or edits them with) reads as absent, as on a fresh install, and is never written; and the recent lists the page reads are the page's own, as the docs repo's tools give the shipped IDE's page (`pageHook`): twinBASIC's (`GetRecentsList`, and `ReadFileDataBase64("GetRecentsList")` from BETA 1042) is `window.__tbRecents` and VB6's (`GetVB6RecentProjects`) `window.__tbVb6Recents`, each paths joined by `?`, or none when the variable is not a string. A script sets them with `tb.evaluate`; each read takes the variable's value then. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
-| `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide` |
+| `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide`. From version 45 the WEBPAGE panel's own is `<dir>\webpanel` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
 | `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either |
 | `--exit-after <s>` | Ends the run after that many seconds, exit 0; with `--script` (version 13), exit 3 |
@@ -1161,7 +1171,16 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 44.
+A build that reports none is version 1. The newest is 45.
+
+### Version 45 (2026-12-19)
+
+`ide` hosts the WEBPAGE panel. Approved by the owner on 2026-12-19 (Phase 4; plan/CONTRACT-45-draft.md, with what the
+shipped IDE does). Changes from version 44, all in section 2.8:
+
+- **Added**: the panel's second WebView2, behind the nine `...AdditionalWebview2...` members. Before, they were logged and
+  did nothing, so the panel stayed empty.
+- **tblaunch is 45.0.** No option, exit code or JSON changes, and the other verbs are unchanged.
 
 ### Version 44 (2026-12-19)
 
@@ -1177,7 +1196,9 @@ plan/CONTRACT-44-draft.md, with what the shipped IDE does). Changes from version
   page waited for ever.
 - **Changed**: the message of exit 1 is on standard error as well as in the log.
 - **Fixed**: a failed start saved a default window rectangle over the IDE's.
-- **tblaunch is 44.0.** The other verbs are unchanged. `build.mjs launcher` builds a third file, `twinBASIC.exe`.
+- **Fixed**, in `build` and `run`: the compiler's completion push, read before the end of the build's log, ended the wait,
+  and a good build was a failed one. The wait goes on to the log's verdict, within the same limit.
+- **tblaunch is 44.0.** The other verbs are otherwise unchanged. `build.mjs launcher` builds a third file, `twinBASIC.exe`.
 
 ### Version 43 (2026-12-19)
 

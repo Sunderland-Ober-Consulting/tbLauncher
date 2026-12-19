@@ -15,8 +15,8 @@ Module BuildLogRule
     Public Const START_TEXT As String = "[BUILD] Starting..."
     Public Const OK_PREFIX As String = "[LINKER] SUCCESS created output file '"
     Public Const PKG_PREFIX As String = "[BUILD] Creating TWINPACK file '"
-    Private Const PKG_DONE_TEXT As String = "[BUILD] successful."
-    Private Const BARE_FAILED_TEXT As String = "[BUILD] failed"
+    Public Const PKG_DONE_TEXT As String = "[BUILD] successful."
+    Public Const BARE_FAILED_TEXT As String = "[BUILD] failed"
 
     Private blStarted As Boolean         ' a "[BUILD] Starting..." line has been fed: the log has begun
     Private blBuilt As String            ' the file the build wrote, from its success line

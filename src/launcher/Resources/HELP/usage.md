@@ -383,7 +383,8 @@ Options:
   reads the IDE's options, layouts, window, project states and recent projects as a
   fresh install's, and writes none of them
 - --udf <dir>
-  the WebView2 profile (default %LOCALAPPDATA%\tblaunch\ide)
+  the WebView2 profile (default %LOCALAPPDATA%\tblaunch\ide); the WEBPAGE panel's is
+  webpanel in that folder (default %LOCALAPPDATA%\tblaunch\webpanel)
 - --log <file>
   copies the log to the file
 - --answer-dialogs

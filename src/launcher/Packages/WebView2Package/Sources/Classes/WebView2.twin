@@ -42,6 +42,7 @@ Class WebView2
     	
             Public EnvironmentOptions As WebView2EnvironmentOptions = New WebView2EnvironmentOptions
             Public UseDeferredEvents As Boolean = True
+            Private CreationDeferred As Boolean     ' vendored (tblaunch): DeferCreation was called
             Public AdditionalAllowedFrameAncestors As String
 
             [CustomDesigner("designer_SpectrumWindows")]
@@ -330,7 +331,39 @@ Class WebView2
 
             RaiseEvent Create()
             Me.CreateEventHasFired = True
-            
+            If Me.CreationDeferred = False Then Me.StartCreation
+        End Sub
+
+        ' ---- vendored (tblaunch): DeferCreation and CreateNow; StartCreation was the rest of HandleCreate ----
+
+        [Description("Call from the Create event: the control then has its window but no WebView2, until CreateNow.")]
+        Public Sub DeferCreation()
+            Me.CreationDeferred = True
+        End Sub
+
+        [Description("Creates the WebView2 after DeferCreation, with the EnvironmentOptions of now; Ready or Error follows.  Called again after the browser process has ended, it creates another.")]
+        Public Sub CreateNow()
+            Set Me.Settings1 = Nothing
+            Set Me.Settings2 = Nothing
+            Set Me.Settings3 = Nothing
+            Set Me.Settings4 = Nothing
+            Set Me.Settings5 = Nothing
+            Set Me.Settings6 = Nothing
+            Set Me.CoreWebView = Nothing
+            Set Me.CoreWebView2 = Nothing
+            Set Me.CoreWebView3 = Nothing
+            Set Me.CoreWebView4 = Nothing
+            Set Me.CoreWebView5 = Nothing
+            Set Me.CoreWebView6 = Nothing
+            Set Me.CoreWebView7 = Nothing
+            Set Me.CoreWebView8 = Nothing
+            Set Me.CoreWebView9 = Nothing
+            Set Me.Controller = Nothing
+            Set Me.Environment = Nothing
+            Me.StartCreation
+        End Sub
+
+        Private Sub StartCreation()
             On Error GoTo ErrorCreate
                 CreateCoreWebView2Environment(Me.EnvironmentOptions.BrowserExecutableFolder, _
                                                 Me.EnvironmentOptions.UserDataFolder, _

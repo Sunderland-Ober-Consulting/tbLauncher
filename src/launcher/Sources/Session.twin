@@ -131,6 +131,7 @@ Module Session
     Private rRunOut() As String          ' the capture: the console after the last clear, blank ends trimmed, the sentinel line removed
     Private rRunOutCount As Long
     Private rReturned As Long            ' 1 the procedure returned (the sentinel), 0 it did not, -1 not known (no wrapper)
+    Private bLogEnded As Boolean         ' the build's log has its verdict line: a file written, or "[BUILD] failed"
     Private bOkTicks As LongLong         ' Proc.NowTicks when the build's [LINKER] SUCCESS line was read (R6)
 
     ' ---- liveness (contract 6; plan/PLAN-liveness.md R1, R2, R6) ---------------------------
@@ -550,6 +551,7 @@ Module Session
         rRunOutCount = 0
         rReturned = -1
         bOkTicks = 0
+        bLogEnded = False
     End Sub
 
     ' The stages. A stage's Run returns when its handlers stop the loop (StageCheck, or a failure),
@@ -2366,8 +2368,9 @@ Oops:
         If bStage = BS_LICENCE And rHaveLicenceResult Then WebSocket.StopLoop
         ' The 120 s wait (Step 3): with a [RunAfterBuild] procedure the doBuild reply never comes (buildReply null
         ' after 120 s in phase3/verify-build-1c.json) but push 236 does (buildPush true), so push 236 ends this
-        ' wait as well as the reply.
-        If bStage = BS_REPLY And (bReplied Or bPushed) Then WebSocket.StopLoop
+        ' wait as well as the reply: once the log has its verdict line, since the log comes on another connection and can
+        ' be read after the push. (The reply comes on the log's own, after it.)
+        If bStage = BS_REPLY And (bReplied Or (bPushed And bLogEnded)) Then WebSocket.StopLoop
         If bStage = BS_PUSH And bPushed Then WebSocket.StopLoop
         If bStage = BS_RUN And bSentinel Then WebSocket.StopLoop
     End Sub
@@ -3182,9 +3185,24 @@ Oops:
         For i = first To ConsoleStore.ConsoleLineCount() - 1
             ln = ConsoleStore.LineTrimmed(i)
             If BuildLogRule.IsCrashLine(ln) Then BuildCrashLine
+            If ConsoleText.SameText(ln, "[BUILD] Starting...") Then
+                If Environ$("TBLAUNCH_TEST_END_COMPILER") = "early-push" Then
+                    ' test aid (NOTES.md, "Push 236 before the log"): push 236 read before the rest of the build's log, as
+                    ' happens on a busy machine, the two being on different connections
+                    If Trace.IsOn() Then Trace.Log "test hook: push 236 taken as read"
+                    bPushed = True
+                    BuildCheck
+                End If
+            End If
             ' the success line before the Executing line (R6)
             If bOkTicks = 0 And (ConsoleStore.FirstDebuggee() < 0 Or i < ConsoleStore.FirstDebuggee()) Then
                 If ConsoleText.StartsWith(ln, BuildLogRule.OK_PREFIX) Then bOkTicks = Proc.NowTicks()
+            End If
+            If Not bLogEnded And (ConsoleStore.FirstDebuggee() < 0 Or i < ConsoleStore.FirstDebuggee()) Then
+                If bOkTicks <> 0 Or ConsoleText.SameText(ln, BuildLogRule.PKG_DONE_TEXT) Or ConsoleText.StartsWith(ln, BuildLogRule.BARE_FAILED_TEXT) Then
+                    bLogEnded = True
+                    BuildCheck
+                End If
             End If
             If ConsoleText.StartsWith(ln, ConsoleStore.EXECUTING_PREFIX) Then
                 bExecTicks = Proc.NowTicks()

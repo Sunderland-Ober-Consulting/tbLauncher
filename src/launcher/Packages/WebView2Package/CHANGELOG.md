@@ -9,6 +9,8 @@ All notable changes to "twinBASIC WebView2Package" will be documented in this fi
 - added: CapturePreview and the CapturePreviewCompleted event (ICoreWebView2.CapturePreview into a memory stream)
 - added: the WindowCloseRequested event (ICoreWebView2.add_WindowCloseRequested), deferred like the others
 - added: the DevToolsProtocolResult event, raised after DevToolsProtocolResponse with the method's HRESULT
+- added (19th December 2026): DeferCreation and CreateNow, so that a control on a form can start its browser later, or again
+  after its browser process has ended
 
 ## [v0.0.3.0, 15th September 2022]
 - improved: made changes to ensure nothing within the package is being exposed unnecessarily

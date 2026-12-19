@@ -4269,4 +4269,41 @@ job. Landing 26 of 26 (`20261219-022657-25468-6239`), webview-ide 169 of 169 (`2
 (`20261219-023821-42116-2df0`, 1,492 s, kept in `out/docs-lanes-run5/`) ran the windowed build itself in place of the
 stand-in: 803 passed, 8 failed, 7 skipped; the shipped IDE 808, 3 and 7. The 8: B2, B3, B4, B6, B7, C3, and `symbols` and
 one of `break-into`, which fail on the shipped IDE as well. B5 is closed. `help-offline` started on neither (the docs
-site's build was old). Not run: a start from the icon, and a link that really opens; those are the owner's.
+site's build was old). By hand, the owner, 2026-12-19, on the installed 44.0 as the
+`twinBASIC.exe` of a copy of the install: it starts from its icon and works, and the links open in the browser.
+
+## Push 236 before the log (2026-12-19, BETA 1063)
+
+**The fault.** Root push 236 (BuildCompleted) comes on the root connection and the build's log on the debugger's, so a busy
+machine can read the push first. `BuildCheck` ended the build's wait on it; a `run` then found no success line and gave
+exit 2 with "the build started and reported nothing for 10 s" (19 ms after doBuild in `20261219-030351-29376-006a`, `exe-check`
+`t32/error`; `t64/many` in `20261219-014313-31372-db95` fits it). A `build` read on for `PUSH_SETTLE_MS` (250 ms), which
+hid it but for a later line.
+
+**The fix.** `bLogEnded`: the log has its verdict line (the linker's success, a package's `[BUILD] successful.`, or
+`[BUILD] failed`). The push ends the wait only with it; the doBuild reply, which follows the log on its own connection,
+ends it as before, and so does the build limit.
+
+**The check.** `TBLAUNCH_TEST_END_COMPILER=early-push` takes the push as read at `[BUILD] Starting...`; the case `early-push` of
+`phase3/5a-exe-check.mjs`. Without the fix both architectures failed with the message above.
+
+## Contract 45: the WEBPAGE panel (2026-12-19, BETA 1063)
+
+**What the shipped IDE does,** and the design, are in plan/CONTRACT-45-draft.md (`jobs/webpage-panel-probe.job.json`). The
+shipped panel's site swallows F5: it neither reloads nor reaches the IDE (the owner, by hand, 2026-12-19), so the browser's
+own keys are off there. With any other part of the panel focused, F5 reaches the IDE.
+
+**Code.** `WebPanel` keeps what the page asks for and does the work from `HostFiles.Later`; `HostForm`'s control `Panel`
+passes it its events. The vendored WebView2 control has `DeferCreation` and `CreateNow`: without them its browser starts with
+its window. Positions are the page's exact numbers times the scale, rounded once (the shell rounds twice). A second set of
+browser arguments cannot share a profile, so with `WEBVIEW2_USER_DATA_FOLDER` (the docs tools') the panel gets the IDE
+page's. `TBLAUNCH_TEST_PANEL_SHOT=fail|never` is the check's: a capture that fails, or gives no result.
+
+**A race in the IDE's page:** when something covers the panel and goes within about 50 ms of the picture's arrival, the page's
+timer hides the site though nothing covers it, and it stays hidden until the panel is covered and uncovered again. The
+timer is not cancelled on uncovering. Seen under tblaunch only; the code is the shipped page's.
+
+**Checks.** `experiments/webview-ide/web-panel.mjs`, units `s4b-webpanel*`, `s4b-webshots*` and `s4b-webshared*` of the
+webview-ide job. Landing 26 of 26 (`20261219-153731-50580-ff8e`), webview-ide 175 of 175 (`20261219-153736-48508-22d0`),
+the docs lanes on tblaunch 803 passed, 8 failed, 7 skipped (`20261219-154519-45756-1fec`, kept in `out/docs-lanes-run7/`): 44.0's
+counts and its lanes, the 8 the same but for `break-into`'s one, another test of that lane. `help-offline` still does not start.

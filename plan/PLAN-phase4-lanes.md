@@ -7,6 +7,14 @@ list of what stands between.
 **Read first, then run** (2026-12-18 and 19): BETA 1063, the docs repo at `b5fed8a3`. The A and B gaps were read from the
 code, the C gaps found by running every lane on contract 42; contract 43 closed C1 and C2.
 
+## `help-offline`, after a build of the docs site
+
+Run `20261219-150651-26936-441d` (92 s; outputs in `out/docs-lanes-run6/`), on the sources of 44.0: the lane starts now, and
+fails the same way on both programs before its first test. The help add-in, with the help archive in it, does not compile
+within the lane's 30 s ("its files not listed", no compile seen). The archive is 86.1 MB; the limit was set when it was
+about 60 MB and took 8 to 10 s. **So nothing tells the two programs apart here yet**, and the limit and the archive are the
+docs session's. Whether the compile is only slow or never ends is not known.
+
 ## Every lane on contract 44
 
 Run `20261219-023821-42116-2df0` (1,492 s; outputs in `out/docs-lanes-run5/`), with tblaunch's windowed build as the copy's
@@ -111,7 +119,7 @@ Found on the way. No lane sees these, because the lanes replace `Shell` in the p
 
 - `hostAppObject.Shell` runs nothing but the `taskkill` of our own compiler: a command the page sends through it is
   logged as "not run".
-- The WEBPAGE panel's second WebView2 is not hosted (nine members answer nothing).
+- The WEBPAGE panel's second WebView2: hosted since contract 45.
 
 Both matter for the criterion's other half, the owner's day of use.
 
@@ -121,8 +129,8 @@ Both matter for the criterion's other half, the owner's day of use.
 owner, 2026-12-19).
 
 1. Contract 44, [CONTRACT-44-draft.md](CONTRACT-44-draft.md): built, which closes A1, A4, B1, B5 and `Shell`'s links.
-2. The WEBPAGE panel: a design first.
-3. `help-offline` on both, after a `build.bat` in the docs repo.
+2. The WEBPAGE panel: [CONTRACT-45-draft.md](CONTRACT-45-draft.md), built; every lane on it as on contract 44.
+3. `help-offline` on both: fails on both alike (above); again once the docs session has dealt with its archive.
 4. The owner's day of use, with `Shell` and the WEBPAGE panel (above) first.
 
 The add-in lanes bring the add-in that root requests 30, 45 and 46 wait for: once one loads, those can be captured

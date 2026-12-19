@@ -117,13 +117,14 @@ Class HostForm
         WebView.EnvironmentOptions.UserDataFolder = udf
         ' with --script, the pixels are made the same on every machine (Runner.twin); else the shipped shell's arguments
         ' (contract 43). Not both: the script's page shares this browser, and keeps its web security.
-        If Runner.RunActive() Then
-            WebView.EnvironmentOptions.AdditionalBrowserArguments = Runner.RUN_BROWSER_ARGS
-        Else
-            WebView.EnvironmentOptions.AdditionalBrowserArguments = SHELL_BROWSER_ARGS
-        End If
+        WebView.EnvironmentOptions.AdditionalBrowserArguments = BrowserArgs()
         HostOpts.LogLine "WebView2 profile " & udf
     End Sub
+
+    Public Function BrowserArgs() As String
+        If Runner.RunActive() Then Return Runner.RUN_BROWSER_ARGS
+        Return SHELL_BROWSER_ARGS
+    End Function
 
     Private Sub WebView_Error(ByVal code As Long, ByVal msg As String) Handles WebView.Error
         If Len(failedText) > 0 Then Exit Sub
@@ -245,6 +246,33 @@ Class HostForm
         Return ""
     End Function
 
+    ' ---- the WEBPAGE panel's second WebView2 (WebPanel) ----------------------------------
+
+    Private Sub Panel_Create() Handles Panel.Create
+        Panel.DeferCreation
+    End Sub
+
+    Private Sub Panel_Ready() Handles Panel.Ready
+        WebPanel.OnReady
+    End Sub
+
+    Private Sub Panel_Error(ByVal code As Long, ByVal msg As String) Handles Panel.Error
+        WebPanel.OnError Hex$(code) & " " & msg
+    End Sub
+
+    Private Sub Panel_NavigationStarting(ByVal Uri As String, ByVal IsUserInitiated As Boolean, ByVal IsRedirected As Boolean, ByVal RequestHeaders As WebView2RequestHeaders, Cancel As Boolean) Handles Panel.NavigationStarting
+        WebPanel.OnNavigating Uri
+    End Sub
+
+    Private Sub Panel_ProcessFailed(ByVal Kind As wv2ProcessFailedKind) Handles Panel.ProcessFailed
+        HostOpts.LogLine "web panel: a WebView2 process failed (" & ProcessFailedName(Kind) & ")"
+        If Kind = wv2BrowserProcessExited Then WebPanel.OnBrowserGone
+    End Sub
+
+    Private Sub Panel_DevToolsProtocolResult(ByVal CustomEventId As Variant, ByVal ErrorCode As Long, ByVal JsonResponse As String) Handles Panel.DevToolsProtocolResult
+        WebPanel.OnShot CStr(CustomEventId), ErrorCode, JsonResponse
+    End Sub
+
     Private Sub Form_Activate()
         Post "ACTIVATE"
     End Sub
@@ -302,6 +330,8 @@ Class HostForm
             Case "drag"
                 ReleaseCapture
                 SendMessageW Me.hWnd, WM_NCLBUTTONDOWN, HTCAPTION, 0
+            Case Else
+                If Left$(Action, 6) = "panel-" And ready Then WebPanel.Act Action, Arg
         End Select
     End Sub
 
@@ -330,6 +360,7 @@ Class HostForm
                 Else
                     Quit 0
                 End If
+            Case "panel-shot-timeout": WebPanel.ShotTimedOut
             Case "shot-timeout"
                 HostOpts.LogLine "shot: no reply in 3 s"
                 Quit 0

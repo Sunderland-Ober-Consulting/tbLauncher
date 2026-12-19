@@ -524,50 +524,59 @@ Class HostApp
         Return Empty
     End Function
 
-    ' ---- F. the WEBPAGE panel's second WebView2: not hosted yet --------------------------
+    ' ---- F. the WEBPAGE panel's second WebView2 (WebPanel, contract 45) -------------------
 
     Public Function SetAdditionalWebview2UserAgent(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "SetAdditionalWebview2UserAgent", a, b, c, d, e
+        HostFiles.Later "panel-agent", a
         Return Empty
     End Function
 
     Public Function SetAdditionalWebview2Url(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "SetAdditionalWebview2Url", a, b, c, d, e
+        HostFiles.Later "panel-url", a
         Return Empty
     End Function
 
     Public Function SetAdditionalWebview2Zoom(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "SetAdditionalWebview2Zoom", a, b, c, d, e
+        HostFiles.Later "panel-zoom", a
         Return Empty
     End Function
 
     Public Function SetAdditionalWebview2Pos(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "SetAdditionalWebview2Pos", a, b, c, d, e
+        WebPanel.SetPos a, b, c, d
         Return Empty
     End Function
 
     Public Function SetAdditionalWebview2Visibility(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "SetAdditionalWebview2Visibility", a, b, c, d, e
+        WebPanel.SetVisible a
         Return Empty
     End Function
 
     Public Function AdditionalWebview2Back(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "AdditionalWebview2Back", a, b, c, d, e
+        HostFiles.Later "panel-back"
         Return Empty
     End Function
 
     Public Function AdditionalWebview2Forward(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "AdditionalWebview2Forward", a, b, c, d, e
+        HostFiles.Later "panel-forward"
         Return Empty
     End Function
 
     Public Function AdditionalWebview2Reload(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "AdditionalWebview2Reload", a, b, c, d, e
+        HostFiles.Later "panel-reload"
         Return Empty
     End Function
 
     Public Function AskForAdditionalWebview2Screenshot(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         Note "AskForAdditionalWebview2Screenshot", a, b, c, d, e
+        HostFiles.Later "panel-shot", a
         Return Empty
     End Function
 

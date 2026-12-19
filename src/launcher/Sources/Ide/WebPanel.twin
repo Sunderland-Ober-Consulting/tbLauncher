@@ -1,0 +1,223 @@
+' The IDE's WEBPAGE panel (contract 45): a second WebView2, HostForm's Panel control, laid over the body of the page's
+' panel. The page's nine ...AdditionalWebview2... members keep here what they ask for, and what touches a WebView2 is
+' done from the message loop (HostFiles.Later), in the page's order. What the page sends and what the shipped shell
+' does with it is plan/CONTRACT-45-draft.md.
+'
+' Unlike the shipped shell, the second WebView2 is made when the panel is first shown, so that an IDE whose panel stays
+' closed starts no second browser and visits no site; and its sites run with web security on. A closed panel is one whose
+' rectangle is empty: the page says nothing else when it closes.
+Module WebPanel
+
+    Private Const HWND_TOP As LongPtr = 0
+    Private Const SWP_NOACTIVATE As Long = &H10
+    Private Const SHOT_PARAMS As String = "{""format"":""png"",""fromSurface"":true,""captureBeyondViewport"":false,""optimizeForSpeed"":true}"
+    Private Const SHOT_LIMIT_MS As Long = 5000     ' a good one took up to 900 ms in the shipped IDE
+    Private Const SHOT_TIMER As String = "panel-shot-timeout"
+    ' A transparent PNG of one pixel, as Page.captureScreenshot's result: the page hides the live site only once it has
+    ' an answer, and until then a menu over the panel is behind the site.
+    Private Const BLANK_SHOT As String = "{""data"":""iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==""}"
+
+    Private Enum PanelState
+        None            ' no second WebView2 yet, or its browser has gone
+        Creating
+        Live
+        Broken          ' it could not be made, or its browser has gone: the next address makes another
+    End Enum
+
+    Private state As PanelState
+    Private wantUrl As String
+    Private wantAgent As String
+    Private wantZoom As Double
+    Private wantVisible As Boolean
+    Private posX As Double, posY As Double, posW As Double, posH As Double      ' CSS pixels of the IDE's page
+    Private placeQueued As Boolean
+    Private shotId As String                                                    ' the request waiting for its picture
+
+    ' ---- what the page asks for (HostApp: inside a host call, so nothing here touches a WebView2) ----
+
+    Public Sub SetPos(ByVal X As Variant, ByVal Y As Variant, ByVal W As Variant, ByVal H As Variant)
+        posX = Number(X)
+        posY = Number(Y)
+        posW = Number(W)
+        posH = Number(H)
+        QueuePlace
+    End Sub
+
+    Public Sub SetVisible(ByVal Value As Variant)
+        On Error Resume Next
+        wantVisible = CBool(Value)
+        QueuePlace
+    End Sub
+
+    ' Only the last of the positions that wait is applied: an edge being dragged sends many.
+    Private Sub QueuePlace()
+        If placeQueued Then Exit Sub
+        placeQueued = True
+        HostFiles.Later "panel-place"
+    End Sub
+
+    ' The page gives a number, or text with a point whatever the locale ("0.7").
+    Private Function Number(ByVal V As Variant) As Double
+        On Error Resume Next
+        If VarType(V) = vbString Then Return Val(V)
+        Return CDbl(V)
+    End Function
+
+    ' ---- from the message loop (HostForm.DoLater) ------------------------------------------
+
+    Public Sub Act(ByVal Action As String, ByVal Arg As Variant)
+        Select Case Action
+            Case "panel-place": Place
+            Case "panel-url"
+                wantUrl = CStr(Arg)
+                If state = PanelState.Broken Then state = PanelState.None
+                If state = PanelState.Live Then
+                    HostForm.Panel.Navigate wantUrl
+                Else
+                    Place
+                End If
+            Case "panel-agent"
+                ' as the shipped shell: the page sends the address after it, too
+                wantAgent = CStr(Arg)
+                If state = PanelState.Live Then
+                    SetAgent
+                    HostForm.Panel.Reload
+                End If
+            Case "panel-zoom"
+                wantZoom = Number(Arg)
+                If state = PanelState.Live And wantZoom > 0 Then HostForm.Panel.ZoomFactor = wantZoom
+            Case "panel-back": If state = PanelState.Live Then HostForm.Panel.GoBack
+            Case "panel-forward": If state = PanelState.Live Then HostForm.Panel.GoForward
+            Case "panel-reload": If state = PanelState.Live Then HostForm.Panel.Reload
+            Case "panel-shot": TakeShot CStr(Arg)
+        End Select
+    End Sub
+
+    ' The window of the second WebView2 where the page wants it, and the WebView2 itself when it is first wanted.
+    Private Sub Place()
+        placeQueued = False
+        Dim k As Double = PixelsPerCssPixel()
+        Dim w As Long = CLng(posW * k)
+        Dim h As Long = CLng(posH * k)
+        If Not wantVisible Or w < 1 Or h < 1 Then
+            If HostForm.Panel.Visible Then HostForm.Panel.Visible = False
+            Exit Sub
+        End If
+        SetWindowPos HostForm.Panel.hWnd, HWND_TOP, CLng(posX * k), CLng(posY * k), w, h, SWP_NOACTIVATE
+        If state = PanelState.None Then
+            Start
+        ElseIf state = PanelState.Live Then
+            If Not HostForm.Panel.Visible Then HostForm.Panel.Visible = True
+        End If
+    End Sub
+
+    ' A script's run fixes the browser's scale at 1 (Runner.RUN_BROWSER_ARGS), whatever the window's.
+    Private Function PixelsPerCssPixel() As Double
+        Dim k As Double = HostForm.WebView.ZoomFactor
+        If Runner.RunActive() Then Return k
+        Return k * GetDpiForWindow(HostForm.hWnd) / 96
+    End Function
+
+    Private Sub Start()
+        state = PanelState.Creating
+        With HostForm.Panel.EnvironmentOptions
+            .UserDataFolder = Profile()
+            ' None of the shipped shell's arguments: they turn web security off, and this WebView2 shows any site. But
+            ' WEBVIEW2_USER_DATA_FOLDER, a test's, puts both WebView2s in one profile, and one profile has one set of
+            ' arguments. A script's arguments only fix the pixels.
+            If Runner.RunActive() Or Len(Environ$("WEBVIEW2_USER_DATA_FOLDER")) > 0 Then .AdditionalBrowserArguments = HostForm.BrowserArgs()
+            HostOpts.LogLine "web panel: WebView2 profile " & .UserDataFolder
+        End With
+        HostForm.Panel.CreateNow
+    End Sub
+
+    ' Beside the IDE page's own, never in it: the two have different browser arguments.
+    Private Function Profile() As String
+        If Len(HostOpts.Udf) > 0 Then Return HostFiles.WithSlash(HostOpts.Udf) & "webpanel"
+        Return Environ$("LOCALAPPDATA") & "\tblaunch\webpanel"
+    End Function
+
+    Private Sub SetAgent()
+        If Len(wantAgent) > 0 And HostForm.Panel.SupportsUserAgentFeatures Then HostForm.Panel.UserAgent = wantAgent
+    End Sub
+
+    ' ---- the second WebView2's events (HostForm) -------------------------------------------
+
+    Public Sub OnReady()
+        HostOpts.LogLine "web panel: WebView2 ready, browser pid " & HostForm.Panel.BrowserProcessId
+        state = PanelState.Live
+        ' A site gets nothing of the host's, and no browser key: the shipped panel's site swallows F5, and so here.
+        HostForm.Panel.AreHostObjectsAllowed = False
+        HostForm.Panel.IsWebMessageEnabled = False
+        HostForm.Panel.AreBrowserAcceleratorKeysEnabled = False
+        SetAgent
+        If wantZoom > 0 Then HostForm.Panel.ZoomFactor = wantZoom
+        If Len(wantUrl) > 0 Then HostForm.Panel.Navigate wantUrl
+        Place
+    End Sub
+
+    Public Sub OnError(ByVal Text As String)
+        HostOpts.LogLine "web panel: the WebView2 failed: " & Text
+        Lose
+    End Sub
+
+    Public Sub OnBrowserGone()
+        Lose
+    End Sub
+
+    Private Sub Lose()
+        state = PanelState.Broken
+        HostForm.Panel.Visible = False
+        If Len(shotId) > 0 Then AnswerShot BLANK_SHOT
+    End Sub
+
+    ' The page's address box follows each navigation as it starts, a redirect's steps included.
+    Public Sub OnNavigating(ByVal Url As String)
+        If Url <> "about:blank" Then wantUrl = Url
+        HostFiles.Later "post", "URL-CHANGE:" & Url
+    End Sub
+
+    ' ---- the picture the page shows while something covers the panel -------------------------
+
+    Private Sub TakeShot(ByVal Id As String)
+        ' a request before this one, if any, is dropped: the page takes only the last one's answer
+        HostFiles.Cancel SHOT_TIMER
+        shotId = Id
+        If state <> PanelState.Live Or Not HostForm.Panel.Visible Then
+            AnswerShot BLANK_SHOT
+            Exit Sub
+        End If
+        HostFiles.After SHOT_LIMIT_MS, SHOT_TIMER
+        On Error Resume Next
+        HostForm.Panel.CallDevToolsProtocolMethod "Page.captureScreenshot", SHOT_PARAMS, Id
+        If Err.Number <> 0 Then
+            HostOpts.LogLine "web panel: no picture (" & Err.Description & ")"
+            AnswerShot BLANK_SHOT
+        End If
+    End Sub
+
+    Public Sub OnShot(ByVal Id As String, ByVal ErrorCode As Long, ByVal Json As String)
+        ' TBLAUNCH_TEST_PANEL_SHOT, a test's: fail, the capture failed; never, it gave no result
+        Dim test As String = Environ$("TBLAUNCH_TEST_PANEL_SHOT")
+        If Id <> shotId Or test = "never" Then Exit Sub
+        If ErrorCode <> 0 Or InStr(Json, """data"":""") = 0 Or test = "fail" Then
+            HostOpts.LogLine "web panel: no picture (" & Hex$(ErrorCode) & ")"
+            AnswerShot BLANK_SHOT
+        Else
+            AnswerShot Json
+        End If
+    End Sub
+
+    Public Sub ShotTimedOut()
+        If Len(shotId) = 0 Then Exit Sub
+        HostOpts.LogLine "web panel: no picture in " & CStr(SHOT_LIMIT_MS \ 1000) & " s"
+        AnswerShot BLANK_SHOT
+    End Sub
+
+    Private Sub AnswerShot(ByVal Json As String)
+        HostFiles.Cancel SHOT_TIMER
+        HostFiles.Later "post", "SCREENSHOT:" & shotId & ":" & Json
+        shotId = ""
+    End Sub
+
+End Module

@@ -1,0 +1,26 @@
+{
+  "project": "launcher-re",
+  "job": "webpage-panel-probe",
+  "version": "0.10",
+  "params": { "beta": "1063" },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/webpage-panel-probe",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "start", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/webpage-panel-probe.mjs", "start"] },
+    { "name": "moves", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/webpage-panel-probe.mjs", "moves"] },
+    { "name": "site", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/webpage-panel-probe.mjs", "site"] },
+    { "name": "cover", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/docs-lanes/webpage-panel-probe.mjs", "cover"] }
+  ]
+}
