@@ -503,12 +503,12 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
-[--script <file.js> [--out <dir>] [--read <dir>]...] [--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings]
-[--no-update-recent-files]`
+[--script <file.js> [--out <dir>] [--read <dir>]...] [--control <name>] [--buildAndExit32 | --buildAndExit64]
+[--no-save-ide-settings] [--no-update-recent-files]`
 
 **It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
 and tools start it only on a private desktop (the docs repo's `launchOnDesktop`, or a broker lease), and pass
@@ -609,7 +609,7 @@ shows it.
 - **Any other argument that starts with `-` is refused**: exit 2, the message and `usage: tblaunch ide [<project>]
   [<options>]; tblaunch ide --help lists them` on standard error, nothing on standard output. The command line is
   checked before any window, page server or WebView2 exists (`IdeCmd.Start`), so a refusal shows nothing.
-  `experiments/webview-ide/ide-refusals.mjs` checks 20 cases (from version 42; 18 from version 13, 13 in version 11, eight in version 9) and three
+  `experiments/webview-ide/ide-refusals.mjs` checks 29 cases (from version 47; 20 from version 42, 18 from version 13, 13 in version 11, eight in version 9) and three
   `--help` lines, which must print `ide`'s section.
 
 **The IDE state.**
@@ -723,6 +723,61 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   `tb.cdp` and `tb.evaluate` drive the IDE's page with all of its host powers (files, processes, the compiler). Run
   only scripts you would run as a program.
 
+**The control channel (`--control <name>`, version 47).** A tool operates the IDE over the named pipe `\\.\pipe\<name>`, with no
+remote debugging port. The tool starts tblaunch, then connects. Source: `Sources/Control.twin`, `Sources/Ide/IdeControl.twin`,
+and `Sources/Ide/IdeOps.twin`, which the runner shares.
+
+- **The pipe** is made before any window exists, for the user who runs tblaunch only, with one client, once. Whoever holds it can
+  do all that the IDE can: files, processes, the compiler.
+- **Lines.** Each way, one JSON object a line, UTF-8, ended by a line feed. A request is `{"id", "op", ...}`, `id` a string or a
+  number. Its answer is `{"id", "result"}`, or `{"id", "error", "code"}`, `error` a text for people and `code` one of `badRequest`,
+  `noSuchOp`, `failed`. Answers may come in another order than their requests. A request with no `id` is carried out and not
+  answered. Unknown members are ignored. An event is `{"event", ...}`, with no `id`.
+- **The first line** is `{"event":"hello","contractVersion":47,"version":"47.0","mode":"ide","pid":n}`. `contractVersion` is the
+  channel's version too.
+
+| `op` | Members | Does |
+|---|---|---|
+| `load` | | loads the IDE's page, with the command line's project. **Nothing is loaded before it.** A second is an error |
+| `cdp` | `method`, `params` | a DevTools protocol method on the IDE's page. `result` is the protocol's. Before `load` too |
+| `subscribe` | `name` | that protocol event, from now on, as the event `cdp` (its domain must be enabled) |
+| `window` | `state` | `maximized`, `normal` or `minimized` |
+| `answerDialog` | `answer` | the host's next native dialog gets this path, `""` for cancelled. Answers queue, one for each dialog |
+| `log` | `text` | a `control:` line in the log |
+| `quit` | `code` | ends the run with that code, 0 when not given |
+
+| `event` | Members | When |
+|---|---|---|
+| `hello` | above | first |
+| `ready` | | the IDE's WebView2 is there. Requests that need it wait until then |
+| `compiler`, `compilerEnded`, `done`, `settled`, `console`, `build`, `ev`, `safeMode`, `modelStopped`, `cdp` | as for a script | as for a script |
+| `dialog` | `title`, `kind` (`open`, `save`, `folder`), `answer`, `queued` | the page asked for a native dialog. `answer` is what it got; `queued` is false when none was queued, so that it was cancelled |
+| `link` | `url` | the page asked for a link to be opened. It is not opened, and the page is told that it was |
+| `exiting` | `code`, `why` | last, before tblaunch ends by itself or by `quit` |
+
+- **No box is shown that nobody can answer**: native dialogs and tblaunch's own message boxes behave as with `--script`. The page's
+  alert, confirm and prompt boxes stop the page until the client answers them with `cdp` (`Page.enable`, then
+  `Page.handleJavaScriptDialog`), or are accepted under `--answer-dialogs`.
+- **Safe Mode** is the event `safeMode`, and no exit code. A client that waits for a compile must treat it as a failed one.
+- **The browser's arguments** are the shipped shell's, as without `--script`.
+- **A client that goes ends the run**, with every child. So does one that stops reading, when more than 256 MB wait for it, and one
+  that sends a line that is not a JSON object, or is longer than 64 MB.
+- With `--control` there is no `--script`, `--shot` or `--buildAndExit32/64` (exit 2). The state guard holds: a tool passes `--no-save`
+  or `--settings`.
+
+The exit codes, with `--control`:
+
+| Code | When |
+|---|---|
+| `quit`'s | the client ended the run |
+| 0 | the page called `Exit` |
+| 1 | it could not start; no client connected within 20 s; the client went, stopped reading or sent a bad line; the page's WebView2 failed |
+| 2 | a mistake in the command line, the name in use included, before any window exists |
+| 3 | `--exit-after` ran out first |
+
+Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it asked for, and `exiting` says who ended the run. The
+`why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
+
 | Option | Meaning |
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
@@ -733,7 +788,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide`. From version 45 the WEBPAGE panel's own is `<dir>\webpanel` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
 | `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either: they are cancelled, and from version 46 so they are with `--script` and `--buildAndExit32/64` |
-| `--exit-after <s>` | Ends the run after that many seconds, exit 0; with `--script` (version 13), exit 3 |
+| `--exit-after <s>` | Ends the run after that many seconds, exit 0; with `--script` (version 13) or `--control`, exit 3 |
 | `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process). Refused with `--script` (exit 2): the script captures what it needs |
 | `--size <w>x<h>` | The window's outer size in logical pixels. Without it, the window takes the rectangle and state the IDE saved (the `Window` key), else 1280x880, and saves them at the end unless `--no-save` is given |
 | `--no-relay` | No relay (version 11): `CreateCompilerInstance` answers the compiler's own port, and the page talks to the compiler directly, as in version 10 |
@@ -741,6 +796,7 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
 | `--script <file.js>` | Runs the test script (version 13, above). The run's exit code is the script's: the code it passes to `tb.exit`, 0 when it returns without calling it, 1 when it throws or the runner fails (the IDE page's WebView2 process failed, among others), 3 when `--exit-after` runs out first, 4 when the page ends the IDE first (its `Exit`: File > Exit, `--buildAndExit`). A name that is empty, starts with `-`, or is not a file is refused (exit 2) |
 | `--out <dir>` | With `--script`: the folder the script writes to (default: the script's folder's `out`). Refused without `--script` |
 | `--read <dir>` | With `--script`, may be given more than once: a folder the script may read besides its own and `--out`. Refused without `--script` |
+| `--control <name>` | (version 47) A tool operates the IDE over the pipe `\\.\pipe\<name>` (above). `<name>` is 1 to 200 letters, digits, `-`, `_` and `.`, not starting with `-`; the tool should put a random part in it. Anything else, and a name in use, is refused (exit 2) |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
@@ -771,7 +827,8 @@ server, the WebView2; from version 44 the message is on standard error too, and 
 `--script` a compiler that cannot be started is exit 1 as well); 2 a mistake in the command line or the state guard, found before anything starts; from version
 41, with `--buildAndExit32/64` and no `--script`, 5 the build failed and 8 the IDE went to Safe Mode (above). With
 `--script` (version 13) the code is the script's (above): its `tb.exit` code, 0 when it returns, 1 when it throws or
-the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first.
+the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first. With `--control` (version 47) the control
+channel's table above holds.
 
 **Needs** the WebView2 runtime (Evergreen), which the IDE itself needs.
 
@@ -1183,7 +1240,15 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 46.
+A build that reports none is version 1. The newest is 47.
+
+### Version 47 (2026-12-19)
+
+`ide` can be operated by a tool over a named pipe. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 6;
+plan/CONTRACT-47-draft.md). Changes from version 46, all in section 2.8:
+
+- **Added**: `--control <name>`, its operations, events and exit codes.
+- **tblaunch is 47.0.** Nothing changes without `--control`, and the other verbs are unchanged.
 
 ### Version 46 (2026-12-19)
 

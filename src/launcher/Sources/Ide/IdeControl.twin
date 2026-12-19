@@ -1,0 +1,241 @@
+' tblaunch ide --control <name> (contract 47): a tool operates the IDE over the pipe \\.\pipe\<name>. The transport is
+' Control.twin; the operations and events a script has too are IdeOps.twin's; what is here is the channel's own:
+'
+'   load                        loads the IDE's page, once: nothing is loaded before it
+'   quit {code}                 ends the run with that code, 0 when not given
+'   events hello, ready, dialog, link and exiting
+'
+' A request is {"id", "op", ...}, its answer {"id", "result"} or {"id", "error", "code"}; one with no id is carried out and
+' not answered. Requests come from the pipe's window message, never inside a call of the page's. Events can be sent from
+' anywhere on the main thread: CtlSend only queues.
+'
+' The run ends with exit 1 when the client goes, stops reading or sends a line that cannot be trusted.
+Module IdeControl
+
+    Private Const CLIENT_MS As Long = 20000     ' how long the client has to connect
+    Private Const CAP_MB As Long = 256          ' what may wait for a client that does not read
+    Private Const LINE_MB As Long = 64
+    Private Const DRAIN_MS As Long = 2000       ' at the end, for the client to read what is left
+
+    Private greeted As Boolean       ' hello is sent
+    Private ideReady As Boolean      ' the IDE's WebView2 is there
+    Private loaded As Boolean
+    Private ending As Boolean
+    Private endWhy As String
+    Private lostWhy As String        ' why the channel ended (Over)
+    Private early As New Collection  ' the requests that wait for the WebView2
+
+    Public Function CtrActive() As Boolean
+        Return Len(HostOpts.ControlName) > 0
+    End Function
+
+    ' Before any window (IdeCmd.Start): makes the pipe. 0 when it did, else the exit code, with Why.
+    Public Function CtrBegin(ByRef Why As String) As Long
+        Dim inUse As Boolean
+        If Control.CtlBegin(HostOpts.ControlName, CLIENT_MS, CAP_MB, LINE_MB, AddressOf Opened, AddressOf GotLine, AddressOf Over, inUse, Why) Then Return 0
+        If Not inUse Then Return 1
+        Why = "--control: the name is in use: " & HostOpts.ControlName
+        Return 2
+    End Function
+
+    ' ---- the channel's calls (Control.twin) -----------------------------------------------
+
+    Private Sub Opened()
+        HostOpts.LogLine "control: a client connected"
+        Greet
+        If ideReady Then SendReady
+    End Sub
+
+    Private Sub Greet()
+        greeted = True
+        Control.CtlSend "{""event"":""hello"",""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""version"":" & Fmt.JsonQuote(Harness.TBLAUNCH_VERSION) & ",""mode"":""ide"",""pid"":" & CStr(GetCurrentProcessId()) & "}"
+    End Sub
+
+    Private Sub GotLine(ByVal Line As String)
+        If ending Then Exit Sub
+        Dim m As JsonValue
+        Dim why As String
+        If Json.TryParse(Line, m, why) Then
+            If m.Kind <> jkObject Then why = "it is another value"
+        End If
+        If Len(why) > 0 Then
+            CtrFailed "the client sent a line that is not a JSON object: " & why
+            Exit Sub
+        End If
+        Take m
+    End Sub
+
+    ' The channel has ended, and with it the run. This can be inside a call of the page's (an event that passed the cap),
+    ' so the run ends on a timer.
+    Private Sub Over(ByVal Code As Long, ByVal Why As String)
+        lostWhy = Why
+        HostFiles.After 1, "control-lost"
+    End Sub
+
+    Public Sub CtrLost()
+        CtrFailed "the control channel ended: " & lostWhy
+    End Sub
+
+    ' ---- requests ---------------------------------------------------------------------------
+
+    Private Sub Take(ByVal M As JsonValue)
+        Dim id As String
+        Dim op As String
+        On Error GoTo Failed
+        Dim v As JsonValue = M.Find("id")
+        If Not v Is Nothing Then
+            If v.Kind <> jkString And v.Kind <> jkNumber Then
+                CtrReject "null", "the id is a string or a number", "badRequest"
+                Exit Sub
+            End If
+            id = Json.Serialize(v)
+        End If
+        If Not IsText(M, "op") Then
+            CtrReject id, "op is missing, or no string", "badRequest"
+            Exit Sub
+        End If
+        op = IdeOps.OpsField(M, "op")
+        Dim why As String = Wrong(op, M)
+        If Len(why) > 0 Then
+            CtrReject id, op & ": " & why, "badRequest"
+            Exit Sub
+        End If
+        Select Case op
+            Case "cdp", "subscribe", "load"
+                If Not ideReady Then
+                    early.Add M
+                    Exit Sub
+                End If
+        End Select
+        Select Case op
+            Case "load"
+                If loaded Then
+                    CtrReject id, "load: the page is loaded already", "failed"
+                    Exit Sub
+                End If
+                loaded = True
+                HostForm.LoadPage
+                CtrAnswer id, "null"
+            Case "quit"
+                Dim code As Long
+                If Not M.Find("code") Is Nothing Then code = CLng(M.Find("code").IntValue)
+                CtrAnswer id, "null"
+                CtrEnd code, "quit"
+            Case Else
+                If Not IdeOps.OpsDo(op, id, M) Then CtrReject id, "no such op: " & op, "noSuchOp"
+        End Select
+        Exit Sub
+    Failed:
+        CtrReject id, op & " failed: " & Err.Description, "failed"
+    End Sub
+
+    ' What is wrong with the request's members, or "". (The state of `window` is judged where it is used.)
+    Private Function Wrong(ByVal Op As String, ByVal M As JsonValue) As String
+        Select Case Op
+            Case "cdp"
+                If Len(IdeOps.OpsField(M, "method")) = 0 Or Not IsText(M, "method") Then Return "method is missing, or no string"
+                If Not M.Find("params") Is Nothing Then
+                    If M.Find("params").Kind <> jkObject Then Return "params is not an object"
+                End If
+            Case "subscribe"
+                If Len(IdeOps.OpsField(M, "name")) = 0 Or Not IsText(M, "name") Then Return "name is missing, or no string"
+            Case "window"
+                If Not IsText(M, "state") Then Return "state is missing, or no string"
+            Case "answerDialog"
+                If Not IsText(M, "answer") Then Return "answer is missing, or no string"
+            Case "log"
+                If Not IsText(M, "text") Then Return "text is missing, or no string"
+            Case "quit"
+                Dim c As JsonValue = M.Find("code")
+                If c Is Nothing Then Return ""
+                If c.Kind <> jkNumber Or Not c.IsInteger Then Return "code is not an integer"
+                If c.IntValue < -2147483648# Or c.IntValue > 2147483647 Then Return "code does not fit 32 bits"
+        End Select
+        Return ""
+    End Function
+
+    Private Function IsText(ByVal M As JsonValue, ByVal Key As String) As Boolean
+        Dim v As JsonValue = M.Find(Key)
+        If v Is Nothing Then Return False
+        Return v.Kind = jkString
+    End Function
+
+    ' ---- answers and events -------------------------------------------------------------------
+
+    ' Id is the request's as JSON text, "" for one that had none.
+    Public Sub CtrAnswer(ByVal Id As String, ByVal ResultJson As String)
+        If Len(Id) > 0 Then CtrEvent "{""id"":" & Id & ",""result"":" & ResultJson & "}"
+    End Sub
+
+    Public Sub CtrReject(ByVal Id As String, ByVal Why As String, ByVal Code As String)
+        HostOpts.LogLine "control: " & Code & ": " & HostOpts.Brief(Why, 400)
+        If Len(Id) > 0 Then CtrEvent "{""id"":" & Id & ",""error"":" & Fmt.JsonQuote(Why) & ",""code"":""" & Code & """}"
+    End Sub
+
+    ' One message, a JSON object. Its line feeds, which can only stand between its members, would end the line.
+    Public Sub CtrEvent(ByVal Message As String)
+        If ending Or Not greeted Then Exit Sub
+        If InStr(Message, vbLf) > 0 Then Message = Replace(Message, vbLf, " ")
+        Control.CtlSend Message
+    End Sub
+
+    ' The IDE's WebView2 is there (HostForm, from the message loop).
+    Public Sub CtrIdeReady()
+        ideReady = True
+        If greeted Then SendReady
+    End Sub
+
+    Private Sub SendReady()
+        CtrEvent "{""event"":""ready""}"
+        Do While early.Count > 0 And Not ending
+            Dim m As JsonValue = early(1)
+            early.Remove 1
+            Take m
+        Loop
+    End Sub
+
+    Public Sub CtrDialog(ByVal Title As String, ByVal Kind As String, ByVal Reply As String, ByVal Queued As Boolean)
+        CtrEvent "{""event"":""dialog"",""title"":" & Fmt.JsonQuote(Title) & ",""kind"":""" & Kind & """,""answer"":" & Fmt.JsonQuote(Reply) & ",""queued"":" & IIf(Queued, "true", "false") & "}"
+    End Sub
+
+    Public Sub CtrLink(ByVal Url As String)
+        CtrEvent "{""event"":""link"",""url"":" & Fmt.JsonQuote(Url) & "}"
+    End Sub
+
+    Public Function CtrLoaded() As Boolean
+        Return loaded
+    End Function
+
+    ' ---- the end --------------------------------------------------------------------------------
+
+    ' Ends the run; Why is the event exiting's: quit, page, exit-after or "failed: <why>".
+    Public Sub CtrEnd(ByVal Code As Long, ByVal Why As String)
+        If ending Then Exit Sub
+        ending = True
+        endWhy = Why
+        HostOpts.LogLine "control: the run ends: " & Why
+        HostForm.Quit Code
+    End Sub
+
+    ' The run cannot go on: exit 1, the message on standard error too.
+    Public Sub CtrFailed(ByVal Why As String)
+        If ending Then Exit Sub
+        ErrOut "tblaunch ide: " & Why
+        CtrEnd 1, "failed: " & Why
+    End Sub
+
+    ' The last line, from HostForm.Quit, when the children have ended: the next thing is ExitProcess. A client that had
+    ' connected, but that no message had told of yet (a start that failed), gets its hello first.
+    Public Sub CtrLast(ByVal Code As Long)
+        If Not CtrActive() Then Exit Sub
+        ending = True
+        If Not greeted Then
+            If Not Control.CtlConnected() Then Exit Sub
+            Greet
+        End If
+        If Len(endWhy) = 0 Then endWhy = "failed: the IDE ended"
+        Control.CtlSend "{""event"":""exiting"",""code"":" & CStr(Code) & ",""why"":" & Fmt.JsonQuote(endWhy) & "}"
+        Control.CtlDrain DRAIN_MS
+    End Sub
+
+End Module

@@ -1,0 +1,571 @@
+' The control channel's transport (contract 47; plan/PLAN-phase6-channel.md): one named pipe, one client, lines of
+' UTF-8 each way, under a program's own message loop. experiments/control-pipe is its probe, built with this file.
+'
+' Two threads. One waits for the client and reads; the other writes. Neither runs twinBASIC runtime code (as
+' ChildErr's thread): every API they call is a Delegate resolved on the main thread, their buffers are process-heap
+' memory, and what they share is under a critical section. The reader hands each block it has read to the main thread
+' with a message posted to a hidden window, and the main thread puts the lines together and calls the handler.
+'
+' The pipe is opened overlapped: on a synchronous handle a waiting read holds up every write.
+'
+' Flow:
+'   * In: the reader has CREDITS blocks, and waits for one to come back before it reads more, so a busy main thread
+'     stops the client and not the memory. The main thread gives them back at once for HOLD_MS, then only from a
+'     timer. Windows gives a posted message before a timer, a paint or a key, so a client that sends without a pause
+'     would otherwise keep all of those away.
+'   * Out: CtlSend never waits. It queues, and a queue past the cap ends the connection.
+[IntegerOverflowChecks(False)]
+[ArrayBoundsChecks(False)]
+Module Control
+
+    Private Declare PtrSafe Function CreateNamedPipeW Lib "kernel32" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
+    Private Declare PtrSafe Function CreateEventW Lib "kernel32" (ByVal lpEventAttributes As LongPtr, ByVal bManualReset As Long, ByVal bInitialState As Long, ByVal lpName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function CreateSemaphoreW Lib "kernel32" (ByVal lpAttributes As LongPtr, ByVal lInitialCount As Long, ByVal lMaximumCount As Long, ByVal lpName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function ReleaseSemaphore Lib "kernel32" (ByVal hSemaphore As LongPtr, ByVal lReleaseCount As Long, ByVal lpPreviousCount As LongPtr) As Long
+    Private Declare PtrSafe Function CreateThread Lib "kernel32" (ByVal lpThreadAttributes As LongPtr, ByVal dwStackSize As LongPtr, ByVal lpStartAddress As LongPtr, ByVal lpParameter As LongPtr, ByVal dwCreationFlags As Long, ByRef lpThreadId As Long) As LongPtr
+    Private Declare PtrSafe Function GetProcessHeap Lib "kernel32" () As LongPtr
+    Private Declare PtrSafe Function HeapAlloc Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
+    Private Declare PtrSafe Function HeapFree Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal lpMem As LongPtr) As Long
+    Private Declare PtrSafe Sub InitializeCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub EnterCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub LeaveCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
+    Private Declare PtrSafe Function WaitForSingleObject Lib "kernel32" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function SetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Private Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetCurrentProcess Lib "kernel32" () As LongPtr
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+    Private Declare PtrSafe Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
+    Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal hModule As LongPtr, ByVal lpProcName As String) As LongPtr
+    Private Declare PtrSafe Function MultiByteToWideChar Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long) As Long
+    Private Declare PtrSafe Function WideCharToMultiByte Lib "kernel32" (ByVal CodePage As Long, ByVal dwFlags As Long, ByVal lpWideCharStr As LongPtr, ByVal cchWideChar As Long, ByVal lpMultiByteStr As LongPtr, ByVal cbMultiByte As Long, ByVal lpDefaultChar As LongPtr, ByVal lpUsedDefaultChar As LongPtr) As Long
+    Private Declare PtrSafe Function OpenProcessToken Lib "advapi32" (ByVal ProcessHandle As LongPtr, ByVal DesiredAccess As Long, ByRef TokenHandle As LongPtr) As Long
+    Private Declare PtrSafe Function GetTokenInformation Lib "advapi32" (ByVal TokenHandle As LongPtr, ByVal TokenInformationClass As Long, ByVal TokenInformation As LongPtr, ByVal TokenInformationLength As Long, ByRef ReturnLength As Long) As Long
+    Private Declare PtrSafe Function ConvertSidToStringSidW Lib "advapi32" (ByVal Sid As LongPtr, ByRef StringSid As LongPtr) As Long
+    Private Declare PtrSafe Function ConvertStringSecurityDescriptorToSecurityDescriptorW Lib "advapi32" (ByVal Text As LongPtr, ByVal Revision As Long, ByRef Descriptor As LongPtr, ByVal SizeOut As LongPtr) As Long
+    Private Declare PtrSafe Function ConvertSecurityDescriptorToStringSecurityDescriptorW Lib "advapi32" (ByVal Descriptor As LongPtr, ByVal Revision As Long, ByVal Information As Long, ByRef Text As LongPtr, ByVal LengthOut As LongPtr) As Long
+    Private Declare PtrSafe Function GetSecurityInfo Lib "advapi32" (ByVal handle As LongPtr, ByVal ObjectType As Long, ByVal SecurityInfo As Long, ByVal ppsidOwner As LongPtr, ByVal ppsidGroup As LongPtr, ByVal ppDacl As LongPtr, ByVal ppSacl As LongPtr, ByRef ppSecurityDescriptor As LongPtr) As Long
+    Private Declare PtrSafe Function RegisterClassExW Lib "user32" (ByVal lpwcx As LongPtr) As Long
+    Private Declare PtrSafe Function CreateWindowExW Lib "user32" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal X As Long, ByVal Y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function DefWindowProcW Lib "user32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Function KillTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
+
+    Public Delegate Sub CtlOpenProc ()
+    Public Delegate Sub CtlLineProc (ByVal Line As String)
+    Public Delegate Sub CtlEndProc (ByVal Code As Long, ByVal Why As String)
+
+    ' Why the channel ended, the Code of OnEnd.
+    Public Const CTL_END_CLIENT As Long = 1      ' the client closed its end, or died
+    Public Const CTL_END_NOCLIENT As Long = 2    ' none came in time
+    Public Const CTL_END_CAP As Long = 3         ' the client stopped reading, and the queue passed the cap
+    Public Const CTL_END_LINE As Long = 4        ' a line longer than the limit
+    Public Const CTL_END_ERROR As Long = 5       ' a pipe call failed
+
+    Private Const PIPE_ACCESS_DUPLEX As Long = 3
+    Private Const FILE_FLAG_OVERLAPPED As Long = &H40000000
+    Private Const FILE_FLAG_FIRST_PIPE_INSTANCE As Long = &H80000
+    Private Const PIPE_REJECT_REMOTE_CLIENTS As Long = 8
+    Private Const ERROR_ACCESS_DENIED As Long = 5
+    Private Const ERROR_BROKEN_PIPE As Long = 109
+    Private Const ERROR_PIPE_BUSY As Long = 231
+    Private Const ERROR_PIPE_CONNECTED As Long = 535
+    Private Const ERROR_IO_PENDING As Long = 997
+    Private Const INVALID_HANDLE As LongPtr = -1
+    Private Const HEAP_ZERO_MEMORY As Long = 8
+    Private Const CP_UTF8 As Long = 65001
+    Private Const HWND_MESSAGE As LongPtr = -3
+    Private Const WM_TIMER As Long = 275
+    Private Const WM_CTL_OPEN As Long = 33793     ' WM_APP + 1025
+    Private Const WM_CTL_DATA As Long = 33794     ' wParam bytes at lParam, a heap block the main thread frees
+    Private Const WM_CTL_END As Long = 33795      ' wParam a CTL_END_ code, lParam a Windows error
+    Private Const TIMER_HOLD As Long = 1
+    Private Const HOLD_MS As Long = 50
+    Private Const HOLD_TICK_MS As Long = 15
+
+    Private Const READ_BYTES As Long = 65536
+    Private Const CREDITS As Long = 16
+    Private Const NODE_HEAD As Long = 16          ' a queued block: the next one's address, then its length at 8, then the bytes
+
+    Private Type CtWndClass
+        cbSize As Long
+        style As Long
+        lpfnWndProc As LongPtr
+        cbClsExtra As Long
+        cbWndExtra As Long
+        hInstance As LongPtr
+        hIcon As LongPtr
+        hCursor As LongPtr
+        hbrBackground As LongPtr
+        lpszMenuName As LongPtr
+        lpszClassName As LongPtr
+        hIconSm As LongPtr
+    End Type
+
+    Private Type CtSa
+        nLength As Long
+        lpSecurityDescriptor As LongPtr
+        bInheritHandle As Long
+    End Type
+
+    Private Delegate Function CtIoProc (ByVal h As LongPtr, ByVal buf As LongPtr, ByVal n As Long, ByVal done As LongPtr, ByVal ov As LongPtr) As Long
+    Private Delegate Function CtConnectProc (ByVal h As LongPtr, ByVal ov As LongPtr) As Long
+    Private Delegate Function CtResultProc (ByVal h As LongPtr, ByVal ov As LongPtr, ByVal done As LongPtr, ByVal wait As Long) As Long
+    Private Delegate Function CtWaitProc (ByVal h As LongPtr, ByVal ms As Long) As Long
+    Private Delegate Function CtErrorProc () As Long
+    Private Delegate Function CtPostProc (ByVal hWnd As LongPtr, ByVal msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
+    Private Delegate Function CtAllocProc (ByVal heap As LongPtr, ByVal flags As Long, ByVal n As LongPtr) As LongPtr
+    Private Delegate Function CtFreeProc (ByVal heap As LongPtr, ByVal flags As Long, ByVal p As LongPtr) As Long
+    Private Delegate Sub CtPtrSub (ByVal p As LongPtr)
+    Private Delegate Function CtPtrFn (ByVal p As LongPtr) As Long
+    Private Delegate Sub CtMoveProc (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+
+    Private R_Read As CtIoProc
+    Private R_Write As CtIoProc
+    Private R_Connect As CtConnectProc
+    Private R_Result As CtResultProc
+    Private R_Wait As CtWaitProc
+    Private R_Error As CtErrorProc
+    Private R_Post As CtPostProc
+    Private R_Alloc As CtAllocProc
+    Private R_Free As CtFreeProc
+    Private R_Enter As CtPtrSub
+    Private R_Leave As CtPtrSub
+    Private R_SetEvent As CtPtrFn
+    Private R_Move As CtMoveProc
+
+    ' set before the threads start, and not changed after
+    Private heap As LongPtr
+    Private hPipe As LongPtr
+    Private hwndCtl As LongPtr
+    Private ovRead As LongPtr             ' the OVERLAPPEDs: the connect's and the reads', and the writes'
+    Private ovWrite As LongPtr
+    Private evRead As LongPtr
+    Private semCredit As LongPtr          ' the blocks the reader may still take
+    Private semItem As LongPtr            ' the blocks queued for the writer
+    Private evDrained As LongPtr          ' set while nothing is queued or being written
+    Private csBlock As LongPtr
+    Private waitClientMs As Long
+
+    Private connected As Long             ' 1 once the client is there: the reader sets it, before its message
+
+    ' under the critical section
+    Private qHead As LongPtr
+    Private qTail As LongPtr
+    Private qBytes As LongPtr
+
+    ' the main thread's
+    Private onOpen As CtlOpenProc
+    Private onLine As CtlLineProc
+    Private onEnd As CtlEndProc
+    Private capBytes As LongPtr
+    Private lineLimit As Long
+    Private rb() As Byte
+    Private rbStart As Long
+    Private rbLen As Long                 ' the bytes held, from rbStart
+    Private rbSeen As Long                ' of those, how many are known to hold no line feed
+    Private dispatching As Boolean
+    Private ended As Boolean              ' no line is taken any more
+    Private mute As Boolean               ' nor sent: not after CTL_END_LINE, whose client can still be told why
+    Private burstStart As LongLong
+    Private lastData As LongLong
+    Private owed As Long                  ' credits held back
+    Private holds As Long
+
+    ' Makes the pipe \\.\pipe\<Name> for this user only and starts both threads. False with Why when it cannot;
+    ' InUse is then True when the name is another program's.
+    Public Function CtlBegin(ByVal Name As String, ByVal ClientMs As Long, ByVal CapMb As Long, ByVal LineMb As Long, ByVal Opened As CtlOpenProc, ByVal GotLine As CtlLineProc, ByVal Over As CtlEndProc, ByRef InUse As Boolean, ByRef Why As String) As Boolean
+        onOpen = Opened
+        onLine = GotLine
+        onEnd = Over
+        capBytes = CLngPtr(CapMb) * 1048576
+        lineLimit = LineMb * 1048576
+        waitClientMs = ClientMs
+        heap = GetProcessHeap()
+        Resolve
+        csBlock = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+        InitializeCriticalSection csBlock
+        ovRead = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+        ovWrite = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+        evRead = CreateEventW(0, 1, 0, 0)
+        Dim evWrite As LongPtr = CreateEventW(0, 1, 0, 0)
+        ' hEvent follows two pointers and the 8 bytes of the offset
+        RtlMoveMemory ovRead + 2 * LenB(Of LongPtr) + 8, VarPtr(evRead), LenB(Of LongPtr)
+        RtlMoveMemory ovWrite + 2 * LenB(Of LongPtr) + 8, VarPtr(evWrite), LenB(Of LongPtr)
+        semCredit = CreateSemaphoreW(0, CREDITS, CREDITS, 0)
+        semItem = CreateSemaphoreW(0, 0, &H7FFFFFFF, 0)
+        evDrained = CreateEventW(0, 1, 1, 0)
+        If Not MakeWindow(Why) Then Return False
+
+        Dim me_ As String = UserSid()
+        If Len(me_) = 0 Then
+            Why = "the user's SID could not be read"
+            Return False
+        End If
+        Dim sddl As String = "D:P(A;;GA;;;" & me_ & ")"
+        Dim sa As CtSa
+        sa.nLength = LenB(sa)
+        If ConvertStringSecurityDescriptorToSecurityDescriptorW(StrPtr(sddl), 1, sa.lpSecurityDescriptor, 0) = 0 Then
+            Why = "the pipe's access list could not be made (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Dim full As String = "\\.\pipe\" & Name
+        hPipe = CreateNamedPipeW(StrPtr(full), PIPE_ACCESS_DUPLEX Or FILE_FLAG_OVERLAPPED Or FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS, 1, READ_BYTES, READ_BYTES, 0, VarPtr(sa))
+        Dim e As Long = Err.LastDllError
+        LocalFree sa.lpSecurityDescriptor
+        If hPipe = INVALID_HANDLE Then
+            ' an instance of that name exists: 231 for one that allows no more instances, as ours, else 5
+            ' (FILE_FLAG_FIRST_PIPE_INSTANCE)
+            InUse = (e = ERROR_ACCESS_DENIED Or e = ERROR_PIPE_BUSY)
+            Why = "the pipe " & full & " could not be made (error " & CStr(e) & ")"
+            Return False
+        End If
+        ReDim rb(0 To READ_BYTES - 1)
+        Dim tid As Long
+        Dim t1 As LongPtr = CreateThread(0, 0, AddressOf ReadLoop, 0, 0, tid)
+        Dim t2 As LongPtr = CreateThread(0, 0, AddressOf WriteLoop, 0, 0, tid)
+        If t1 = 0 Or t2 = 0 Then
+            Why = "CreateThread failed"
+            Return False
+        End If
+        CloseHandle t1
+        CloseHandle t2
+        Return True
+    End Function
+
+    ' Whether the client has connected, also before Opened was called for it.
+    Public Function CtlConnected() As Boolean
+        Return connected <> 0
+    End Function
+
+    ' Queues one line. Never waits. Dropped once the channel has ended, and not to be called before a client has connected
+    ' (the write would fail, and the writer would write no more).
+    Public Sub CtlSend(ByVal Line As String)
+        If mute Then Exit Sub
+        Dim n As Long
+        If Len(Line) > 0 Then n = WideCharToMultiByte(CP_UTF8, 0, StrPtr(Line), Len(Line), 0, 0, 0, 0)
+        Dim node As LongPtr = HeapAlloc(heap, 0, NODE_HEAD + n + 1)
+        If node = 0 Then
+            Finish CTL_END_ERROR, "no memory for a line of " & CStr(n) & " bytes"
+            Exit Sub
+        End If
+        Dim nothingNext As LongPtr = 0
+        Dim size As Long = n + 1
+        Dim lf As Byte = 10
+        RtlMoveMemory node, VarPtr(nothingNext), LenB(Of LongPtr)
+        RtlMoveMemory node + 8, VarPtr(size), 4
+        If n > 0 Then WideCharToMultiByte CP_UTF8, 0, StrPtr(Line), Len(Line), node + NODE_HEAD, n, 0, 0
+        RtlMoveMemory node + NODE_HEAD + n, VarPtr(lf), 1
+        Dim held As LongPtr
+        EnterCriticalSection csBlock
+        If qTail = 0 Then qHead = node Else RtlMoveMemory qTail, VarPtr(node), LenB(Of LongPtr)
+        qTail = node
+        qBytes = qBytes + size
+        held = qBytes
+        ResetEvent evDrained
+        LeaveCriticalSection csBlock
+        ReleaseSemaphore semItem, 1, 0
+        If held > capBytes Then Finish CTL_END_CAP, "the client stopped reading: " & CStr(held) & " bytes wait"
+    End Sub
+
+    ' Waits up to Ms for everything queued to be written; for the end of the run. True when it was.
+    Public Function CtlDrain(ByVal Ms As Long) As Boolean
+        Return WaitForSingleObject(evDrained, Ms) = 0
+    End Function
+
+    Public Function CtlQueued() As LongPtr
+        EnterCriticalSection csBlock
+        CtlQueued = qBytes
+        LeaveCriticalSection csBlock
+    End Function
+
+    ' How often the credits were held back.
+    Public Function CtlHolds() As Long
+        Return holds
+    End Function
+
+    ' The access list the pipe really has, read back from Windows, this user's SID as ME.
+    Public Function CtlAccess() As String
+        Dim sd As LongPtr
+        Dim p As LongPtr
+        If GetSecurityInfo(hPipe, 6, 4, 0, 0, 0, 0, sd) <> 0 Then Return "GetSecurityInfo failed"
+        If ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4, p, 0) = 0 Then Return "no text"
+        Dim s As String = TextAt(p)
+        LocalFree p
+        LocalFree sd
+        Return Replace$(s, UserSid(), "ME")
+    End Function
+
+    ' ---- the threads: no runtime code ---------------------------------------------------
+
+    Private Function ReadLoop(ByVal unused As LongPtr) As Long
+        Dim n As Long
+        Dim e As Long
+        Dim p As LongPtr
+        If R_Connect(hPipe, ovRead) = 0 Then
+            e = R_Error()
+            If e = ERROR_IO_PENDING Then
+                If R_Wait(evRead, waitClientMs) <> 0 Then
+                    R_Post hwndCtl, WM_CTL_END, CTL_END_NOCLIENT, 0
+                    Return 0
+                End If
+                If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then
+                    e = R_Error()
+                    R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
+                    Return 0
+                End If
+            ElseIf e <> ERROR_PIPE_CONNECTED Then
+                R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
+                Return 0
+            End If
+        End If
+        connected = 1
+        R_Post hwndCtl, WM_CTL_OPEN, 0, 0
+        Do
+            R_Wait semCredit, -1
+            p = R_Alloc(heap, 0, READ_BYTES)
+            If p = 0 Then
+                R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, 8
+                Return 0
+            End If
+            n = 0
+            e = 0
+            If R_Read(hPipe, p, READ_BYTES, 0, ovRead) = 0 Then
+                e = R_Error()
+                If e = ERROR_IO_PENDING Then e = 0
+            End If
+            If e = 0 Then
+                If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then e = R_Error()
+            End If
+            If e <> 0 Then
+                R_Free heap, 0, p
+                R_Post hwndCtl, WM_CTL_END, IIfLong(e, ERROR_BROKEN_PIPE), e
+                Return 0
+            End If
+            If R_Post(hwndCtl, WM_CTL_DATA, n, p) = 0 Then
+                R_Free heap, 0, p
+                Return 0
+            End If
+        Loop
+    End Function
+
+    ' CTL_END_CLIENT when E is the error of a closed end, else CTL_END_ERROR. (No runtime code either.)
+    Private Function IIfLong(ByVal E As Long, ByVal Closed As Long) As Long
+        If E = Closed Then Return CTL_END_CLIENT
+        Return CTL_END_ERROR
+    End Function
+
+    ' After a write has failed it goes on taking blocks, only to free them. The reader says that the client has gone.
+    Private Function WriteLoop(ByVal unused As LongPtr) As Long
+        Dim node As LongPtr
+        Dim nextNode As LongPtr
+        Dim size As Long
+        Dim at As Long
+        Dim n As Long
+        Dim broken As Long
+        Do
+            R_Wait semItem, -1
+            R_Enter csBlock
+            node = qHead
+            If node <> 0 Then
+                R_Move VarPtr(nextNode), node, LenB(Of LongPtr)
+                qHead = nextNode
+                If nextNode = 0 Then qTail = 0
+            End If
+            R_Leave csBlock
+            If node <> 0 Then
+                R_Move VarPtr(size), node + 8, 4
+                at = 0
+                Do While broken = 0 And at < size
+                    n = 0
+                    If R_Write(hPipe, node + NODE_HEAD + at, size - at, 0, ovWrite) = 0 Then
+                        If R_Error() <> ERROR_IO_PENDING Then broken = 1
+                    End If
+                    If broken = 0 Then
+                        If R_Result(hPipe, ovWrite, VarPtr(n), 1) = 0 Then broken = 1
+                    End If
+                    at = at + n
+                Loop
+                R_Free heap, 0, node
+                R_Enter csBlock
+                qBytes = qBytes - size
+                If qBytes = 0 Then R_SetEvent evDrained
+                R_Leave csBlock
+            End If
+        Loop
+    End Function
+
+    ' ---- the main thread ----------------------------------------------------------------
+
+    Private Function CtlWndProc(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+        On Error GoTo Oops
+        Select Case uMsg
+            Case WM_CTL_OPEN
+                onOpen()
+                Return 0
+            Case WM_CTL_DATA
+                GotData CLng(wParam), lParam
+                Return 0
+            Case WM_CTL_END
+                If wParam = CTL_END_NOCLIENT Then
+                    Finish CTL_END_NOCLIENT, "no client in " & CStr(waitClientMs) & " ms"
+                ElseIf wParam = CTL_END_CLIENT Then
+                    Finish CTL_END_CLIENT, "the client closed its end"
+                Else
+                    Finish CTL_END_ERROR, "the pipe failed (error " & CStr(lParam) & ")"
+                End If
+                Return 0
+            Case WM_TIMER
+                If wParam = TIMER_HOLD Then
+                    KillTimer hwndCtl, TIMER_HOLD
+                    burstStart = GetTickCount64()
+                    GiveBack
+                    Return 0
+                End If
+        End Select
+        Return DefWindowProcW(hWnd, uMsg, wParam, lParam)
+Oops:
+        Guard.Die "Control.CtlWndProc"
+    End Function
+
+    Private Sub GiveBack()
+        If owed > 0 Then ReleaseSemaphore semCredit, owed, 0
+        owed = 0
+    End Sub
+
+    Private Sub GotData(ByVal N As Long, ByVal P As LongPtr)
+        Dim now64 As LongLong = GetTickCount64()
+        If now64 - lastData > HOLD_MS Then burstStart = now64
+        lastData = now64
+        If Not ended And N > 0 Then Append N, P
+        HeapFree heap, 0, P
+        owed += 1
+        ' a handler that runs a message loop of its own must not be given the next line before it has returned: the
+        ' block is kept, and the loop below, further up the stack, goes on with it
+        If Not dispatching Then
+            dispatching = True
+            Dim line As String
+            Do While Not ended
+                If Not TakeLine(line) Then Exit Do
+                onLine(line)
+            Loop
+            dispatching = False
+        End If
+        If now64 - burstStart > HOLD_MS Then
+            holds += 1
+            SetTimer hwndCtl, TIMER_HOLD, HOLD_TICK_MS, 0
+        Else
+            GiveBack
+        End If
+    End Sub
+
+    Private Sub Append(ByVal N As Long, ByVal P As LongPtr)
+        If rbStart > 0 And rbStart + rbLen + N > UBound(rb) + 1 Then
+            If rbLen > 0 Then RtlMoveMemory VarPtr(rb(0)), VarPtr(rb(rbStart)), rbLen
+            rbStart = 0
+        End If
+        If rbLen + N > UBound(rb) + 1 Then
+            Dim cap As Long = UBound(rb) + 1
+            Do While cap < rbLen + N
+                cap = cap * 2
+            Loop
+            ReDim Preserve rb(0 To cap - 1)
+        End If
+        RtlMoveMemory VarPtr(rb(rbStart + rbLen)), P, N
+        rbLen += N
+    End Sub
+
+    Private Function TakeLine(ByRef Line As String) As Boolean
+        Dim i As Long
+        Dim last As Long = rbStart + rbLen - 1
+        For i = rbStart + rbSeen To last
+            If rb(i) = 10 Then
+                Dim n As Long = i - rbStart
+                If n > 0 And rb(rbStart + n - 1) = 13 Then n -= 1
+                Line = ""
+                If n > 0 Then
+                    Dim chars As Long = MultiByteToWideChar(CP_UTF8, 0, VarPtr(rb(rbStart)), n, 0, 0)
+                    Line = String$(chars, vbNullChar)
+                    MultiByteToWideChar CP_UTF8, 0, VarPtr(rb(rbStart)), n, StrPtr(Line), chars
+                End If
+                rbLen = last - i
+                rbStart = IIf(rbLen = 0, 0, i + 1)
+                rbSeen = 0
+                Return True
+            End If
+        Next
+        rbSeen = rbLen
+        If rbLen > lineLimit Then Finish CTL_END_LINE, "a line of more than " & CStr(lineLimit) & " bytes"
+        Return False
+    End Function
+
+    Private Sub Finish(ByVal Code As Long, ByVal Why As String)
+        If ended Then Exit Sub
+        ended = True
+        mute = Code <> CTL_END_LINE
+        onEnd(Code, Why)
+    End Sub
+
+    Private Function MakeWindow(ByRef Why As String) As Boolean
+        Dim wc As CtWndClass
+        Dim cls As String = "TblaunchControlWindow"
+        wc.cbSize = LenB(wc)
+        wc.lpfnWndProc = AddressOf CtlWndProc
+        wc.hInstance = GetModuleHandleW(0)
+        wc.lpszClassName = StrPtr(cls)
+        If (RegisterClassExW(VarPtr(wc)) And 65535) = 0 Then
+            Why = "RegisterClassExW failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        hwndCtl = CreateWindowExW(0, StrPtr(cls), StrPtr(cls), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, wc.hInstance, 0)
+        If hwndCtl = 0 Then
+            Why = "CreateWindowExW failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Return True
+    End Function
+
+    Private Function UserSid() As String
+        Dim tok As LongPtr
+        If OpenProcessToken(GetCurrentProcess(), 8, tok) = 0 Then Return ""
+        Dim b(0 To 255) As Byte
+        Dim n As Long
+        Dim ok As Long = GetTokenInformation(tok, 1, VarPtr(b(0)), 256, n)
+        CloseHandle tok
+        If ok = 0 Then Return ""
+        Dim sid As LongPtr
+        RtlMoveMemory VarPtr(sid), VarPtr(b(0)), LenB(Of LongPtr)
+        Dim p As LongPtr
+        If ConvertSidToStringSidW(sid, p) = 0 Then Return ""
+        UserSid = TextAt(p)
+        LocalFree p
+    End Function
+
+    Private Function TextAt(ByVal P As LongPtr) As String
+        Dim n As Long = lstrlenW(P)
+        Dim s As String = String$(n, vbNullChar)
+        If n > 0 Then RtlMoveMemory StrPtr(s), P, CLngPtr(n) * 2
+        Return s
+    End Function
+
+    Private Sub Resolve()
+        Dim k As LongPtr = GetModuleHandleW(StrPtr("kernel32.dll"))
+        R_Read = GetProcAddress(k, "ReadFile")
+        R_Write = GetProcAddress(k, "WriteFile")
+        R_Connect = GetProcAddress(k, "ConnectNamedPipe")
+        R_Result = GetProcAddress(k, "GetOverlappedResult")
+        R_Wait = GetProcAddress(k, "WaitForSingleObject")
+        R_Error = GetProcAddress(k, "GetLastError")
+        R_Alloc = GetProcAddress(k, "HeapAlloc")
+        R_Free = GetProcAddress(k, "HeapFree")
+        R_Enter = GetProcAddress(k, "EnterCriticalSection")
+        R_Leave = GetProcAddress(k, "LeaveCriticalSection")
+        R_SetEvent = GetProcAddress(k, "SetEvent")
+        R_Move = GetProcAddress(k, "RtlMoveMemory")
+        R_Post = GetProcAddress(GetModuleHandleW(StrPtr("user32.dll")), "PostMessageW")
+    End Sub
+
+End Module

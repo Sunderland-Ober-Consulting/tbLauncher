@@ -188,7 +188,7 @@ Module HostState
             If NoCompile Then
                 Dim crashed As Boolean = lastLostMs >= 0 And HostOpts.NowMs() - lastLostMs < LOST_MS
                 HostOpts.LogLine "  Safe Mode" & IIf(crashed, " after a compiler that ended by itself", ", with no compiler lost before it")
-                Runner.RunRelayEvent "safeMode", c.Pid, """crashed"":" & IIf(crashed, "true", "false")
+                IdeOps.OpsRelayEvent "safeMode", c.Pid, """crashed"":" & IIf(crashed, "true", "false")
             End If
         End If
         If Not HostOpts.NoRelay Then

@@ -64,6 +64,7 @@ Class HostForm
         ErrOut "tblaunch ide: " & failedText
         If Len(Text) = 0 Then Text = "ERROR: the IDE could not be started:" & vbCrLf & "    " & failedText & vbCrLf & vbCrLf & "The application will now exit."
         HostBox.Show Text, 0
+        If IdeControl.CtrActive() Then IdeControl.CtrEnd 1, "failed: " & failedText
         Quit 1
     End Sub
 
@@ -156,9 +157,18 @@ Class HostForm
             HostOpts.LogLine "page hook: the recent lists are the page's own (window.__tbRecents, window.__tbVb6Recents)"
         End If
         ready = True
+        ' a control client has the page loaded itself (load), once it has put its scripts in and subscribed
+        If IdeControl.CtrActive() Then
+            HostFiles.Later "control-ready"
+            Exit Sub
+        End If
+        LoadPage
+        Runner.RunIdeIsReady
+    End Sub
+
+    Public Sub LoadPage()
         HostOpts.LogLine "navigate " & Replace(HostState.PageUrl(), HostState.PageServer.Key, "{key}")
         WebView.Navigate HostState.PageUrl()
-        Runner.RunIdeIsReady
     End Sub
 
     Private Sub WebView_NavigationComplete(ByVal IsSuccess As Boolean, ByVal WebErrorStatus As Long) Handles WebView.NavigationComplete
@@ -167,8 +177,10 @@ Class HostForm
 
     Private Sub WebView_ProcessFailed(ByVal Kind As wv2ProcessFailedKind) Handles WebView.ProcessFailed
         HostOpts.LogLine "WebView2 process failed, kind " & CStr(Kind)
-        ' a script would wait for ever on a page that is gone
-        If Runner.RunActive() Then Runner.RunFailed "the IDE page's WebView2 process failed (" & ProcessFailedName(Kind) & ")"
+        ' a script or a client would wait for ever on a page that is gone
+        Dim why As String = "the IDE page's WebView2 process failed (" & ProcessFailedName(Kind) & ")"
+        If Runner.RunActive() Then Runner.RunFailed why
+        If IdeControl.CtrActive() Then IdeControl.CtrFailed why
     End Sub
 
     Private Function ProcessFailedName(ByVal Kind As wv2ProcessFailedKind) As String
@@ -221,31 +233,31 @@ Class HostForm
         Quit 0
     End Sub
 
-    ' ---- the runner's DevTools protocol calls (Runner.twin) ----------------------------
+    ' ---- what a script or a control client asks for (IdeOps.twin) -------------------------
 
     Private Sub WebView_DevToolsProtocolResult(ByVal CustomEventId As Variant, ByVal ErrorCode As Long, ByVal JsonResponse As String) Handles WebView.DevToolsProtocolResult
-        Runner.RunCdpResult CStr(CustomEventId), ErrorCode, JsonResponse
+        IdeOps.OpsCdpResult CStr(CustomEventId), ErrorCode, JsonResponse
     End Sub
 
     Private Sub WebView_DevToolsProtocolEvent(ByVal EventName As String, ByVal JsonParams As String) Handles WebView.DevToolsProtocolEvent
-        Runner.RunCdpEvent EventName, JsonParams
+        IdeOps.OpsCdpEvent EventName, JsonParams
     End Sub
 
-    Public Sub RunnerCdp(ByVal Method As String, ByVal ParamsJson As String, ByVal Tag As String)
+    Public Sub PageCdp(ByVal Method As String, ByVal ParamsJson As String, ByVal Tag As String)
         If Not ready Then
-            Runner.RunCdpResult Tag, -1, "{""message"":""the IDE's WebView2 is not ready""}"
+            IdeOps.OpsCdpResult Tag, -1, "{""message"":""the IDE's WebView2 is not ready""}"
             Exit Sub
         End If
         WebView.CallDevToolsProtocolMethod Method, ParamsJson, Tag
     End Sub
 
-    Public Sub RunnerSubscribe(ByVal EventName As String)
+    Public Sub PageSubscribe(ByVal EventName As String)
         WebView.SubscribeDevToolsProtocolEvent EventName
     End Sub
 
-    ' The window's state for the runner: "maximized", "normal" or "minimized"; "" when done, else why not. The page
+    ' The window "maximized", "normal" or "minimized"; "" when done, else why not. The page
     ' hears of it as from the user (Form_Resize posts WINDOW-MAXIMIZED or WINDOW-NORMAL).
-    Public Function RunnerWindow(ByVal State As String) As String
+    Public Function SetWindowState(ByVal State As String) As String
         Select Case State
             Case "maximized": Me.WindowState = vbMaximized
             Case "normal": Me.WindowState = vbNormal
@@ -298,6 +310,12 @@ Class HostForm
 
     Private Sub Form_QueryUnload(Cancel As Integer, UnloadMode As Integer)
         If HostState.Exiting Or Not ready Then Exit Sub
+        If IdeControl.CtrActive() And Not IdeControl.CtrLoaded() Then
+            ' there is no page to ask yet
+            Cancel = True
+            HostFiles.Later "exit"
+            Exit Sub
+        End If
         ' The page decides: it saves or asks, then calls Exit.
         Cancel = True
         Post "WINDOW-CLOSE"
@@ -319,6 +337,8 @@ Class HostForm
                 ' 4, not a script's 0
                 If Runner.RunActive() Then
                     Runner.RunPageExited
+                ElseIf IdeControl.CtrActive() Then
+                    IdeControl.CtrEnd 0, "page"
                 ElseIf HostOpts.UnattendedBuild() And Len(BuildLogRule.LogRefusals()) > 0 Then
                     ' an exe with a procedure LLVM refused: a failed build, as for `tblaunch build` (contract 2.2)
                     EndUnattended 5, "the build failed: " & BuildLogRule.LogRefusals()
@@ -327,6 +347,7 @@ Class HostForm
                 End If
             Case "box": HostBox.Show CStr(Arg), Me.hWnd
             Case "start-failed": StartFailed ""
+            Case "control-ready": IdeControl.CtrIdeReady
             Case "title": Me.Caption = CStr(Arg)
             Case "minimize": Me.WindowState = vbMinimized
             Case "maximize": Me.WindowState = vbMaximized
@@ -370,12 +391,15 @@ Class HostForm
                 HostOpts.LogLine "--exit-after reached"
                 If Runner.RunActive() Then
                     Runner.RunTimedOut
+                ElseIf IdeControl.CtrActive() Then
+                    IdeControl.CtrEnd 3, "exit-after"
                 ElseIf Len(HostOpts.ShotFile) > 0 And ready Then
                     WebView.CallDevToolsProtocolMethod "Page.captureScreenshot", "{""format"":""png""}", "shot"
                     HostFiles.After 3000, "shot-timeout"
                 Else
                     Quit 0
                 End If
+            Case "control-lost": IdeControl.CtrLost
             Case "panel-shot-timeout": WebPanel.ShotTimedOut
             Case "shot-timeout"
                 HostOpts.LogLine "shot: no reply in 3 s"
@@ -406,6 +430,7 @@ Class HostForm
         HostOpts.LogLine "exit " & CStr(Code)
         SaveWindow
         HostState.EndAll
+        IdeControl.CtrLast Code
         ExitProcess Code
     End Sub
 

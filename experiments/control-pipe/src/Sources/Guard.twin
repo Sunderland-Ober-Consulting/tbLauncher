@@ -1,0 +1,8 @@
+' What Control.twin (tblaunch's own, which tBLaunch.json includes) calls when its window procedure fails.
+Module Guard
+
+    Public Sub Die(ByVal Where As String)
+        Probe.Die Where & ": " & Err.Description
+    End Sub
+
+End Module

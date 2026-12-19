@@ -1,0 +1,24 @@
+{
+  "project": "launcher-re",
+  "job": "control-pipe",
+  "version": "0.10",
+  "params": {"beta":"1063","tblaunch":"out\\launcher\\tblaunch.exe"},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
+  "logs": "../out/drover/control-pipe",
+  "needs": [{"tree":".."}],
+  "services": [
+    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60}
+  ],
+  "processes": [
+    {"name":"build-32","plain":true,"cwd":"..","run":["node","experiments/control-pipe/control-pipe.mjs","build","{tblaunch}","win32","{jobdir}\\bin32"]},
+    {"name":"build-64","plain":true,"cwd":"..","run":["node","experiments/control-pipe/control-pipe.mjs","build","{tblaunch}","win64","{jobdir}\\bin64"]},
+    {"name":"rules-32","plain":true,"cwd":"..","after":["build-32"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin32\\ControlPipe_win32.exe","{jobdir}\\rules32","talk","cap","line","busy","killed","names"]},
+    {"name":"load-32","plain":true,"cwd":"..","after":["build-32"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin32\\ControlPipe_win32.exe","{jobdir}\\load32","both","pause"]},
+    {"name":"last-32","plain":true,"cwd":"..","after":["build-32"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin32\\ControlPipe_win32.exe","{jobdir}\\last32","last"]},
+    {"name":"gaps-32","plain":true,"cwd":"..","after":["build-32"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin32\\ControlPipe_win32.exe","{jobdir}\\gaps32","gaps"]},
+    {"name":"rules-64","plain":true,"cwd":"..","after":["build-64"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin64\\ControlPipe_win64.exe","{jobdir}\\rules64","talk","cap","line","busy","killed","names"]},
+    {"name":"load-64","plain":true,"cwd":"..","after":["build-64"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin64\\ControlPipe_win64.exe","{jobdir}\\load64","both","pause"]},
+    {"name":"last-64","plain":true,"cwd":"..","after":["build-64"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin64\\ControlPipe_win64.exe","{jobdir}\\last64","last"]},
+    {"name":"gaps-64","plain":true,"cwd":"..","after":["build-64"],"run":["node","experiments/control-pipe/control-pipe.mjs","run","{jobdir}\\bin64\\ControlPipe_win64.exe","{jobdir}\\gaps64","gaps"]}
+  ]
+}

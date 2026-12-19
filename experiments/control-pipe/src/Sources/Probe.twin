@@ -1,0 +1,177 @@
+' The probe's program: Control.twin under the runtime's message loop, with commands that show how it behaves. Its driver is
+' ../../control-pipe.mjs, its job jobs/control-pipe.job.json.
+'
+'   ControlPipe <pipe name> <client ms> <cap MB> <line MB>
+'
+' The client's lines:
+'   ping <text>     answers "pong <text>"
+'   echo <text>     answers <text>
+'   flood <n> <kb>  sends n lines of kb KB, "f<i> xxx...", 2 MB each 10 ms
+'   gap0, gap       begins again, and answers, the longest time between two ticks of a 10 ms timer: how long the message
+'                   loop kept a timer (and so a paint or a key) waiting
+'   sleep <ms>      keeps the main thread busy
+'   access          the pipe's access list, read back
+'   quit <code>     answers "bye", waits for it to be written, and ends with the code
+' How it ended goes to standard error: "end <code> gap=<ms> holds=<n> <why>". Exit codes: quit's; 1 the channel ended;
+' 2 the pipe could not be made; 3 the name is in use.
+Module Probe
+
+    Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef lpPerformanceCount As LongLong) As Long
+    Private Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef lpFrequency As LongLong) As Long
+
+    Private Declare PtrSafe Function GetThreadTimes Lib "kernel32" (ByVal hThread As LongPtr, ByRef c As LongLong, ByRef e As LongLong, ByRef k As LongLong, ByRef u As LongLong) As Long
+
+    Private freq As LongLong
+    Private lastCpu As LongLong           ' the main thread's CPU time at the last tick, and what it gained in the longest gap
+    Private gapCpu As LongLong
+    Private busyMax As LongLong           ' the longest stretch in one GotLine or one tick's sends, and which
+    Private busyWhat As String
+    Private lastTick As LongLong
+    Private maxGap As LongLong
+    Private floodLeft As Long
+    Private floodNext As Long
+    Private floodPer As Long
+    Private floodBody As String
+
+    Public Sub Main()
+        On Error GoTo Oops
+        Dim a() As String = Split(Trim$(Command$()), " ")
+        If UBound(a) <> 3 Then
+            Say "usage: ControlPipe <pipe> <client ms> <cap MB> <line MB>"
+            ExitProcess 2
+        End If
+        QueryPerformanceFrequency freq
+        Dim why As String
+        Dim inUse As Boolean
+        If Not Control.CtlBegin(a(0), CLng(a(1)), CLng(a(2)), CLng(a(3)), AddressOf Opened, AddressOf GotLine, AddressOf Over, inUse, why) Then
+            Say "no pipe: " & why
+            ExitProcess IIf(inUse, 3, 2)
+        End If
+        SetTimer 0, 0, 10, AddressOf Tick
+        Load LoopForm
+        Exit Sub
+Oops:
+        Die "Main: " & Err.Description
+    End Sub
+
+    Private Sub Opened()
+        Control.CtlSend "hello"
+    End Sub
+
+    Private Sub GotLine(ByVal Line As String)
+        Dim t As LongLong
+        QueryPerformanceCounter t
+        DoLine Line
+        Spent t, Left$(Line, 5)
+    End Sub
+
+    Private Sub Spent(ByVal Since As LongLong, ByVal What As String)
+        Dim t As LongLong
+        QueryPerformanceCounter t
+        If t - Since > busyMax Then
+            busyMax = t - Since
+            busyWhat = What
+        End If
+    End Sub
+
+    ' 100 ns units; Windows counts it in steps of about 16 ms
+    Private Function Cpu() As LongLong
+        Dim c As LongLong, e As LongLong, k As LongLong, u As LongLong
+        GetThreadTimes -2, c, e, k, u
+        Return k + u
+    End Function
+
+    Private Sub DoLine(ByVal Line As String)
+        Dim sp As Long = InStr(Line, " ")
+        Dim op As String = Line
+        Dim rest As String
+        If sp > 0 Then
+            op = Left$(Line, sp - 1)
+            rest = Mid$(Line, sp + 1)
+        End If
+        Select Case op
+            Case "ping"
+                Control.CtlSend "pong " & rest
+            Case "echo"
+                Control.CtlSend rest
+            Case "flood"
+                Dim a() As String = Split(rest, " ")
+                floodNext = 0
+                floodLeft = CLng(a(0))
+                floodBody = " " & String$(CLng(a(1)) * 1024, "x")
+                floodPer = 2048 \ CLng(a(1))
+                If floodPer < 1 Then floodPer = 1
+            Case "gap0"
+                maxGap = 0
+                busyMax = 0
+                busyWhat = ""
+                lastTick = 0
+                Control.CtlSend "ok"
+            Case "gap"
+                Control.CtlSend "gap " & GapMs() & " cpu " & CStr(gapCpu \ 10000) & " longest " & CStr(CLng(busyMax * 1000 \ freq)) & " " & busyWhat & " holds " & CStr(Control.CtlHolds())
+            Case "sleep"
+                Sleep CLng(rest)
+                Control.CtlSend "slept"
+            Case "access"
+                Control.CtlSend Control.CtlAccess()
+            Case "quit"
+                Control.CtlSend "bye"
+                Dim all As Boolean = Control.CtlDrain(2000)
+                Say "quit " & rest & " drained=" & CStr(all)
+                ExitProcess CLng(rest)
+            Case Else
+                Control.CtlSend "no such command: " & op
+        End Select
+    End Sub
+
+    Private Sub Over(ByVal Code As Long, ByVal Why As String)
+        Say "end " & CStr(Code) & " gap=" & GapMs() & " holds=" & CStr(Control.CtlHolds()) & " " & Why
+        ExitProcess 1
+    End Sub
+
+    Private Sub Tick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal id As LongPtr, ByVal time As Long)
+        On Error GoTo Oops
+        Dim t As LongLong
+        QueryPerformanceCounter t
+        If lastTick <> 0 Then
+            If t - lastTick > maxGap Then
+                maxGap = t - lastTick
+                gapCpu = Cpu() - lastCpu
+            End If
+        End If
+        lastTick = t
+        lastCpu = Cpu()
+        Dim i As Long
+        For i = 1 To floodPer
+            If floodLeft = 0 Then Exit For
+            Control.CtlSend "f" & CStr(floodNext) & floodBody
+            floodNext += 1
+            floodLeft -= 1
+        Next
+        Spent t, "tick"
+        Exit Sub
+Oops:
+        Die "Tick: " & Err.Description
+    End Sub
+
+    Private Function GapMs() As String
+        Return CStr(CLng(maxGap * 1000 \ freq))
+    End Function
+
+    Public Sub Die(ByVal What As String)
+        Say "died: " & What
+        ExitProcess 9
+    End Sub
+
+    Private Sub Say(ByVal Text As String)
+        Dim b() As Byte = StrConv(Text & vbCrLf, vbFromUnicode)
+        Dim n As Long
+        WriteFile GetStdHandle(-12), VarPtr(b(0)), UBound(b) + 1, n, 0
+    End Sub
+
+End Module

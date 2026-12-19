@@ -10,9 +10,10 @@ Module HostBox
 
     Private showing As Boolean
 
-    ' Whether there is somebody to press OK: not with --script, --answer-dialogs or --buildAndExit32/64.
+    ' Whether there is somebody to press OK: not with --script, --control, --answer-dialogs or
+    ' --buildAndExit32/64.
     Public Function Wanted() As Boolean
-        Return Len(HostOpts.ScriptFile) = 0 And Not HostOpts.AnswerDialogs And Not HostOpts.BuildAndExit
+        Return Not IdeOps.OpsActive() And Not HostOpts.AnswerDialogs And Not HostOpts.BuildAndExit
     End Function
 
     ' The shipped text for a missing file of the install. Rel is its path in the install, "\bin\twinBASIC_win32.exe".

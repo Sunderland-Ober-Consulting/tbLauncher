@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 47.0 (contract 47), 2026-12-19
+
+### Added
+
+- A program can operate the IDE: `tblaunch ide --control <name>` takes requests over a named pipe that only your own
+  programs can open, and sends back what happens in the IDE. No remote debugging port is needed. `CONTRACT.md`, section
+  2.8, describes it for tool authors.
+
 ## 46.1 (contract 46), 2026-12-19
 
 ### Fixed

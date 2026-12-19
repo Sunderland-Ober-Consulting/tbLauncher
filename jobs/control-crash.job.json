@@ -1,0 +1,19 @@
+{
+  "project": "launcher-re",
+  "job": "control-crash",
+  "version": "0.10",
+  "params": {"beta":"1063"},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WV_OUT":"{jobdir}\\runs"},
+  "logs": "../out/drover/control-crash",
+  "needs": [{"tree":".."}],
+  "services": [
+    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60}
+  ],
+  "processes": [
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"loading-32","plain":true,"cwd":"..","after":["build"],"run":["node","experiments/webview-ide/control-crash.mjs","loading-32","{jobdir}\\build\\launcher\\tblaunch.exe","loading","4"]},
+    {"name":"loading-64","plain":true,"cwd":"..","after":["build"],"run":["node","experiments/webview-ide/control-crash.mjs","loading-64","{jobdir}\\build\\launcher\\tblaunch64.exe","loading","4"]},
+    {"name":"open-32","plain":true,"cwd":"..","after":["build"],"run":["node","experiments/webview-ide/control-crash.mjs","open-32","{jobdir}\\build\\launcher\\tblaunch.exe","open","3"]},
+    {"name":"open-64","plain":true,"cwd":"..","after":["build"],"run":["node","experiments/webview-ide/control-crash.mjs","open-64","{jobdir}\\build\\launcher\\tblaunch64.exe","open","3"]}
+  ]
+}

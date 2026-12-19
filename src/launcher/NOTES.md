@@ -4374,3 +4374,81 @@ Data-Types pages again and again:
 - Narrowed by 3-run-check (unit `llvm-narrow`): 16 samples, `Integer.md#5`, `Long.md#1-4` and `#6`, `LongLong.md#1-5`, `LongPtr.md#1`,
   `Object.md#1` and `#3`, `Single.md#2` and `#4`; the parts it tried run clean. Both samples that die compare `Single` values. That
   something adds up from sample to sample (the x87 stack, say) is a guess, not tested.
+
+## 46.1: the empty code editor, and the pictures without the GPU (2026-12-19, BETA 1063)
+
+**The pictures.** shoot_docs draws its pages with `--disable-gpu` since 2026-12-14 and the runner scripts did not.
+`jobs/gpu-probe.job.json` (nine setups, 80 pictures a host, three runs alike): on the shipped IDE 67 differ from the docs files with
+the GPU and none without (53 equal, 26 within noise, 1 with no docs file). `wv-job.mjs`'s `run` and `oracle` give it now, through
+`LR_BROWSER_ARGS`: WebView2 adds `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to the arguments the host gives, so tblaunch is unchanged in that.
+
+**The editor.** Under tblaunch three dark tree icons still differed, the same each time (`jobs/icon-raster.job.json`): not the
+image, its decoding, the geometry, a stale raster, the window's size, the background or the browser's arguments. The page had 27
+compositor layers where the shipped IDE's has 5: the empty code editor showed, and its canvases put the Project Explorer in a layer
+of its own, which blends the icons' edges otherwise. The page hides that editor (`hideMonaco`) when it closes a project, and on the
+shipped IDE it closes the one a compiler refused for its LAA. Since contract 46 nothing is refused. So `HostForm`'s action `variant`
+calls `hideMonaco` once the page has made the editor, unless a file is open. Read from the page's code; 45.0 was not run again.
+`s4b-variant*` asserts it after a load, a restart and each Open Project.
+
+**Checks.** webview-ide 182 of 182 (`20261219-202451-38528-b12b`): of 519 results 333 equal the docs file, 177 are within noise, 6
+differ (About, on every host) and 3 have no docs file (the commit message of `8540fe58` has the count wrong). Landing 25 of 26
+(`20261219-202451-13672-a795`), `r7-check-32` passing when run again (`20261219-203114-44684-6770`).
+
+**The release's notices.** `pack-stripped.mjs --banner tools/release-banner.txt`, given by `build.mjs`: 57 files of the stripped pack start
+with it, and none of `Packages/`, `Sources/Impexp` or `Sources/Broker` (`--no-banner`, from tBLaunch.json's files outside this repository).
+
+## The control channel's pipe (Phase 6, step 1)
+
+2026-12-19. The probe of plan/PLAN-phase6-channel.md's transport: `experiments/control-pipe/src` (`Control.twin`, the module proposed,
+under the runtime's message loop with a form loaded and never shown, as `ide` has it), its driver `control-pipe.mjs`, and
+`jobs/control-pipe.job.json`. No WebView2 is in it. tblaunch's sources are unchanged. Runs `20261219-212634-45568-1ac8` (two checks
+failed, below), then all 10 units passing, with the timer's wait explained: `20261219-212729-580-4efc` and `20261219-212812-53152-4e47`.
+
+| | win32 and win64 |
+|---|---|
+| a round trip, 1,000 of them | median 0.1 ms, p99 0.4 to 1.7, most 18 |
+| 100 MB each way at once, lines of 1 KB, 64 KB and 1 MB | every line as sent; 56 to 94 MB/s in 1 KB lines, 98 to 166 in longer ones |
+| a client that does not read for 3 s while 100 MB wait for it | nothing lost, and the message loop not held up |
+| a client that never reads again | the connection ends at the cap |
+| a main thread busy for 2 s | the client's 50 MB stay with the client |
+| a client that closes, is killed, or goes in the middle of 200 MB | the program ends within 60 ms |
+| a second client; a name in use; no client in time; a line over the limit | refused, or ended, as the plan has it |
+| 5 MB, then a last line, then the end: 20 times each | the last line always arrived |
+
+- **The pipe is this user's only:** `D:P(A;;GA;;;<SID>)`, read back from Windows as `FA` for that one SID. Another user's attempt was not made.
+- **A name in use is error 231** (ERROR_PIPE_BUSY), not 5, when the pipe that has it allows one instance, as ours does. The first
+  run's failure, on both.
+- **The timer's share.** Windows gives a posted message before a timer, a paint or a key. So the main thread gives the reader its
+  blocks back freely for 50 ms, then only from a 15 ms timer. A 10 ms timer then waited 63 to 121 ms at most under data each way,
+  and 17 to 40 ms with none.
+- **Not explained: one long wait in each program of the first run**, 544 ms (win32) and 615 ms (win64), in different cases. The probe did not
+  yet say what the main thread was doing. It has since (its CPU time in the longest gap, and the longest handler), and in two runs no gap
+  passed 121 ms and no handler 12 ms. The two programs ran side by side, so a pause of the whole machine is likely, and not shown. Look
+  at `gap ... cpu ... longest` if one comes again.
+
+## Contract 47: `ide --control` (Phase 6, step 2)
+
+2026-12-19, BETA 1063. Built as plan/CONTRACT-47-draft.md has it. `Control.twin` is the probe's module, moved here, and the probe is built
+with it (`experiments/control-pipe/src/tBLaunch.json`): its 10 units pass (`20261219-215558-29312-e2f7`).
+
+- **The modules.** `Ide/IdeOps.twin` has what a script and a client both do (`cdp`, `subscribe`, `log`, `window`, `answerDialog`) and
+  the events both get, and answers the one there is. `Ide/Runner.twin` keeps the script's, `Ide/IdeControl.twin` has the channel's.
+- **The question left open in the draft: yes.** A script put in with `Page.addScriptToEvaluateOnNewDocument` before `load` runs before the
+  page's own: the document is `loading`, with no `hostAppObject` yet. On win32, win64 and as `twinBASIC.exe`.
+- **Two additions to `Control.twin`.** After a line that is too long the client can still be sent `exiting` (a channel that ended for another
+  reason sends nothing). And `CtlConnected` says that a client is there before its message was handled, so that a start that
+  fails then still sends `hello` and `exiting`; that path has no check, since no client can be made to connect in that moment.
+- **One word more than the draft:** a name that starts with `-` is refused, as `--wire`'s is, since it is an option where the name should be.
+
+**A crashed page is reported late.** After `Page.crash` the renderer process lives on, and WebView2 raises ProcessFailed only once it
+has gone: after 1.8 to 9.7 s in 4 of 14 runs, and in the other 10 not within the 11 to 12 s that the probe waited; one job's check waited 30 s in vain
+(`jobs/control-crash.job.json`, `20261219-221037-12308-7856`). The browser's crash reporter holding the process is likely, and not shown. tblaunch
+ends within 1 ms of the event, for a script as for a client. A client that must know sooner could subscribe to
+`Inspector.targetCrashed` (not tried). The check ends the renderer process itself, which WebView2 reports at once.
+
+**Checks** (`experiments/webview-ide/control.mjs`, the set `control` of the webview-ide job, through `tools/tb-control.mjs`): every operation,
+event and kind of error, each way a run ends with its exit code, its last line and its children gone, the limits, a name in use, and one
+project opened by a script and through the channel (the same events and page text). Not checked: `modelStopped` over the channel, which needs a fault
+in the event model. Landing 26 of 26 (`20261219-215558-46740-c822`). The whole webview-ide job 189 of 191 (`20261219-215558-11544-6808`): every
+unit from before passed, and the two that failed were the check of the crashed page above. With it corrected and tblaunch's sources unchanged,
+the set passes, 11 of 11 (`20261219-221233-4240-01cd`).

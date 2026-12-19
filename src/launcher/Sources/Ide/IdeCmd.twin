@@ -3,7 +3,8 @@
 '
 ' Start checks the command line first (and that a tool, whose standard output is not a console, passes --no-save or
 ' --settings: HostOpts.StateGuard): a mistake in it is exit 2 with the message on standard error, before any
-' window, page server or WebView2 exists. Otherwise it shows HostForm and returns. Sub Main then ends without
+' window, page server or WebView2 exists. So is a --control name that is in use: the pipe is made here, so that the tool
+' can connect as soon as tblaunch runs (IdeControl.twin). Otherwise it shows HostForm and returns. Sub Main then ends without
 ' ExitProcess, so the runtime's message loop runs the form, the WebView2 and the timers until HostForm.Quit ends the
 ' process with its exit code (the page called Exit, --exit-after, or a start that failed).
 Module IdeCmd
@@ -21,6 +22,13 @@ Module IdeCmd
             ErrOut "tblaunch ide: " & why
             ErrOut IDE_USAGE
             ExitProcess 2
+        End If
+        If IdeControl.CtrActive() Then
+            Dim code As Long = IdeControl.CtrBegin(why)
+            If code <> 0 Then
+                ErrOut "tblaunch ide: " & why
+                ExitProcess code
+            End If
         End If
         HostForm.Show
     End Sub

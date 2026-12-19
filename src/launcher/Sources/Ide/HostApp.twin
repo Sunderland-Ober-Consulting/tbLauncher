@@ -102,8 +102,9 @@ Class HostApp
             Return Answer(False)
         End If
         HostOpts.LogLine "  open " & url
-        ' a test opens no browser: with a script, or under the docs repo's tools
-        If Len(HostOpts.ScriptFile) > 0 Or Environ$("TB_ADDIN_TEST") = "1" Then Return Answer(True)
+        If IdeControl.CtrActive() Then IdeControl.CtrLink url
+        ' a test opens no browser: with a script or a client, or under the docs repo's tools
+        If IdeOps.OpsActive() Or Environ$("TB_ADDIN_TEST") = "1" Then Return Answer(True)
         Dim verb As String = "open"
         Return Answer(ShellExecuteW(0, StrPtr(verb), StrPtr(url), 0, 0, 1) > 32)
     Failed:

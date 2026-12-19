@@ -3,6 +3,7 @@
 '   tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>]
 '         [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>]
 '         [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...]
+'         [--control <name>]
 '
 '   [--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings] [--no-update-recent-files]
 '
@@ -40,12 +41,16 @@
 ' read files under its own folder, --out and each --read folder, and write files under --out only (default: the
 ' script's folder\out). --out and --read need --script.
 '
+' --control (contract 47) lets a tool operate the IDE over the pipe \\.\pipe\<name> (IdeControl.twin). Not with --script,
+' --shot or --buildAndExit32/64.
+'
 ' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
 ' start (no install, the page server, the WebView2); 2 a mistake in the command line; with --buildAndExit32/64 and no
 ' --script (contract 41), 5 the build failed, 8 the compiler crashed repeatedly and the page went to Safe Mode (the
 ' page itself calls Exit only after a build that worked). With --script: the code the
 ' script passes to tb.exit (0 when it returns without calling it), 1 when it throws or the runner fails, 3 when
-' --exit-after comes first, 4 when the page ends the IDE first (its Exit).
+' --exit-after comes first, 4 when the page ends the IDE first (its Exit). With --control: quit's code, 0 when the page
+' called Exit, 1 when it could not start or the client went, 2 also for a name in use, 3 when --exit-after comes first.
 Module HostOpts
 
     Public Project As String
@@ -69,6 +74,7 @@ Module HostOpts
     Public ScriptFile As String
     Public OutDir As String
     Public ReadDirs As New Collection
+    Public ControlName As String      ' --control's pipe, without \\.\pipe\
 
     Private parsed As Boolean
     Private parseResult As String
@@ -127,7 +133,7 @@ Module HostOpts
                 Return ""
             End If
             Select Case LCase$(a(i))
-                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size", "--wire", "--script", "--out", "--read"
+                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size", "--wire", "--script", "--out", "--read", "--control"
                     If i + 1 >= n Then Return a(i) & " needs a value"
                     v = a(i + 1)
                     Select Case LCase$(a(i))
@@ -147,6 +153,9 @@ Module HostOpts
                                 Case "--out": OutDir = Install.FullPath(v)
                                 Case "--read": ReadDirs.Add Install.FullPath(v)
                             End Select
+                        Case "--control"
+                            If Not PipeName(v) Then Return "--control needs a pipe's name: 1 to 200 letters, digits, -, _ and ., not starting with -"
+                            ControlName = v
                         Case "--exit-after"
                             If Not IsNumeric(v) Then Return "--exit-after needs seconds"
                             ExitAfterMs = CLng(CDbl(v) * 1000)
@@ -192,6 +201,11 @@ Module HostOpts
                     i += 1
             End Select
         Loop
+        If Len(ControlName) > 0 Then
+            If Len(ScriptFile) > 0 Then Return "--control is not used with --script"
+            If Len(ShotFile) > 0 Then Return "--shot is not used with --control: the tool captures what it needs"
+            If BuildAndExit Then Return "--control is not used with --buildAndExit32 or --buildAndExit64"
+        End If
         If Len(ShotFile) > 0 And ExitAfterMs = 0 Then Return "--shot needs --exit-after"
         If Len(WireFile) > 0 And NoRelay Then Return "--wire needs the relay: not with --no-relay"
         If Len(ScriptFile) = 0 And (Len(OutDir) > 0 Or ReadDirs.Count > 0) Then Return "--out and --read need --script"
@@ -202,6 +216,19 @@ Module HostOpts
         End If
         If Len(Project) > 0 Then Project = Install.FullPath(Project)
         Return ""
+    End Function
+
+    ' A name --control takes. One that starts with - is an option where the name should be.
+    Private Function PipeName(ByVal Name As String) As Boolean
+        If Len(Name) = 0 Or Len(Name) > 200 Or Left$(Name, 1) = "-" Then Return False
+        Dim i As Long
+        For i = 1 To Len(Name)
+            Select Case AscW(Mid$(Name, i, 1))
+                Case 48 To 57, 65 To 90, 97 To 122, 45, 46, 95
+                Case Else: Return False
+            End Select
+        Next
+        Return True
     End Function
 
     ' The WebView2 profile: --udf, else %LOCALAPPDATA%\tblaunch\ide.

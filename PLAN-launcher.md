@@ -565,6 +565,9 @@ the same scenario.
 
 ### Phase 6: the control channel (M)
 
+**[plan/PLAN-phase6-channel.md](plan/PLAN-phase6-channel.md) has the design (the owner, 2026-12-19) and overrides this list where they
+differ:** `ide --control` over a pipe, then `serve` over stdio with one project for each process, the pool last.
+
 - JSON lines over a named pipe, or stdio under `serve`.
 - Commands: open, compile, edit, build, run, debug, evaluate in the page, answer a dialog,
   quit.

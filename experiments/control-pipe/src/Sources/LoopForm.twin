@@ -1,0 +1,9 @@
+[FormDesignerId("867B87A2-5AE3-4AE8-A0F8-5079B4795D61")]
+[PredeclaredId]
+Class LoopForm
+    ' Loaded and never shown: while it is loaded the runtime's own message loop runs, as it does under tblaunch ide.
+
+    Sub New()
+    End Sub
+
+End Class

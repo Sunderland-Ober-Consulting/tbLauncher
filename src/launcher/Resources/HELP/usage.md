@@ -371,6 +371,10 @@ options, uses the install it lies in unless --ide is given, and prints no log.
 that is never shown; the exit code is the script's (3: --exit-after came first, 4: the page exited). It reads under
 its folder, --out and each --read, and writes under --out (default <its folder>\out).
 
+--control lets a tool operate the IDE over the named pipe \\.\pipe\<name>: a JSON object a line each way, for this
+user's programs only, one client, once. The page is loaded when the tool asks for it, and the run ends when the tool
+goes. CONTRACT.md section 2.8 has the operations and events.
+
 Options:
 
 - --ide <twinBASIC.exe>
@@ -405,6 +409,8 @@ Options:
   with --script: the folder the script writes under (default <its folder>\out)
 - --read <dir>
   with --script: one more folder the script may read under; may be given more than once
+- --control <name>
+  a tool operates the IDE over this pipe (above); not with --script, --shot or --buildAndExit32/64
 - --buildAndExit32
   the page's own option: builds the project for win32 and exits; so is --buildAndExit64, for win64
 - --no-save-ide-settings
@@ -426,6 +432,9 @@ Exit codes:
   with --buildAndExit32 or --buildAndExit64: the compiler crashed repeatedly and the IDE went to Safe Mode
 - with --script
   the script's code
+- with --control
+  the code the tool gave; 0 when the page called Exit, 1 when no tool connected within 20 s or it went, 2 also for a
+  name in use, 3 when --exit-after came first
 
 ## decode
 

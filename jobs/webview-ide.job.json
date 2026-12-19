@@ -215,7 +215,16 @@
     {"name":"s4b-basonly32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-basonly32","{jobdir}\\build\\launcher\\tblaunch.exe","bas-only","bas-only"]},
     {"name":"s4b-basmixed32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-basmixed32","{jobdir}\\build\\launcher\\tblaunch.exe","bas-mixed","bas-mixed"]},
     {"name":"s4b-vbpforms32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/wv-job.mjs","s4b","s4b-vbpforms32","{jobdir}\\build\\launcher\\tblaunch.exe","vbpforms","diag"]},
-    {"name":"s4b-form64-shots","plain":true,"cwd":"..","after":["s4b-form64","s4b-form64-norelay"],"run":["node","experiments/webview-ide/wv-job.mjs","shots-equal","s4b-form64-shots","s4b-form64","s4b-form64-norelay"]}
+    {"name":"s4b-form64-shots","plain":true,"cwd":"..","after":["s4b-form64","s4b-form64-norelay"],"run":["node","experiments/webview-ide/wv-job.mjs","shots-equal","s4b-form64-shots","s4b-form64","s4b-form64-norelay"]},
+    {"name":"control-ops32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-ops32","{jobdir}\\build\\launcher\\tblaunch.exe","ops"]},
+    {"name":"control-ops64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-ops64","{jobdir}\\build\\launcher\\tblaunch64.exe","ops"]},
+    {"name":"control-as-ide","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-as-ide","{jobdir}\\build\\launcher\\twinBASIC.exe","ops"]},
+    {"name":"control-ends32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-ends32","{jobdir}\\build\\launcher\\tblaunch.exe","ends","names"]},
+    {"name":"control-ends64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-ends64","{jobdir}\\build\\launcher\\tblaunch64.exe","ends","names"]},
+    {"name":"control-limits32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-limits32","{jobdir}\\build\\launcher\\tblaunch.exe","limits","late"]},
+    {"name":"control-limits64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-limits64","{jobdir}\\build\\launcher\\tblaunch64.exe","limits","late"]},
+    {"name":"control-same32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-same32","{jobdir}\\build\\launcher\\tblaunch.exe","same","safe"]},
+    {"name":"control-same64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","control-same64","{jobdir}\\build\\launcher\\tblaunch64.exe","same","safe"]}
   ],
-  "sets": {"win32":{"exclude":["*tblaunch64*","s4b-*64*"]},"s4b":{"only":["s4b-*"]},"pictures":{"exclude":["s4b-*"]}}
+  "sets": {"win32":{"exclude":["*tblaunch64*","s4b-*64*","control-*64"]},"s4b":{"only":["s4b-*"]},"control":{"only":["control-*"]},"pictures":{"exclude":["s4b-*","control-*"]}}
 }

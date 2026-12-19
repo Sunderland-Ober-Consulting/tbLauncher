@@ -3,9 +3,10 @@
 //   const lib = await tb.require('shoot-lib.js');
 // Left out: the user-name check, --svg and the light picture's preference for the dark one (no picture here needs
 // them: each has its file in the docs to equal).
-// The rules of a capture are not ported: the docs repo is canonical for them (the owner, 2026-12-19), and its modules
-// are loaded from its scripts folder (a --read of every run, wv-job.mjs) by module-load.js: the noise rule, how the
-// captures settle, the clips and the unsteady regions. So this library gives a promise, which tb.require awaits.
+// What the docs repo has as modules usable outside Node is not ported: it is canonical for them (the owner, 2026-12-19),
+// and they are loaded from its scripts folder (a --read of every run, wv-job.mjs) by module-load.js: the noise rule, how
+// the captures settle, the clips and the unsteady regions; and the page's operations: input, frames, cut-outs, menus,
+// dialogs, the theme, the page's size and the floating panels. So this library gives a promise, which tb.require awaits.
 return (async () => {
 const dirs = [tb.script.replace(/[\\/][^\\/]*$/, ''), ...tb.readDirs].map((d) => d.replace(/\//g, '\\').replace(/\\+$/, ''));
 const dirNamed = (name) => {
@@ -31,59 +32,26 @@ const conn = {
   },
 };
 const OUTLINE = 1;
-const THEME_COMMAND = { dark: 'tbTheme_SwitchToDarkMode', light: 'tbTheme_SwitchToLightMode' };
-const TOP = {
-  File: 'rootMenuFile',
-  Edit: 'rootMenuEdit',
-  View: 'rootMenuView',
-  Project: 'rootMenuProject',
-  Format: 'rootMenuFormat',
-  Debug: 'rootMenuDebug',
-  Run: 'rootMenuRun',
-  Tools: 'rootMenuTools',
-  'Add-Ins': 'rootMenuAddins',
-  Window: 'rootMenuWindows',
-  Help: 'rootMenuHelp',
-};
-const QUIET_CSS =
-  '*,*::before,*::after{animation:none !important;transition:none !important;caret-color:transparent !important;scroll-behavior:auto !important}' +
-  '.monaco-editor .cursors-layer{visibility:hidden !important}';
-const CUT_CSS = (keep, solid) =>
-  `html,body,#bodyInner{background:${solid ?? 'transparent'} !important;background-image:none !important}` +
-  'body *{visibility:hidden !important}' +
-  `${keep.map((k) => `${k},${k} *`).join(',')}{visibility:visible !important}` +
-  (solid ? '.floatingPanel{box-shadow:none !important}' : '');
-
-const waitFor = (check, { timeout = 10000, interval = 200 } = {}) => tb.poll(check, { timeout, interval });
-// the generic helpers are tb.page's and tb.ide's (s5/tb-std.js, plan 26); these names stay for the setups
-const quiet = () => tb.page.quiet();
-const frames = () => tb.page.frames();
-const rectOf = (sel) => tb.page.rect(sel);
-const mouseMove = (x, y) => tb.page.mouseMove(x, y);
-const parkMouse = () => tb.page.parkMouse();
-const clickAt = (x, y) => tb.page.click(x, y);
-const pressEscape = () => tb.page.key('Escape');
-const menuItems = (sub = false) => tb.ide.menuItems({ sub });
-const closeMenus = () => tb.ide.closeMenus();
-async function menuOpened() {
-  if (!(await waitFor(async () => (await menuItems()).length > 0, { timeout: 5000, interval: 50 }))) return false;
-  await frames();
-  return true;
-}
-const openMenu = (name, { close = true } = {}) => tb.ide.menu(name, { close });
-const modals = () => tb.ide.dialogs();
-const waitModal = (title, { timeout = 10000 } = {}) => tb.ide.waitDialog(title, { timeout });
-const closeModal = (caption) => tb.ide.closeDialog(caption);
-const resetUi = () => tb.ide.resetUi();
-const pageIsDark = async () => (await tb.ide.theme()) === 'dark';
-const ensureTheme = (theme) => tb.ide.theme(theme);
-async function fixPageSize() {
-  const scale = await waitFor(() => tb.evaluate('document.body?.className.match(/\\bscale\\d+\\b/)?.[0] ?? null'), { timeout: 60000, interval: 100 });
-  if (scale !== 'scale100') throw new Error(`the IDE's page is at ${scale ?? 'no scale'}, not scale100`);
-  await tb.page.setViewport({ ...IDE_SIZE, scale: SCALE });
-  await quiet();
-  await frames();
-}
+// the page's operations, each on `conn`
+const on = (f) => (...args) => f(conn, ...args);
+const input = await shared('lib\\tb-input.mjs');
+const waitFor = on(input.waitFor);
+const clickAt = on(input.clickAt);
+const pressKey = on(input.pressKey);
+const pressEscape = () => pressKey('Escape');
+const pageOps = await shared('lib\\shot-page.mjs');
+const [quiet, frames, rectOf, cutoutOn, cutoutOff, mouseMove] = ['quiet', 'frames', 'rectOf', 'cutoutOn', 'cutoutOff', 'mouseMove'].map((n) => on(pageOps[n]));
+// given as a capture's `away`, which is called with nothing
+const parkMouse = () => pageOps.parkMouse(conn);
+const menus = await shared('lib\\shot-menus.mjs');
+const { TOP, TOP_MODAL } = menus;
+const [menuItems, closeMenus, menuOpened, openMenu, hoverItem] = ['menuItems', 'closeMenus', 'menuOpened', 'openMenu', 'hoverItem'].map((n) => on(menus[n]));
+const [modals, command, waitModal, closeModal, resetUi] = ['modals', 'command', 'waitModal', 'closeModal', 'resetUi'].map((n) => on(menus[n]));
+const themes = await shared('lib\\shot-theme.mjs');
+const [pageIsDark, ensureTheme, fixPageSize] = ['pageIsDark', 'ensureTheme', 'fixPageSize'].map((n) => on(themes[n]));
+const panels = await shared('lib\\shot-panels.mjs');
+const { panelSel } = panels;
+const [panelCommand, undock, floatPanel, unfloatPanel] = ['panelCommand', 'undock', 'floatPanel', 'unfloatPanel'].map((n) => on(panels[n]));
 // shoot_docs's PAGE_DEFAULTS (docs repo scripts/shoot_docs.mjs, as of BETA 1052). Its recent lists, twinBASIC's and
 // VB6's, are the page's own (__tbRecents, __tbVb6Recents; setRecents): the docs repo's defaults hook answers them for
 // the shipped IDE (scripts/lib/tb-defaults.mjs, its wrapper of the host object), and this proxy answers the same calls
@@ -142,23 +110,6 @@ const PAGE_DEFAULTS = `(() => {
   changedIdeOptions();
   return JSON.stringify(differed);
 })()`;
-
-async function cutoutOn(keep, solid = null) {
-  await tb.evaluate(`(() => {
-    document.getElementById("tbCut")?.remove();
-    const s = document.createElement("style");
-    s.id = "tbCut";
-    s.textContent = ${JSON.stringify(CUT_CSS(keep, solid))};
-    document.head.appendChild(s);
-  })()`);
-  if (!solid) await tb.cdp('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
-  await frames();
-}
-async function cutoutOff() {
-  await tb.evaluate('document.getElementById("tbCut")?.remove()');
-  await tb.cdp('Emulation.setDefaultBackgroundColorOverride', {});
-  await frames();
-}
 
 // A probe may take the captures itself (s6/settle-lib.js): setCapture(fn), called as fn(clip, options, plainCapture).
 let captureHook = null;
@@ -350,25 +301,6 @@ const linksShot = {
     return capture(snapOut({ x: icons.x, y: bar.y, width: icons.width, height: bar.height }), { away: parkMouse, want });
   },
 };
-// Moves the mouse onto an item of the open drop-down and waits until its submenu is showing (the IDE opens it 500 ms
-// after the hover; until its items are in, #contextMenuSUB is an empty box). Returns the submenu's rectangle.
-async function hoverItem(text) {
-  const items = await menuItems();
-  const it = items.find((i) => i.text === text || i.text.startsWith(text));
-  if (!it) throw new Error(`no menu item "${text}" in ${JSON.stringify(items.map((i) => i.text))}`);
-  await mouseMove(it.x + 8, it.y + it.height / 2);
-  await mouseMove(it.x + it.width / 2, it.y + it.height / 2);
-  const sub = await waitFor(
-    async () => {
-      const n = await tb.evaluate('document.querySelectorAll("#contextMenuSUB > .contextMenuItem").length');
-      return n > 0 ? rectOf('#contextMenuSUB') : null;
-    },
-    { timeout: 4000, interval: 100 },
-  );
-  if (!sub) throw new Error(`the submenu of "${text}" did not open`);
-  await frames();
-  return sub;
-}
 // shoot_docs's menuShot: a menu as a cut-out, the bar item and its drop-down, and the submenu of `item` when given
 // (`subOnly`: the submenu alone). `before()` brings the IDE to the state the menu is shown in, after every menu is
 // closed, and `after()` takes it out of that state once the menu is closed.
@@ -418,7 +350,6 @@ const menuBarShot = {
 };
 // ---- the sample project's panels (shoot_docs's glyphs setup)
 
-const command = (id) => tb.ide.command(id);
 const boxJs = 'const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };';
 // The element matching `css` in the docked panel headed `title`.
 const inDocked = (title, css) => () =>
@@ -446,58 +377,6 @@ const shownRect = (css) =>
   const r = e.getBoundingClientRect();
   return { x: r.x, y: r.y, width: r.width, height: r.height };
 })()`);
-
-const panelSel = (id) => `.floatingPanel[id="${id}"]`;
-const PANEL_COMMANDS = {
-  'PROJECT EXPLORER': 'ProjectExplorer',
-  'OPEN EDITORS': 'OpenEditors',
-  HISTORY: 'History',
-  OUTLINE: 'Outline',
-  VARIABLES: 'Variables',
-  WATCHES: 'Watches',
-  'DEBUG CONSOLE': 'DebugConsole',
-  'CALL STACK': 'CallStack',
-  TOOLBOX: 'Toolbox',
-  PROBLEMS: 'Problems',
-  'PACKAGE PUBLISHING': 'PackagePublishing',
-  PROPERTIES: 'Properties',
-};
-// "Show" or "Hide". The Memory pane has no command of its own: its View entry runs showToolWindow.
-function panelCommand(id, what) {
-  if (id === 'MEMORY 1') {
-    return tb.evaluate(what === 'Show' ? 'showToolWindow(hexEditorPanel)' : 'closePanelBySectionHeader(hexEditorPanel._this.sectionHeader)');
-  }
-  return command(`tb${PANEL_COMMANDS[id]}_${what}Panel`);
-}
-// Takes a panel out of the layout if it is docked there.
-async function undock(id) {
-  const docked = () => tb.evaluate(`isPanelIdDocked(${JSON.stringify(id)})`);
-  if (!(await docked())) return;
-  await panelCommand(id, 'Hide');
-  if (!(await waitFor(async () => !(await docked()), { timeout: 5000, interval: 50 }))) throw new Error(`the ${id} panel would not leave the layout`);
-}
-async function floatPanel(id, { width, height, left = 140, top = 120 }) {
-  await undock(id);
-  await panelCommand(id, 'Show');
-  const sel = panelSel(id);
-  if (!(await waitFor(() => rectOf(sel), { timeout: 5000, interval: 50 }))) throw new Error(`the ${id} panel did not appear`);
-  await tb.evaluate(`(() => {
-  const p = document.querySelector(${JSON.stringify(sel)});
-  Object.assign(p.style, { left: "${left}px", top: "${top}px", width: "${width}px", height: "${height}px" });
-})()`);
-  const flashing = () => tb.evaluate(`!!document.querySelector(${JSON.stringify(`${sel}.flashElement, ${sel} .flashElement`)})`);
-  if (!(await waitFor(async () => !(await flashing()), { timeout: 5000, interval: 50 }))) throw new Error(`the ${id} panel never stopped flashing`);
-  await frames();
-  return rectOf(sel);
-}
-async function unfloatPanel(id) {
-  const sel = panelSel(id);
-  if (await rectOf(sel)) {
-    await panelCommand(id, 'Hide');
-    await waitFor(async () => !(await rectOf(sel)), { timeout: 5000, interval: 50 });
-  }
-  await frames();
-}
 
 // A row of the Project Explorer's tree, floating or docked: its box, its name's box, its expander's box and whether
 // it is open. With `after`, the first row named `text` below the row named `after`.
@@ -873,8 +752,8 @@ const SAMPLE_FILE = (rest) => `/SampleProject/${rest}`;
 
 // ---- the page's dialogs (shoot_docs's project and splash setups, and the no-project setup's dialogs)
 
-const TOP_MODAL = `[...document.querySelectorAll(".modalDialogContainer")].filter((m) => m.getBoundingClientRect().width).pop()`;
-// Waits until the page has nothing left to put in the top dialog: the host has answered a call made now (and so every
+// Not the docs repo's dialogStill, which waits for 250 ms with no change: a wait here is for an event (RESUME.md, "The
+// machine and time"). Waits until the page has nothing left to put in the top dialog: the host has answered a call made now (and so every
 // earlier one), the compiler every request of the page's on the fs, debugger and language channels, the fonts are
 // loaded, the dialog's images decoded and two frames drawn, with no change to the dialog meanwhile; else the same
 // again. It throws after `timeout`. The root channel is left out: the compiler never answers some of its requests.
@@ -1058,7 +937,7 @@ const codeExecuting = () => tb.evaluate('!!context.codeExecuting?.value');
 const isPaused = () => tb.evaluate('!!context.atBreakpoint?.value');
 const removePointer = () => tb.evaluate('document.getElementById("tbShotPointer")?.remove()');
 // A function key pressed and released as a keyboard does (tb-operate.mjs's pressKey, for F1 to F12 only).
-const pressFKey = (name) => tb.page.key(name);
+const pressFKey = (name) => pressKey(name);
 // The value a panel's tree shows for the row at `names` (from the top), or null.
 const treeValue = (panel, names) =>
   tb.evaluate(`(() => {

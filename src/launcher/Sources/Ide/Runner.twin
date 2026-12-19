@@ -5,32 +5,20 @@
 ' {id, result} or {id, error} with PostWebMessageAsJson; tb's methods are promises over that. Nothing waits inside a
 ' WebView2 callback.
 '
-' The ops:
-'   cdp {method, params}        a DevTools protocol method on the IDE's page; the result is the protocol's result
-'   subscribe {name}            the IDE page's protocol event of that name, from now on as {event: "cdp", name, params}
-'                               (its domain must be enabled, e.g. Page.enable)
+' The ops: cdp, subscribe, log, window and answerDialog are IdeOps.twin's, which the control channel has too; and
 '   readFile {path, encoding}   the file's text ("utf8") or bytes ("base64"); a relative path is against the
 '                               script's folder; only under the script's folder, --out and each --read
 '   writeFile {path, data, encoding}   makes or replaces the file (and its folders); a relative path is against
 '                               --out; only under --out
-'   log {text}                  a "script:" line in the log
-'   window {state}              the IDE window maximized, normal or minimized (the page hears of it as from the user)
 '   wake {sleep}                (no answer) the sleep of that id answers now, if it has not
 '   sleep {ms}                  answers after that many milliseconds (a host timer: the page is never shown, so its
 '                               own timers may be slowed)
-'   answerDialog {answer}       the host's next native dialog (open, save, choose folder) is not shown and answers
-'                               this (a path; "" is cancelled); answers queue, one per dialog
 '   exit {code}                 ends the run with that exit code (given to ExitProcess as it is)
 ' and without an id, hello (the bootstrap is ready) and fail {text} (the script threw: exit 1).
 ' Other ends: 1 when the runner cannot go on (the IDE page's WebView2 process failed, the script cannot be read),
 ' 3 when --exit-after comes first, 4 when the page ends the IDE (its Exit: File > Exit, --buildAndExit) first.
 '
-' The relay's events reach the page as {event, pid, ...} (RelayEvents calls RunRelayEvent): compiler (a compiler's relay
-' started; the events follow it, unless it has additional: true, a compiler beside the page's main one), compilerEnded {why: the page ended it, or its last connection closed}, done and
-' settled {round, problems, files; settled's byLimit}, console {text}, build {verdict: built | failed | refused |
-' notStarted, detail}, safeMode {crashed} (contract 41; HostState sends it, with --no-relay too, just before the
-' compiler event of the same pid), ev {text}, each line the log gets, and modelStopped {where, error} (the event model stopped on
-' an error of its own: no relay event follows, and the bootstrap's waits on them fail).
+' The events are IdeOps.twin's too. After modelStopped the bootstrap's waits on the relay's events fail.
 ' The script starts once the bootstrap is ready and the IDE's WebView2 is (its page may still be loading).
 Module Runner
 
@@ -43,16 +31,6 @@ Module Runner
     Private started As Boolean
     Private ending As Boolean
     Private held As New Collection     ' messages for the page before it is ready
-    Private dialogAnswers As New Collection    ' tb.answerDialog's answers, oldest first
-
-    ' A native dialog of the host's is to open (HostDialogs): True and the script's answer when it gave one.
-    Public Function RunTakeDialogAnswer(ByVal Title As String, ByRef Reply As String) As Boolean
-        If dialogAnswers.Count = 0 Then Return False
-        Reply = dialogAnswers(1)
-        dialogAnswers.Remove 1
-        HostOpts.LogLine "  (no dialog: """ & Title & """ answered by the script: " & Fmt.JsonQuote(Reply) & ")"
-        Return True
-    End Function
 
     Public Function RunActive() As Boolean
         Return Len(HostOpts.ScriptFile) > 0
@@ -103,8 +81,8 @@ Module Runner
             RunFailed "the runner's page posted text that is not JSON: " & why
             Exit Sub
         End If
-        Dim op As String = Field(m, "op")
-        Dim id As String = Field(m, "id")
+        Dim op As String = IdeOps.OpsField(m, "op")
+        Dim id As String = IdeOps.OpsField(m, "id")
         On Error GoTo OpFailed
         Select Case op
             Case "hello"
@@ -116,87 +94,30 @@ Module Runner
                 Loop
                 MaybeStart
             Case "fail"
-                HostOpts.LogLine "script failed: " & Field(m, "text")
+                HostOpts.LogLine "script failed: " & IdeOps.OpsField(m, "text")
                 EndRun 1
-            Case "cdp"
-                Dim p As JsonValue = m.Find("params")
-                Dim pj As String = "{}"
-                If Not p Is Nothing Then pj = Json.Serialize(p)
-                HostForm.RunnerCdp Field(m, "method"), pj, "runner " & id
-            Case "subscribe"
-                HostForm.RunnerSubscribe Field(m, "name")
-                Answer id, "null"
             Case "readFile"
-                ReadOp id, Field(m, "path"), Field(m, "encoding")
+                ReadOp id, IdeOps.OpsField(m, "path"), IdeOps.OpsField(m, "encoding")
             Case "writeFile"
-                WriteOp id, Field(m, "path"), Field(m, "data"), Field(m, "encoding")
-            Case "log"
-                HostOpts.LogLine "script: " & Field(m, "text")
-                Answer id, "null"
-            Case "window"
-                Dim wy As String = HostForm.RunnerWindow(Field(m, "state"))
-                If Len(wy) > 0 Then
-                    Reject id, "window: " & wy
-                Else
-                    HostOpts.LogLine "script: the window is " & Field(m, "state")
-                    Answer id, "null"
-                End If
+                WriteOp id, IdeOps.OpsField(m, "path"), IdeOps.OpsField(m, "data"), IdeOps.OpsField(m, "encoding")
             Case "sleep"
-                HostFiles.After CLng(Val(Field(m, "ms"))), "runner-sleep " & id
+                HostFiles.After CLng(Val(IdeOps.OpsField(m, "ms"))), "runner-sleep " & id
             Case "wake"
                 ' a sleep no longer wanted (a waitFor's timeout once its event came): it answers now
-                If HostFiles.Cancel("runner-sleep " & Field(m, "sleep")) Then Answer Field(m, "sleep"), "null"
-            Case "answerDialog"
-                dialogAnswers.Add Field(m, "answer")
-                Answer id, "null"
+                If HostFiles.Cancel("runner-sleep " & IdeOps.OpsField(m, "sleep")) Then RunAnswer IdeOps.OpsField(m, "sleep"), "null"
             Case "exit"
-                EndRun CLng(Val(Field(m, "code")))
+                EndRun CLng(Val(IdeOps.OpsField(m, "code")))
             Case Else
-                Reject id, "no such op: " & op
+                If Not IdeOps.OpsDo(op, id, m) Then RunReject id, "no such op: " & op
         End Select
         Exit Sub
     OpFailed:
-        Reject id, op & " failed: " & Err.Description
-    End Sub
-
-    ' A CDP method's result (HostForm, from the IDE's WebView2).
-    Public Sub RunCdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
-        If Left$(Tag, 7) <> "runner " Then Exit Sub
-        Dim id As String = Mid$(Tag, 8)
-        If ErrorCode = 0 Then
-            If Len(JsonText) = 0 Then JsonText = "{}"
-            Answer id, JsonText
-            Exit Sub
-        End If
-        Dim why As String = JsonText
-        Dim e As JsonValue
-        Dim pe As String
-        ' {"error": {"code", "message"}, "id"}
-        If Json.TryParse(JsonText, e, pe) Then
-            If Not e.Find("error") Is Nothing Then Set e = e.Find("error")
-            If Len(Field(e, "message")) > 0 Then why = Field(e, "message")
-        End If
-        Reject id, "cdp: " & why & " (" & Hex$(ErrorCode) & ")"
-    End Sub
-
-    ' A subscribed CDP event of the IDE's page.
-    Public Sub RunCdpEvent(ByVal Name As String, ByVal JsonText As String)
-        If Not RunActive() Then Exit Sub
-        If Len(JsonText) = 0 Then JsonText = "{}"
-        PostToPage "{""event"":""cdp"",""name"":" & Fmt.JsonQuote(Name) & ",""params"":" & JsonText & "}"
-    End Sub
-
-    ' A relay event; Extra is more members, JSON text without the braces (or "").
-    Public Sub RunRelayEvent(ByVal Kind As String, ByVal Pid As Long, Optional ByVal Extra As String = "")
-        If Not RunActive() Then Exit Sub
-        Dim s As String = "{""event"":" & Fmt.JsonQuote(Kind) & ",""pid"":" & CStr(Pid)
-        If Len(Extra) > 0 Then s = s & "," & Extra
-        PostToPage s & "}"
+        RunReject id, op & " failed: " & Err.Description
     End Sub
 
     ' HostForm.TimerFired, for sleep.
     Public Sub RunSlept(ByVal Id As String)
-        Answer Id, "null"
+        RunAnswer Id, "null"
     End Sub
 
     ' --exit-after came before the script ended.
@@ -234,29 +155,29 @@ Module Runner
             If Under(full, CStr(d)) Then ok = True
         Next
         If Not ok Then
-            Reject Id, "readFile: not under the script's folder, --out or a --read folder: " & full
+            RunReject Id, "readFile: not under the script's folder, --out or a --read folder: " & full
             Exit Sub
         End If
         Dim b() As Byte
         Dim n As Long = HostFiles.ReadBytes(full, b)
         If n < 0 Then
-            Reject Id, "readFile: cannot read " & full
+            RunReject Id, "readFile: cannot read " & full
             Exit Sub
         End If
         Select Case Encoding
             Case "base64"
-                If n = 0 Then Answer Id, """""" Else Answer Id, Fmt.JsonQuote(Base64.Encode(b))
+                If n = 0 Then RunAnswer Id, """""" Else RunAnswer Id, Fmt.JsonQuote(Base64.Encode(b))
             Case "utf8"
-                If n = 0 Then Answer Id, """""" Else Answer Id, Fmt.JsonQuote(Proc.Utf8Text(VarPtr(b(0)), n))
+                If n = 0 Then RunAnswer Id, """""" Else RunAnswer Id, Fmt.JsonQuote(Proc.Utf8Text(VarPtr(b(0)), n))
             Case Else
-                Reject Id, "readFile: the encoding is utf8 or base64, not " & Encoding
+                RunReject Id, "readFile: the encoding is utf8 or base64, not " & Encoding
         End Select
     End Sub
 
     Private Sub WriteOp(ByVal Id As String, ByVal Path As String, ByVal Data As String, ByVal Encoding As String)
         Dim full As String = FullPathIn(Path, HostOpts.OutDir)
         If Not Under(full, HostOpts.OutDir) Then
-            Reject Id, "writeFile: not under --out: " & full
+            RunReject Id, "writeFile: not under --out: " & full
             Exit Sub
         End If
         Dim b() As Byte
@@ -264,7 +185,7 @@ Module Runner
             Case "base64": b = Base64.Decode(Data)
             Case "utf8": b = Codec.StringToUtf8(Data)
             Case Else
-                Reject Id, "writeFile: the encoding is utf8 or base64, not " & Encoding
+                RunReject Id, "writeFile: the encoding is utf8 or base64, not " & Encoding
                 Exit Sub
         End Select
         HostFiles.EnsureFolder Install.ParentDir(full)
@@ -276,11 +197,11 @@ Module Runner
         If Len(Data) > 0 Then Put #f, 1, b
         Close #f
         If Err.Number <> 0 Then
-            Reject Id, "writeFile: cannot write " & full & ": " & Err.Description
+            RunReject Id, "writeFile: cannot write " & full & ": " & Err.Description
             Exit Sub
         End If
         On Error GoTo 0
-        Answer Id, Fmt.JsonQuote(full)
+        RunAnswer Id, Fmt.JsonQuote(full)
     End Sub
 
     ' Path made absolute (a relative one against Base), with backslashes and no . or ..
@@ -316,22 +237,21 @@ Module Runner
 
     ' ---- messages ---------------------------------------------------------------------
 
-    Private Function Field(ByVal V As JsonValue, ByVal Key As String) As String
-        Dim x As JsonValue = V.Find(Key)
-        If x Is Nothing Then Return ""
-        Return x.StrValue
-    End Function
-
-    Private Sub Answer(ByVal Id As String, ByVal ResultJson As String)
+    Public Sub RunAnswer(ByVal Id As String, ByVal ResultJson As String)
         PostToPage "{""id"":" & Id & ",""result"":" & ResultJson & "}"
     End Sub
 
-    Private Sub Reject(ByVal Id As String, ByVal Why As String)
+    Public Sub RunReject(ByVal Id As String, ByVal Why As String)
         If Len(Id) = 0 Then
             HostOpts.LogLine "script: " & Why
             Exit Sub
         End If
         PostToPage "{""id"":" & Id & ",""error"":" & Fmt.JsonQuote(Why) & "}"
+    End Sub
+
+    ' An event for the script, a JSON object (IdeOps).
+    Public Sub RunEvent(ByVal Message As String)
+        PostToPage Message
     End Sub
 
     Private Sub PostToPage(ByVal Message As String)

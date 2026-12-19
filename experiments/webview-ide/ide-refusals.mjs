@@ -46,6 +46,16 @@ const cases = [
   [["ide", "--script", path.join(here, "s5", "no-such-script.js"), "--no-save"], /--script: no such file/],
   [["ide", "--script", path.join(here, "s5"), "--no-save"], /--script: no such file/],
   [["ide", "--script", path.join(here, "s5", "probe-runner.js"), "--exit-after", "5", "--shot", "x.png", "--no-save"], /--shot is not used with --script/],
+  // the control channel's (contract 47); a name in use is control.mjs's
+  [["ide", "--control"], /--control needs a value/],
+  [["ide", "--control", "--no-save"], /--control needs a pipe's name/],
+  [["ide", "--control", "a\\b", "--no-save"], /--control needs a pipe's name/],
+  [["ide", "--control", "", "--no-save"], /--control needs a pipe's name/],
+  [["ide", "--control", "x".repeat(201), "--no-save"], /--control needs a pipe's name/],
+  [["ide", "--control", "lr-refused"], /standard output is not a console.*--no-save or --settings/],
+  [["ide", "--control", "lr-refused", "--script", path.join(here, "s5", "probe-runner.js"), "--no-save"], /--control is not used with --script/],
+  [["ide", "--control", "lr-refused", "--exit-after", "5", "--shot", "x.png", "--no-save"], /--shot is not used with --control/],
+  [["ide", "--control", "lr-refused", "--buildAndExit32", "--no-save"], /--control is not used with --buildAndExit32/],
 ];
 // --help and -h print ide's section of the usage text on standard output, exit 0, and start nothing (CONTRACT 2.8),
 // even from a tool that passes neither --no-save nor --settings: the version line, then ide's usage line

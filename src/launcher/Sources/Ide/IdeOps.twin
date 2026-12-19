@@ -1,0 +1,139 @@
+' What a script (--script, Runner.twin) and a client of the control channel (--control, IdeControl.twin) both do: the
+' operations on the IDE that both have, and the events that both get. Never both in one run (HostOpts refuses it), so each
+' answer and event goes to the one there is.
+'
+'   cdp {method, params}        a DevTools protocol method on the IDE's page; the result is the protocol's result
+'   subscribe {name}            the IDE page's protocol event of that name, from now on as {event: "cdp", name, params}
+'                               (its domain must be enabled, e.g. Page.enable)
+'   log {text}                  a "script:" or "control:" line in the log
+'   window {state}              the IDE window maximized, normal or minimized (the page hears of it as from the user)
+'   answerDialog {answer}       the host's next native dialog (open, save, choose folder) is not shown and answers
+'                               this (a path; "" is cancelled); answers queue, one per dialog
+'
+' The relay's events are {event, pid, ...} (RelayEvents calls OpsRelayEvent): compiler (a compiler's relay started; the
+' events follow it, unless it has additional: true, a compiler beside the page's main one), compilerEnded {why: the page
+' ended it, or its last connection closed}, done and settled {round, problems, files; settled's byLimit}, console {text},
+' build {verdict: built | failed | refused | notStarted, detail}, safeMode {crashed} (contract 41; HostState sends it, with
+' --no-relay too, just before the compiler event of the same pid), ev {text}, each line the log gets, and modelStopped
+' {where, error} (the event model stopped on an error of its own: no relay event follows).
+Module IdeOps
+
+    Private dialogAnswers As New Collection    ' answerDialog's answers, oldest first
+
+    ' Whether a program operates the IDE, so that nobody is there to answer a box, and no link is opened.
+    Public Function OpsActive() As Boolean
+        Return Runner.RunActive() Or IdeControl.CtrActive()
+    End Function
+
+    Private Function Who() As String
+        Return IIf(IdeControl.CtrActive(), "control", "script")
+    End Function
+
+    ' Carries out Op, the request M, and answers Id (or will: cdp's result comes later). False when it is none of these.
+    Public Function OpsDo(ByVal Op As String, ByVal Id As String, ByVal M As JsonValue) As Boolean
+        Select Case Op
+            Case "cdp"
+                Dim p As JsonValue = M.Find("params")
+                Dim pj As String = "{}"
+                If Not p Is Nothing Then pj = Json.Serialize(p)
+                HostForm.PageCdp OpsField(M, "method"), pj, "op " & Id
+            Case "subscribe"
+                HostForm.PageSubscribe OpsField(M, "name")
+                OpsAnswer Id, "null"
+            Case "log"
+                HostOpts.LogLine Who() & ": " & OpsField(M, "text")
+                OpsAnswer Id, "null"
+            Case "window"
+                Dim why As String = HostForm.SetWindowState(OpsField(M, "state"))
+                If Len(why) > 0 Then
+                    OpsReject Id, "window: " & why, "badRequest"
+                Else
+                    HostOpts.LogLine Who() & ": the window is " & OpsField(M, "state")
+                    OpsAnswer Id, "null"
+                End If
+            Case "answerDialog"
+                dialogAnswers.Add OpsField(M, "answer")
+                OpsAnswer Id, "null"
+            Case Else
+                Return False
+        End Select
+        Return True
+    End Function
+
+    ' A member's text: a string's content or a number's digits; "" when there is none.
+    Public Function OpsField(ByVal V As JsonValue, ByVal Key As String) As String
+        Dim x As JsonValue = V.Find(Key)
+        If x Is Nothing Then Return ""
+        Return x.StrValue
+    End Function
+
+    ' ---- to whoever asked ---------------------------------------------------------------
+
+    Private Sub OpsAnswer(ByVal Id As String, ByVal ResultJson As String)
+        If IdeControl.CtrActive() Then IdeControl.CtrAnswer Id, ResultJson Else Runner.RunAnswer Id, ResultJson
+    End Sub
+
+    ' Code is the control channel's; a script gets the text alone.
+    Private Sub OpsReject(ByVal Id As String, ByVal Why As String, ByVal Code As String)
+        If IdeControl.CtrActive() Then IdeControl.CtrReject Id, Why, Code Else Runner.RunReject Id, Why
+    End Sub
+
+    Private Sub OpsEvent(ByVal Message As String)
+        If IdeControl.CtrActive() Then
+            IdeControl.CtrEvent Message
+        ElseIf Runner.RunActive() Then
+            Runner.RunEvent Message
+        End If
+    End Sub
+
+    ' ---- what the host tells ------------------------------------------------------------
+
+    ' A CDP method's result (HostForm, from the IDE's WebView2).
+    Public Sub OpsCdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If Left$(Tag, 3) <> "op " Then Exit Sub
+        Dim id As String = Mid$(Tag, 4)
+        If ErrorCode = 0 Then
+            If Len(JsonText) = 0 Then JsonText = "{}"
+            OpsAnswer id, JsonText
+            Exit Sub
+        End If
+        Dim why As String = JsonText
+        Dim e As JsonValue
+        Dim pe As String
+        ' {"error": {"code", "message"}, "id"}
+        If Json.TryParse(JsonText, e, pe) Then
+            If Not e.Find("error") Is Nothing Then Set e = e.Find("error")
+            If Len(OpsField(e, "message")) > 0 Then why = OpsField(e, "message")
+        End If
+        OpsReject id, "cdp: " & why & " (" & Hex$(ErrorCode) & ")", "failed"
+    End Sub
+
+    ' A subscribed CDP event of the IDE's page.
+    Public Sub OpsCdpEvent(ByVal Name As String, ByVal JsonText As String)
+        If Len(JsonText) = 0 Then JsonText = "{}"
+        OpsEvent "{""event"":""cdp"",""name"":" & Fmt.JsonQuote(Name) & ",""params"":" & JsonText & "}"
+    End Sub
+
+    ' A relay event; Extra is more members, JSON text without the braces (or "").
+    Public Sub OpsRelayEvent(ByVal Kind As String, ByVal Pid As Long, Optional ByVal Extra As String = "")
+        If Not OpsActive() Then Exit Sub
+        Dim s As String = "{""event"":" & Fmt.JsonQuote(Kind) & ",""pid"":" & CStr(Pid)
+        If Len(Extra) > 0 Then s = s & "," & Extra
+        OpsEvent s & "}"
+    End Sub
+
+    ' A native dialog of the host's is to open (HostDialogs), of the Kind open, save or folder: True, and the answer, when
+    ' one was queued. The control channel's client hears of it either way.
+    Public Function OpsTakeDialogAnswer(ByVal Title As String, ByVal Kind As String, ByRef Reply As String) As Boolean
+        Dim queued As Boolean = dialogAnswers.Count > 0
+        Reply = ""
+        If queued Then
+            Reply = dialogAnswers(1)
+            dialogAnswers.Remove 1
+            HostOpts.LogLine "  (no dialog: """ & Title & """ answered by the " & IIf(IdeControl.CtrActive(), "client", "script") & ": " & Fmt.JsonQuote(Reply) & ")"
+        End If
+        If IdeControl.CtrActive() Then IdeControl.CtrDialog Title, Kind, Reply, queued
+        Return queued
+    End Function
+
+End Module

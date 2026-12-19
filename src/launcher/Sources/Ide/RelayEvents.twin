@@ -12,7 +12,7 @@
 '                 settle does not settle);
 '   BuildLogRule  the console lines (debugger output events) between the page's doBuild request and its response.
 ' The events go to the log ("ev" lines), the oracle being the same run's --wire log read with tblaunch decode
-' (experiments/webview-ide/events-check.mjs), and with --script to the script too (Runner.RunRelayEvent). Nothing here
+' (experiments/webview-ide/events-check.mjs), and to a script or a control client too (IdeOps.OpsRelayEvent). Nothing here
 ' sends to the compiler or the page, and nothing changes what the relay sends.
 '
 ' Relay calls this module after it has sent the bytes (a frame is never held back by the event code), and nothing
@@ -98,7 +98,7 @@ Module RelayEvents
             Else
                 RevLog Pid, "an additional compiler: the rules do not follow it"
             End If
-            Runner.RunRelayEvent "compiler", Pid, """additional"":true"
+            IdeOps.OpsRelayEvent "compiler", Pid, """additional"":true"
             Exit Sub
         End If
         StopTimer
@@ -122,7 +122,7 @@ Module RelayEvents
                 EndTracked "it has exited, and a new compiler starts"
             End If
         End If
-        Runner.RunRelayEvent "compiler", Pid
+        IdeOps.OpsRelayEvent "compiler", Pid
         trRelay = RelayIx
         trPid = Pid
         Set trTree = Nothing
@@ -169,7 +169,7 @@ Module RelayEvents
         End If
         If trDropped > 0 Then RevLog trPid, CStr(trDropped) & " more console line(s) not logged"
         trDropped = 0
-        Runner.RunRelayEvent "compilerEnded", trPid, """why"":" & Fmt.JsonQuote(Why)
+        IdeOps.OpsRelayEvent "compilerEnded", trPid, """why"":" & Fmt.JsonQuote(Why)
         trRelay = -1
     End Sub
 
@@ -184,7 +184,7 @@ Module RelayEvents
         StopOrphanTimer
         HostOpts.LogLine "  ev the event model stopped on " & Where & " (" & msg & ")"
         ' a script waiting on the relay's events hears of it (its waits on them fail)
-        Runner.RunRelayEvent "modelStopped", trPid, """where"":" & Fmt.JsonQuote(Where) & ",""error"":" & Fmt.JsonQuote(msg)
+        IdeOps.OpsRelayEvent "modelStopped", trPid, """where"":" & Fmt.JsonQuote(Where) & ",""error"":" & Fmt.JsonQuote(msg)
     End Sub
 
     ' Relay's connection K opened on its channel (Relay's numbering: root, fs, debugger, language, formImage,
@@ -565,7 +565,7 @@ Module RelayEvents
     Private Sub Check(ByVal Pid As Long)
         If Not CompileDone.CheckDone() Then Exit Sub
         RevLog Pid, "compile done (round " & CStr(trRound) & "): " & CStr(CompileDone.SourceCount()) & " source(s) published since compilationStarted " & LatestStart() & "; " & ProblemsText()
-        Runner.RunRelayEvent "done", Pid, RoundMembers()
+        IdeOps.OpsRelayEvent "done", Pid, RoundMembers()
         trRounds = 0
         ' the first check as soon as this batch's handlers have returned
         StartTimer 1
@@ -650,7 +650,7 @@ Module RelayEvents
         trSettled = True
         trKeptCount = 0
         RevLog trPid, "compile settled " & IIf(Len(How) = 0, "", How & " ") & "(round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
-        Runner.RunRelayEvent "settled", trPid, RoundMembers() & Extra
+        IdeOps.OpsRelayEvent "settled", trPid, RoundMembers() & Extra
     End Sub
 
     ' ================================================================================
@@ -703,7 +703,7 @@ Module RelayEvents
     End Sub
 
     Private Sub ConsoleLine(ByVal Pid As Long, ByVal Text As String)
-        Runner.RunRelayEvent "console", Pid, """text"":" & Fmt.JsonQuote(Text)
+        IdeOps.OpsRelayEvent "console", Pid, """text"":" & Fmt.JsonQuote(Text)
         If trLines < MAX_CONSOLE_LINES Then
             trLines += 1
             RevLog Pid, "console: " & Text
@@ -757,7 +757,7 @@ Module RelayEvents
     End Sub
 
     Private Sub BuildEvent(ByVal Pid As Long, ByVal Verdict As String, ByVal Detail As String)
-        Runner.RunRelayEvent "build", Pid, """verdict"":" & Fmt.JsonQuote(Verdict) & ",""detail"":" & Fmt.JsonQuote(Detail)
+        IdeOps.OpsRelayEvent "build", Pid, """verdict"":" & Fmt.JsonQuote(Verdict) & ",""detail"":" & Fmt.JsonQuote(Detail)
         ' the page calls Exit only after a build that worked, and waits for ever after one that did not
         If Verdict <> "built" And HostOpts.UnattendedBuild() Then
             If Verdict = "notStarted" Then
@@ -774,7 +774,7 @@ Module RelayEvents
         Dim t As String = Text
         If Len(t) > LINE_MAX Then t = Left$(t, LINE_MAX) & "..."
         HostOpts.LogLine "  ev " & CStr(Pid) & " " & t
-        Runner.RunRelayEvent "ev", Pid, """text"":" & Fmt.JsonQuote(Text)
+        IdeOps.OpsRelayEvent "ev", Pid, """text"":" & Fmt.JsonQuote(Text)
     End Sub
 
 End Module
