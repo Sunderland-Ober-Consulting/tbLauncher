@@ -525,7 +525,8 @@ shows it.
   the project is, and one without `project.largeAddressAware` refuses it, so that the shipped IDE starts two compilers. When
   tblaunch knows which project the page is about to load, it reads the project's settings and starts the variant they
   need, as `compile` does (6.1), and sets the page's two flags for it (`liveDEPOption`, `liveLAAOption`). It leaves the
-  page's restart history as the refusal did, so Safe Mode comes after as many crashes as before.
+  page's restart history as the refusal did, so Safe Mode comes after as many crashes as before. And it hides the page's
+  empty code editor, as the page itself does when it closes the refused project (46.1).
   - It knows from the page's `AddRecentsList`, from its own Open Project dialog, and for the first compiler from the
     command line. Each counts for the next main compiler only.
   - The page's own choice stands when it asks for something else than it was last given (its retry after a refusal), for

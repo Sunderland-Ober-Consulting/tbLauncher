@@ -633,12 +633,13 @@ export class AppDecoder {
       const isText = m.opcode === 1;
 
       if (chan === "liveBackup") {
-        // No format is known (the page never connects): the frame's kind and size, its first 8 bytes as an i64, and a
-        // project blob's name when one follows them (the package and in-memory project header, PROTOCOL-verified 2).
+        // The root channel's frames (PROTOCOL-verified 13): u8 op, i32 id from the client; i32 id, i32 code, payload back.
+        // Op 0 answers the in-memory project, whose name is shown (the header of PROTOCOL-verified 2). The page never connects.
         let s = `${isText ? "text" : "binary"} ${buf.length}B`;
         if (isText) s += ` ${qs(buf.toString("utf8"))}`;
         else {
-          if (buf.length >= 8) s += ` i64=${buf.readBigInt64LE(0)}`;
+          if (dir === "S" && buf.length >= 8) s += ` id=${buf.readInt32LE(0)} code=${buf.readInt32LE(4)}`;
+          else if (dir !== "S" && buf.length >= 5) s += ` op=${buf[0]} id=${buf.readInt32LE(1)}`;
           const at = buf.indexOf(Buffer.from([0x1c, 0xa5, 0x0b, 0xea]));
           if (at >= 0 && buf.length >= at + 10) {
             const n = buf.readInt32LE(at + 6);

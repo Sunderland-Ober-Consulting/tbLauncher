@@ -42,6 +42,8 @@ if (!own.includes("--keep-appdata")) env.APPDATA = path.join(out, "appdata");
 delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
 const evalAt = own.indexOf("--eval") >= 0 ? own.indexOf("--eval") : -1;
 if (evalAt >= 0) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=0 --remote-allow-origins=*";
+// more browser arguments, beside those tblaunch gives (jobs/gpu-probe.job.json)
+if (process.env.LR_BROWSER_ARGS) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = [env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, process.env.LR_BROWSER_ARGS].filter(Boolean).join(" ");
 delete env.WEBVIEW2_USER_DATA_FOLDER;
 const args = [
   "ide",

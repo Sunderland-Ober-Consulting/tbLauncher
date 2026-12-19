@@ -330,13 +330,32 @@ First capture of it. `designer=BLAH2` (the page's `uniqueFormDesignerId`) in eve
   again rather than a picture request per control. PROTOCOL-client.md 2.5's per-control picture frame (`i32
   controlId, ...`) did not occur.
 
+- **A property with a list of its own** (scenario `ippb`, project `projects/form-ocx`, BETA 1063, 2026-12-19). A control that
+  implements COM's `IPerPropertyBrowsing` has, in its snapshot entry, `__ippbDispId_<property>` (the dispatch id),
+  `__editor_<property>` as `^First|Second|Third` (the names, where an enumeration's begins with `|`) and the property's value as
+  the control's display text. `-6` `{requestID, controls:[28], propertyName:"Choice", dispID:1610809344}` is answered `-3`
+  `{results:["First","10","Second","20","Third","30"], requestID}`: each name and its cookie. The page sends the chosen cookie
+  back in an ordinary `-3` change (`value:20`), with nothing that says it came from a list, and the control gets the value
+  its `GetPredefinedValue` gives. A control whose `GetDisplayString` refuses gets no mark. Of the 17 controls of mscomctl,
+  mscomct2, richtx32, tabctl32 and msflxgrd, none marks a property.
+- **`-7` is not answered, and the designer is gone after it**: a `-6` for it ends the compiler with an access violation (`desclose`,
+  in both runs). An AddControl with no class or clsid does the same. The page sends neither.
+
 ### liveBackup
 
 The page never connects to it. A connection to `ws://localhost:<liveBackupPort>/<key>/liveBackup` from the page is
-accepted. The compiler sends nothing of its own in 3 s, then answers each frame sent to it with one binary frame:
-a text `"x"` got 8 zero bytes; a binary frame of 5 zero bytes got `i64 0` followed by the whole in-memory project
-(5,617 bytes, magic `1c a5 0b ea`, version 1, name `HelloWorldProject`: the package and in-memory project header of
-section 2). The socket stayed open. What the leading `i64` and the request's bytes mean is not known.
+accepted, and the compiler sends nothing of its own. Its frames are the root channel's (scenario `lbproto`, BETA 1063,
+2026-12-19): the request is `u8 op, i32 id`, the answer `i32 id, i32 code, payload`, one for each request, in order.
+
+| request | answer |
+|---|---|
+| op 0, any id (`0x11223344`, -2), with nothing after it or 4 or 12 bytes more | the id, code 0, the whole in-memory project (5,617 bytes, magic `1c a5 0b ea`, version 1: the header of section 2) |
+| op 1 to 10, 16, 32, 64, 120, 128, 255 | the id, code 0, empty |
+| a frame too short for a header (4, 3 or 1 bytes; the text `"x"`) | code 0, empty; the id is what there was of it, filled with zeros |
+
+- **Op 0 gives the project as it is now**, unsaved edits included: its bytes change after an edit in the editor, as root
+  41 InMemoryFileSystemBase64's do, which is the same size in base64.
+- No op but 0 did anything seen. The first reading of the answer, a leading `i64` of 0, was an id and a code of 0.
 
 ### Root requests
 
@@ -349,7 +368,7 @@ section 2). The socket stayed open. What the leading `i64` and the request's byt
 | 39 ReadFileDirect | a disk path; `<project>/...` with no leading `/`; a file that does not exist | code 0, empty |
 | 42 CreateProcessAndWait | `cmd.exe /c echo proto42` | code 0, `"<stdout>|||<stderr>"`, after push 249 ProcessStarted and 248 ProcessEnded for the child (147 ms). The exit code (3, tried) is not in the answer |
 | 14 ExportProject | `i=0`, a folder | code 0 at once; the folder then holds the project's tree, packages included |
-| 14 ExportProject | `i=1` (the page's `exportPathIsV2`), a folder | code 0 at once; nothing written within 10 s |
+| 14 ExportProject | `i=1` (`project.exportVerbose`), a folder | the same files; the console also gets a `[EXPORT]  DONE: <file>` line for each (below) |
 | 43 CreateFusionExe | none | code 0, empty, 0.1 ms |
 | 5 SaveProjectAs | a path | code 0 at once; no file and no push 237. The next fs SaveProject (8) answers code 1 and writes the project to that path |
 | 9 Shutdown, 16 Terminate | none | none: the compiler exits, its sockets close (1006) |
@@ -357,8 +376,23 @@ section 2). The socket stayed open. What the leading `i64` and the request's byt
 
 - Every root `NotifyModalResult` (26), which the page sends for each add-in job it answers, goes unanswered too, and
   so does `ProgressLogSynchronousResponse` (20).
+- **The silence says nothing by itself:** 47, 48, 60, 100, 127 and 200, which no page has a name for, are unanswered in the
+  same way, with the 32 behind each answered and the compiler running on (scenario `silent`, BETA 1063, 2026-12-19, with 19,
+  20, 21, 25, 26, 29 and 34). So the wire does not show whether the compiler acts on 34 or drops it. The page passes an
+  empty callback for 20, 26, 29 and 34, and none for 19: it expects no answer to any of them.
 - Not sent: 30, 45 and 46, which need an add-in job, and 35, which needs the TBA host. 11, 12, 17, 18, 19, 25, 37 and
   44 are below, and why 35 is not sent.
+
+### 14 ExportProject (2026-12-19, BETA 1063)
+
+Scenario `exportv` (unit `exportv32`, project `diag`). The page's `exportProjectTo(path, verbose)` sends
+`project.exportVerbose` as `i`; `exportPathIsV2` only decides whether the page adds `${ProjectName}\` to the path itself.
+
+- `i` 0 and 1 write the same files (479, compared), to the path as given, with or without a `\` at its end. The console gets
+  `[EXPORT] exporting current project to "\\?\<path>\"...` and `[EXPORT] COMPLETED (66 folders, 480 files)`. No push: the answer
+  comes before the files, and the console's COMPLETED line is the only sign of the end.
+- **Of two exports sent at once only one is written**, with no word of the other, whose request was answered 0 too: the second
+  one in one run, the first in the next. The scenario `root` sends them so, which is why `i=1` seemed to write nothing on 1055.
 
 ### 17 Shell, 18 ShellMuted and 44 TerminateLlvmCacheServer (2026-12-13)
 

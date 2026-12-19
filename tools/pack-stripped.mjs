@@ -1,6 +1,6 @@
 // Strips every comment from the source files of a twinBASIC project and packs the result into a .twinproj.
 //
-//   node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md [--keep-md <pattern>]...] [--dry-run]
+//   node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines | --banner <file> [--no-banner <path>]...] [--drop-md [--keep-md <pattern>]...] [--dry-run]
 //
 // The input is either an exported tree (the folder holding Settings and Sources, what impexp exports) or a
 // .twinproj file; the output is always a .twinproj. Nothing in the input is changed. A tree is copied, and a
@@ -35,6 +35,12 @@
 // A project's Resources folder, and an embedded package's (Packages/<name>/Resources), any case, is left untouched
 // (the user, 2026-10-19): its files are the program's data, read at run time (tblaunch's usage text is
 // Resources/HELP/usage.md), so none is stripped and --drop-md drops none.
+//
+// --banner <file> puts the file's lines, each a ' comment, and an empty line at the start of every source file once it is
+// stripped (the owner, 2026-12-19: the copyright notice of a release, tools/release-banner.txt): after a byte-order mark,
+// and after a VB6 file's header and Attribute lines, which must come first. An embedded package's files (under
+// Packages/) get none: they are others', under a notice of their own; nor does a file that --no-banner names (its path
+// from the root, any case; may be given more than once). It moves every line, so not with --keep-lines.
 //
 // What a comment is, and how it is removed, is stripComments in the docs repo's scripts/lib/twin-api.mjs (the
 // one twinBASIC scanner): `'`, `Rem` as a statement (after a `:` too), `/* ... */` across lines, and a `'` or
@@ -172,18 +178,41 @@ function walk(dir, base, out) {
   return out;
 }
 
+/** The banner of --banner from its file's text: its lines, refused when there is none or one is not a ' comment. */
+export function bannerLines(text) {
+  const lines = text.replace(/^\u{FEFF}/u, "").replace(/\s+$/, "").split(/\r?\n/);
+  // a trailing _ would carry the comment on to the next line
+  const bad = lines.find((l) => !/^'/.test(l) || /\s_\s*$/.test(l));
+  if (bad !== undefined) throw new Error(`a banner line is not a ' comment of its own: ${JSON.stringify(bad)}`);
+  return lines;
+}
+
+/** `text`, a source file's whose code starts at `cut` (headerLength), with the banner's `lines` put in (see the header). */
+export function withBanner(text, cut, lines) {
+  const eol = /\r\n|\n/.exec(text)?.[0] ?? "\r\n";
+  const mark = cut === 0 && text.startsWith("\u{FEFF}") ? 1 : 0;
+  let at = cut + mark;
+  for (let m; (m = /^[ \t]*Attribute[ \t][^\r\n]*(?:\r\n|\n|$)/i.exec(text.slice(at))) && m[0]; ) at += m[0].length;
+  return `${text.slice(0, at)}${[...lines, "", ""].join(eol)}${text.slice(at)}`;
+}
+
+const slashed = (rel) => rel.split(/[\\/]/).join("/").toLowerCase();
+
 /**
  * Strips the source files of an exported tree in memory.
  *
  * @param {string} tree
- * @param {{keepLines?: boolean, strip?: typeof stripComments}} [o]  `strip` replaces stripComments (for a test)
+ * @param {{keepLines?: boolean, strip?: typeof stripComments, banner?: string[] | null, noBanner?: string[]}} [o]  `strip` replaces
+ *   stripComments (for a test); `banner` is --banner's lines,
+ *   and `noBanner` the paths of --no-banner
  * @returns {{changed: Map<string, Buffer>, failures: {file: string, line: number, original?: string, stripped?: string}[],
- *   sources: number, files: number, comments: number, linesRemoved: number, before: number, after: number}}
+ *   sources: number, files: number, banners: number, comments: number, linesRemoved: number, before: number, after: number}}
  */
-export function stripTree(tree, { keepLines = false, strip = stripComments } = {}) {
+export function stripTree(tree, { keepLines = false, strip = stripComments, banner = null, noBanner = [] } = {}) {
+  const without = new Set(noBanner.map(slashed));
   const changed = new Map();
   const failures = [];
-  const r = { changed, failures, sources: 0, files: 0, comments: 0, linesRemoved: 0, before: 0, after: 0 };
+  const r = { changed, failures, sources: 0, files: 0, banners: 0, comments: 0, linesRemoved: 0, before: 0, after: 0 };
   for (const { abs, rel } of walk(tree, tree, [])) {
     const ext = path.extname(rel).toLowerCase();
     if (!SOURCE.has(ext) || inResources(rel)) continue;
@@ -194,15 +223,18 @@ export function stripTree(tree, { keepLines = false, strip = stripComments } = {
     const tail = text.slice(cut);
     const s = strip(tail, { keepLines });
     r.before += buf.length;
-    if (!s.comments.length) {
+    const marked = banner && !slashed(rel).startsWith("packages/") && !without.has(slashed(rel)) && cut < text.length;
+    if (!s.comments.length && !marked) {
       r.after += buf.length;
       continue;
     }
     const diff = firstDifference(tail, s.text, s.comments);
     if (diff) failures.push({ file: rel, ...diff });
-    const out = Buffer.from(text.slice(0, cut) + s.text, enc);
+    const bare = text.slice(0, cut) + s.text;
+    const out = Buffer.from(marked ? withBanner(bare, cut, banner) : bare, enc);
     changed.set(rel, out);
-    r.files++;
+    if (s.comments.length) r.files++;
+    if (marked) r.banners++;
     r.comments += s.comments.filter((c) => c.kind !== "continued").length;
     r.linesRemoved += s.linesRemoved;
     r.after += out.length;
@@ -210,7 +242,7 @@ export function stripTree(tree, { keepLines = false, strip = stripComments } = {
   return r;
 }
 
-const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines] [--drop-md [--keep-md <pattern>]...] [--dry-run]";
+const USAGE = "usage: node tools/pack-stripped.mjs <exported tree | in.twinproj> <out.twinproj> [--keep-lines | --banner <file> [--no-banner <path>]...] [--drop-md [--keep-md <pattern>]...] [--dry-run]";
 
 /** Whether Rel (a path relative to the tree) is in the project's Resources folder or an embedded package's
  * (Packages/<name>/Resources), any case: such a file is the program's data and is packed as it is. */
@@ -243,7 +275,7 @@ async function main() {
   try {
     opts = parseArgs({
       allowPositionals: true,
-      options: { "keep-lines": { type: "boolean", default: false }, "drop-md": { type: "boolean", default: false }, "keep-md": { type: "string", multiple: true, default: [] }, "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
+      options: { "keep-lines": { type: "boolean", default: false }, banner: { type: "string" }, "no-banner": { type: "string", multiple: true, default: [] }, "drop-md": { type: "boolean", default: false }, "keep-md": { type: "string", multiple: true, default: [] }, "dry-run": { type: "boolean", default: false }, help: { type: "boolean", short: "h" } },
     });
   } catch (e) {
     console.error(`${e.message}\n${USAGE}`);
@@ -256,6 +288,23 @@ async function main() {
   if (opts.values.help) {
     console.log(`${USAGE}\nExit codes: 0 packed, 1 a check or the pack failed (nothing written), 2 a command-line mistake, an unreadable tree or project, or the input and the out path the same file.`);
     return 0;
+  }
+  if (opts.values.banner !== undefined && opts.values["keep-lines"]) {
+    console.error(`pack-stripped: --banner moves every line, so it is not taken with --keep-lines\n${USAGE}`);
+    return 2;
+  }
+  if (opts.values["no-banner"].length && opts.values.banner === undefined) {
+    console.error(`pack-stripped: --no-banner needs --banner\n${USAGE}`);
+    return 2;
+  }
+  let banner = null;
+  if (opts.values.banner !== undefined) {
+    try {
+      banner = bannerLines(readFileSync(opts.values.banner, "utf8"));
+    } catch (e) {
+      console.error(`pack-stripped: --banner ${opts.values.banner}: ${e.message}`);
+      return 2;
+    }
   }
   if (opts.positionals.length !== 2) {
     console.error(USAGE);
@@ -309,9 +358,15 @@ async function main() {
     }
     let r;
     try {
-      r = stripTree(tree, { keepLines: opts.values["keep-lines"] });
+      r = stripTree(tree, { keepLines: opts.values["keep-lines"], banner, noBanner: opts.values["no-banner"] });
     } catch (e) {
       console.error(`pack-stripped: cannot read the tree: ${e.message}`);
+      return 2;
+    }
+    // a path that names no file would leave the notice on one that is not to have it
+    const missing = opts.values["no-banner"].filter((p) => !existsSync(path.join(tree, p)));
+    if (missing.length) {
+      console.error(`pack-stripped: --no-banner names no file of the project: ${missing.join(", ")}`);
       return 2;
     }
     if (r.failures.length) {
@@ -325,7 +380,7 @@ async function main() {
     const kept = md.filter((rel) => keepsMarkdown(rel, opts.values["keep-md"]));
     const dropped = md.filter((rel) => !kept.includes(rel));
     const list = (xs) => (xs.length ? ` (${xs.join(", ")})` : "");
-    const summary = `pack-stripped: ${r.files} of ${r.sources} source files stripped, ${r.comments} comments, ${r.linesRemoved} lines removed, ${r.before} -> ${r.after} bytes${opts.values["drop-md"] ? `; ${dropped.length} .md file(s) left out${list(dropped)}; ${kept.length} kept${list(kept)}` : ""}`;
+    const summary = `pack-stripped: ${r.files} of ${r.sources} source files stripped, ${r.comments} comments, ${r.linesRemoved} lines removed, ${r.before} -> ${r.after} bytes${banner ? `; the banner in ${r.banners}` : ""}${opts.values["drop-md"] ? `; ${dropped.length} .md file(s) left out${list(dropped)}; ${kept.length} kept${list(kept)}` : ""}`;
     if (opts.values["dry-run"]) {
       console.log(`${summary}; dry run, nothing written`);
       return 0;

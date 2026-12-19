@@ -1,0 +1,8 @@
+Module Entry
+
+    Public Sub Main()
+        Dim f As ChildBlue
+        Set f = New ChildBlue
+    End Sub
+
+End Module

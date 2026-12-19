@@ -1,0 +1,70 @@
+' A user control whose property Choice has a list of its own in the property sheet, through COM's
+' IPerPropertyBrowsing: the designer's drop-down request (-6) has nothing to list for any other control here.
+Module ListMemory
+    Public Declare PtrSafe Function CoTaskMemAlloc Lib "ole32" (ByVal cb As LongPtr) As LongPtr
+    Public Declare PtrSafe Function SHStrDupW Lib "shlwapi" (ByVal psz As LongPtr, ByRef ppwsz As LongPtr) As Long
+    Public Declare PtrSafe Function SysAllocString Lib "oleaut32" (ByVal psz As LongPtr) As LongPtr
+    Public Declare PtrSafe Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
+
+    Public Type CountedArray
+        cElems As Long
+        pElems As LongPtr
+    End Type
+End Module
+
+' Subs, not [PreserveSig] functions: a class cannot implement those (the docs repo's bugs/preservesig-implements)
+[InterfaceId("376BD3AA-3845-101B-84ED-08002B2EC713")]
+[OleAutomation(False)]
+Interface IPerPropertyBrowsing Extends stdole.IUnknown
+    Sub GetDisplayString(ByVal DispId As Long, ByRef DisplayName As LongPtr)
+    Sub MapPropertyToPage(ByVal DispId As Long, ByVal PageClsid As LongPtr)
+    Sub GetPredefinedStrings(ByVal DispId As Long, ByRef Strings As CountedArray, ByRef Cookies As CountedArray)
+    Sub GetPredefinedValue(ByVal DispId As Long, ByVal Cookie As Long, ByRef Value As Variant)
+End Interface
+
+[FormDesignerId("EAEAEAEA-EAEA-EAEA-EAEA-EAEAEAEAEA21")]
+[ClassId("EAEAEAEA-EAEA-EAEA-EAEA-EAEAEAEAEA20")]
+[InterfaceId("EAEAEAEA-EAEA-EAEA-EAEA-EAEAEAEAEA22")]
+[EventInterfaceId("EAEAEAEA-EAEA-EAEA-EAEA-EAEAEAEAEA23")]
+[COMControl]
+Public Class ListControl
+    Implements IPerPropertyBrowsing
+
+    Private mChoice As Long
+
+    Public Property Get Choice() As Long
+        Return mChoice
+    End Property
+    Public Property Let Choice(ByVal Value As Long)
+        mChoice = Value
+        PropertyChanged "Choice"
+    End Property
+
+    Private Sub IPerPropertyBrowsing_GetDisplayString(ByVal DispId As Long, ByRef DisplayName As LongPtr)
+        DisplayName = SysAllocString(StrPtr("choice " & CStr(mChoice)))
+    End Sub
+
+    Private Sub IPerPropertyBrowsing_MapPropertyToPage(ByVal DispId As Long, ByVal PageClsid As LongPtr)
+        Err.Raise &H80040204 ' PERPROP_E_NOPAGEAVAILABLE
+    End Sub
+
+    ' Three names for every property, with the cookies 10, 20 and 30
+    Private Sub IPerPropertyBrowsing_GetPredefinedStrings(ByVal DispId As Long, ByRef Strings As CountedArray, ByRef Cookies As CountedArray)
+        Dim names() As String = Split("First,Second,Third", ",")
+        Dim i As Long, text As LongPtr, cookie As Long
+        Strings.cElems = 3
+        Strings.pElems = CoTaskMemAlloc(3 * LenB(text))
+        Cookies.cElems = 3
+        Cookies.pElems = CoTaskMemAlloc(3 * 4)
+        For i = 0 To 2
+            SHStrDupW StrPtr(names(i)), text
+            CopyMemory Strings.pElems + i * LenB(text), VarPtr(text), LenB(text)
+            cookie = (i + 1) * 10
+            CopyMemory Cookies.pElems + i * 4, VarPtr(cookie), 4
+        Next
+    End Sub
+
+    Private Sub IPerPropertyBrowsing_GetPredefinedValue(ByVal DispId As Long, ByVal Cookie As Long, ByRef Value As Variant)
+        Value = Cookie
+    End Sub
+End Class

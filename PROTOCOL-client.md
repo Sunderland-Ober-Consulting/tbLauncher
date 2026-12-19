@@ -163,7 +163,7 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 15 | RequestImportProjectFolder | UTF-8 path | same text (empty payload = failure) |
 | 38 | RequestLoadProjectForImport | UTF-8 path | text; JSON is the part after the last `###!###` (on 1055 with code -5 for a `.vbp`, which the page ignores; PROTOCOL-verified 13) |
 | 13 | RequestImportFile | `request2(a=source path, b=destination uri)` | code 0, `i32 1` |
-| 14 | RequestExportProject | `request1a(i32, path)` | - |
+| 14 | RequestExportProject | `request1a(i32 project.exportVerbose, path)` | code 0, empty, before the files are written (PROTOCOL-verified 13) |
 | 23 | RequestExportFile | `request2a(i32, 0, a=item path, b=folder)` | code 0 at once; the file goes to b + name with no separator (PROTOCOL-verified 13) |
 | 9 | RequestShutdown | - (no call site in main.js) | none: the compiler exits (PROTOCOL-verified 13) |
 | 10 | RequestWaitForSaveProjectCompletion | no call site | none (PROTOCOL-verified 13) |
@@ -308,7 +308,7 @@ From a static read of main.js; run35 to run37 confirm every row a scenario reach
 4. **`RequestProvidePackageFileData` payload type**: base64 text vs raw bytes depends on what the native `GetPackageData` returns (ArrayBuffer / array / string branches in `GetPackageFileData`); the capture (base64) shows the string branch for that host.
 5. `ReverseRequestSaveInMemoryProject` payload `i32` and `ReverseRequestProjectIsDirtyState` are read/ignored; their meaning is unknown. Opcodes 9, 10, 16 and 21 have no call site in `main.js` (21 has no constant).
 6. `RequestLoadProjectFromMemory` second argument layout (`o ? o : t ? t : ""`) is a path-or-name string; not verified against the server.
-7. `liveBackup` (port 5 in the `RequestInitialize` response): the IDE never connects; `liveBackupWorker.js` is a 0-byte file. Protocol unknown from JS. On BETA 1055 a connection is accepted, and each frame sent gets one binary frame back, one of them the whole in-memory project (PROTOCOL-verified 13); what the requests mean is not known.
+7. `liveBackup` (port 5 in the `RequestInitialize` response): the IDE never connects; `liveBackupWorker.js` is a 0-byte file. Protocol unknown from JS. On BETA 1055 a connection is accepted; its frames are the root channel's, and op 0 answers the whole in-memory project (PROTOCOL-verified 13).
 
 Settled by captures since: question 2 (both JSON channels also take binary frames, and the designer's requests are text; PROTOCOL-verified 13), question 3 (the entries are the names of the install's `packages\` sub-folders, and the leading `.` of VBA's and VBRUN's is in their folder names), and question 5 for opcodes 9 and 16 (the compiler exits) and 10 and 21 (no answer). On BETA 1055 the designer's per-control picture request and its cancellation (2.5) were not sent: the page sends them only outside full-form mode, which the first `-1` snapshot ends, and a resync sends `-2` again instead.
 8. `websocketWorker.js` (1,422 bytes) is not referenced by any IDE file. It speaks to `ws://localhost:<port>/<key>/<channel>` itself, **sends JSON text (`JSON.stringify`) and expects binary frames containing plain UTF-8 JSON** (no `-1381654` batch support). It is a vestigial or older path; it confirms the JSON-channel format but not that anything uses it.

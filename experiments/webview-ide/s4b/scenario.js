@@ -46,6 +46,11 @@
 //   start   (contract 46) no project at first, then Open Project of <out>/also, which lacks LAA: one compiler
 //   dialog  (contract 46, with --real-dialogs) a native dialog asked for with no answer queued answers "", at once
 //   packages  (contract 46) the user packages' settings as the page holds them, to <out>/packages.json
+//   lbproto  (protocol work) the liveBackup channel's framing: ids, opcodes and short frames, each with a fence behind it
+//   exportv  (protocol work) 14 ExportProject plain and verbose, with the path's end as the page writes it and without
+//   silent  (protocol work) the root requests that go unanswered, beside opcodes with no name
+//   ippb    (protocol work) on projects/form-ocx: each ActiveX control of the toolbox added, and -6 for its marked properties
+//   desclose  (protocol work) the designer closed (-7), then asked again
 //   llvmstop  (protocol work) 44 TerminateLlvmCacheServer, with the server of wv-job.mjs's --cache-lease running, then
 //           again with it gone
 // Nothing here waits for silence: each wait is for the event or the page's state that proves the point, and its limit
@@ -346,8 +351,8 @@ if (scenario === 'build') {
   await ask('39 ReadFileDirect (project/Sources/NoSuch.twin)', `${W}.request1(RequestReadFileDirect, g_CurrentProjectName + "/Sources/NoSuch.twin", ans)`);
   await ask('42 CreateProcessAndWait (cmd /c echo)', `${W}.request1(RequestCreateProcessAndWait, "cmd.exe /c echo proto42", ans)`);
   await ask('42 CreateProcessAndWait (exit code 3)', `${W}.request1(RequestCreateProcessAndWait, "cmd.exe /c echo err1>&2 & exit 3", ans)`);
-  await ask('14 ExportProject (v2)', `${W}.request1a(RequestExportProject, 1, ${JSON.stringify(`${outDir}\\export-v2`)}, ans)`);
-  await ask('14 ExportProject (v1)', `${W}.request1a(RequestExportProject, 0, ${JSON.stringify(`${outDir}\\export-v1`)}, ans)`);
+  await ask('14 ExportProject (i=1, verbose)', `${W}.request1a(RequestExportProject, 1, ${JSON.stringify(`${outDir}\\export-v2`)}, ans)`);
+  await ask('14 ExportProject (i=0)', `${W}.request1a(RequestExportProject, 0, ${JSON.stringify(`${outDir}\\export-v1`)}, ans)`);
   await ask('43 CreateFusionExe', `${W}.request0(RequestCreateFusionExe, ans)`);
   // the answer comes at once; the save is done when push 237 (SaveProjectCompleted) comes, if it comes for a Save As
   const saveSince = tb.seq();
@@ -770,6 +775,188 @@ if (scenario === 'build') {
   })`);
   await tb.log(`liveBackup: ${JSON.stringify(r)} at ${ms()}`);
   await flush();
+} else if (scenario === 'lbproto') {
+  // The liveBackup channel's framing (protocol work): is it the root and fs channels' own, u8 op, i32 id, body, answered
+  // i32 id, i32 code, payload? Each probe is followed by a fence, op 0 with an id of its own, whose answer (the project)
+  // ends the probe: what came before it is the probe's. A probe that closes the socket is logged and the next opens a new one.
+  await ready();
+  await page(`(() => {
+    const L = window.__lb = { got: [], ws: null, closed: null };
+    L.open = () => new Promise((done, fail) => {
+      const ws = L.ws = new WebSocket("ws://localhost:" + root.liveBackupPort + "/" + compilerPassKey + "/liveBackup");
+      ws.binaryType = "arraybuffer"; L.closed = null;
+      ws.onopen = () => done(true); ws.onerror = () => fail(new Error("liveBackup: no connection"));
+      ws.onclose = (e) => { L.closed = e.code; };
+      ws.onmessage = (m) => L.got.push(typeof m.data === "string" ? { text: m.data } : new Uint8Array(m.data));
+    });
+    L.req = (op, id, body = []) => { const b = new Uint8Array(5 + body.length); b[0] = op; new DataView(b.buffer).setInt32(1, id, true); b.set(body, 5); return b; };
+    L.show = (f) => { if (f.text !== undefined) return "text " + f.text.slice(0, 80);
+      const v = new DataView(f.buffer); let h = 0; for (const x of f) h = (h * 31 + x) >>> 0;
+      return { bytes: f.length, id: f.length >= 4 ? v.getInt32(0, true) : null, code: f.length >= 8 ? v.getInt32(4, true) : null, head: [...f.slice(8, 24)].map((x) => x.toString(16).padStart(2, "0")).join(" "), hash: h }; };
+    L.fence = 0x70000000;
+    L.probe = async (data) => {
+      if (!L.ws || L.ws.readyState !== 1) await L.open();
+      const from = L.got.length; const id = ++L.fence;
+      L.ws.send(data); L.ws.send(L.req(0, id));
+      const isFence = (f) => f.length >= 4 && new DataView(f.buffer).getInt32(0, true) === id;
+      for (let i = 0; i < 150; i++) {
+        if (L.got.slice(from).some(isFence) || L.closed !== null) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const got = L.got.slice(from);
+      return { answers: got.filter((f) => !isFence(f)).map(L.show), fence: got.filter(isFence).map(L.show), closed: L.closed };
+    };
+  })()`);
+  const probe = async (what, js) => {
+    const r = await page(`window.__lb.probe(${js})`);
+    await tb.log(`lb ${what}: ${JSON.stringify(r)} at ${ms()}`);
+    return r;
+  };
+  const R = 'window.__lb.req';
+  await probe('op 0 id 0x11223344', `${R}(0, 0x11223344)`);
+  await probe('op 0 id -2', `${R}(0, -2)`);
+  await probe('op 0 id 5 + i32 0', `${R}(0, 5, [0, 0, 0, 0])`);
+  await probe('op 0 id 6 + i32 1', `${R}(0, 6, [1, 0, 0, 0])`);
+  await probe('op 0 id 7 + 12 x ff', `${R}(0, 7, Array(12).fill(255))`);
+  for (const op of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 32, 64, 120, 128, 255]) await probe(`op ${op} id ${1000 + op}`, `${R}(${op}, ${1000 + op})`);
+  // the project after an edit in the page's memory: is the answer the live project, or the one loaded?
+  const mem = (what) => page(`new Promise((done) => { const end = setTimeout(() => done("no answer in 15 s"), 15000);
+    root.webSocket.request0(RequestInMemoryFileSystemBase64, (c, p) => { clearTimeout(end); const b = new Uint8Array(p ?? new ArrayBuffer(0));
+      let h = 0, n = 0, head = ""; try { const s = atob(new TextDecoder().decode(b)); n = s.length; for (let i = 0; i < n; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; head = [...s.slice(0, 16)].map((x) => x.charCodeAt(0).toString(16).padStart(2, "0")).join(" "); } catch (e) { head = String(e); }
+      done({ code: c, bytes: b.length, decoded: n, hash: h, head }); }); })`).then((r) => tb.log(`root 41 ${what}: ${JSON.stringify(r)} at ${ms()}`));
+  await mem('before the edit');
+  const before = tb.seq();
+  await page(await tb.readFile(W + '/edit-round.js'));
+  await until('the edit round settled', (m) => m.event === 'settled', before);
+  await mem('after the edit');
+  await probe('op 0 id 8 after an edit', `${R}(0, 8)`);
+  // frames shorter than a header, last: they are the ones that may upset the reader
+  for (const n of [4, 3, 1]) await probe(`${n} bytes of 01`, `new Uint8Array(${n}).fill(1)`);
+  await probe('text "x"', '"x"');
+  await flush();
+} else if (scenario === 'exportv') {
+  // 14 ExportProject's i (protocol work): the page sends project.exportVerbose there (exportProjectTo), not
+  // exportPathIsV2. Each export goes to a folder of its own, with the path's end as the page writes it
+  // ("<folder>\<name>\") and without; a fence (42 of "cmd /c exit 7") follows the Settings file or the 8 s limit. Logged: the
+  // answer, the root pushes and console lines until then, and when the file came.
+  await ready();
+  const outDir = tb.out.replace(/\//g, '\\');
+  const name = await page('g_CurrentProjectName');
+  const lines = () => page(`${CONSOLE}.lines`);
+  const steps = [['verbose, as the page', 1, 'a1', true], ['plain, as the page', 0, 'a0', true], ['verbose, no end', 1, 'b1', false], ['plain, no end', 0, 'b0', false], ['verbose again, as the page', 1, 'c1', true]];
+  for (const [what, i, dir, end] of steps) {
+    const since = tb.seq();
+    const had = (await lines()).length;
+    const t = Date.now();
+    const target = end ? `${outDir}\\${dir}\\${name}\\` : `${outDir}\\${dir}`;
+    const ans = await page(`new Promise((done) => { const end = setTimeout(() => done("no answer in 15 s"), 15000);
+      root.webSocket.request1a(RequestExportProject, ${i}, ${JSON.stringify(target)}, (c, p) => { clearTimeout(end); done({ code: c, bytes: p ? p.byteLength : 0 }); }); })`);
+    const places = [`${dir}/${name}/Settings`, `${dir}/Settings`, `${dir}/${name}/${name}/Settings`];
+    const at = await tb.poll(async () => {
+      for (const p of places) if (await tb.readFile(`${tb.out}/${p}`).then(() => true, () => false)) return p;
+      return null;
+    }, { timeout: 8000, interval: 100 });
+    const took = Date.now() - t;
+    const fence = await page(`new Promise((done) => { const end = setTimeout(() => done("no answer in 15 s"), 15000);
+      root.webSocket.request1(RequestCreateProcessAndWait, "cmd.exe /c exit 7", (c) => { clearTimeout(end); done(c); }); })`);
+    await flush();
+    const pushes = tb.events(since).filter((m) => m.event === 'ev' && /root push /.test(text(m)) && !/push Process/.test(text(m))).map(text);
+    await tb.log(`export ${what} (i=${i}): ${JSON.stringify(ans)}; Settings ${at ? `at ${at}, ${took} ms` : 'not there in 8 s'}; fence ${JSON.stringify(fence)}; pushes ${JSON.stringify(pushes)}; console ${JSON.stringify((await lines()).slice(had))}; progress box ${JSON.stringify(await page('[...document.querySelectorAll(".modalDialogContainer")].map((m) => m.innerText.slice(0, 200))'))}`);
+  }
+  // two at once, verbose then plain, as the root scenario sent them on 2026-12-12, when only the plain one was seen to write
+  const had = (await lines()).length;
+  const ans = await page(`Promise.all([[1, "d1"], [0, "d0"]].map(([i, d]) => new Promise((done) => root.webSocket.request1a(RequestExportProject, i, ${JSON.stringify(outDir + '\\')} + d, (c) => done(c)))))`);
+  const has = (d) => tb.readFile(`${tb.out}/${d}/Settings`).then(() => true, () => false);
+  await tb.poll(async () => ((await has('d1')) && (await has('d0')) ? true : null), { timeout: 8000, interval: 100 });
+  await flush();
+  await tb.log(`export two at once: ${JSON.stringify(ans)}; d1 ${await has('d1')}, d0 ${await has('d0')}; console ${JSON.stringify((await lines()).slice(had).filter((l) => !/DONE:/.test(l)))}`);
+} else if (scenario === 'silent') {
+  // The root requests that go unanswered (protocol work), beside opcodes no page has a name for: each sent with a
+  // callback, then 32, which always answers; every answer that has come is logged once more at the end, after a
+  // second fence, since 11's answer comes after the 32 behind it. A close of the socket ends the run.
+  const current = await ready();
+  await page(`(() => { window.__s = {}; window.__sc = null; const ws = root.webSocket.socket ?? root.webSocket.ws; ws?.addEventListener("close", (e) => { window.__sc = e.code; }); })()`);
+  const fence = () => page(`new Promise((done) => { const end = setTimeout(() => done("no answer in 10 s"), 10000); root.webSocket.request0(RequestAddinsStateList, (c) => { clearTimeout(end); done(c); }); })`);
+  const cb = (k) => `(c, p) => { window.__s[${JSON.stringify(k)}] = { code: c, bytes: p ? p.byteLength : 0 }; }`;
+  const steps = [
+    ['34 "light"', (k) => `root.webSocket.request1(34, "light", ${cb(k)})`],
+    ['34 "dark"', (k) => `root.webSocket.request1(34, "dark", ${cb(k)})`],
+    ['25 (0, "")', (k) => `root.webSocket.request1a(25, 0, "", ${cb(k)})`],
+    ['20', (k) => `root.webSocket.request0(20, ${cb(k)})`],
+    ['19 (1, "")', (k) => `root.webSocket.request1a(19, 1, "", ${cb(k)})`],
+    ['26 (0, "123456")', (k) => `root.webSocket.request1a(26, 0, "123456", ${cb(k)})`],
+    ['29 (0, "123456")', (k) => `root.webSocket.request1a(29, 0, "123456", ${cb(k)})`],
+    ['21', (k) => `root.webSocket.request0(21, ${cb(k)})`],
+    ...[47, 48, 60, 100, 127, 200].map((op) => [`${op} (no name)`, (k) => `root.webSocket.request0(${op}, ${cb(k)})`]),
+  ];
+  for (const [k, js] of steps) {
+    await page(js(k));
+    const f = await fence();
+    await tb.log(`silent ${k}: ${JSON.stringify(await page(`window.__s[${JSON.stringify(k)}] ?? null`))}; 32 behind it ${JSON.stringify(f)}; socket closed ${JSON.stringify(await page('window.__sc'))} at ${ms()}`);
+    if (f !== 0) break;
+  }
+  await fence();
+  await tb.log(`silent, every answer in the end: ${JSON.stringify(await page('window.__s'))}`);
+  await tb.log(`the compiler ${current.pid}: ${tb.events().some((m) => m.event === 'compilerEnded' && m.pid === current.pid) ? 'ended' : 'still running'}`);
+  await flush();
+} else if (scenario === 'ippb' || scenario === 'desclose') {
+  // The designer channel (protocol work). ippb, on projects/form-ocx: an ActiveX control added (-4) from each of the
+  // toolbox's entries; the properties its snapshot marks with __ippbDispId_ are the ones the page gives a drop-down
+  // list, and -6 is asked for each. desclose, on the form project: -6, then -7 as the page sends it when the tab
+  // closes, then -6 and -2 for the same designer: what still answers after the close, and whether -7 is answered.
+  await ready();
+  await page(await pageScript('open-file.js', /__FILE__/g, 'ChildBlue.tbform').then((js) => js.replace(/await sleep\(3000\);/, '')));
+  if (!(await tb.poll(() => page(`(() => { const g = getCurrentFormEditorGlobals(); return !!g && g.isInFullFormMode && !g.outstandingSerializationRequests && !g.pendingChangesCount; })()`), { timeout: 30000, interval: 50 }))) throw new Error(`${scenario}: the form was not drawn within 30 s`);
+  await page(`(() => {
+    const g = getCurrentFormEditorGlobals();
+    const D = window.__d = { g, ws: g.exampleSocket, id: g.uniqueFormDesignerId, got: [], n: 9000, sent: [] };
+    D.ws.addEventListener("message", (m) => { if (m.data instanceof ArrayBuffer) { const v = new DataView(m.data); D.got.push({ lead: v.getInt32(0, true), json: new TextDecoder().decode(new Uint8Array(m.data, 4)) }); } });
+    D.send = (op, body) => D.ws.send(D.id + "/-1/" + op + "/FORMJSON/0/" + body, g);
+    D.wait = async (from, pred, limit) => { for (let i = 0; i < limit / 20; i++) { const f = D.got.slice(from).find(pred); if (f) return f; await new Promise((r) => setTimeout(r, 20)); } return null; };
+    D.list = async (controls, propertyName, dispID, limit = 8000) => { const requestID = ++D.n; const from = D.got.length;
+      D.send(-6, JSON.stringify({ requestID, controls, propertyName, dispID }));
+      const f = await D.wait(from, (f) => f.lead === -3 && JSON.parse(f.json).requestID === requestID, limit); return f ? JSON.parse(f.json).results : "no answer in " + limit + " ms"; };
+  })()`);
+  if (scenario === 'ippb') {
+    const tools = await page(`[...document.querySelectorAll(".toolboxItemOuter")].filter((t) => t.clsid && t.controlTypePackage).filter((t) => t.toolInfo?.isActiveXIcon || !/^(VB|WinNativeCommonCtls)$/.test(t.controlTypePackage)).map((t) => ({ clsid: t.clsid, type: t.controlType, pkg: t.controlTypePackage }))`);
+    // the project's own control last: it has the list
+    const seen = [...new Map(tools.map((t) => [t.clsid, t])).values()].sort((a, b) => (a.pkg === 'FormOcx') - (b.pkg === 'FormOcx'));
+    await tb.log(`toolbox: ${JSON.stringify(seen.map((t) => `${t.pkg}.${t.type}`))}`);
+    let k = 0;
+    for (const t of seen) {
+      const r = await page(`(async () => { const D = window.__d; const from = D.got.length;
+        D.send(-4, ${JSON.stringify(JSON.stringify([{ controlName: `Probe${++k}`, containerControlId: 0, controlType: t.type, controlClsid: t.clsid, controlPackage: t.pkg, Left: 10, Top: 10, Width: 80, Height: 40, tabIndex: 10 + k }]))});
+        D.g.pendingChangesCount = (D.g.pendingChangesCount ?? 0) + 1;
+        const f = await D.wait(from, (f) => f.lead === -2, 4000);
+        if (!f) return "no answer in 4 s";
+        const out = [];
+        for (const e of JSON.parse(f.json)) { let p = e.serialization ?? {}; if (typeof p === "string") { try { p = JSON.parse(p); } catch { p = {}; } } if (Array.isArray(p)) p = p[0] ?? {};
+          out.push({ name: e.name, id: e.controlID, keys: Object.keys(p).length, marked: Object.keys(p).filter((x) => x.startsWith("__ippbDispId_")).map((x) => [x.slice(13), p[x], p["__editor_" + x.slice(13)], p["__customDesigner_" + x.slice(13)], p[x.slice(13)]]) }); }
+        return out; })()`);
+      await tb.log(`ippb ${t.pkg}.${t.type}: ${JSON.stringify(r)} at ${ms()}`);
+      // a control that ends the compiler ends the scenario's use: the next ones would wait on a dead socket
+      if (typeof r === 'string') { if (await page('window.__d.ws.readyState !== 1')) throw new Error(`ippb: the designer's socket closed at ${t.type}`); continue; }
+      for (const e of r) for (const [prop, dispID] of e.marked.slice(0, 12)) await tb.log(`ippb -6 ${t.type}.${prop} (${dispID}): ${JSON.stringify(await page(`window.__d.list([${e.id}], ${JSON.stringify(prop)}, ${JSON.stringify(dispID)})`))}`);
+      // a choice sent back as the page sends it: the cookie as the value, with nothing that says it came from a list
+      const own = t.pkg === 'FormOcx' && r[0];
+      if (own) await tb.log(`ippb -3 Choice = the cookie 20: ${JSON.stringify(await page(`(async () => { const D = window.__d; const from = D.got.length;
+        D.g.pendingChangesCount = (D.g.pendingChangesCount ?? 0) + 1;
+        D.send(-3, JSON.stringify([{ controlID: ${own.id}, propertyName: "Choice", value: 20 }, ${own.id}]));
+        const f = await D.wait(from, (f) => f.lead === -2, 4000); if (!f) return "no answer in 4 s";
+        return JSON.parse(f.json).map((e) => ({ name: e.name, Choice: e.serialization?.Choice, editor: e.serialization?.__editor_Choice })); })()`))}`);
+    }
+  } else {
+    const list = () => page(`window.__d.list([0], "BorderStyle", 0, 3000)`);
+    await tb.log(`desclose -6 before the close: ${JSON.stringify(await list())}`);
+    const from = await page('window.__d.got.length');
+    await tb.ide.closeTabs({ discard: true });
+    await tb.log(`desclose -6 after -7: ${JSON.stringify(await list())}; socket readyState ${await page('window.__d.ws.readyState')}; frames since -7 ${JSON.stringify(await page(`window.__d.got.slice(${from}).map((f) => f.lead)`))} at ${ms()}`);
+    // the file opened again: its designer is drawn anew, on which socket
+    await page(await pageScript('open-file.js', /__FILE__/g, 'ChildBlue.tbform').then((js) => js.replace(/await sleep\(3000\);/, '')));
+    const again = await tb.poll(() => page(`(() => { const g = getCurrentFormEditorGlobals(); return !!g && g !== window.__d.g && g.isInFullFormMode && !g.outstandingSerializationRequests; })()`), { timeout: 15000, interval: 50 });
+    await tb.log(`desclose opened again: ${again ? JSON.stringify(await page('(() => { const g = getCurrentFormEditorGlobals(); return { sameId: g.uniqueFormDesignerId === window.__d.id, sameSocket: g.exampleSocket === window.__d.ws, id: g.uniqueFormDesignerId }; })()')) : 'not drawn in 15 s'}`);
+  }
+  await flush();
 } else if (scenario === 'dot') {
   // The repeated didChangeV2 after a "." keystroke (PROTOCOL-verified.md section 8): Clean.twin opened, a new line in
   // Add, "Debug." typed as real keys. The page records each content change of the model (its versionId and edits)
@@ -968,6 +1155,9 @@ if (scenario === 'build') {
     const said = seen.filter((m) => m.event === 'ev' && REFUSED.test(text(m))).length;
     const flags = await page('({ dep: liveDEPOption, laa: liveLAAOption })');
     await tb.log(`${what}: ${started} compiler(s), ${said} refused, flags ${JSON.stringify(flags)}`);
+    // the page's empty code editor is hidden, as the shipped IDE's is once a compiler has refused the project (46.1)
+    const hidden = await tb.poll(() => page('!!editor && !openEditors.selectedEditorNode && codePanelMainInnerMonacoContainer.classList.contains("hide")'), { timeout: 5000, interval: 100 });
+    if (!hidden) throw new Error(`variant: ${what}: the empty code editor shows`);
     if (started !== compilers || said !== refused || flags.dep || flags.laa !== laa) throw new Error(`variant: ${what}: ${compilers} compiler(s), ${refused} refused and LAA ${laa} wanted`);
   }
   const own = await (async () => { await ready(); return page('projectFilePath'); })();

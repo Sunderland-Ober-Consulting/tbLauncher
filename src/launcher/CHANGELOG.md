@@ -7,6 +7,17 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 46.1 (contract 46), 2026-12-19
+
+### Fixed
+
+- `tblaunch ide` showed an empty code editor, with a line number 1, after it opened a project with no file open. The pane
+  is blank again, as in the shipped IDE. It came with 46.0.
+
+### Added
+
+- The project holds its licence, `LICENCE.md` (MIT), and tblaunch's own source files start with a copyright notice.
+
 ## 46.0 (contract 46), 2026-12-19
 
 ### Faster

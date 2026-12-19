@@ -1,0 +1,111 @@
+{
+	"configuration.inherits": "Defaults",
+	"project.appTitle": "FormOcx",
+	"project.buildPath": "${SourcePath}\\Build\\${ProjectName}_${Architecture}.${FileExtension}",
+	"project.buildType": "Standard EXE",
+	"project.description": "The form project with five ActiveX control libraries referenced (protocol work: a property's drop-down list)",
+	"project.exportPathIsV2": true,
+	"project.id": "{8D0F6B1C-5E3A-4C7B-9A21-3F6D1E4B7C02}",
+	"project.name": "FormOcx",
+	"project.optionExplicit": true,
+	"project.references": [
+		{
+			"id": "{00020430-0000-0000-C000-000000000046}",
+			"lcid": 0,
+			"name": "OLE Automation",
+			"path32": "C:\\Windows\\SysWOW64\\stdole2.tlb",
+			"path64": "C:\\Windows\\System32\\stdole2.tlb",
+			"symbolId": "stdole",
+			"versionMajor": 2,
+			"versionMinor": 0
+		},
+		{
+			"id": "{F50B82D0-DCAB-43FE-9631-11959D4A4728}",
+			"isCompilerPackage": true,
+			"licence": "MIT",
+			"name": "[COMPILER PACKAGE] twinBASIC - VB Compatibility Package (Forms)",
+			"path32": "",
+			"path64": "",
+			"publisher": "TWINBASIC-COMPILER",
+			"symbolId": "VB",
+			"versionBuild": 0,
+			"versionMajor": 0,
+			"versionMinor": 0,
+			"versionRevision": 31
+		},
+		{
+			"id": "{C192FB39-64CA-4D9B-B477-A5502F48EFCC}",
+			"isCompilerPackage": true,
+			"licence": "MIT",
+			"name": "[COMPILER PACKAGE] twinBASIC - App global class object",
+			"path32": "",
+			"path64": "",
+			"publisher": "TWINBASIC-COMPILER",
+			"symbolId": "AppGlobalClassProject",
+			"versionBuild": 0,
+			"versionMajor": 1,
+			"versionMinor": 0,
+			"versionRevision": 0
+		},
+		{
+			"fusionMode": "fusionAllTo32",
+			"id": "{831FDD16-0C5C-11D2-A9FC-0000F8754DA1}",
+			"lcid": 0,
+			"name": "Microsoft Windows Common Controls 6.0 (SP6)",
+			"path32": "C:\\WINDOWS\\SysWow64\\mscomctl.ocx",
+			"path64": "",
+			"versionMajor": 2,
+			"versionMinor": 1
+		},
+		{
+			"fusionMode": "fusionAllTo32",
+			"id": "{86CF1D34-0C5F-11D2-A9FC-0000F8754DA1}",
+			"lcid": 0,
+			"name": "Microsoft Windows Common Controls-2 6.0 (SP6)",
+			"path32": "C:\\WINDOWS\\SysWow64\\MSCOMCT2.OCX",
+			"path64": "",
+			"versionMajor": 2,
+			"versionMinor": 0
+		},
+		{
+			"fusionMode": "fusionAllTo32",
+			"id": "{3B7C8863-D78F-101B-B9B5-04021C009402}",
+			"lcid": 0,
+			"name": "Microsoft Rich Textbox Control 6.0 (SP6)",
+			"path32": "C:\\WINDOWS\\SysWow64\\richtx32.ocx",
+			"path64": "",
+			"versionMajor": 1,
+			"versionMinor": 2
+		},
+		{
+			"fusionMode": "fusionAllTo32",
+			"id": "{BDC217C8-ED16-11CD-956C-0000C04E4C0A}",
+			"lcid": 0,
+			"name": "Microsoft Tabbed Dialog Control 6.0 (SP6)",
+			"path32": "C:\\WINDOWS\\SysWow64\\tabctl32.ocx",
+			"path64": "",
+			"versionMajor": 1,
+			"versionMinor": 1
+		},
+		{
+			"fusionMode": "fusionAllTo32",
+			"id": "{5E9E78A0-531B-11CF-91F6-C2863C385E30}",
+			"lcid": 0,
+			"name": "Microsoft FlexGrid Control 6.0 (SP6)",
+			"path32": "C:\\WINDOWS\\SysWow64\\msflxgrd.ocx",
+			"path64": "",
+			"versionMajor": 1,
+			"versionMinor": 0
+		}
+	],
+	"project.settingsVersion": 1,
+	"project.startupObject": "Sub Main",
+	"project.warnings": {
+		"errors": [],
+		"hints": [],
+		"ignored": [],
+		"info": [],
+		"warnings": []
+	},
+	"runtime.useUnicodeStandardLibrary": true
+}

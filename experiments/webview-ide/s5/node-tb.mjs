@@ -2,7 +2,8 @@
 // SHIPPED IDE, twinBASIC.exe with no project or with --project's, opened by the docs repo's launchIde on a private
 // desktop as scripts/shoot_docs.mjs opens it (its flags, a private APPDATA, TEMP and profile, the browser arguments
 // --force-device-scale-factor=1 --disable-lcd-text), with `tb` given over the remote-debugging port. What the two
-// hosts give for one script is then compared (s5/png-diff.mjs).
+// hosts give for one script is then compared (s5/png-diff.mjs). LR_BROWSER_ARGS in the environment is added to the
+// browser arguments (jobs/gpu-probe.job.json), as run-tbide.mjs does for tblaunch.
 //   node experiments/webview-ide/s5/node-tb.mjs <script.js> --out <dir> [--read <dir>]... [--project <file>]
 //        [--ide <twinBASIC.exe>]
 // tb here: cdp, evaluate, subscribe (no relay events: the shipped IDE has no relay), readFile, writeFile, log, sleep,
@@ -29,7 +30,7 @@ mkdirSync(path.join(out, "appdata"), { recursive: true });
 const t0 = Date.now();
 const log = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)} ${s}`);
 
-const run = await launchIde({ exe: ide, project, env: { APPDATA: path.join(out, "appdata") }, browserArgs: "--force-device-scale-factor=1 --disable-lcd-text" });
+const run = await launchIde({ exe: ide, project, env: { APPDATA: path.join(out, "appdata") }, browserArgs: ["--force-device-scale-factor=1 --disable-lcd-text", process.env.LR_BROWSER_ARGS].filter(Boolean).join(" ") });
 log(`IDE pid ${run.pid} port ${run.port}`);
 let code = 1;
 try {

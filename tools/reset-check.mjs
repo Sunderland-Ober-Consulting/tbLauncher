@@ -24,6 +24,8 @@ const MODULES = [
     resets: ["ResetState", "ResetBuildRun"],
     // a call each reset text must hold
     calls: ["CompileDone.ClearRule", "ConsoleStore.ResetConsole"],
+    // Reset by a Sub of the module's own that a reset procedure calls: the Sub, then what it must set.
+    through: { LvHbStop: ["lvHbTimer"] },
     // Arrays whose count is reset (the count, then the array).
     counted: {
       rBuildLogCount: "rBuildLog",
@@ -119,6 +121,12 @@ for (const mod of MODULES) {
       process.exit(2);
     }
     bodies.push(t ?? "");
+  }
+  // a Sub named in `through` counts as part of the reset text only where a reset procedure calls it
+  for (const [sub, names] of Object.entries(mod.through ?? {})) {
+    const t = body(sub);
+    if (t === null || !new RegExp(`(^|\\n)\\s*${sub}\\s*(\\n|$)`).test(bodies.join("\n"))) problems.push(`${mod.file}: ${sub}, which resets ${names.join(", ")}, is not called by ${mod.resets.join(" or ")}`);
+    else bodies.push(t);
   }
   const resetText = bodies.join("\n");
   const where = mod.resets.join(" or ");

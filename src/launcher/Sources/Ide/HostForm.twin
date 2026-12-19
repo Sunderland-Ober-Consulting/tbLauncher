@@ -109,6 +109,15 @@ Class HostForm
     ' which send no CORS header: the AI models' services.
     Private Const SHELL_BROWSER_ARGS As String = "--disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security"
 
+    ' The page closes the project a refused compiler had, and with it hides its code editor, which is empty and shows a
+    ' line 1 until a file is opened. With no refusal nothing hides it, so this does, once the page has made the editor
+    ' (tried for 30 s), and only while no file is open: the page shows the editor again for a file.
+    Private Const HIDE_EMPTY_EDITOR As String = "(function hide(left) {" & _
+        " if (typeof hideMonaco !== 'function') return;" & _
+        " if (!openEditors || !editor) { if (left > 0) setTimeout(hide, 100, left - 1); return; }" & _
+        " if (!openEditors.selectedEditorNode) hideMonaco();" & _
+        " })(300)"
+
     ' Create comes before Form_Load, so the command line is read here first (Parse runs once;
     ' a mistake in it is Form_Load's to report).
     Private Sub WebView_Create() Handles WebView.Create
@@ -330,6 +339,7 @@ Class HostForm
                 ' disconnects of its own as it loads, and would go to Safe Mode a crash sooner with those kept
                 Dim flag() As String = Split(CStr(Arg), ",")
                 If ready Then WebView.ExecuteScript "if (typeof liveDEPOption === 'boolean' && typeof liveLAAOption === 'boolean') { liveDEPOption = " & flag(0) & "; liveLAAOption = " & flag(1) & "; if (typeof autoRestartHistory === 'object') autoRestartHistory = [performance.now()]; }"
+                If ready Then WebView.ExecuteScript HIDE_EMPTY_EDITOR
             Case "titlebar": HostFrame.SetFrameless Me.hWnd, Not CBool(Arg)
             Case "focus": If ready Then WebView.MoveFocus
             Case "devtools": If ready Then WebView.OpenDevToolsWindow

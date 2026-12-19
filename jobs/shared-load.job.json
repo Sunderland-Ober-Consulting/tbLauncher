@@ -1,0 +1,22 @@
+{
+  "project": "launcher-re",
+  "job": "shared-load",
+  "version": "0.10",
+  "params": { "beta": "1063", "out": "out/shared-load" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/shared-load",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-2",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"load-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","load-real","shared-load.js","--","--read","@LIB","--read","@DOCS"]},
+    {"name":"load-tb32","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","run","load-tb32","{root}\\..\\out\\launcher\\tblaunch.exe","60","shared-load.js","--","--read","@LIB","--read","@DOCS"]},
+    {"name":"load-tb64","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","run","load-tb64","{root}\\..\\out\\launcher\\tblaunch64.exe","60","shared-load.js","--","--read","@LIB","--read","@DOCS"]},
+    {"name":"check","plain":true,"cwd":"..","after":["load-real","load-tb32","load-tb64"],"run":["node","experiments/webview-ide/s5/shared-load-check.mjs","{root}\\..\\{out}\\load-real=data","{root}\\..\\{out}\\load-tb32-out=blob,data","{root}\\..\\{out}\\load-tb64-out=blob,data"]}
+  ]
+}

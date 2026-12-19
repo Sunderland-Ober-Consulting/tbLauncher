@@ -14,7 +14,7 @@ const docsRoot = path.resolve(process.env.PACK_STRIPPED_DOCS ?? path.join(here, 
 const docs = (name) => import(pathToFileURL(path.join(docsRoot, "scripts", "lib", name)).href);
 const { stripComments, logicalLines } = await docs("twin-api.mjs");
 const { unpackProject, packTree } = await docs("tb-project.mjs");
-const { stripTree, headerLength, firstDifference, keepsMarkdown } = await import("./pack-stripped.mjs");
+const { stripTree, headerLength, firstDifference, keepsMarkdown, bannerLines, withBanner } = await import("./pack-stripped.mjs");
 const script = path.join(here, "pack-stripped.mjs");
 
 const BOM = "\u{FEFF}";
@@ -444,6 +444,38 @@ test("CLI: dry run, packing, and the refusals", () => {
     assert.equal(run(tree).status, 2);
     assert.equal(run(tree, out, "--bogus").status, 2);
     assert.equal(run(tree, path.join(dir, "no", "such", "out.twinproj")).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--banner: at the start of each source file but a package's, after a BOM and a VB6 header, and only comments are taken", () => {
+  const lines = ["' Copyright X", "' Licence Y"];
+  assert.deepEqual(bannerLines("' Copyright X\r\n' Licence Y\r\n"), lines);
+  for (const bad of ["", "Dim x", "' a\n\n' b", "' goes on _\n' b"]) assert.throws(() => bannerLines(bad));
+  assert.equal(withBanner("Module M\r\n", 0, lines), "' Copyright X\r\n' Licence Y\r\n\r\nModule M\r\n");
+  assert.equal(withBanner(`${BOM}x\n`, 0, lines), `${BOM}' Copyright X\n' Licence Y\n\nx\n`);
+  const cls = 'VERSION 1.0 CLASS\nBEGIN\nEND\nAttribute VB_Name = "C"\nAttribute VB_Exposed = False\nOption Explicit\n';
+  assert.equal(withBanner(cls, headerLength(".cls", cls), lines), cls.replace("Option", "' Copyright X\n' Licence Y\n\nOption"));
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "lr-banner-"));
+  try {
+    const put = (rel, text) => {
+      mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      writeFileSync(path.join(dir, rel), text);
+    };
+    put("Settings", "{}");
+    put("Sources/A.twin", "' gone\nModule A\n");
+    put("Sources/Plain.twin", "Module P\n");
+    put("Sources/F.tbform", "{}");
+    put("Packages/P/Sources/B.twin", "' gone\nModule B\n");
+    put("Resources/R.twin", "' data\n");
+    put("Sources/Impexp/C.twin", "' gone\nModule C\n");
+    const r = stripTree(dir, { banner: lines, noBanner: ["sources/impexp/C.twin"] });
+    const got = Object.fromEntries([...r.changed].map(([k, v]) => [k.split(path.sep).join("/"), v.toString()]));
+    const head = "' Copyright X\n' Licence Y\n\n";
+    assert.deepEqual(got, { "Sources/A.twin": `${head}Module A\n`, "Sources/Plain.twin": `${head}Module P\n`, "Packages/P/Sources/B.twin": "Module B\n", "Sources/Impexp/C.twin": "Module C\n" });
+    assert.deepEqual([r.sources, r.files, r.banners, r.failures.length], [4, 3, 2, 0]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

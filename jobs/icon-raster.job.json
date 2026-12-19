@@ -1,0 +1,17 @@
+{
+  "project": "launcher-re",
+  "job": "icon-raster",
+  "version": "0.10",
+  "params": {"beta":"1063","out":"out/icon-raster","tblaunch":"{root}\\..\\out\\launcher\\tblaunch.exe"},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WV_OUT":"{root}\\..\\{out}"},
+  "logs": "../out/drover/icon-raster",
+  "needs": [{"tree":".."}],
+  "services": [{"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"real","plain":true,"cwd":"..","after":["prepare"],"env":{"LR_BROWSER_ARGS":"--disable-gpu"},"run":["node","experiments/webview-ide/wv-job.mjs","oracle","real","icon-raster.js","--stage","p=sample","--","--read","@DOCS","--project","@p"]},
+    {"name":"tb32","plain":true,"cwd":"..","after":["prepare"],"env":{"LR_BROWSER_ARGS":"--disable-gpu"},"run":["node","experiments/webview-ide/wv-job.mjs","run","tb32","{tblaunch}","120","icon-raster.js","--stage","p=sample","--","--read","@DOCS","@p"]},
+    {"name":"tb32-large","plain":true,"cwd":"..","after":["prepare"],"env":{"LR_BROWSER_ARGS":"--disable-gpu"},"run":["node","experiments/webview-ide/wv-job.mjs","run","tb32-large","{tblaunch}","120","icon-raster.js","--stage","p=sample","--","--read","@DOCS","--size","1500x1000","@p"]},
+    {"name":"tb32-shell","plain":true,"cwd":"..","after":["prepare"],"env":{"LR_BROWSER_ARGS":"--disable-gpu --disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security"},"run":["node","experiments/webview-ide/wv-job.mjs","run","tb32-shell","{tblaunch}","120","icon-raster.js","--stage","p=sample","--","--read","@DOCS","@p"]}
+  ]
+}

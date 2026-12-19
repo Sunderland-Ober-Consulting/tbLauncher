@@ -52,7 +52,8 @@
 // exit 3 before anything starts or is written. An install builds from this checkout's src/ only (--src
 // needs --out), writes out/launcher/ only when both variants built, and only when the sources are still the
 // ones it checked; it packs the stripped projects itself (tools/pack-stripped.mjs --drop-md, the standing
-// rule), writes tblaunch's stripped project a second time as tblaunch-<version>.twinproj (tblaunch-9.1.twinproj;
+// rule, and --banner tools/release-banner.txt, the copyright notice at the start of each of its source files but
+// the embedded package's and those from another repository), writes tblaunch's stripped project a second time as tblaunch-<version>.twinproj (tblaunch-9.1.twinproj;
 // the owner, 2026-10-18; an older version's file stays), and then writes installed.json: the version, the commits, the IDE, the sha1 of each installed file
 // and of each source. A build with --out is private and is not checked. --check-install runs the check
 // alone, prints what it would decide, and writes nothing (exit 0 would install, 3 refused).
@@ -273,9 +274,11 @@ async function writeInstall(built) {
   }
   const files = {};
   const copies = [];
+  // the files taken from another repository (the docs repo's impexp and broker) keep the notice they have there: none
+  const others = includes.launcher.filter((i) => path.relative(here, i.input).startsWith("..")).flatMap((i) => ["--no-banner", i.dest]);
   for (const { name, project } of installing) {
     const stripped = path.join(work, `${name}.stripped.twinproj`);
-    const r = await run(process.execPath, [path.join(here, "tools", "pack-stripped.mjs"), project, stripped, "--drop-md"], here);
+    const r = await run(process.execPath, [path.join(here, "tools", "pack-stripped.mjs"), project, stripped, "--drop-md", "--banner", path.join(here, "tools", "release-banner.txt"), ...others], here);
     if (r.code !== 0) {
       console.log(`install: not written: pack-stripped of ${name} exited ${r.code}: ${(r.stderr || r.stdout).trim().slice(0, 1500)}`);
       return 1;

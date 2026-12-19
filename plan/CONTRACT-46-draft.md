@@ -14,7 +14,7 @@ mended), and the page's `main.js`.
 | The invisible Save dialog | not there on 1063 (below); what is left is item 3 |
 | The focus theft | done but for `--no-activate`: `ForceFocus` moves the focus inside our own window only. Our window still comes to the front when it opens, as any program's does |
 | The registry writes | done: `--settings`, `--no-save`, `--default-settings` |
-| Orphaned compilers and WebView2 processes | compilers and the page server: done, each in a kill-on-close job. The WebView2's processes are in no job of ours; whether one can outlive tblaunch was not checked |
+| Orphaned compilers and WebView2 processes | compilers and the page server: done, each in a kill-on-close job. The WebView2's processes are in no job of ours, and end by themselves within about a second of tblaunch, killed or not (NOTES.md, "Small checks") |
 | The command line's trailing space | done: `GetCmdLine` is put together from the parsed arguments (read in the code, not run) |
 
 **The Save dialog.** A saved project with the default build path (`${SourcePath}\Build\...`) builds in the shipped IDE

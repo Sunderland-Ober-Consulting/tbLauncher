@@ -46,7 +46,8 @@ import { recheckVerdict, secondEntry } from "./recheck-lib.mjs";
 const { values } = parseArgs({
   options: {
     list: { type: "boolean", default: false },
-    only: { type: "string" },
+    only: { type: "string" }, // a regex over the pages' paths
+    ids: { type: "string" }, // 2026-12-19: a regex over the samples' ids ("Reference/Data-Types/Single.md#4"), with or without --only
     arch: { type: "string", default: "win32" },
     llvm: { type: "boolean", default: false },
     exe: { type: "boolean", default: false },
@@ -80,7 +81,7 @@ const { values } = parseArgs({
 });
 if (values.help) {
   console.log(
-    "usage: node phase3/3-run-check.mjs [--list] [--only <regex>] [--arch win32|win64] [--llvm] [--exe] [--raw] [--batch N]\n" +
+    "usage: node phase3/3-run-check.mjs [--list] [--only <page regex>] [--ids <sample id regex>] [--arch win32|win64] [--llvm] [--exe] [--raw] [--batch N]\n" +
       "         [--ide <twinBASIC.exe>] [--tblaunch <exe>] [--out <result.json>] [--keep] [--quiet ms] [--run-timeout s]\n" +
       "         [--no-cache-lease]   with --llvm the run holds a lease on the machine's LLVM cache server for its whole length (tools/llvm-cache); this turns it off\n" +
       "         [--no-bisect]   a batch that fails is not rerun: the samples that ended before the failure are judged, the one that began and never ended is named, the rest are not run\n" +
@@ -189,6 +190,7 @@ const packageReady = (key) => {
   return cacheLib.treeComplete(p.tree, p.manifest);
 };
 const only = values.only ? new RegExp(values.only) : null;
+const idsRe = values.ids ? new RegExp(values.ids) : null;
 const DECLARES_MAIN = /^[ \t]*(?:(?:Public|Private|Friend)[ \t]+)?Sub[ \t]+Main[ \t]*\(/im; // mirrored
 const PROMOTE_TO_CLASS = { module: "class", sub: "method" }; // mirrored
 
@@ -444,7 +446,7 @@ const selected = selectRunUnits(fences);
 // (check_examples gives a win64 copy `<id>@win64`).
 const { run: runParted } = partitionRun(selected);
 const runAll = (() => {
-  const inArch = (f) => isRunFence(f) && fencesLib.archesOf(f).includes(values.arch);
+  const inArch = (f) => isRunFence(f) && fencesLib.archesOf(f).includes(values.arch) && (!idsRe || idsRe.test(f.id));
   if (values.arch === "win32") return runParted.filter((f) => !isRunFence(f) || inArch(f));
   const hidden = (f) => f.flags.has(HIDDEN_MARKER) || f.isResource;
   const pages = new Set(runParted.filter(inArch).map((f) => f.rel));
@@ -575,7 +577,7 @@ if (!values["no-exclusions"]) {
   const list = readExclusions();
   ex = applyExclusions(runAll, exclusionRules(list));
   // a listed id that matches no sample is a note (checked on the whole selection only, since --only shrinks it)
-  if (!only) ex.unknown = applyExclusions(runAll, list[EXMODE] ?? {}).unknown;
+  if (!only && !idsRe) ex.unknown = applyExclusions(runAll, list[EXMODE] ?? {}).unknown;
 }
 const runIdSet = new Set(allRunIds);
 const excludedIds = new Set([...ex.notBuilt, ...ex.notRun].filter((id) => runIdSet.has(id))); // canaries' samples included
@@ -644,6 +646,10 @@ const batches = makeBatches(runList, {
   alone: (members) => members.some((f) => DECLARES_MAIN.test(f.content)),
 }).map((b) => ({ ...b, run: true }));
 const nRun = scopeIds.length;
+if (!nRun && (only || idsRe) && !SHARD) {
+  console.error("3-run-check: --only or --ids selects no run sample");
+  process.exit(2);
+}
 console.log(
   `3-run-check: ${nRun} run samples in ${batches.length} batches (compare with: examples.bat --census)` +
     (excludedIds.size ? `; ${excludedIds.size} excluded by test/harness.json [${EXMODE}, ${values.exe ? "build/exe-run" : "build/compiler-run"}], ${ex.canaries.length} canar${ex.canaries.length === 1 ? "y" : "ies"}${values["no-canaries"] ? " (not run: --no-canaries)" : ""}` : "") +
@@ -1424,4 +1430,6 @@ if (values.exe) console.log(`3-run-check --exe: Debug.Print rewritten ${rewriteS
 if (values.out) mkdirSync(path.dirname(path.resolve(LR, values.out)), { recursive: true });
 if (values.out) writeFileSync(path.resolve(LR, values.out),`${JSON.stringify({ mode: values.exe ? "exe" : "run", arch: values.arch, llvm: values.llvm, bisect: !values["no-bisect"], rewriteStats, pkgStats, stats, exclusions: { mode: EXMODE, stage: EXSTAGE, enabled: !values["no-exclusions"], excluded: [...excludedIds].sort(), unknown: ex.unknown, canaryLines, canaryFindings, canaryRuns }, results, isolation, notes, findings, ...(report ? { expect: report } : {}) }, null, 1)}\n`, "utf8");
 await cacheLease.release();
-process.exit(canaryFindings.length || rawStats.bad ? 1 : report ? (report.new.some((n) => !rebaselined.has(n.id)) || report.notRun.length ? 1 : 0) : findings.length ? 1 : 0);
+// With no baseline a batch that failed fails the run even when no sample is blamed: under --no-bisect one that ended
+// before its first sample began has no finding, only samples not run (2026-12-19).
+process.exit(canaryFindings.length || rawStats.bad ? 1 : report ? (report.new.some((n) => !rebaselined.has(n.id)) || report.notRun.length ? 1 : 0) : findings.length || stats.batchFailures ? 1 : 0);

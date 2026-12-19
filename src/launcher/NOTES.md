@@ -4338,3 +4338,39 @@ HelloWorld needs removed (`20261219-171852-28900-5fcd`). The docs lanes on tblau
 - `break-into`: "the package's file did not open" after a break. It fails by chance: 4 of 14 runs on 46
   (`20261219-175036-19392-d354`), 5 of 14 on the installed 45.0 (`20261219-175036-47180-72ba`), 1 of 6 on the shipped IDE.
   `docs-lanes` has the param `exe` for such a comparison.
+
+## Protocol work that needs no add-in, and small checks (2026-12-19, BETA 1063)
+
+tblaunch is unchanged: 46.0.
+
+**Protocol** (PROTOCOL-verified.md 13 has the findings; jobs/protocol.job.json, units `lbproto32`, `exportv32`, `silent32`,
+`ippb32`, `desclose32`, all pass in `20261219-183810-16196-7e51`): liveBackup's frames, 14's `i`, the unanswered requests, a property's
+drop-down list, `-7`. `probe/applayer.mjs` decodes liveBackup's ids, codes and ops. `projects/form-ocx` is the form project with five
+ActiveX libraries and `ListControl`, a user control that implements `IPerPropertyBrowsing`. Its methods are Subs that raise,
+because a class cannot implement a `[PreserveSig]` function (the docs repo's `bugs/preservesig-implements`).
+
+**Can a WebView2 process outlive tblaunch?** No. `experiments/webview-ide/wv-outlive.mjs` starts the installed 46.0 in no job and
+watches the processes with its profile on their command line (6 each time): the last was gone 248 ms after tblaunch with
+`--exit-after`, 606 ms with its window closed, 1,196 ms with TerminateProcess on tblaunch alone (jobs/small-checks.job.json, units
+`wv-*`, `20261219-184221-12564-8eaf`; once each, on a busy machine). The runner's and the WEBPAGE panel's profiles were not tried.
+
+**`exe-check`'s flood cases** wrote a line to a call, each of which opens the output file, so a busy machine did not reach 20,000 in
+the 10 s limit. They write 999 lines one by one and the rest 1,000 to a call, and `flood` stops at 30,000 and waits; R8 counts
+line feeds, whatever wrote them. 20 of 20 with all 12 lanes in use (`20261219-183810-15268-e24a`), `flood` in 2.2 s (4.4 s before).
+
+**`reset-check`** (the offline job) had failed since contract 39 over `lvHbTimer`, wrongly: `ResetState` calls `LvHbStop`, which clears
+it. The tool now follows a Sub named in its `through`, and fails if the reset no longer calls it.
+
+**`3-run-check`** could pass with nothing run: `--only` matching no page, and under `--no-bisect` with no baseline a batch that ended
+before its first sample began. They are exit 2 and exit 1 now. `--ids <regex>` picks samples by id; `--only` reads the page's path.
+
+**`Single.md#4` under LLVM** is no longer now and then. `experiments/r7-llvm/sample-repeat.mjs` (units `llvm-*` of the small-checks job) runs the
+Data-Types pages again and again:
+
+- Win32 exe, the pages without `Single.md#1`: `#4` ends the exe in 9 of 9 builds, `Overflow` unhandled, c0000005. With `#1` there, `#1`
+  dies the same way and `#4` is never reached. In the compiler's own process round 1 ran to the end and 2 to 9 died.
+- `#4` alone, and with `Double.md#7` (an overflow LLVM code does not raise, twinbasic/twinbasic#2477): passes, 4 of 4 each. Without
+  `Double.md#7` and `Single.md#1` it still dies, 4 of 4. So that overflow is not its cause.
+- Narrowed by 3-run-check (unit `llvm-narrow`): 16 samples, `Integer.md#5`, `Long.md#1-4` and `#6`, `LongLong.md#1-5`, `LongPtr.md#1`,
+  `Object.md#1` and `#3`, `Single.md#2` and `#4`; the parts it tried run clean. Both samples that die compare `Single` values. That
+  something adds up from sample to sample (the x87 stack, say) is a guess, not tested.

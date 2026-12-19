@@ -1,0 +1,25 @@
+{
+  "project": "launcher-re",
+  "job": "small-checks",
+  "version": "0.10",
+  "params": { "beta": "1063", "tblaunch": "out\\launcher\\tblaunch.exe", "only": "Reference/Data-Types/", "ids": "(?<!Single\\.md#1)$", "rounds": "9" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/small-checks",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60},
+    {"name":"llvm-cache","cwd":"..","run":["python","modules/Warden/services/llvm-cache/hold.py","4"],"scope":"machine","version":"lease-v6-t4-3","ready":{"line":"\"serverPid\""},"hold":15,"lanes":4,"busy":"start"}
+  ],
+  "processes": [
+    {"name":"wv-exit","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-outlive.mjs","exit","{tblaunch}","{jobdir}\\wv-exit"]},
+    {"name":"wv-close","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-outlive.mjs","close","{tblaunch}","{jobdir}\\wv-close"]},
+    {"name":"wv-kill","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-outlive.mjs","kill","{tblaunch}","{jobdir}\\wv-kill"]},
+    {"name":"llvm-win32","plain":true,"cwd":"..","uses":["llvm-cache"],"env":{"LR_PREFIX":"lr-sr-p32"},"run":["node","experiments/r7-llvm/sample-repeat.mjs","--tblaunch","{tblaunch}","--only","{only}","--ids","{ids}","--arch","win32","--rounds","{rounds}","--dir","{jobdir}\\llvm-win32"]},
+    {"name":"llvm-narrow","plain":true,"cwd":"..","uses":["llvm-cache"],"env":{"LR_PREFIX":"lr-sr-n32"},"run":["node","phase3/3-run-check.mjs","--tblaunch","{tblaunch}","--llvm","--exe","--arch","win32","--only","{only}","--ids","{ids}","--no-canaries","--no-cache-lease"]},
+    {"name":"llvm-exe-win32","plain":true,"cwd":"..","uses":["llvm-cache"],"env":{"LR_PREFIX":"lr-sr-x32"},"run":["node","experiments/r7-llvm/sample-repeat.mjs","--tblaunch","{tblaunch}","--only","{only}","--ids","{ids}","--arch","win32","--rounds","{rounds}","--dir","{jobdir}\\llvm-exe-win32","--exe"]}
+  ],
+  "sets": {
+    "webview": { "only": ["wv-exit", "wv-close", "wv-kill"] },
+    "llvm": { "only": ["llvm-win32", "llvm-exe-win32"] }
+  }
+}

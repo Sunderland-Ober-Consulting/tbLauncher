@@ -77,6 +77,11 @@ import { fileURLToPath } from "node:url";
 const E = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(E, "../..");
 const DOCS = path.resolve(ROOT, "../../docs");
+// the docs repo's library modules, for a script that loads them (s5/module-load.js)
+const SCRIPTS = path.resolve(ROOT, "../../scripts");
+const LIB = path.join(SCRIPTS, "lib");
+// the last --read of every script run: s5/shoot-lib.js loads the docs repo's capture rules from there
+const SHARED = ["--read", SCRIPTS];
 const S5 = path.join(E, "s5");
 
 function usage(why) {
@@ -91,6 +96,9 @@ if (!install) usage(`no install of BETA ${beta ?? "(any)"} on the Desktop`);
 const env = { ...process.env, TB_IDE: install.exe };
 
 const [step, ...rest] = process.argv.slice(2);
+// the picture scripts' pages are drawn in software, as shoot_docs draws them, so that a picture can equal its docs file
+// (jobs/gpu-probe.job.json); LR_BROWSER_ARGS in the environment, empty or not, is taken instead
+if (step === "run" || step === "oracle") env.LR_BROWSER_ARGS ??= "--disable-gpu";
 const dd = rest.indexOf("--");
 const own = dd < 0 ? rest : rest.slice(0, dd);
 const pass = dd < 0 ? [] : rest.slice(dd + 1);
@@ -160,7 +168,7 @@ function packProject(exe, folder, dir, file) {
   return to;
 }
 function fill(args, files) {
-  const dirs = { E, S5, DOCS, OUT };
+  const dirs = { E, S5, DOCS, LIB, OUT };
   // a whole argument @name or @name:dir (not braces: Drover fills those in the job file itself)
   return args.map((a) => {
     const m = /^@(\w+)(:dir)?$/.exec(a);
@@ -215,6 +223,7 @@ function ownProject(name, exe, project, folder = "proj") {
     crash: "experiments/webview-ide/crash-proj",
     exit: "experiments/webview-ide/exit-proj",
     form: "repro-r1/proj-form/src",
+    "form-ocx": "projects/form-ocx/src",
     "bas-only": "projects/bas-only/src",
     "bas-mixed": "projects/bas-mixed/src",
     "crash-compile": "projects/crash-compile/src",
@@ -239,6 +248,9 @@ const steps = {
     rmSync(OUT, { recursive: true, force: true });
     mkdirSync(OUT, { recursive: true });
     console.log(`emptied ${OUT}`);
+    // the docs repo's modules are read from its checkout as it stands
+    const git = (...a) => spawnSync("git", ["-C", path.resolve(ROOT, "../.."), ...a], { encoding: "utf8", windowsHide: true }).stdout.trim();
+    console.log(`the docs repo is at ${git("rev-parse", "HEAD")} (${git("branch", "--show-current") || "no branch"}); changed in scripts: ${git("status", "--short", "--", "scripts") || "nothing"}`);
   },
 
   async run() {
@@ -247,7 +259,7 @@ const steps = {
     logFile = path.join(OUT, `${name}.txt`);
     const files = projects(name, exe);
     const out = path.join(OUT, `${name}-out`);
-    const args = ["--size", "1280x880", "--script", path.resolve(S5, script), "--out", out, ...fill(pass, files)];
+    const args = ["--size", "1280x880", "--script", path.resolve(S5, script), "--out", out, ...fill(pass, files), ...SHARED];
     let inject = null;
     if (has("--inject")) {
       const file = path.join(OUT, `${name}-inject.txt`);
@@ -279,7 +291,7 @@ const steps = {
     // its projects are packed by the installed tblaunch (out/launcher), the shipped IDE's side having none of its own
     const files = projects(name, path.join(ROOT, "out", "launcher", "tblaunch.exe"));
     // the job file gives the --read folders, in the order the script reads tb.readDirs (as checks.sh gave them)
-    const r = await child(process.execPath, [path.join(S5, "node-tb.mjs"), path.resolve(S5, script), "--out", path.join(OUT, name), ...fill(pass, files)], { file: logFile });
+    const r = await child(process.execPath, [path.join(S5, "node-tb.mjs"), path.resolve(S5, script), "--out", path.join(OUT, name), ...fill(pass, files), ...SHARED], { file: logFile });
     keepUnsettled(name, path.join(OUT, name));
     const last = /^[\d.]+ exit (-?\d+)\s*$/m.exec(r.text);
     const threw = / script failed: /.test(r.text);

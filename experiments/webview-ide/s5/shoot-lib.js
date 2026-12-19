@@ -2,13 +2,34 @@
 // code is shoot_docs's, with c.send as tb.cdp and c.evaluate as tb.evaluate. A script loads it with
 //   const lib = await tb.require('shoot-lib.js');
 // Left out: the user-name check, --svg and the light picture's preference for the dark one (no picture here needs
-// them: each has its file in the docs to equal). Unsteady regions were left out too until 2026-12-09: About and the
-// splash need them (shoot_docs's VIP_GOLD_SPARES and the splash's corners), and without them their captures never
-// agreed and differed from host to host.
-const IDE_SIZE = { width: 1280, height: 880 };
-const SCALE = 2;
-const CAPTURE_GAPS = [150, 150, 300, 600, 1500, 1500];
-const REST_MS = 1000;
+// them: each has its file in the docs to equal).
+// The rules of a capture are not ported: the docs repo is canonical for them (the owner, 2026-12-19), and its modules
+// are loaded from its scripts folder (a --read of every run, wv-job.mjs) by module-load.js: the noise rule, how the
+// captures settle, the clips and the unsteady regions. So this library gives a promise, which tb.require awaits.
+return (async () => {
+const dirs = [tb.script.replace(/[\\/][^\\/]*$/, ''), ...tb.readDirs].map((d) => d.replace(/\//g, '\\').replace(/\\+$/, ''));
+const dirNamed = (name) => {
+  const d = dirs.find((x) => x.toLowerCase().endsWith(`\\${name}`));
+  if (!d) throw new Error(`shoot-lib: no ${name} folder to read (--read)`);
+  return d;
+};
+const { load } = await tb.require(`${dirNamed('s5')}\\module-load.js`);
+const shared = async (file) => (await load(`${dirNamed('scripts')}\\${file}`)).module;
+const { withinNoise, NOISE_LEVELS, NOISE_SHARE } = await shared('lib\\shot-change.mjs');
+const { settleCapture, CAPTURE_GAPS, CAPTURE_BUDGET_MS } = await shared('lib\\shot-settle.mjs');
+const { IDE_SIZE, SCALE, grow, union, snapOut, unsteadyRects: rectsOf } = await shared('lib\\shot-geometry.mjs');
+// the connection the docs repo's page functions take, over tb
+const conn = {
+  send: (method, params) => tb.cdp(method, params),
+  evaluate(expression, { awaitPromise = false, timeout = null } = {}) {
+    const value = tb.evaluate(expression, { awaitPromise });
+    if (timeout === null) return value;
+    const late = tb.sleep(timeout).then(() => {
+      throw new Error(`the page gave no answer within ${timeout} ms`);
+    });
+    return Promise.race([value, late]);
+  },
+};
 const OUTLINE = 1;
 const THEME_COMMAND = { dark: 'tbTheme_SwitchToDarkMode', light: 'tbTheme_SwitchToLightMode' };
 const TOP = {
@@ -33,21 +54,6 @@ const CUT_CSS = (keep, solid) =>
   `${keep.map((k) => `${k},${k} *`).join(',')}{visibility:visible !important}` +
   (solid ? '.floatingPanel{box-shadow:none !important}' : '');
 
-const grow = (r, m) => ({ x: r.x - m, y: r.y - m, width: r.width + 2 * m, height: r.height + 2 * m });
-const union = (a, b) => {
-  const x0 = Math.min(a.x, b.x);
-  const y0 = Math.min(a.y, b.y);
-  const x1 = Math.max(a.x + a.width, b.x + b.width);
-  const y1 = Math.max(a.y + a.height, b.y + b.height);
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-};
-const snapOut = (r, vw = IDE_SIZE.width, vh = IDE_SIZE.height) => {
-  const x0 = Math.max(0, Math.floor(r.x * SCALE) / SCALE);
-  const y0 = Math.max(0, Math.floor(r.y * SCALE) / SCALE);
-  const x1 = Math.min(vw, Math.ceil((r.x + r.width) * SCALE) / SCALE);
-  const y1 = Math.min(vh, Math.ceil((r.y + r.height) * SCALE) / SCALE);
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-};
 const waitFor = (check, { timeout = 10000, interval = 200 } = {}) => tb.poll(check, { timeout, interval });
 // the generic helpers are tb.page's and tb.ide's (s5/tb-std.js, plan 26); these names stay for the setups
 const quiet = () => tb.page.quiet();
@@ -161,11 +167,13 @@ const setCapture = (fn) => {
 };
 const capture = (clip, options = {}) => (captureHook ? captureHook(clip, options, plainCapture) : plainCapture(clip, options));
 
-// A PNG's pixels as RGBA bytes (8-bit grey, grey+alpha, RGB or RGBA, not interlaced), or null for any other kind.
+// a capture's bytes, which the docs repo's modules take, from its base64, which the page and tb.writeFile take
+const bytesOf = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+// A PNG's pixels, from its bytes or its base64, as RGBA bytes (8-bit grey, grey+alpha, RGB or RGBA, not interlaced), or null for any other kind.
 // Pure JS over DecompressionStream, so the runner and s5/node-tb.mjs decode alike.
-async function decodePng(b64) {
-  const png = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const dv = new DataView(png.buffer);
+async function decodePng(file) {
+  const png = typeof file === 'string' ? bytesOf(file) : file;
+  const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);
   let w = 0, h = 0, kind = -1, ok = false;
   const idat = [];
   for (let p = 8; p + 8 <= png.length; ) {
@@ -227,140 +235,24 @@ async function decodePng(b64) {
   }
   return { width: w, height: h, rgba };
 }
-// Whether two PNGs differ by no more than the raster's own wobble (s6/settle-lib.js measured one pixel by one level
-// in two submenus' shadow corner): at most NEAR_PIXELS pixels, each by at most NEAR_LEVELS. Null when either will not
-// decode.
-const NEAR_PIXELS = 4;
-const NEAR_LEVELS = 2;
-const inRects = (rects, x, y) => rects.some((r) => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1);
-// `rects`: pixels left out of the comparison (unsteadyRects).
-// The pixels of the latest few captures compared: a capture is compared with the file wanted and with the one before
-// it, and decoding one takes as long as taking it.
-const decoded = new Map();
-async function pixelsOf(b64) {
-  if (!decoded.has(b64)) {
-    if (decoded.size >= 4) decoded.delete(decoded.keys().next().value);
-    decoded.set(b64, await decodePng(b64));
-  }
-  return decoded.get(b64);
-}
-async function nearPng(a, b, rects = []) {
-  const [p, q] = [await pixelsOf(a), await pixelsOf(b)];
-  if (!p || !q) return null;
-  if (p.width !== q.width || p.height !== q.height) return false;
-  let n = 0;
-  for (let i = 0; i < p.rgba.length; i += 4) {
-    let d = 0;
-    for (let k = 0; k < 4; k++) d = Math.max(d, Math.abs(p.rgba[i + k] - q.rgba[i + k]));
-    if (!d) continue;
-    if (rects.length && inRects(rects, (i / 4) % p.width, Math.floor(i / 4 / p.width))) continue;
-    if (d > NEAR_LEVELS || ++n > NEAR_PIXELS) return false;
-  }
-  return true;
-}
-
-// shoot_docs's unsteady regions: where in a capture of `clip` the page draws differently from frame to frame of its
-// own accord, which no comparison of captures counts. `unsteady` is a list of { on: { css } | { rect }, pad }: the
-// element's box, or a rectangle, and how far round it in CSS pixels (1 by default, an edge's anti-aliasing). Returns
-// them as device-pixel rects of the capture, { x0, y0, x1, y1 }; an element that is not there gives none.
-async function unsteadyRects(clip, unsteady) {
-  if (!unsteady?.length) return [];
-  const scroll = clip ? JSON.parse(await tb.evaluate('JSON.stringify({ x: scrollX, y: scrollY })')) : { x: 0, y: 0 };
-  const ox = (clip?.x ?? 0) - scroll.x;
-  const oy = (clip?.y ?? 0) - scroll.y;
-  const rects = [];
-  for (const u of unsteady) {
-    const b = u.on.rect ?? JSON.parse(await tb.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(u.on.css)}); if (!e) return "null"; const r = e.getBoundingClientRect(); return JSON.stringify({ x: r.x, y: r.y, width: r.width, height: r.height }); })()`));
-    if (!b) continue;
-    const pad = u.pad ?? 1;
-    rects.push({
-      x0: Math.floor((b.x - pad - ox) * SCALE),
-      y0: Math.floor((b.y - pad - oy) * SCALE),
-      x1: Math.ceil((b.x + b.width + pad - ox) * SCALE),
-      y1: Math.ceil((b.y + b.height + pad - oy) * SCALE),
-    });
-  }
-  return rects;
-}
+// where in a capture of `clip` the page draws differently from frame to frame of its own accord: the docs repo's
+const unsteadyRects = (clip, unsteady) => rectsOf(conn, clip, unsteady);
 // The two "See your logo here!" boxes of the VIP Gold supporters on About and the splash, the last two of the logos:
 // their gradient is dithered differently from capture to capture, by a level or two over thousands of pixels
 // (shoot_docs's VIP_GOLD_SPARES; the owner there: unsteady).
 const VIP_GOLD_SPARES = [{ on: { css: '.vipGoldX:nth-last-child(2)' } }, { on: { css: '.vipGoldX:last-child' } }];
-// The docs repo's pixelDiff (scripts/lib/shot-change.mjs): the largest difference of any colour channel of two pixels,
-// seen over black and over white, so that the colour of a nearly transparent pixel does not count; rounded.
-function pixelDiff(A, i, B, j) {
-  const a = A.rgba[i + 3];
-  const b = B.rgba[j + 3];
-  let d = 0;
-  for (let k = 0; k < 3; k++) {
-    const black = (A.rgba[i + k] * a - B.rgba[j + k] * b) / 255;
-    d = Math.max(d, Math.abs(black), Math.abs(black - (a - b)));
-  }
-  return Math.round(d);
-}
-// The docs repo's noise rule (scripts/lib/shot-change.mjs, withinNoise) for two captures (base64), the same code: one
-// size; a difference of `floor` levels or less is none (the raster's rounding: About on BETA 1055 differs by exactly 1
-// level in about 20,000 pixels from one capture to the next, in the shipped IDE too); in a band `rim` pixels wide
-// along the picture's edges no pixel more than `rimLevels` (or `levels`, when wider) apart (a dialog's border blends with what lies behind it,
-// at a fractional position: up to 48 levels), elsewhere none more than `levels`; no more than `share` of the pixels
-// apart beyond the floor (at least one); the pixels in `rects` left out. Its limits are 16 levels and 0.5%; a
-// picture's own are given (the owner, 2026-12-12: one rule for every comparison, here and in shoot_docs).
-const NOISE_FLOOR = 1;
-const NOISE_RIM = 4;
-const NOISE_RIM_LEVELS = 48;
-async function withinNoise(a, b, { levels, share, floor = NOISE_FLOOR, rim = NOISE_RIM, rimLevels = NOISE_RIM_LEVELS }, rects = []) {
-  if (a === b) return true;
-  const [p, q] = [await pixelsOf(a), await pixelsOf(b)];
-  if (!p || !q || p.width !== q.width || p.height !== q.height) return false;
-  const W = p.width, H = p.height;
-  const most = Math.max(1, Math.floor(W * H * share));
-  // a picture's own wider `levels` is never tighter in the band (as shot-change.mjs's noiseHolds, docs 81f5b624)
-  const edgeLevels = Math.max(levels, rimLevels);
-  let apart = 0;
-  for (let i = 0; i < p.rgba.length; i += 4) {
-    const d = pixelDiff(p, i, q, i);
-    if (d <= floor) continue;
-    const x = (i / 4) % W, y = Math.floor(i / 4 / W);
-    if (rects.length && inRects(rects, x, y)) continue;
-    const edge = Math.min(x, y, W - 1 - x, H - 1 - y);
-    if (d > (edge < rim ? edgeLevels : levels) || ++apart > most) return false;
-  }
-  return true;
-}
-// The docs repo's own limits (NOISE_LEVELS, NOISE_SHARE): every picture's allowance unless it names its own (the
-// owner, 2026-12-10), as in shoot_docs. A capture's noise moves from picture to picture and from run to run, on the
-// shipped IDE as under tblaunch: the splash's gradient, dithered a level apart in 50 to 160 pixels (ck-spl-real,
-// 2026-12-09); the top row of the "Failed to load the project" box, a level apart in 327 pixels, no two captures
-// in a row equal; IDE Options in the light theme, 115 pixels by up to 15 levels (both 2026-12-10).
-const DOCS_NOISE = { levels: 16, share: 0.005 };
-// Whether two captures (base64) are the same picture outside `rects`: byte for byte when there are none.
-async function samePng(a, b, rects) {
-  if (a === b) return true;
-  if (!rects.length) return false;
-  const [p, q] = [await pixelsOf(a), await pixelsOf(b)];
-  if (!p || !q || p.width !== q.width || p.height !== q.height) return false;
-  for (let i = 0; i < p.rgba.length; i += 4) {
-    if (p.rgba[i] === q.rgba[i] && p.rgba[i + 1] === q.rgba[i + 1] && p.rgba[i + 2] === q.rgba[i + 2] && p.rgba[i + 3] === q.rgba[i + 3]) continue;
-    if (!inRects(rects, (i / 4) % p.width, Math.floor(i / 4 / p.width))) return false;
-  }
-  return true;
-}
+// The docs repo's own limits: every picture's allowance unless it names its own (the owner, 2026-12-10), as in shoot_docs.
+const DOCS_NOISE = { levels: NOISE_LEVELS, share: NOISE_SHARE };
 
-// The capture (plan/PLAN-webview-ide.md section 23, the capture loop): s6/settle-lib.js found every picture final at
-// its first capture after quiet() and two frames, alone and under load, and no DOM change while it was taken, so there
-// is no rest and no gap: captures back to back until two agree. `want` is the file already there (base64) or null;
-// the picture is `want` when a capture equals it. A picture that agrees but is not `want` is kept at once, unless it
-// is within the raster's wobble of `want` (nearPng): then captures go on, CAPTURE_GAPS apart (the wobble's pixel
-// turns over in the idle time between captures, not under captures back to back), until one equals `want` or
-// CAPTURE_BUDGET_MS have gone (shoot_docs's rest and gaps). Returns { data (base64), equal, captures, masks }.
-// `unsteady` (unsteadyRects) names what no comparison counts: a capture that equals `want` outside it is `want`,
-// bytes and all, and `masks` are its rects, for whoever compares the picture with another host's (shootAll writes
-// them beside the picture). `noise` ({ levels, share }, withinNoise) is the picture's allowance, DOCS_NOISE when it
-// names none: a capture within it of `want` is `want` (`near` is then true), as shoot_docs keeps a file its capture is
-// within noise of. Two captures in a row agree only byte for byte; when none have by the end of the budget, the later
-// of the last two within the docs repo's noise rule of each other is taken (`noise` is then true), as shoot_docs's
-// settleCapture does, and the picture fails only when no two were even within noise.
-const CAPTURE_BUDGET_MS = 5500;
+// The capture (plan/PLAN-webview-ide.md section 23, the capture loop): no rest and no gap after quiet() and two frames,
+// since every picture is final at its first capture then; how the captures settle is the docs repo's settleCapture
+// (scripts/lib/shot-settle.mjs), whose comment has the rule. `want` is the file already there (base64) or null. Returns
+// { data (base64), equal, captures, masks }: `equal` when the picture is `want`, whose bytes `data` then is.
+// `unsteady` names what no comparison counts, and `masks` are its rects, for whoever compares the picture with another
+// host's (shootAll writes them beside the picture). `noise` ({ levels, share }) is the picture's allowance, DOCS_NOISE
+// when it names none: a settled capture within it of `want` is `want` (`near` is then true), as shoot_docs keeps a file
+// its capture is within noise of. `noise` is true in the answer when no two captures in a row were equal, and the later
+// of the last two within noise of each other was taken.
 async function plainCapture(clip, { away = null, keep = null, solid = null, want = null, unsteady = null, noise = null } = {}) {
   // every picture has the docs repo's allowance unless it names its own, as shoot_docs's pictures have
   noise ??= DOCS_NOISE;
@@ -373,80 +265,62 @@ async function plainCapture(clip, { away = null, keep = null, solid = null, want
     if (clip) params.clip = { ...clip, scale: 1 };
     const masks = await unsteadyRects(clip, unsteady);
     const t0 = Date.now();
-    let last = null;
-    let agreed = null;
-    let near;
-    // the later of the last two captures in a row within noise of each other, not equal (the docs repo's settleCapture,
-    // scripts/lib/shot-settle.mjs, docs 57ff9854): taken when the budget ends with no two in a row equal (the owner,
-    // 2026-12-12), as shoot_docs does; two in a row agree only byte for byte, as there
-    let noisy = null;
-    let gap = 0;
-    // once settled, a capture within the picture's noise of `want` is `want` (shoot_docs's keep(), after its
-    // settleCapture: the noise test against the file comes after the loop, never inside it)
-    const keepWanted = async (r) => (want && noise && (await withinNoise(want, r.data, noise, masks)) ? { ...r, data: want, equal: true, near: true } : r);
-    for (let i = 0; ; i++) {
-      const { data } = await tb.cdp('Page.captureScreenshot', params);
-      if (want && (await samePng(want, data, masks))) return { data: want, equal: true, captures: i + 1, masks };
-      if (last && (await samePng(last, data, masks))) {
-        agreed = data;
-        if (!want) return { data, equal: false, captures: i + 1, masks };
-        // decoded once: the wobble keeps a picture's size and all but a pixel or so
-        if (near === undefined) near = await nearPng(data, want, masks);
-        if (near === false) return keepWanted({ data, equal: false, captures: i + 1, masks });
-      } else if (last && (await withinNoise(last, data, DOCS_NOISE, masks))) noisy = data;
-      if (Date.now() - t0 >= CAPTURE_BUDGET_MS) {
-        if (agreed) return keepWanted({ data: agreed, equal: false, captures: i + 1, masks });
-        if (noisy) {
-          await tb.log(`settled by noise: no two captures in a row were equal (${i + 1} capture(s) in ${Date.now() - t0} ms)`);
-          return keepWanted({ data: noisy, equal: false, noise: true, captures: i + 1, masks });
-        }
-        // the last two captures, for whoever looks into it (shoot_docs writes a .capture-N diff): in the run's output
-        // folder, from which wv-job.mjs copies them to a folder that the next run's `prepare` leaves. The error says
-        // whether they were written.
-        let kept;
-        try {
-          await tb.writeFile('_unsettled-a.png', last, 'base64');
-          await tb.writeFile('_unsettled-b.png', data, 'base64');
-          await tb.writeFile('_unsettled.json', JSON.stringify({ clip, masks, captures: i + 1, ms: Date.now() - t0 }));
-          kept = 'the last two are _unsettled-a.png and _unsettled-b.png in the output folder';
-        } catch (e) {
-          kept = `the captures were not kept: ${(e && e.message) || e}`;
-        }
-        throw new Error(`the page kept changing: no two captures in a row were equal, nor within a capture's noise (${i + 1} capture(s) in ${Date.now() - t0} ms; ${kept})`);
+    const wanted = want ? bytesOf(want) : null;
+    const base64 = new Map();
+    // each file's pixels once, for the loop and for the test against `want` after it
+    const images = new WeakMap();
+    const decode = async (png) => {
+      if (!images.has(png)) {
+        const image = await decodePng(png);
+        if (!image) throw new Error('a PNG of a kind decodePng does not read');
+        images.set(png, image);
       }
-      if (agreed) await tb.sleep(CAPTURE_GAPS[Math.min(gap++, CAPTURE_GAPS.length - 1)]);
-      last = data;
+      return images.get(png);
+    };
+    let captures = 0;
+    let lastTwo = [];
+    let settled;
+    try {
+      settled = await settleCapture({
+        next: async () => {
+          const { data } = await tb.cdp('Page.captureScreenshot', params);
+          const png = bytesOf(data);
+          captures++;
+          base64.set(png, data);
+          lastTwo = [...lastTwo, data].slice(-2);
+          return png;
+        },
+        decode,
+        wants: wanted ? [wanted] : [],
+        rects: masks,
+        budgetMs: CAPTURE_BUDGET_MS,
+        gaps: CAPTURE_GAPS,
+        sleep: (ms) => tb.sleep(ms),
+      });
+    } catch (e) {
+      // the last two captures, for whoever looks into it (shoot_docs writes a .capture-N diff): in the run's output
+      // folder, from which wv-job.mjs copies them to a folder that the next run's `prepare` leaves. The error says
+      // whether they were written.
+      let kept;
+      try {
+        await tb.writeFile('_unsettled-a.png', lastTwo[0], 'base64');
+        await tb.writeFile('_unsettled-b.png', lastTwo[1], 'base64');
+        await tb.writeFile('_unsettled.json', JSON.stringify({ clip, masks, captures, ms: Date.now() - t0 }));
+        kept = 'the last two are _unsettled-a.png and _unsettled-b.png in the output folder';
+      } catch (x) {
+        kept = `the captures were not kept: ${(x && x.message) || x}`;
+      }
+      throw new Error(`the page kept changing: ${e.message} (${captures} capture(s) in ${Date.now() - t0} ms; ${kept})`);
     }
-  } finally {
-    if (keep) await cutoutOff();
-  }
-}
-
-// shoot_docs's own capture, kept to compare with: a rest of REST_MS, then captures CAPTURE_GAPS apart. The picture is
-// `want` when a capture equals it, else the last capture that equals the one before it. A script takes it with
-// lib.setCapture((clip, options) => lib.docsCapture(clip, options)).
-async function docsCapture(clip, { away = null, keep = null, solid = null, want = null } = {}) {
-  if (away) await away();
-  await quiet();
-  try {
-    if (keep) await cutoutOn(keep, solid);
-    else await frames();
-    await tb.sleep(REST_MS);
-    const params = { format: 'png' };
-    if (clip) params.clip = { ...clip, scale: 1 };
-    let last = null;
-    let agreed = null;
-    for (let i = 0; ; i++) {
-      const { data } = await tb.cdp('Page.captureScreenshot', params);
-      if (want && data === want) return { data, equal: true, captures: i + 1 };
-      if (last && last === data) agreed = data;
-      if (agreed && !want) return { data, equal: false, captures: i + 1 };
-      if (i === CAPTURE_GAPS.length) break;
-      last = data;
-      await tb.sleep(CAPTURE_GAPS[i]);
+    if (settled.how === 'wanted') return { data: want, equal: true, captures, masks };
+    const taken = { data: base64.get(settled.png), equal: false, captures, masks };
+    if (settled.how === 'noise') {
+      taken.noise = true;
+      await tb.log(`settled by noise: no two captures in a row were equal (${captures} capture(s) in ${Date.now() - t0} ms)`);
     }
-    if (agreed) return { data: agreed, equal: false, captures: CAPTURE_GAPS.length + 1 };
-    throw new Error('the page kept changing: no two captures in a row were equal');
+    // the noise test against the file comes after the loop, never inside it, as shoot_docs's keep() has it
+    if (wanted && withinNoise(await decode(wanted), await decode(settled.png), { ...noise, rects: masks })) return { ...taken, data: want, equal: true, near: true };
+    return taken;
   } finally {
     if (keep) await cutoutOff();
   }
@@ -1302,7 +1176,16 @@ async function shootAll(shots, docs, { prefix = '' } = {}) {
       await tb.log(`${out}: ${r.near ? 'the docs file but for its noise allowance' : r.equal ? 'byte-identical to the docs file' : want ? 'DIFFERS from the docs file' : 'no docs file'} (${r.captures} capture(s), ${Date.now() - t0} ms)`);
     }
   }
+  // what drew the pages, asked for after the last picture: the GPU, or software (--disable-gpu)
+  await tb.log(`drawn by ${await tb.evaluate(`(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    const name = gl ? gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : "software, no WebGL";
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    return name;
+  })()`)}`);
   return differ;
 }
 
-return { IDE_SIZE, SCALE, TOP, snapOut, union, grow, quiet, frames, rectOf, mouseMove, parkMouse, clickAt, pressEscape, menuItems, closeMenus, menuOpened, openMenu, hoverItem, modals, waitModal, closeModal, resetUi, pageIsDark, ensureTheme, fixPageSize, PAGE_DEFAULTS, cutoutOn, cutoutOff, capture, setCapture, docsCapture, decodePng, nearPng, unsteadyRects, VIP_GOLD_SPARES, withinNoise, DOCS_NOISE, command, inDocked, treeIcon, shownRect, panelSel, panelCommand, undock, floatPanel, unfloatPanel, peNode, peFind, peOpen, peRightClick, afterReveal, openFile, setCursor, codePlace, caretOn, editorTabs, closeTabs, closeFindWidget, defaultLayout, CHAPTER_FILE, chapterTabs, focusCode, atSize, toolbarRect, editorPanelRect, buildConfiguration, codeLines, SAMPLE_FILE, TOP_MODAL, dialogStill, dialogBackgrounds, dialogShot, inDialog, tooltipOn, tooltipOff, tooltipShotTake, DEMO_FILE, prepareProject, settingPart, nameUserAsUserIn, nameUserAsUser, LIBRARY_REFERENCES, referencesAnswered, settingsShot, LOOP_LINE, codeExecuting, isPaused, pressFKey, treeValue, clearConsole, debugReset, waitForEditAnswer, breakpointOn, startRun, waitStop, pausedInTotal, pausedForMenu, runningForMenu, prepareNoProject, prepareSample, linksShot, menuShot, menuBarShot, glyphShot, glyphShots, themedOut, shootAll };
+return { IDE_SIZE, SCALE, TOP, snapOut, union, grow, quiet, frames, rectOf, mouseMove, parkMouse, clickAt, pressEscape, menuItems, closeMenus, menuOpened, openMenu, hoverItem, modals, waitModal, closeModal, resetUi, pageIsDark, ensureTheme, fixPageSize, PAGE_DEFAULTS, cutoutOn, cutoutOff, capture, setCapture, decodePng, unsteadyRects, VIP_GOLD_SPARES, DOCS_NOISE, command, inDocked, treeIcon, shownRect, panelSel, panelCommand, undock, floatPanel, unfloatPanel, peNode, peFind, peOpen, peRightClick, afterReveal, openFile, setCursor, codePlace, caretOn, editorTabs, closeTabs, closeFindWidget, defaultLayout, CHAPTER_FILE, chapterTabs, focusCode, atSize, toolbarRect, editorPanelRect, buildConfiguration, codeLines, SAMPLE_FILE, TOP_MODAL, dialogStill, dialogBackgrounds, dialogShot, inDialog, tooltipOn, tooltipOff, tooltipShotTake, DEMO_FILE, prepareProject, settingPart, nameUserAsUserIn, nameUserAsUser, LIBRARY_REFERENCES, referencesAnswered, settingsShot, LOOP_LINE, codeExecuting, isPaused, pressFKey, treeValue, clearConsole, debugReset, waitForEditAnswer, breakpointOn, startRun, waitStop, pausedInTotal, pausedForMenu, runningForMenu, prepareNoProject, prepareSample, linksShot, menuShot, menuBarShot, glyphShot, glyphShots, themedOut, shootAll };
+})();

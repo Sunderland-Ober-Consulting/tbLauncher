@@ -41,17 +41,33 @@ const MAIN = `Module Startup
                 MsgBox "hello box", vbOKOnly, "Title One"
                 TbRun.Out "after box"
             Case "flood"
-                Dim i As Long
+                Lines 30000
                 Do
-                    i = i + 1
-                    TbRun.Out "line " & CStr(i)
+                    Sleep 100
                 Loop
             Case "many"
-                Dim k As Long
-                For k = 1 To 19999
-                    TbRun.Out "line " & CStr(k)
-                Next
+                Lines 19999
         End Select
+    End Sub
+
+    ' "line 1" to "line <count>": the first 999 one by one, the rest 1,000 to a write. Each write opens the output file,
+    ' so a busy machine gets through fewer than 20,000 of them in the exe run limit; the rule counts lines, not writes.
+    Private Sub Lines(ByVal count As Long)
+        Dim block() As String, k As Long, n As Long
+        For k = 1 To count
+            If k < 1000 Then
+                TbRun.Out "line " & CStr(k)
+            Else
+                ReDim Preserve block(n)
+                block(n) = "line " & CStr(k)
+                n = n + 1
+                If n = 1000 Or k = count Then
+                    TbRun.Out Join(block, vbCrLf)
+                    n = 0
+                    Erase block
+                End If
+            End If
+        Next
     End Sub
 
     [RunAfterBuild]
@@ -80,7 +96,8 @@ const cases = [
   { name: "hang", env: "hang", args: ["--run-timeout", "5"], exit: 6, exe: { timedOut: true, lines: ["hanging"], boxes: 0, fault: false }, maxMs: 40000 },
   { name: "msgbox", env: "msgbox", exit: 6, exe: { exitCode: 0, lines: ["after box"], boxes: 1, fault: false, title: /^Title One$/, text: /^hello box$/ } },
   // liveness R8 (contract 39): 20,000 lines end the exe, well before the exe run limit (10 s); with --liveness off the
-  // limit ends it; 19,999 lines are a healthy run
+  // limit ends it; 19,999 lines are a healthy run. The flood stops at 30,000 and waits, so that how much it writes does
+  // not depend on the machine
   { name: "flood", env: "flood", exit: 6, exe: { timedOut: false, exitCode: null, minLines: 20000, boxes: 0, fault: false, r8: true }, maxMs: 30000 },
   { name: "flood-off", env: "flood", args: ["--liveness", "off"], exit: 6, exe: { timedOut: true, minLines: 20001, boxes: 0, fault: false, r8: false } },
   { name: "many", env: "many", exit: 0, exe: { exitCode: 0, countLines: 19999, boxes: 0, fault: false, r8: false } },
