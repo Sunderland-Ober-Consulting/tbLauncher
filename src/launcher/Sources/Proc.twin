@@ -81,6 +81,13 @@ Module Proc
     ' The command line the last Launch started (StubCommandLine), "{stub}" expanded.
     Private lastCmd As String
     Private createUs As LongLong      ' the latest CreateProcessW's time (the trace's "compiler start")
+    ' `serve`: the handshake's wait takes requests all the while (Control.CtlPump), and ends when one sets WaitCancelled.
+    Public WaitPumps As Boolean
+    Public WaitCancelled As Boolean
+
+    Private Const PR_QS_ALLINPUT As Long = &H4FF
+    Private Const WAIT_CANCELLED As Long = -2      ' ReadHandshake's own: no answer of Windows
+    Private Declare PtrSafe Function PrMsgWaitForMultipleObjects Lib "user32" Alias "MsgWaitForMultipleObjects" (ByVal nCount As Long, ByVal pHandles As LongPtr, ByVal fWaitAll As Long, ByVal dwMilliseconds As Long, ByVal dwWakeMask As Long) As Long
 
     ' --stub <command line>: what is started in place of the stub and --compiler=0. "{stub}" in it stands for the full path
     ' of the stub this program would have started, in double quotes when it holds a space or a tab. Nothing is appended.
@@ -280,6 +287,7 @@ Module Proc
 
     Private Function Launch(ByRef C As CompilerProcess, ByVal IdeExe As String, ByVal Stub As String, ByRef Why As String) As Boolean
         StartRefused = False
+        WaitCancelled = False
         If Not LayoutOk(Why) Then Return False
         Dim ide As String = Install.FullPath(IdeExe)
         Dim exe As String = Install.StubPath(ide, Stub)
@@ -681,7 +689,22 @@ Module Proc
                 waits(1) = hProcess
                 remain = Harness.HandshakeMs() - ElapsedMs(T0)
                 If remain < 0 Then remain = 0
-                w = WaitForMultipleObjects(2, VarPtr(waits(0)), 0, remain)
+                If WaitPumps Then
+                    ' (the loop's wait returns for input that came since the queue was last looked at, CtlPump's look included)
+                    Do
+                        Control.CtlPump
+                        If WaitCancelled Then
+                            w = WAIT_CANCELLED
+                            Exit Do
+                        End If
+                        remain = Harness.HandshakeMs() - ElapsedMs(T0)
+                        If remain < 0 Then remain = 0
+                        w = PrMsgWaitForMultipleObjects(2, VarPtr(waits(0)), 0, remain, PR_QS_ALLINPUT)
+                        If w <> WAIT_OBJECT_0 + 2 Then Exit Do
+                    Loop
+                Else
+                    w = WaitForMultipleObjects(2, VarPtr(waits(0)), 0, remain)
+                End If
                 If w <> WAIT_OBJECT_0 Then
                     ' The timeout, or the compiler ended first. The read is cancelled and
                     ' waited for, so that nothing refers to ov or Buf afterwards; if the
@@ -693,7 +716,9 @@ Module Proc
                         got += n
                         If got >= HANDSHAKE_BYTES Then Exit Do
                     End If
-                    If w = WAIT_TIMEOUT Then
+                    If w = WAIT_CANCELLED Then
+                        Why = "the start was ended before the handshake"
+                    ElseIf w = WAIT_TIMEOUT Then
                         Why = "no handshake from " & What & " within " & Harness.SecText(Harness.HandshakeMs()) & " s"
                     ElseIf w = WAIT_OBJECT_0 + 1 Then
                         code = 0

@@ -7,6 +7,18 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 48.0 (contract 48), 2026-12-20
+
+### Added
+
+- `tblaunch serve` keeps a project open in a compiler for a program that asks for it over standard input and output. The program
+  can try text it has not saved and get the errors in a few hundredths of a second, build that text, run it, and call single
+  procedures. Nothing is written to the project. `CONTRACT.md`, section 2.10, describes it for tool authors.
+
+### Fixed
+
+- `tblaunch build --help` said that a `[RunAfterBuild]` procedure is not waited for. It is, up to the build limit.
+
 ## 47.0 (contract 47), 2026-12-19
 
 ### Added

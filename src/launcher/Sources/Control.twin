@@ -1,12 +1,17 @@
 ' The control channel's transport (contract 47; plan/PLAN-phase6-channel.md): one named pipe, one client, lines of
 ' UTF-8 each way, under a program's own message loop. experiments/control-pipe is its probe, built with this file.
+' The second way in (contract 48, CtlBeginStdio) is the program's standard input and output in place of the pipe, under
+' the same limits and with the same two threads.
 '
 ' Two threads. One waits for the client and reads; the other writes. Neither runs twinBASIC runtime code (as
 ' ChildErr's thread): every API they call is a Delegate resolved on the main thread, their buffers are process-heap
 ' memory, and what they share is under a critical section. The reader hands each block it has read to the main thread
 ' with a message posted to a hidden window, and the main thread puts the lines together and calls the handler.
 '
-' The pipe is opened overlapped: on a synchronous handle a waiting read holds up every write.
+' The pipe is opened overlapped: on a synchronous handle a waiting read holds up every write. Standard input and output
+' are two handles, so that does not matter there. A pipe among them is used with an OVERLAPPED all the same, which a
+' handle of either kind takes; a file, a console or NUL is read and written without one, at its own position. Nothing may
+' ask Windows about standard input's handle once the reader runs: on a synchronous handle the question waits for the read.
 '
 ' Flow:
 '   * In: the reader has CREDITS blocks, and waits for one to come back before it reads more, so a busy main thread
@@ -53,6 +58,10 @@ Module Control
     Private Declare PtrSafe Function DefWindowProcW Lib "user32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
     Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
     Private Declare PtrSafe Function KillTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal uIDEvent As LongPtr) As Long
+    Private Declare PtrSafe Function PeekMessageW Lib "user32" (ByVal lpMsg As LongPtr, ByVal hWnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
+    Private Declare PtrSafe Function DispatchMessageW Lib "user32" (ByVal lpMsg As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
+    Private Declare PtrSafe Function GetFileType Lib "kernel32" (ByVal hFile As LongPtr) As Long
 
     Public Delegate Sub CtlOpenProc ()
     Public Delegate Sub CtlLineProc (ByVal Line As String)
@@ -63,7 +72,7 @@ Module Control
     Public Const CTL_END_NOCLIENT As Long = 2    ' none came in time
     Public Const CTL_END_CAP As Long = 3         ' the client stopped reading, and the queue passed the cap
     Public Const CTL_END_LINE As Long = 4        ' a line longer than the limit
-    Public Const CTL_END_ERROR As Long = 5       ' a pipe call failed
+    Public Const CTL_END_ERROR As Long = 5       ' a pipe call failed; standard output cannot be written
 
     Private Const PIPE_ACCESS_DUPLEX As Long = 3
     Private Const FILE_FLAG_OVERLAPPED As Long = &H40000000
@@ -89,6 +98,8 @@ Module Control
     Private Const READ_BYTES As Long = 65536
     Private Const CREDITS As Long = 16
     Private Const NODE_HEAD As Long = 16          ' a queued block: the next one's address, then its length at 8, then the bytes
+    Private Const FILE_TYPE_PIPE As Long = 3
+    Private Const MSG_BYTES As Long = 64          ' room for a MSG: 28 bytes on win32, 48 on win64
 
     Private Type CtWndClass
         cbSize As Long
@@ -139,7 +150,12 @@ Module Control
 
     ' set before the threads start, and not changed after
     Private heap As LongPtr
-    Private hPipe As LongPtr
+    Private hPipe As LongPtr              ' the named pipe, 0 with standard input and output
+    Private hIn As LongPtr                ' what is read and what is written: the pipe, or the two standard handles
+    Private hOut As LongPtr
+    Private stdio As Long                 ' 1: standard input and output
+    Private inPlain As Long               ' 1: no pipe, so read or written without an OVERLAPPED
+    Private outPlain As Long
     Private hwndCtl As LongPtr
     Private ovRead As LongPtr             ' the OVERLAPPEDs: the connect's and the reads', and the writes'
     Private ovWrite As LongPtr
@@ -169,7 +185,8 @@ Module Control
     Private rbSeen As Long                ' of those, how many are known to hold no line feed
     Private dispatching As Boolean
     Private ended As Boolean              ' no line is taken any more
-    Private mute As Boolean               ' nor sent: not after CTL_END_LINE, whose client can still be told why
+    Private mute As Boolean               ' nor sent: not after CTL_END_LINE, whose client can still be told why, nor after the
+                                          ' end of standard input, which says nothing about standard output
     Private burstStart As LongLong
     Private lastData As LongLong
     Private owed As Long                  ' credits held back
@@ -179,26 +196,8 @@ Module Control
     ' InUse is then True when the name is another program's.
     Public Function CtlBegin(ByVal Name As String, ByVal ClientMs As Long, ByVal CapMb As Long, ByVal LineMb As Long, ByVal Opened As CtlOpenProc, ByVal GotLine As CtlLineProc, ByVal Over As CtlEndProc, ByRef InUse As Boolean, ByRef Why As String) As Boolean
         onOpen = Opened
-        onLine = GotLine
-        onEnd = Over
-        capBytes = CLngPtr(CapMb) * 1048576
-        lineLimit = LineMb * 1048576
         waitClientMs = ClientMs
-        heap = GetProcessHeap()
-        Resolve
-        csBlock = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
-        InitializeCriticalSection csBlock
-        ovRead = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
-        ovWrite = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
-        evRead = CreateEventW(0, 1, 0, 0)
-        Dim evWrite As LongPtr = CreateEventW(0, 1, 0, 0)
-        ' hEvent follows two pointers and the 8 bytes of the offset
-        RtlMoveMemory ovRead + 2 * LenB(Of LongPtr) + 8, VarPtr(evRead), LenB(Of LongPtr)
-        RtlMoveMemory ovWrite + 2 * LenB(Of LongPtr) + 8, VarPtr(evWrite), LenB(Of LongPtr)
-        semCredit = CreateSemaphoreW(0, CREDITS, CREDITS, 0)
-        semItem = CreateSemaphoreW(0, 0, &H7FFFFFFF, 0)
-        evDrained = CreateEventW(0, 1, 1, 0)
-        If Not MakeWindow(Why) Then Return False
+        If Not Prepare(CapMb, LineMb, GotLine, Over, Why) Then Return False
 
         Dim me_ As String = UserSid()
         If Len(me_) = 0 Then
@@ -223,6 +222,56 @@ Module Control
             Why = "the pipe " & full & " could not be made (error " & CStr(e) & ")"
             Return False
         End If
+        hIn = hPipe
+        hOut = hPipe
+        Return StartThreads(Why)
+    End Function
+
+    ' The program's standard input and output in place of a pipe. There is no client to wait for, so Opened is never called
+    ' and CtlSend may be called at once. False with Why when either is missing, or a thread cannot be started.
+    Public Function CtlBeginStdio(ByVal CapMb As Long, ByVal LineMb As Long, ByVal GotLine As CtlLineProc, ByVal Over As CtlEndProc, ByRef Why As String) As Boolean
+        If Not Prepare(CapMb, LineMb, GotLine, Over, Why) Then Return False
+        hIn = GetStdHandle(-10)
+        hOut = GetStdHandle(-11)
+        If hIn = 0 Or hIn = INVALID_HANDLE Then
+            Why = "there is no standard input"
+            Return False
+        End If
+        If hOut = 0 Or hOut = INVALID_HANDLE Then
+            Why = "there is no standard output"
+            Return False
+        End If
+        If GetFileType(hIn) <> FILE_TYPE_PIPE Then inPlain = 1
+        If GetFileType(hOut) <> FILE_TYPE_PIPE Then outPlain = 1
+        stdio = 1
+        connected = 1
+        Return StartThreads(Why)
+    End Function
+
+    ' What both ways in need before their handles.
+    Private Function Prepare(ByVal CapMb As Long, ByVal LineMb As Long, ByVal GotLine As CtlLineProc, ByVal Over As CtlEndProc, ByRef Why As String) As Boolean
+        onLine = GotLine
+        onEnd = Over
+        capBytes = CLngPtr(CapMb) * 1048576
+        lineLimit = LineMb * 1048576
+        heap = GetProcessHeap()
+        Resolve
+        csBlock = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+        InitializeCriticalSection csBlock
+        ovRead = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+        ovWrite = HeapAlloc(heap, HEAP_ZERO_MEMORY, 64)
+        evRead = CreateEventW(0, 1, 0, 0)
+        Dim evWrite As LongPtr = CreateEventW(0, 1, 0, 0)
+        ' hEvent follows two pointers and the 8 bytes of the offset
+        RtlMoveMemory ovRead + 2 * LenB(Of LongPtr) + 8, VarPtr(evRead), LenB(Of LongPtr)
+        RtlMoveMemory ovWrite + 2 * LenB(Of LongPtr) + 8, VarPtr(evWrite), LenB(Of LongPtr)
+        semCredit = CreateSemaphoreW(0, CREDITS, CREDITS, 0)
+        semItem = CreateSemaphoreW(0, 0, &H7FFFFFFF, 0)
+        evDrained = CreateEventW(0, 1, 1, 0)
+        Return MakeWindow(Why)
+    End Function
+
+    Private Function StartThreads(ByRef Why As String) As Boolean
         ReDim rb(0 To READ_BYTES - 1)
         Dim tid As Long
         Dim t1 As LongPtr = CreateThread(0, 0, AddressOf ReadLoop, 0, 0, tid)
@@ -282,6 +331,16 @@ Module Control
         LeaveCriticalSection csBlock
     End Function
 
+    ' Hands over what the client has sent by now, for a caller that waits outside the message loop (Proc's handshake).
+    ' Other windows' messages stay in the queue.
+    Public Sub CtlPump()
+        If hwndCtl = 0 Then Exit Sub
+        Dim m(0 To MSG_BYTES - 1) As Byte
+        Do While PeekMessageW(VarPtr(m(0)), hwndCtl, 0, 0, 1) <> 0
+            DispatchMessageW VarPtr(m(0))
+        Loop
+    End Sub
+
     ' How often the credits were held back.
     Public Function CtlHolds() As Long
         Return holds
@@ -305,25 +364,27 @@ Module Control
         Dim n As Long
         Dim e As Long
         Dim p As LongPtr
-        If R_Connect(hPipe, ovRead) = 0 Then
-            e = R_Error()
-            If e = ERROR_IO_PENDING Then
-                If R_Wait(evRead, waitClientMs) <> 0 Then
-                    R_Post hwndCtl, WM_CTL_END, CTL_END_NOCLIENT, 0
-                    Return 0
-                End If
-                If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then
-                    e = R_Error()
+        If stdio = 0 Then
+            If R_Connect(hPipe, ovRead) = 0 Then
+                e = R_Error()
+                If e = ERROR_IO_PENDING Then
+                    If R_Wait(evRead, waitClientMs) <> 0 Then
+                        R_Post hwndCtl, WM_CTL_END, CTL_END_NOCLIENT, 0
+                        Return 0
+                    End If
+                    If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then
+                        e = R_Error()
+                        R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
+                        Return 0
+                    End If
+                ElseIf e <> ERROR_PIPE_CONNECTED Then
                     R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
                     Return 0
                 End If
-            ElseIf e <> ERROR_PIPE_CONNECTED Then
-                R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
-                Return 0
             End If
+            connected = 1
+            R_Post hwndCtl, WM_CTL_OPEN, 0, 0
         End If
-        connected = 1
-        R_Post hwndCtl, WM_CTL_OPEN, 0, 0
         Do
             R_Wait semCredit, -1
             p = R_Alloc(heap, 0, READ_BYTES)
@@ -333,12 +394,18 @@ Module Control
             End If
             n = 0
             e = 0
-            If R_Read(hPipe, p, READ_BYTES, 0, ovRead) = 0 Then
-                e = R_Error()
-                If e = ERROR_IO_PENDING Then e = 0
-            End If
-            If e = 0 Then
-                If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then e = R_Error()
+            If inPlain <> 0 Then
+                If R_Read(hIn, p, READ_BYTES, VarPtr(n), 0) = 0 Then e = R_Error()
+                ' a read of nothing is the end of a file, of NUL and of a console's input
+                If e = 0 And n = 0 Then e = ERROR_BROKEN_PIPE
+            Else
+                If R_Read(hIn, p, READ_BYTES, 0, ovRead) = 0 Then
+                    e = R_Error()
+                    If e = ERROR_IO_PENDING Then e = 0
+                End If
+                If e = 0 Then
+                    If R_Result(hIn, ovRead, VarPtr(n), 1) = 0 Then e = R_Error()
+                End If
             End If
             If e <> 0 Then
                 R_Free heap, 0, p
@@ -358,7 +425,8 @@ Module Control
         Return CTL_END_ERROR
     End Function
 
-    ' After a write has failed it goes on taking blocks, only to free them. The reader says that the client has gone.
+    ' After a write has failed it goes on taking blocks, only to free them. The reader says that the client has gone; but
+    ' with standard input and output, where the other handle can live on, the writer says that its own has failed.
     Private Function WriteLoop(ByVal unused As LongPtr) As Long
         Dim node As LongPtr
         Dim nextNode As LongPtr
@@ -381,12 +449,17 @@ Module Control
                 at = 0
                 Do While broken = 0 And at < size
                     n = 0
-                    If R_Write(hPipe, node + NODE_HEAD + at, size - at, 0, ovWrite) = 0 Then
-                        If R_Error() <> ERROR_IO_PENDING Then broken = 1
+                    If outPlain <> 0 Then
+                        If R_Write(hOut, node + NODE_HEAD + at, size - at, VarPtr(n), 0) = 0 Then broken = 1
+                    Else
+                        If R_Write(hOut, node + NODE_HEAD + at, size - at, 0, ovWrite) = 0 Then
+                            If R_Error() <> ERROR_IO_PENDING Then broken = 1
+                        End If
+                        If broken = 0 Then
+                            If R_Result(hOut, ovWrite, VarPtr(n), 1) = 0 Then broken = 1
+                        End If
                     End If
-                    If broken = 0 Then
-                        If R_Result(hPipe, ovWrite, VarPtr(n), 1) = 0 Then broken = 1
-                    End If
+                    If broken <> 0 And stdio <> 0 Then R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, R_Error()
                     at = at + n
                 Loop
                 R_Free heap, 0, node
@@ -413,9 +486,9 @@ Module Control
                 If wParam = CTL_END_NOCLIENT Then
                     Finish CTL_END_NOCLIENT, "no client in " & CStr(waitClientMs) & " ms"
                 ElseIf wParam = CTL_END_CLIENT Then
-                    Finish CTL_END_CLIENT, "the client closed its end"
+                    Finish CTL_END_CLIENT, IIf(stdio <> 0, "the end of standard input", "the client closed its end")
                 Else
-                    Finish CTL_END_ERROR, "the pipe failed (error " & CStr(lParam) & ")"
+                    Finish CTL_END_ERROR, IIf(stdio <> 0, "standard input or output", "the pipe") & " failed (error " & CStr(lParam) & ")"
                 End If
                 Return 0
             Case WM_TIMER
@@ -505,7 +578,7 @@ Oops:
     Private Sub Finish(ByVal Code As Long, ByVal Why As String)
         If ended Then Exit Sub
         ended = True
-        mute = Code <> CTL_END_LINE
+        mute = Code <> CTL_END_LINE And Not (stdio <> 0 And Code = CTL_END_CLIENT)
         onEnd(Code, Why)
     End Sub
 

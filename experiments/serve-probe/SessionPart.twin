@@ -1,0 +1,289 @@
+
+    ' ================================================================================
+    ' The serve probe (experiments/serve-probe): after the first compile, the steps of the file LR_SERVEPROBE names are
+    ' carried out in the same compiler. Each step prints lines of JSON on standard output, with a member "sp".
+    ' serve-probe.mjs puts this text at the end of Session.twin in a copy of the sources; it is in no build of tblaunch.
+    ' ================================================================================
+
+    Private Const SP_LIMIT_MS As Long = 10000
+    Private spOn As Boolean
+    Private spEvents As Boolean          ' this step's events are printed
+    Private spBuf As JsonBuf
+    Private spT0 As LongLong             ' when this step's first request went out
+    Private spAwait As String            ' the replies this step waits for: ",<id>," for each, the id of the last edit of each file
+    Private spCommand As String          ' a debug step: the command whose response ends its wait
+    Private spReplies As Long
+    Private spReplyTicks As LongLong
+    Private spStarts As Long             ' compilationStarted events of this step
+    Private spPubs As Long               ' publishDiagnostics of this step
+    Private spNextId As Long
+    Private spExec As Boolean            ' a start step waits for the build's Executing line, or for the refusal of a busy compiler
+    Private spMarks As Long
+    Private spPhases As Long
+
+    Private Sub SpMain()
+        Dim raw() As Byte
+        Dim size As Long
+        Dim why As String
+        Dim doc As JsonValue
+        If Not Container.ReadAll(Environ$("LR_SERVEPROBE"), raw, size, why) Then
+            sFail 2, "serve probe: " & why
+            Exit Sub
+        End If
+        If Not Json.TryParse(Codec.Utf8ToString(raw), doc, why) Then
+            sFail 2, "serve probe: the steps did not parse: " & why
+            Exit Sub
+        End If
+        Dim steps As JsonValue = doc.Find("steps")
+        Dim i As Long
+        Set spBuf = New JsonBuf
+        spNextId = 1
+        spMarks = mkCount
+        spPhases = phCount
+        spOn = True
+        ' a compile that is done: the handlers read on, and nothing but the probe stops the loop
+        phase = PH_COMPILE
+        settling = True
+        StdIo.Out "{""sp"":""open"",""ms"":" & MsBetween(tStart, Proc.NowTicks()) & SpRows() & ServeProbe.SpProcessFields(cp.hProcess) & "}"
+        For i = 0 To steps.Count - 1
+            SpStep steps.ItemAt(i), i
+            If rFailed Or Not (chOpen(ccRoot) And chOpen(ccLanguage) And chOpen(ccDebugger)) Then
+                StdIo.Out "{""sp"":""ended"",""step"":" & CStr(i) & ",""message"":" & Json.Quote(rMessage) & ",""crash"":" & Json.Quote(crashText) & "}"
+                Exit For
+            End If
+        Next
+        spOn = False
+        settling = False
+        phase = PH_END
+    End Sub
+
+    Private Function SpText(ByVal O As JsonValue, ByVal Key As String) As String
+        Dim v As JsonValue = O.Find(Key)
+        If v Is Nothing Then Return ""
+        Return v.StrValue
+    End Function
+
+    Private Function SpInt(ByVal O As JsonValue, ByVal Key As String) As Long
+        Dim v As JsonValue = O.Find(Key)
+        If v Is Nothing Then Return 0
+        Return CLng(v.IntValue)
+    End Function
+
+    Private Function SpStrings(ByRef List() As String, ByVal Count As Long) As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append "["
+        For i = 0 To Count - 1
+            If i > 0 Then b.Append ","
+            b.Append Json.Quote(List(i))
+        Next
+        b.Append "]"
+        Return b.Value()
+    End Function
+
+    ' The rows and the counts now, from each file's latest diagnostics.
+    Private Function SpRows() As String
+        Dim i As Long
+        rRowCount = 0
+        For i = 0 To 3
+            rCounts(i) = 0
+        Next
+        BuildRows
+        Return ",""rows"":" & SpStrings(rRows, rRowCount) & ",""counts"":[" & CStr(rCounts(0)) & "," & CStr(rCounts(1)) & "," & CStr(rCounts(2)) & "," & CStr(rCounts(3)) & "]"
+    End Function
+
+    ' An event of this step, with its time from the step's first request.
+    Private Sub SpEvent(ByVal Kind As String, ByVal Fields As String)
+        If Not spEvents Then Exit Sub
+        spBuf.Append "{""sp"":""ev"",""kind"":""" & Kind & """,""ms"":" & MsBetween(spT0, Proc.NowTicks()) & Fields & "}" & vbCrLf
+    End Sub
+
+    Private Sub SpLanguage(ByVal It As CodecItem)
+        If It.JsonKindName = "resp" Then
+            spReplies += 1
+            spReplyTicks = Proc.NowTicks()
+            SpEvent "reply", ",""id"":" & It.IdText & ",""error"":" & BoolJson(Not It.JsonDoc.Find("error") Is Nothing)
+            spAwait = Replace(spAwait, "," & Replace(It.IdText, """", "") & ",", "")
+            If inRun And Len(spAwait) = 0 Then WebSocket.StopLoop
+        ElseIf It.Name = "textDocument/publishDiagnostics" Then
+            spPubs += 1
+            If Not spEvents Then Exit Sub
+            Dim p As JsonValue = It.JsonDoc.Find("params")
+            SpEvent "publish", ",""uri"":" & Json.Quote(SpText(p, "uri")) & ",""docVersion"":" & CStr(SpInt(p, "docVersion")) & ",""errors"":" & CStr(SpInt(p, "errorCount"))
+        Else
+            SpEvent "language", ",""name"":" & Json.Quote(It.Name)
+        End If
+    End Sub
+
+    Private Sub SpDebugger(ByVal It As CodecItem)
+        If It.Name = "threads" Then Exit Sub   ' liveness R5's own requests
+        If It.Name = "compilationStarted" Then spStarts += 1
+        If Len(spCommand) > 0 And It.JsonKindName = "resp" And It.Name = spCommand Then
+            spCommand = ""
+            If inRun Then WebSocket.StopLoop
+        End If
+        If spExec And It.Name = "output" Then
+            Dim said As String = Json.Serialize(It.JsonDoc)
+            If InStr(said, "[BUILD] Executing") > 0 Or InStr(said, "main thread is busy") > 0 Then
+                spExec = False
+                If inRun Then WebSocket.StopLoop
+            End If
+        End If
+        SpEvent "debugger", ",""name"":" & Json.Quote(It.JsonKindName & " " & It.Name) & ",""text"":" & Json.Quote(Left$(Json.Serialize(It.JsonDoc), 300))
+    End Sub
+
+    ' The rule under test: the compile an edit starts is done once the last didChangeV2 of each file is answered (an edit that a
+    ' newer one of its file overtakes gets no answer), every thread of the compiler waits and nothing it sent is unread (contract 25's settle, with the replies in place of "every
+    ' source has published"). A compilationStarted is not waited for, since an edit that changes nothing may send none.
+    Private Function SpSettle(ByRef Checks As Long) As String
+        Dim t0 As LongLong = Proc.NowTicks()
+        Do While Len(spAwait) > 0
+            Dim left As Long = SP_LIMIT_MS - ElapsedMs(t0)
+            If left <= 0 Then Return "no reply"
+            Wait left
+            If rFailed Then Return "failed"
+        Loop
+        Do
+            Dim idle As Long = CompilerIdle.IdleState(compilerPid)
+            Dim unread As Long = SettleUnread()
+            Checks += 1
+            If idle = CompileDone.IDLE_YES And unread = 0 Then Return "idle"
+            If ElapsedMs(t0) > SP_LIMIT_MS Then Return "limit"
+            Wait IIf(unread > 0, 1, CompileDone.IDLE_CHECK_MS)
+            If rFailed Then Return "failed"
+        Loop
+    End Function
+
+    Private Sub SpStep(ByVal S As JsonValue, ByVal Index As Long)
+        Dim op As String = SpText(S, "op")
+        Dim observe As Long = SpInt(S, "observe")
+        Dim fields As String
+        Dim checks As Long
+        spEvents = SpInt(S, "events") <> 0
+        spAwait = ""
+        spCommand = ""
+        spReplies = 0
+        spReplyTicks = 0
+        spStarts = 0
+        spPubs = 0
+        If op = "edit" Then
+            If Not SpSendEdits(S) Then Exit Sub
+        ElseIf op = "debug" Then
+            fields = SpDebug(S)
+            If rFailed Then Exit Sub
+        ElseIf op = "start" Then
+            fields = SpStart()
+            If rFailed Then Exit Sub
+        Else
+            fields = SpBuild(S)
+            If rFailed Then Exit Sub
+        End If
+        ' (a start step leaves the procedure running, so there is nothing to settle)
+        Dim how As String = "skipped"
+        If op <> "start" Then how = SpSettle(checks)
+        Dim tSettled As LongLong = Proc.NowTicks()
+        SpEvent "settled", ""
+        fields = fields & ",""settle"":""" & how & """,""checks"":" & CStr(checks) & ",""replies"":" & CStr(spReplies) & ",""replyMs"":" & MsBetween(spT0, spReplyTicks) & ",""settleMs"":" & MsBetween(spT0, tSettled)
+        fields = fields & ",""starts"":" & CStr(spStarts) & ",""pubs"":" & CStr(spPubs) & SpRows()
+        If observe > 0 And Not rFailed Then
+            Wait observe
+            fields = fields & ",""lateStarts"":" & CStr(spStarts) & ",""latePubs"":" & CStr(spPubs)
+        End If
+        fields = fields & ServeProbe.SpProcessFields(cp.hProcess) & ",""cpuMs"":" & CStr(CompilerCpuMs())
+        If spBuf.Length > 0 Then
+            StdIo.Out Left$(spBuf.Value(), spBuf.Length - 2)
+            Set spBuf = New JsonBuf
+        End If
+        StdIo.Out "{""sp"":""step"",""index"":" & CStr(Index) & ",""op"":""" & op & """" & fields & "}"
+    End Sub
+
+    ' The step's edits, read first and then sent one straight after the other.
+    Private Function SpSendEdits(ByVal S As JsonValue) As Boolean
+        Dim list As JsonValue = S.Find("edits")
+        Dim frames() As String
+        Dim i As Long
+        Dim e As JsonValue
+        Dim raw() As Byte
+        Dim size As Long
+        Dim why As String
+        ReDim frames(list.Count - 1)
+        For i = 0 To list.Count - 1
+            Set e = list.ItemAt(i)
+            Dim text As String = ""
+            ' (ReadAll refuses an empty file)
+            If SpInt(e, "empty") = 0 Then
+                If Not Container.ReadAll(SpText(e, "file"), raw, size, why) Then
+                    sFail 2, "serve probe: " & why
+                    Return False
+                End If
+                text = Codec.Utf8ToString(raw)
+            End If
+            Dim j As String = "{""id"":" & CStr(spNextId) & ",""method"":""textDocument/didChangeV2"",""params"":{""textDocument"":{""uri"":" & Json.Quote(SpText(e, "uri")) & ",""version"":" & CStr(SpInt(e, "version")) & "},""contentChanges"":"""",""isActiveEditor"":false,""caretColumn"":1,""caretLine"":1}}"
+            If SpInt(e, "last") <> 0 Then spAwait = spAwait & "," & CStr(spNextId) & ","
+            spNextId += 1
+            frames(i) = ":" & CStr(Codec.ByteCount(Codec.StringToUtf8(j))) & "," & j & text
+        Next
+        spT0 = Proc.NowTicks()
+        For i = 0 To list.Count - 1
+            If Not WebSocket.SendText(chId(ccLanguage), frames(i)) Then
+                sFail 2, "serve probe: an edit could not be sent"
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' A request on the debugger channel, and at most 2 s for its response.
+    Private Function SpDebug(ByVal S As JsonValue) As String
+        Dim answered As Boolean
+        spCommand = SpText(S, "command")
+        spT0 = Proc.NowTicks()
+        If Not WebSocket.SendText(chId(ccDebugger), "{""seq"":5,""type"":""request"",""command"":" & Json.Quote(spCommand) & ",""arguments"":" & Json.Serialize(S.Find("arguments")) & "}") Then
+            sFail 2, "serve probe: a debugger request could not be sent"
+            Return ""
+        End If
+        answered = Wait(2000)
+        Return ",""answered"":" & BoolJson(answered) & ",""answerMs"":" & MsBetween(spT0, Proc.NowTicks())
+    End Function
+
+    ' A doBuild, and only its Executing line waited for, at most 4 s: the next step comes while the procedure runs.
+    Private Function SpStart() As String
+        spExec = True
+        spT0 = Proc.NowTicks()
+        If Not WebSocket.SendText(chId(ccDebugger), "{""seq"":1,""type"":""request"",""command"":""doBuild"",""arguments"":{""projectFullPath"":" & Json.Quote(projectPath) & ",""cleanOnly"":false,""ignoreOldBuild"":false}}") Then
+            sFail 2, "serve probe: doBuild could not be sent"
+            Return ""
+        End If
+        Dim seen As Boolean = Wait(4000)
+        spExec = False
+        Return ",""executing"":" & BoolJson(seen) & ",""startMs"":" & MsBetween(spT0, Proc.NowTicks())
+    End Function
+
+    ' A build, and the run of a [RunAfterBuild] procedure under the run verb, as Compile does them. "keep" is where the
+    ' built file is copied, since the next build replaces it.
+    Private Function SpBuild(ByVal S As JsonValue) As String
+        ResetBuildRun
+        mkCount = spMarks
+        phCount = spPhases
+        rExit = 0
+        rMessage = ""
+        lvRule = ""
+        lvStopEvent = ""
+        lvStopText = ""
+        lvStopTicks = 0
+        lvCrashArmed = False
+        crashText = ""
+        crashFileCount = 0
+        spT0 = Proc.NowTicks()
+        RunBuild
+        If oRun And rBuildSeen Then RunFinish
+        Dim tDone As LongLong = Proc.NowTicks()
+        If rFailed Then Return ""
+        ' the handlers read on (RunBuild leaves PH_END, which drops every message)
+        phase = PH_COMPILE
+        Dim kept As Boolean = False
+        Dim keep As String = SpText(S, "keep")
+        If Len(keep) > 0 And Len(rBuilt) > 0 Then kept = CopyFileW(StrPtr(rBuilt), StrPtr(keep), 0) <> 0
+        Return ",""exit"":" & CStr(rExit) & ",""message"":" & Json.Quote(rMessage) & ",""buildMs"":" & MsBetween(bT0, tDone) & ",""wholeMs"":" & MsBetween(spT0, tDone) & ",""replied"":" & BoolJson(bReplied) & ",""pushed"":" & BoolJson(bPushed) & ",""rule"":""" & lvRule & """,""kept"":" & BoolJson(kept) & ",""log"":" & SpStrings(rBuildLog, rBuildLogCount) & ",""out"":" & SpStrings(rRunOut, rRunOutCount)
+    End Function
+

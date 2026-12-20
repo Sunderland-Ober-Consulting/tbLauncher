@@ -1,0 +1,17 @@
+' An error in a generic's body is published late, after every source file has published once (the docs repo's
+' generic-body-error): the runner's `generic` text puts such a call in Uses.
+Module Gen
+    Public Function Larger(Of T)(a As T, b As T) As T
+        If a > b Then
+            Return a
+        Else
+            Return b
+        End If
+    End Function
+
+    Public Sub Uses()
+        Dim c1 As New Collection, c2 As New Collection
+        Dim m As Collection
+        ' CALL
+    End Sub
+End Module

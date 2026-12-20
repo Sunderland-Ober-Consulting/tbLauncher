@@ -1,0 +1,624 @@
+' tblaunch serve (contract 48, CONTRACT.md 2.10): keeps a project open in a compiler, with no IDE, for a tool that sends
+' requests on standard input and reads answers and events from standard output, a JSON object a line. Control.twin carries
+' the lines, Session.twin has the compiler ("A project kept open", at its end), and here are the requests: what each may
+' hold, which may come when, and what is answered.
+'
+' Two places take a request. Take runs in the window message that brought the line, inside whatever wait is running: it
+' answers `status` and refuses there, and leaves everything else to Main's own loop (CmdServe), which carries it out with
+' the message loop free to run inside it. So `close` and `quit` can come at any time: they end the waits of the request
+' that is being carried out (Session.SvCancel), and the loop takes them next.
+'
+' The compiler is ended after an answer's values are known and before the answer goes out, so that a tool that has the
+' answer finds `status` in agreement with it.
+Module Serve
+
+    Private Const CAP_MB As Long = 256          ' what may wait for a tool that does not read
+    Private Const LINE_MB As Long = 64
+    Private Const DRAIN_MS As Long = 2000       ' at the end, for the tool to read what is left
+    Private Const MAX_OUTPUT_DEFAULT As Long = 200000
+    Private Const MAX_OUTPUT_MOST As Long = 2000000
+
+    Private vIde As String
+    Private vState As String             ' closed, open or ended (a request being carried out is busy: vBusy)
+    Private vProject As String
+    Private vArch As String
+    Private vPid As Long                 ' the compiler's, 0 before it has started
+
+    Private vBusy As Boolean             ' a request is taken and not answered
+    Private vRequest As JsonValue
+    Private vId As String                ' its id as JSON text, "" for none
+    Private vOp As String
+    Private vT0 As LongLong              ' when it was read
+    Private vBroken As Boolean           ' a close or a quit, or the end of the input, ends it
+    Private vAnswered As Boolean
+    Private vAfter As New Collection     ' the close and quit requests that wait for the loop
+
+    Private vEnding As Boolean           ' the program ends: nothing more is taken
+    Private vEndCode As Long
+    Private vEndWhy As String
+    Private vSaid As String              ' the notes written to standard error for this project, each with a line feed after it
+
+    ' ---- the program --------------------------------------------------------------------------
+
+    Public Function CmdServe(ByRef Args() As String) As Long
+        Dim code As Long
+        If Not Setup(Args, code) Then Return code
+        Dim why As String
+        If Not Control.CtlBeginStdio(CAP_MB, LINE_MB, AddressOf GotLine, AddressOf Over, why) Then
+            ErrOut "tblaunch serve: " & why
+            Return 2
+        End If
+        vState = "closed"
+        Send "{""event"":""hello"",""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""version"":" & Json.Quote(Harness.TBLAUNCH_VERSION) & ",""mode"":""serve"",""pid"":" & CStr(GetCurrentProcessId()) & "}"
+        Do
+            If vBusy Then
+                CarryOut
+            ElseIf vAfter.Count > 0 Then
+                Dim m As JsonValue = vAfter(1)
+                vAfter.Remove 1
+                CloseOrQuit m
+            ElseIf vEnding Then
+                Exit Do
+            Else
+                Session.SvIdle
+                If vState = "open" And Not vBusy And Session.SvLost() Then
+                    ErrOut "tblaunch serve: " & Session.FailureMessage()
+                    EndCompiler Lost()
+                End If
+            End If
+        Loop
+        If vState = "open" Then EndCompiler "quit"
+        Control.CtlSend "{""event"":""exiting"",""code"":" & CStr(vEndCode) & ",""why"":" & Json.Quote(vEndWhy) & "}"
+        Control.CtlDrain DRAIN_MS
+        If Trace.IsOn() Then
+            If Not Trace.Flush() Then ErrOut "tblaunch serve: the trace file could not be written"
+        End If
+        Return vEndCode
+    End Function
+
+    ' The command line, and what the modules read of it. False with the exit code when nothing is to be served.
+    Private Function Setup(ByRef Args() As String, ByRef Code As Long) As Boolean
+        Dim i As Long = 2
+        Dim r As Long
+        Dim a As String
+        Dim ideArg As String
+        Dim threadsText As String
+        Dim stderrArg As String
+        Dim traceArg As String
+        Dim community As Boolean
+        Dim noTrace As Boolean
+        Dim noServer As Boolean
+        Dim threads As Long = 1
+        Code = 2
+        Do While i <= UBound(Args)
+            a = Args(i)
+            Select Case a
+                Case "--help", "-h"
+                    Out Launcher.Usage(Args(1))
+                    Code = 0
+                    Return False
+                Case "--community"
+                    community = True
+                    i += 1
+                Case "--no-compiler-trace"
+                    noTrace = True
+                    i += 1
+                Case "--no-cache-server"
+                    noServer = True
+                    i += 1
+                Case Else
+                    r = 0
+                    If a <> "--package" And Left$(a, 10) <> "--package=" Then r = Harness.TakeOption(Args, i)
+                    If r = 0 Then r = Launcher.TakeOption(Args, i, "--ide", ideArg)
+                    If r = 0 Then r = Launcher.TakeOption(Args, i, "--cache-threads", threadsText)
+                    If r = 0 Then r = Launcher.TakeOption(Args, i, "--child-stderr", stderrArg)
+                    If r = 0 Then r = Launcher.TakeOption(Args, i, "--trace", traceArg)
+                    If r < 0 Then Return False
+                    If r = 0 Then
+                        If Left$(a, 1) = "-" And Len(a) > 1 Then
+                            ErrOut "tblaunch: unknown option " & a
+                        Else
+                            ErrOut "tblaunch: serve takes no project on its command line (the request ""open"" names it), and got " & a
+                        End If
+                        Return False
+                    End If
+            End Select
+        Loop
+        If Not Harness.Resolve() Then Return False
+        If Not CacheServer.ParseThreads(threadsText, threads) Then Return False
+        vIde = Install.ResolveIde(ideArg)
+        If Len(vIde) = 0 Then
+            ErrOut "tblaunch: no twinBASIC install: give --ide, set TB_IDE, or unpack one on the Desktop"
+            Return False
+        End If
+        vIde = Install.FullPath(vIde)
+        If Not Install.FileExists(vIde) Then
+            ErrOut "tblaunch: no such file: " & vIde
+            Return False
+        End If
+        CacheServer.SetOptions Not noServer, threads
+        If Len(traceArg) > 0 Then Trace.Enable Install.FullPath(traceArg)
+        Container.SetImport False, False
+        Session.SetCommunity community
+        Session.SetNoCompilerTrace noTrace
+        Proc.SetStub ""
+        If Len(stderrArg) > 0 Then ChildErr.SetFile Install.FullPath(stderrArg) Else ChildErr.SetFile ""
+        Session.SetServe
+        Return True
+    End Function
+
+    ' ---- the lines (Control.twin calls these) ---------------------------------------------------
+
+    Private Sub GotLine(ByVal Line As String)
+        If vEnding Then Exit Sub
+        Dim m As JsonValue
+        Dim why As String
+        If Json.TryParse(Line, m, why) Then
+            If m.Kind <> jkObject Then why = "it is another value"
+        End If
+        If Len(why) > 0 Then
+            Fail "a line of standard input is not a JSON object: " & why
+            Exit Sub
+        End If
+        Take m
+    End Sub
+
+    Private Sub Over(ByVal Code As Long, ByVal Why As String)
+        If Code = CTL_END_CLIENT Then
+            Finish 0, Why
+        Else
+            Fail Why
+        End If
+    End Sub
+
+    ' The program cannot go on: exit 1, the message on standard error too.
+    Private Sub Fail(ByVal Why As String)
+        If vEnding Then Exit Sub
+        ErrOut "tblaunch serve: " & Why
+        Finish 1, "failed: " & Why
+    End Sub
+
+    Private Sub Finish(ByVal Code As Long, ByVal Why As String)
+        If vEnding Then Exit Sub
+        vEnding = True
+        vEndCode = Code
+        vEndWhy = Why
+        Interrupt
+    End Sub
+
+    ' Ends the request being carried out, or wakes the loop.
+    Private Sub Interrupt()
+        If vBusy Then
+            vBroken = True
+            Session.SvCancel
+        End If
+        Session.SvWake
+    End Sub
+
+    ' ---- requests ----------------------------------------------------------------------------------
+
+    Private Sub Take(ByVal M As JsonValue)
+        Dim id As String
+        Dim op As String
+        On Error GoTo Failed
+        Dim v As JsonValue = M.Find("id")
+        If Not v Is Nothing Then
+            If v.Kind <> jkString And v.Kind <> jkNumber Then
+                Reject "null", "the id is a string or a number", "badRequest"
+                Exit Sub
+            End If
+            id = Json.Serialize(v)
+        End If
+        Set v = M.Find("op")
+        If Not v Is Nothing Then
+            If v.Kind = jkString Then op = v.StrValue
+        End If
+        If Len(op) = 0 Then
+            Reject id, "op is missing, or no string", "badRequest"
+            Exit Sub
+        End If
+        Select Case op
+            Case "status"
+                Answer id, StatusJson()
+            Case "close"
+                vAfter.Add M
+                Interrupt
+            Case "quit"
+                Dim code As Long
+                Dim why As String
+                If Not TakeCode(M, code, why) Then
+                    Reject id, "quit: " & why, "badRequest"
+                    Exit Sub
+                End If
+                vAfter.Add M
+                Interrupt
+            Case "open", "edit", "build", "run", "evaluate"
+                If vBusy Then
+                    Reject id, op & ": another request is being carried out (" & vOp & ")", "busy"
+                    Exit Sub
+                End If
+                vBusy = True
+                vBroken = False
+                Set vRequest = M
+                vId = id
+                vOp = op
+                vT0 = Proc.NowTicks()
+                Session.SvWake
+            Case Else
+                Reject id, "no such op: " & op, "noSuchOp"
+        End Select
+        Exit Sub
+    Failed:
+        Reject id, op & " failed: " & Err.Description, "failed"
+    End Sub
+
+    ' The request Take has left, from its start to its answer.
+    Private Sub CarryOut()
+        On Error GoTo Failed
+        vAnswered = False
+        If Not vBroken Then
+            If vOp <> "open" And vState <> "open" Then
+                Refuse IIf(vState = "ended", "the project's compiler has ended: open it again", "no project is open"), "notOpen"
+            Else
+                Select Case vOp
+                    Case "open"
+                        DoOpen
+                    Case "edit"
+                        DoEdit
+                    Case "build"
+                        DoBuild
+                    Case "run"
+                        DoRun
+                    Case "evaluate"
+                        DoEvaluate
+                End Select
+            End If
+        End If
+        Done
+        Exit Sub
+    Failed:
+        Dim what As String = Err.Description
+        If Not vAnswered Then Refuse vOp & " failed: " & what, "failed"
+        If vState = "open" Then EndCompiler "failed"
+        vBusy = False
+    End Sub
+
+    Private Sub Done()
+        If vBroken And Not vAnswered Then Refuse "a close or a quit ended the request", "closed"
+        vBusy = False
+        vBroken = False
+        Set vRequest = Nothing
+    End Sub
+
+    Private Sub CloseOrQuit(ByVal M As JsonValue)
+        Dim id As String
+        Dim v As JsonValue = M.Find("id")
+        If Not v Is Nothing Then id = Json.Serialize(v)
+        Dim quits As Boolean = M.Find("op").StrValue = "quit"
+        Dim exitCode As String = "null"
+        If vState = "open" Then exitCode = EndCompiler(IIf(quits, "quit", "close"))
+        vState = "closed"
+        If Not quits Then
+            Answer id, "{""exitCode"":" & exitCode & "}"
+            Exit Sub
+        End If
+        Dim code As Long
+        Dim why As String
+        TakeCode M, code, why
+        Answer id, "null"
+        If vEnding Then Exit Sub
+        vEnding = True
+        vEndCode = code
+        vEndWhy = "quit"
+    End Sub
+
+    ' ---- open ------------------------------------------------------------------------------------------
+
+    Private Sub DoOpen()
+        Dim project As String
+        Dim arch As String = "win32"
+        Dim outArg As String
+        Dim register As Boolean
+        Dim options As String
+        Dim projectId As String
+        Dim package As String
+        Dim why As String
+        If Not TextMember("project", True, project) Then Exit Sub
+        If Not TextMember("arch", False, arch) Then Exit Sub
+        If arch <> "win32" And arch <> "win64" Then
+            Refuse "open: arch is win32 or win64, not " & arch, "badRequest"
+            Exit Sub
+        End If
+        If Not TextMember("out", False, outArg) Then Exit Sub
+        If Not FlagMember("register", register) Then Exit Sub
+        If Not TextMember("compilerOptions", False, options) Then Exit Sub
+        If Not TextMember("projectId", False, projectId) Then Exit Sub
+        If Len(projectId) > 0 Then
+            If Not Opts.NormalizeGuid(projectId) Then
+                Refuse "open: projectId is a GUID such as {7B247000-0000-4000-9000-7B2470000001}, or auto, not " & projectId, "badRequest"
+                Exit Sub
+            End If
+        End If
+        If Not TextMember("package", False, package) Then Exit Sub
+        If Len(package) > 0 And Not Harness.HasFile() Then
+            Refuse "open: package needs the option --harness (the package's limits are in the file's ""packageTimeouts"")", "badRequest"
+            Exit Sub
+        End If
+        If Not Harness.ResolveFor(package) Then
+            Refuse "open: the --harness file cannot be used any more (standard error says why)", "failed"
+            Exit Sub
+        End If
+        Session.SetBuild True, LaunchCmd.OutFolder(outArg), Not register
+        Session.SetCompilerOptions options, "compilerOptions"
+        Session.SetProjectId projectId
+        If Not Session.PrepareOut(why) Then
+            Refuse "open: " & why, "badRequest"
+            Exit Sub
+        End If
+
+        ' nothing is refused from here on
+        If vState = "open" Then EndCompiler "open"
+        vState = "closed"
+        vSaid = ""
+        vPid = 0
+        vProject = Install.FullPath(project)
+        vArch = arch
+        Dim started As Boolean = Session.SvOpen(vProject, arch, vIde, Harness.CompileMs())
+        Dim memory As String = Session.SvMemoryKb()
+        If started Then vState = "open"
+        If vBroken Then Exit Sub
+        If started Then
+            Dim why2 As String = Session.SvOver()
+            If Len(why2) > 0 Then EndCompiler why2, False
+        End If
+        Succeed Session.RunObject(Session.SvExit(), ",""memoryKb"":" & memory)
+    End Sub
+
+    ' ---- edit, build, run, evaluate ------------------------------------------------------------------------
+
+    Private Sub DoEdit()
+        Dim list As JsonValue = vRequest.Find("edits")
+        Dim ok As Boolean
+        If Not list Is Nothing Then
+            If list.Kind = jkArray Then ok = list.Count > 0
+        End If
+        If Not ok Then
+            Refuse "edit: edits is missing, or no array with something in it", "badRequest"
+            Exit Sub
+        End If
+        Dim paths() As String
+        Dim texts() As String
+        Dim n As Long
+        Dim i As Long
+        Dim k As Long
+        Dim item As JsonValue
+        Dim f As JsonValue
+        Dim t As JsonValue
+        ReDim paths(list.Count - 1)
+        ReDim texts(list.Count - 1)
+        For i = 0 To list.Count - 1
+            Set item = list.ItemAt(i)
+            ok = False
+            If item.Kind = jkObject Then
+                Set f = item.Find("file")
+                Set t = item.Find("text")
+                If Not f Is Nothing And Not t Is Nothing Then ok = f.Kind = jkString And t.Kind = jkString
+            End If
+            If Not ok Then
+                Refuse "edit: edits[" & CStr(i) & "] is not {""file"", ""text""}, both strings", "badRequest"
+                Exit Sub
+            End If
+            ' of two edits of one file the last holds
+            For k = 0 To n - 1
+                If StrComp(paths(k), f.StrValue, vbBinaryCompare) = 0 Then Exit For
+            Next
+            paths(k) = f.StrValue
+            texts(k) = t.StrValue
+            If k = n Then n += 1
+        Next
+        For i = 0 To n - 1
+            If Not Session.SvHasFile(paths(i)) Then
+                Refuse "edit: the project has no source and no form file " & paths(i), "noSuchFile"
+                Exit Sub
+            End If
+        Next
+        Session.SvEdit paths, texts, n
+        Report ""
+    End Sub
+
+    Private Sub DoBuild()
+        Session.SvBuild False
+        Report Session.BuildJsonFields(False)
+    End Sub
+
+    Private Sub DoRun()
+        Dim sentinel As String
+        Dim raw As Boolean
+        Dim most As Long = MAX_OUTPUT_DEFAULT
+        If Not TextMember("sentinel", False, sentinel) Then Exit Sub
+        If Not FlagMember("raw", raw) Then Exit Sub
+        Dim v As JsonValue = vRequest.Find("maxOutput")
+        If Not v Is Nothing Then
+            Dim ok As Boolean = v.Kind = jkNumber And v.IsInteger
+            If ok Then ok = v.IntValue >= 1 And v.IntValue <= MAX_OUTPUT_MOST
+            If Not ok Then
+                Refuse "run: maxOutput is a whole number from 1 to " & CStr(MAX_OUTPUT_MOST), "badRequest"
+                Exit Sub
+            End If
+            most = CLng(v.IntValue)
+        End If
+        Session.SetRun Harness.CompilerRunQuietMs(), Harness.CompilerRunMs(), False, sentinel, False, most
+        Session.SetRaw raw
+        Session.SvBuild True
+        Report Session.BuildJsonFields(False) & Session.RunJsonFields()
+    End Sub
+
+    Private Sub DoEvaluate()
+        Dim expression As String
+        Dim pass As Boolean
+        Dim detail As String
+        Dim timedOut As Boolean
+        If Not TextMember("expression", True, expression) Then Exit Sub
+        Session.SvEvaluate expression, pass, detail, timedOut
+        If vBroken Then Exit Sub
+        Dim members As String = """pass"":" & IIf(pass, "true", "false") & ",""detail"":" & Json.Quote(detail)
+        If timedOut Then members = members & ",""timedOut"":true"
+        Conclude members
+    End Sub
+
+    ' The answer to edit, build and run: the compile's members, and More.
+    Private Sub Report(ByVal More As String)
+        If vBroken Then Exit Sub
+        Conclude Session.SvFields() & More
+    End Sub
+
+    ' Adds ms and memoryKb, ends a compiler that cannot go on, writes the notes and answers.
+    Private Sub Conclude(ByVal Members As String)
+        Dim ms As String = Fmt.MsText(Proc.TicksToUs(Proc.NowTicks() - vT0))
+        Dim memory As String = Session.SvMemoryKb()
+        Dim why As String = Session.SvOver()
+        If Len(why) > 0 Then EndCompiler why Else SayNotes
+        Succeed "{" & Members & ",""ms"":" & ms & ",""memoryKb"":" & memory & "}"
+    End Sub
+
+    ' ---- the compiler's end ------------------------------------------------------------------------------------
+
+    ' Ends the compiler and says so. After `open`, `close` and `quit` nothing is open; after anything else the state is
+    ' ended. Its exit code, as JSON. Notes False: they are in the result.
+    Private Function EndCompiler(ByVal Why As String, Optional ByVal Notes As Boolean = True) As String
+        Dim exitCode As String = Session.SvEnd()
+        Select Case Why
+            Case "open", "close", "quit"
+                vState = "closed"
+            Case Else
+                vState = "ended"
+        End Select
+        Send "{""event"":""compilerEnded"",""pid"":" & CStr(vPid) & ",""exitCode"":" & exitCode & ",""why"":""" & Why & """}"
+        If Notes Then SayNotes
+        Return exitCode
+    End Function
+
+    ' Why a compiler that was lost between two requests ended.
+    Private Function Lost() As String
+        Dim why As String = Session.SvOver()
+        If Len(why) = 0 Then why = "failed"
+        Return why
+    End Function
+
+    ' The notes of Session, each once for a project: they are the program's own, and no result but open's has them.
+    Private Sub SayNotes()
+        Dim all As String = Session.NoteText()
+        If Len(all) = 0 Then Exit Sub
+        Dim lines() As String = Split(all, vbCrLf)
+        Dim i As Long
+        For i = 0 To UBound(lines)
+            If InStr(vbLf & vSaid, vbLf & lines(i) & vbLf) = 0 Then
+                vSaid = vSaid & lines(i) & vbLf
+                ErrOut "tblaunch serve: note: " & lines(i)
+            End If
+        Next
+    End Sub
+
+    ' ---- members --------------------------------------------------------------------------------------------------
+
+    ' A string of the request, not empty. False when it is refused, and the answer is given.
+    Private Function TextMember(ByVal Name As String, ByVal Needed As Boolean, ByRef Value As String) As Boolean
+        Dim v As JsonValue = vRequest.Find(Name)
+        If v Is Nothing Then
+            If Needed Then Refuse vOp & ": " & Name & " is missing", "badRequest"
+            Return Not Needed
+        End If
+        If v.Kind = jkString Then
+            If Len(v.StrValue) > 0 Then
+                Value = v.StrValue
+                Return True
+            End If
+        End If
+        Refuse vOp & ": " & Name & " is not a string with something in it", "badRequest"
+        Return False
+    End Function
+
+    Private Function FlagMember(ByVal Name As String, ByRef Value As Boolean) As Boolean
+        Dim v As JsonValue = vRequest.Find(Name)
+        If v Is Nothing Then Return True
+        If v.Kind = jkBool Then
+            Value = v.BoolValue
+            Return True
+        End If
+        Refuse vOp & ": " & Name & " is not true or false", "badRequest"
+        Return False
+    End Function
+
+    ' quit's code: a whole number of 32 bits, 0 when not given.
+    Private Function TakeCode(ByVal M As JsonValue, ByRef Code As Long, ByRef Why As String) As Boolean
+        Dim v As JsonValue = M.Find("code")
+        If v Is Nothing Then Return True
+        If v.Kind <> jkNumber Or Not v.IsInteger Then
+            Why = "code is not an integer"
+            Return False
+        End If
+        If v.IntValue < -2147483648# Or v.IntValue > 2147483647 Then
+            Why = "code does not fit 32 bits"
+            Return False
+        End If
+        Code = CLng(v.IntValue)
+        Return True
+    End Function
+
+    ' ---- answers and events ------------------------------------------------------------------------------------------
+
+    Private Sub Succeed(ByVal ResultJson As String)
+        vAnswered = True
+        Answer vId, ResultJson
+    End Sub
+
+    Private Sub Refuse(ByVal Why As String, ByVal Code As String)
+        vAnswered = True
+        Reject vId, Why, Code
+    End Sub
+
+    Private Sub Answer(ByVal Id As String, ByVal ResultJson As String)
+        If Len(Id) > 0 Then Send "{""id"":" & Id & ",""result"":" & ResultJson & "}"
+    End Sub
+
+    Private Sub Reject(ByVal Id As String, ByVal Why As String, ByVal Code As String)
+        If Len(Id) > 0 Then Send "{""id"":" & Id & ",""error"":" & Json.Quote(Why) & ",""code"":""" & Code & """}"
+    End Sub
+
+    ' One message. Its line feeds, which can only stand between its members, would end the line.
+    Private Sub Send(ByVal Message As String)
+        If InStr(Message, vbLf) > 0 Then Message = Replace(Message, vbLf, " ")
+        Control.CtlSend Message
+    End Sub
+
+    Private Function StatusJson() As String
+        Dim s As String = "{""state"":""" & IIf(vBusy, "busy", vState) & """"
+        If vBusy And Len(vProject) = 0 Then Return s & "}"       ' the first open, not begun
+        If Not vBusy And vState = "closed" Then Return s & "}"
+        s = s & ",""project"":" & Json.Quote(vProject) & ",""arch"":""" & vArch & """"
+        s = s & ",""compilerPid"":" & IIf(vPid = 0, "null", CStr(vPid)) & ",""compilerVersion"":" & Session.SvVersionJson()
+        Return s & ",""memoryKb"":" & Session.SvMemoryKb() & ",""edited"":" & Session.SvEditedJson() & "}"
+    End Function
+
+    ' A compiler was started, and has given its handshake (Session.OpenProject).
+    Public Sub SrvCompiler(ByVal Pid As Long, ByVal Arch As String)
+        vPid = Pid
+        Send "{""event"":""compiler"",""pid"":" & CStr(Pid) & ",""arch"":""" & Arch & """}"
+    End Sub
+
+    ' A phase of contract 2.6 begins.
+    Public Sub SrvPhase(ByVal Name As String)
+        Send "{""event"":""phase"",""name"":""" & Name & """}"
+    End Sub
+
+    ' What the procedure of a `run` printed, as it came.
+    Public Sub SrvConsole(ByVal Text As String)
+        If Len(Text) > 0 Then Send "{""event"":""console"",""text"":" & Json.Quote(Text) & "}"
+    End Sub
+
+    ' It ran Debug.Cls.
+    Public Sub SrvClear()
+        Send "{""event"":""console"",""clear"":true}"
+    End Sub
+
+End Module

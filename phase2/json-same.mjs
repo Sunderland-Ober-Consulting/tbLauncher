@@ -1,6 +1,6 @@
 // Old build against new build: the same command lines of compile, build and run through two tblaunch exes, which must
 // give the same exit code, standard output and standard error, in --json and in text, once what differs from run to run
-// is masked: times (every "ms", "at", "from", "to" of the JSON and every "<number> ms" of a text), pids, ports, and the
+// is masked: a run's buildPush (maskRun), times (every "ms", "at", "from", "to" of the JSON and every "<number> ms" of a text), pids, ports, and the
 // numbers of the temp folders the runs make. A refactoring that changes no behaviour (plan/PLAN-refactor.md) passes it.
 //
 //   node phase2/json-same.mjs --old <tblaunch.exe> --new <tblaunch.exe> [--ide <twinBASIC.exe>] [--only <regex>] [--list] [--llvm]
@@ -159,11 +159,19 @@ function maskText(s) {
     .replace(/"(stub|pid|port|ms)":\d+(\.\d+)?/g, '"$1":<n>');
 }
 
-function normalise(stream) {
+// A run ends at its sentinel, and push 236, which the compiler sends after the procedure has ended, is read before that
+// or not: either build gives either value on a busy machine. A build waits for it, so there it is compared.
+function maskRun(doc) {
+  for (const r of doc.runs ?? []) if ("buildPush" in r) r.buildPush = "<either>";
+  return doc;
+}
+
+function normalise(stream, verb) {
   const t = stream.trim();
   if (t.startsWith("{")) {
     try {
-      return JSON.stringify(maskJson(JSON.parse(t)), null, 1);
+      const doc = JSON.parse(t);
+      return JSON.stringify(maskJson(verb === "run" ? maskRun(doc) : doc), null, 1);
     } catch {
       // not one JSON object: compared as text
     }
@@ -176,7 +184,7 @@ async function runOne(exe, args, tag) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const r = await runTblaunch(args, { tag });
-  return { code: r.code, stdout: normalise(r.stdout), stderr: normalise(r.stderr), dialogs: r.dialogs.length };
+  return { code: r.code, stdout: normalise(r.stdout, args[0]), stderr: normalise(r.stderr, args[0]), dialogs: r.dialogs.length };
 }
 
 function differences(a, b) {

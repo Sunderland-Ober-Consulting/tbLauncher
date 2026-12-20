@@ -40,6 +40,8 @@ Compiling and running:
   test cases instead
 - ide [<project>]
   shows the install's IDE page in a window of tblaunch's
+- serve
+  keeps a project open for a tool, which sends edits, builds and runs on standard input
 
 <project> is a packed .twinproj file or an exported project folder, the folder that holds Settings. A folder is
 packed in memory as impexp import packs it, and is never written to.
@@ -194,7 +196,7 @@ usage: tblaunch build <project> [<options>]
 
 Compiles the project as compile does and, when the compile has no errors, builds it as the IDE's Build button does
 (a warning does not stop the build): waits for the compiler's licence result, then asks it to build. A
-[RunAfterBuild] procedure is not waited for.
+[RunAfterBuild] procedure is waited for, up to the build limit; one that still runs then is cut off.
 
 Prints compile's output, then "built: <file>". --json adds built (the file written, or null) and buildLog (the
 console lines from the build's first line), and for exit 5 the message.
@@ -435,6 +437,66 @@ Exit codes:
 - with --control
   the code the tool gave; 0 when the page called Exit, 1 when no tool connected within 20 s or it went, 2 also for a
   name in use, 3 when --exit-after came first
+
+## serve
+
+```
+usage: tblaunch serve [<options>]
+```
+
+Keeps a project open in a compiler, with no IDE and no window, for a tool that starts tblaunch and talks to it: a JSON
+object a line, requests on standard input, answers and events on standard output. Notes and failures go to standard
+error. CONTRACT.md section 2.10 has the members of each request and answer.
+
+The project is named by the request "open", not on the command line. One is open at a time; a tool that wants more at
+once starts more programs. Nothing is ever written to a project.
+
+Requests, such as {"id":1,"op":"open","project":"C:\\work\\Thing"}:
+
+- open
+  loads and compiles a project, in a new compiler
+- edit
+  gives the compiler the new text of one or more files, not saved, and answers with the diagnostics
+- build
+  builds what the compiler has, edits included
+- run
+  builds, then answers with what the [RunAfterBuild] procedure printed
+- evaluate
+  runs one procedure, as a case of run --tests
+- status
+  says what is open
+- close
+  ends the project that is open, also in the middle of another request
+- quit
+  ends the program, with the exit code it gives
+
+Options:
+
+- --ide <twinBASIC.exe>
+  the install; without it the TB_IDE variable, else the newest twinBASIC_IDE_BETA_<n> on the Desktop
+- --community
+  runs as on a machine with no licence key
+- --no-cache-server
+  leaves the LLVM cache server to the compiler, which starts one inside its job
+- --cache-threads <n>
+  the threads of an LLVM cache server tblaunch starts (default 1)
+- --no-compiler-trace
+  turns off the compiler's trace mode
+- --child-stderr <file>
+  writes the compiler's standard error to the file, anew for each project opened
+- --trace <file>
+  writes a log of the traffic with the compiler to the file, at the end
+- --harness <file>, --liveness on|off and the limits
+  as for run (tblaunch run --help); the request "open" names the package
+
+Exit codes:
+
+- 0
+  the end of standard input; or the code that quit gave
+- 1
+  a line was no JSON object or was longer than 64 MB, or the tool stopped reading
+- 2
+  a mistake in the command line, or no install
 
 ## decode
 

@@ -63,6 +63,8 @@ Module CacheServer
     Private cAnchorWhy As String
     Private cRoute As String
     Private cLock As String
+    Private cFoundDir As String          ' the install whose pipe name was read last, and that name (FindPipeName)
+    Private cFoundPipe As String
 
     ' --no-cache-server (Enabled False) and --cache-threads (the server's --threads=).
     Public Sub SetOptions(ByVal Enabled As Boolean, ByVal Threads As Long)
@@ -119,6 +121,16 @@ Module CacheServer
         End If
         cMayLlvm = cEnabled And (hit And 1) <> 0
         cAsksLlvm = (hit And 2) <> 0
+    End Sub
+
+    ' A text `serve` is about to give the compiler: an attribute in it counts as one in the loaded project does. One that an
+    ' edit takes out goes on counting until the project is opened again: the loaded texts were scanned as a whole.
+    Public Sub ScanText(ByVal Text As String)
+        If InStr(1, Text, "llvm", vbTextCompare) = 0 Then Exit Sub
+        Dim data() As Byte = Codec.StringToUtf8(Text)
+        Dim hit As Long = ScanBytes(data, Codec.ByteCount(data))
+        If cEnabled And (hit And 1) <> 0 Then cMayLlvm = True
+        If (hit And 2) <> 0 Then cAsksLlvm = True
     End Sub
 
     ' True when the project's settings or a procedure's CompilerOptions attribute name +llvm (ScanProject, ForRefusal).
@@ -200,8 +212,16 @@ Module CacheServer
 
     ' ---- the pipe's name -----------------------------------------------------------------------
 
-    ' \\.\pipe\twinBASIC.LLVMCache.Registration.v<n>, from the install's compiler DLLs; "" when neither holds it.
+    ' \\.\pipe\twinBASIC.LLVMCache.Registration.v<n>, from the install's compiler DLLs; "" when neither holds it. Read once
+    ' for an install, since `serve` builds again and again.
     Private Function FindPipeName(ByVal BinDir As String) As String
+        If cFoundDir = BinDir And Len(cFoundPipe) > 0 Then Return cFoundPipe
+        cFoundPipe = ReadPipeName(BinDir)
+        cFoundDir = BinDir
+        Return cFoundPipe
+    End Function
+
+    Private Function ReadPipeName(ByVal BinDir As String) As String
         Dim names(0 To 1) As String
         names(0) = "twinBASIC_win64.dll"
         names(1) = "twinBASIC_win32.dll"

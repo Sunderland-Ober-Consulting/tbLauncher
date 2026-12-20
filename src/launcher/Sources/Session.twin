@@ -44,6 +44,7 @@ Module Session
     Private Const PH_END As Long = 4
     Private Const PH_BUILD As Long = 5
     Private Const PH_TEST As Long = 6       ' run --tests: the cases run on the debugger channel after the compile (RunTests)
+    Private Const PH_OPEN As Long = 7       ' serve: a project is open and nothing is being asked of its compiler
 
     ' tblaunch build: how long to wait for the licence result (root push 250), for the doBuild reply and
     ' for push 236 after it. The page waits 5 s for the licence; tbbuild's Build press waits 60 s; this waits Harness.LicenceMs (10 s).
@@ -189,6 +190,28 @@ Module Session
     Private lvFrozen As Boolean          ' R5: the verdict was given
     Private lvHbOff As Boolean           ' R5: no verdict in this run (the llvm-stall test hook fired)
 
+    ' ---- serve (contract 48; "A project kept open", at this module's end) --------------------
+    Private oServe As Boolean            ' SetServe
+    Private svAwait As String            ' the edits not answered yet: ",<id>," for each
+    Private svNextId As Long             ' the language channel's next request id
+    Private svVersion As Long            ' the version of the last text sent, one count for all files
+    Private svFileCount As Long          ' the files whose texts were sent, or read to be sent:
+    Private svUri() As String
+    Private svText() As String           '   the text the compiler has
+    Private svLoaded() As String         '   the text it loaded
+    Private svLast As Long               ' the one sent last
+    Private svFsId As Long               ' the fs channel's request for a loaded text; -1 when none
+    Private svFsGot As Boolean
+    Private svFsOk As Boolean
+    Private svFsText As String
+    Private svRuns As Boolean            ' a procedure that a build or a run started has not ended
+    Private svExecTicks As LongLong      ' when it started
+    Private svStopped As Boolean         ' a procedure ended in an error or at Stop: the main thread stays there until an edit
+    Private svRan As Boolean             ' code of the project has run since the last text was sent
+    Private svLimit As Boolean           ' a time limit ended this request
+    Private svRefused As Boolean         ' the licence does not allow LLVM: the request is over, the compiler as it was
+    Private svRowsOk As Boolean          ' the rows are those of the text the compiler has
+
     Private Const RK_NONE As Long = 0
     Private Const RK_PREINIT As Long = 1
     Private Const RK_INIT As Long = 2
@@ -328,6 +351,16 @@ Module Session
     ' That code is the process's, and ResultJson writes it as `exit`; rExit is what text output and the build's fields
     ' read.
     Public Function Compile(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutMs As Long) As Long
+        If OpenProject(Project, Arch, IdeExe, TimeoutMs) Then
+            DoWork
+            CloseProject
+        End If
+        Return rExit
+    End Function
+
+    ' Steps 1 to 3: the project loaded and compiled in a compiler of its own. True when a compiler was started, which
+    ' CloseProject has to end, whatever the result in rExit; False when none is left.
+    Public Function OpenProject(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutMs As Long) As Boolean
         ResetState
         oTimeoutMs = TimeoutMs
         tStart = Proc.NowTicks()
@@ -336,7 +369,7 @@ Module Session
         Dim settings As String
         If Not Container.Resolve(Project, settings, projectPath, inFolder, inPacked, why) Then
             sFail 2, why
-            Return rExit
+            Return False
         End If
         ' the project as it is sent, for the spin rule's allowance: a folder's container, or the file
         If inFolder Then projBytes = Codec.ByteCount(inPacked) Else projBytes = FileBytes(projectPath)
@@ -353,38 +386,40 @@ Module Session
         ' packed bytes are sent and erased
         ' (--tests builds nothing but its cases are compiled, so RunTests takes the lease as RunBuild does, and reads
         ' whether the project asks for LLVM, for the licence check)
-        If (oBuild Or oTests) And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked, oRun Or oTests
+        If (oBuild Or oTests) And Not oLlvm Then CacheServer.ScanProject settings, projectPath, inFolder, inPacked, oRun Or oTests Or oServe
         rStub = Proc.ChooseStub(settings, Arch)
         rDep = Proc.SettingsFlag(settings, "project.depAware")
         rLaa = Proc.SettingsFlag(settings, "project.largeAddressAware")
         installRoot = Install.ParentDir(Install.FullPath(IdeExe))
         If Not PrepareInputs(why) Then
             sFail 2, why
-            Return rExit
+            Return False
         End If
         Mark "settings read, stub chosen"
 
         If Not MakeWorkFolder(why) Then
             sFail 2, why
-            Return rExit
+            Return False
         End If
+        If oServe Then Serve.SrvPhase "handshake"
         tLaunch = Proc.NowTicks()
         Mark "launch"
         Dim started As Boolean = Proc.StartCompiler(cp, IdeExe, rStub, why)
         rStubCmd = Proc.StubCommandLine()
         ' the handshake phase: from the launch mark (just before CreateProcessW), when a process was made
-        If cp.Pid <> 0 Then PhaseBegin "handshake", tLaunch
+        If cp.Pid <> 0 Then PhaseBegin "handshake", tLaunch, True
         If Not started Then
             PhaseEnd "handshake"
             sFail 2, why
             RemoveTree workDir, 0
-            Return rExit
+            Return False
         End If
         rPid = cp.Pid
         compilerPid = cp.Pid
         rRootPort = cp.Port
         Mark "handshake"
         PhaseEnd "handshake", MarkTicks("handshake")
+        If oServe Then Serve.SrvCompiler cp.Pid, Arch
 
         RunStages cp
         ' The version gate (CompilerVersion.Refusal), before anything is built or run: a clean compile or one with
@@ -399,14 +434,22 @@ Module Session
                 sNote refusal
             End If
         End If
+        Return True
+    End Function
+
+    ' Steps 4 to 6, in the compiler OpenProject started.
+    Private Sub DoWork()
         If rExit = 0 And oBuild Then RunBuild
         If oRun And rBuildSeen Then RunFinish
         ' --tests: a compile with errors is not the end (the cases are judged, tbrun's way); a crash, a limit and a refusal are
         If oTests And (rExit = 0 Or rExit = 1) Then RunTests
+    End Sub
+
+    ' The end of the compiler OpenProject started.
+    Public Sub CloseProject()
         NoteVersion
         EndSession cp
-        Return rExit
-    End Function
+    End Sub
 
     ' The compiler's version is rVersion, set by the reply to `threads` (ThreadsReply), which nobody
     ' waits for: it arrives about 0.1 ms after the request and the request goes out right after
@@ -504,6 +547,22 @@ Module Session
         lvStopText = ""
         lvStopTicks = 0
         rLicenceResult = 0
+        svAwait = ""
+        svNextId = 1
+        svVersion = 1
+        svFileCount = 0
+        svLast = -1
+        svFsId = -1
+        svFsGot = False
+        svFsOk = False
+        svFsText = ""
+        svRuns = False
+        svExecTicks = 0
+        svStopped = False
+        svRan = False
+        svLimit = False
+        svRefused = False
+        svRowsOk = False
         ResetBuildRun
     End Sub
 
@@ -580,6 +639,7 @@ Module Session
         If Trace.IsOn() Then Trace.Log "run load end ok=" & CStr(ok) & " allLoaded=" & CStr(allLoaded)
         If rFailed Then Exit Sub
         If Not ok Then
+            svLimit = True
             sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.LoadMs()) & " s (waiting for " & waitingFor & ")"
             Exit Sub
         End If
@@ -610,6 +670,7 @@ Module Session
         If Trace.IsOn() Then Trace.Log "run setup end ok=" & CStr(ok) & " startReplied=" & CStr(startReplied) & " isDone=" & CStr(CompileDone.IsDone())
         If rFailed Then Exit Sub
         If Not ok Then
+            svLimit = True
             sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.SetupMs()) & " s (waiting for " & waitingFor & ")"
             Exit Sub
         End If
@@ -631,6 +692,7 @@ Module Session
             If Trace.IsOn() Then Trace.Log "run compile end ok=" & CStr(ok) & " isDone=" & CStr(CompileDone.IsDone())
             If rFailed Then Exit Sub
             If Not ok And Not CompileDone.IsDone() Then
+                svLimit = True
                 If Len(crashText) > 0 Then
                     sFail 4, "the compiler crashed: " & crashText & CrashFilesText()
                 ElseIf oRun Or oTests Then
@@ -953,14 +1015,16 @@ Module Session
 
     ' ---- the phases of contract section 2.6 (contract 7): when each began and ended, in the order they began ----
 
-    ' Begins the phase Name at T (a Proc.NowTicks value; 0 for now), unless it has begun already.
-    Private Sub PhaseBegin(ByVal Name As String, Optional ByVal T As LongLong = 0)
+    ' Begins the phase Name at T (a Proc.NowTicks value; 0 for now), unless it has begun already. Quiet: `serve` does not
+    ' tell of it, since it is told of already (handshake) or is known only once it is over (PhaseMark).
+    Private Sub PhaseBegin(ByVal Name As String, Optional ByVal T As LongLong = 0, Optional ByVal Quiet As Boolean = False)
         If PhaseIndex(Name) >= 0 Or phCount > UBound(phNames) Then Exit Sub
         If T = 0 Then T = Proc.NowTicks()
         phNames(phCount) = Name
         phFrom(phCount) = T
         phTo(phCount) = 0
         phCount += 1
+        If oServe And Not Quiet Then Serve.SrvPhase Name
     End Sub
 
     ' Ends the phase Name at T (0 for now), when it has begun and not ended.
@@ -976,7 +1040,7 @@ Module Session
     Public Sub PhaseMark(ByVal Name As String, ByVal TFrom As LongLong, ByVal TTo As LongLong)
         If TFrom = 0 Then Exit Sub
         If TTo = 0 Then TTo = Proc.NowTicks()
-        PhaseBegin Name, TFrom
+        PhaseBegin Name, TFrom, True
         PhaseEnd Name, TTo
     End Sub
 
@@ -1098,6 +1162,8 @@ Module Session
     ' call WebSocket.StopLoop), False when the limit passed. inRun is True only inside it, which is how a handler knows
     ' there is a loop to stop.
     Private Function Wait(ByVal LimitMs As Long) As Boolean
+        ' (serve: a `close` can come where no loop of ours was running, as in the handshake)
+        If oServe And rFailed Then Return True
         inRun = True
         Dim ok As Boolean = WebSocket.Run(LimitMs)
         inRun = False
@@ -1159,7 +1225,13 @@ Oops:
         chOpen(ch) = False
         chId(ch) = 0
         If phase = PH_END Then Exit Sub
-        If phase = PH_COMPILE And CompileDone.IsDone() Then Exit Sub
+        If phase = PH_COMPILE And CompileDone.IsDone() And Not oServe Then Exit Sub
+        If phase = PH_OPEN And Code = WebSocket.WS_CLOSE_TOO_BIG Then
+            ' a procedure that nobody waits for prints faster than it can be read: no crash
+            svLimit = True
+            sFail 5, TruncatedText()
+            Exit Sub
+        End If
         If Not wasOpen Then
             sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")"
             Exit Sub
@@ -1204,7 +1276,7 @@ Oops:
         If Len(crashText) > 0 Then
             sFail 4, "the compiler crashed: " & crashText & " (" & msg & ")" & CrashFilesText()
         Else
-            sFail 4, msg & ": the compiler went away during the load or the compile"
+            sFail 4, msg & ": the compiler went away" & IIf(phase = PH_OPEN, "", " during the load or the compile")
         End If
         Exit Sub
 Oops:
@@ -1426,6 +1498,10 @@ Oops:
 
     ' The fs channel's only request, DownloadFolderStructure: a reply of [i64 version][folder tree JSON].
     Private Sub FsReply(ByVal Id As Long, ByVal Code As Long, ByRef Payload() As Byte)
+        If Id = svFsId Then
+            SvGotText Code, Payload
+            Exit Sub
+        End If
         If Id <> fsTreeId Then Exit Sub
         If Code <> 0 Then
             sFail 2, "fs DownloadFolderStructure failed (code " & CStr(Code) & ")"
@@ -1491,6 +1567,10 @@ Oops:
     End Sub
 
     Private Sub LanguageItem(ByVal It As CodecItem)
+        If It.JsonKindName = "resp" Then
+            SvReplied It.IdText
+            Exit Sub
+        End If
         If It.Name <> "textDocument/publishDiagnostics" Then Exit Sub
         Dim p As JsonValue = It.JsonDoc.Find("params")
         If p Is Nothing Then Exit Sub
@@ -1575,6 +1655,11 @@ Oops:
                 BuildOutput o.StrValue, evTime, asHtml
                 Exit Sub
             End If
+            If phase = PH_OPEN Then
+                ' a procedure `serve` does not wait for: what it prints may hold any words, so only R1's crash line counts
+                If lvCrashArmed And Len(crashText) = 0 And InStr(o.StrValue, "NATIVE EXCEPTION") > 0 Then crashText = Left$(ConsoleText.CleanText(CrashFirstLine(o.StrValue)), 160)
+                Exit Sub
+            End If
             If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 Or Len(crashText) > 0 Then CrashDump o.StrValue
             If InStr(o.StrValue, "NATIVE EXCEPTION") > 0 And Len(crashText) = 0 Then
                 ' The compiler runs user code and the compile in one process: a crash is in the
@@ -1621,7 +1706,7 @@ Oops:
                 If lvOn And oRun And ConsoleStore.ExecSeen() And Len(lvStopEvent) = 0 And Not ownStop Then
                     If Trace.IsOn() Then Trace.Log "liveness R2: " & It.Name & " with no threadId after the Executing line: not the procedure's end"
                 End If
-                If lvOn And oRun And ConsoleStore.ExecSeen() And Len(lvStopEvent) = 0 And ownStop Then
+                If ((lvOn And oRun) Or oServe) And ConsoleStore.ExecSeen() And Len(lvStopEvent) = 0 And ownStop Then
                     lvStopEvent = It.Name
                     lvStopTicks = Proc.NowTicks()
                     If Not body Is Nothing Then
@@ -1632,6 +1717,12 @@ Oops:
                     End If
                     If Trace.IsOn() Then Trace.Log "liveness R2: " & It.Name & " after the Executing line" & IIf(Len(lvStopText) > 0, " (" & lvStopText & ")", "")
                     If inRun And bStage = BS_RUN Then WebSocket.StopLoop
+                End If
+            ElseIf phase = PH_OPEN And svRuns And Not body Is Nothing Then
+                If Not body.Find("threadId") Is Nothing Then
+                    svRuns = False
+                    svStopped = It.Name <> "stopped_execution"
+                    If inRun Then WebSocket.StopLoop
                 End If
             End If
         End If
@@ -1834,7 +1925,7 @@ Oops:
         End If
         Dim late As Boolean = ElapsedMs(lvHbTick) >= LV_HB_MS + LV_LAG_MS
         lvHbTick = Proc.NowTicks()
-        If phase <> PH_COMPILE And phase <> PH_BUILD Then Exit Sub
+        If phase <> PH_COMPILE And phase <> PH_BUILD And Not (phase = PH_OPEN And lvHbJudge) Then Exit Sub
         If Not chOpen(ccDebugger) Then Exit Sub
         Dim cpu As Long = CompilerCpuMs()
         If late Then
@@ -2139,9 +2230,18 @@ Oops:
     ' (",""built"":...", LaunchCmd), added at the end of the run object.
     Public Function ResultJson(ByVal Project As String, ByVal ExitCode As Long, Optional ByVal Extra As String = "") As String
         Dim b As New JsonBuf
-        Dim i As Long
         b.Append "{""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""timeouts"":" & Harness.TimeoutsJson()
-        b.Append ",""project"":" & Json.Quote(Project) & ",""runs"":[{""run"":1,""exit"":" & CStr(ExitCode)
+        b.Append ",""project"":" & Json.Quote(Project) & ",""runs"":["
+        b.Append RunObject(ExitCode, Extra)
+        b.Append "]}"
+        Return b.Value()
+    End Function
+
+    ' The run object alone (contract 3.2), which is also the result of `serve`'s `open`.
+    Public Function RunObject(ByVal ExitCode As Long, ByVal Extra As String) As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append "{""run"":1,""exit"":" & CStr(ExitCode)
         b.Append ",""message"":" & JsonOrNull(rMessage)
         b.Append ",""stub"":" & JsonOrNull(rStub)
         If Len(rStubCmd) > 0 Then b.Append ",""stubCommand"":" & Json.Quote(rStubCmd)
@@ -2204,7 +2304,7 @@ Oops:
         b.Append PhasesJson()
         b.Append LivenessJson()
         b.Append Extra
-        b.Append "}]}"
+        b.Append "}"
         Return b.Value()
     End Function
 
@@ -2404,6 +2504,7 @@ Oops:
             End If
             If Not rHaveLicenceResult Then
                 phase = PH_END
+                svLimit = True
                 If ForTests Then
                     rExit = 2
                     rMessage = "cannot run the tests: the compiler had not answered the licence key's validation after " & Harness.SecText(Harness.LicenceMs()) & " s"
@@ -2426,7 +2527,7 @@ Oops:
         Dim askedLlvm As Boolean = oLlvm
         If oLlvm Then
             asked = oOptionName
-        ElseIf oRun Or oTests Then
+        ElseIf oRun Or ForTests Then
             askedLlvm = CacheServer.ProjectAsksLlvm()
         End If
         If askedLlvm Then
@@ -2435,6 +2536,7 @@ Oops:
             Dim refusal As String = LlvmRefusal(asked)
             If Len(refusal) > 0 Then
                 phase = PH_END
+                svRefused = True
                 sFail 2, refusal
                 Return False
             End If
@@ -2454,6 +2556,7 @@ Oops:
         If Not LicenceGate(False) Then Exit Sub
         ' a server registered before the compiler's first LLVM build, outside this process's compiler job
         CacheServer.Ensure installRoot, oLlvm
+        If rFailed Then Exit Sub
         bStage = BS_REPLY
         waitingFor = "the build's reply"
         Dim req As String = "{""seq"":1,""type"":""request"",""command"":""doBuild"",""arguments"":{""projectFullPath"":" & Json.Quote(projectPath) & ",""cleanOnly"":false,""ignoreOldBuild"":false}}"
@@ -2485,12 +2588,15 @@ Oops:
         ok = BuildWait()
         lvHbJudge = False
         If rFailed Then Exit Sub
+        If Not ok And Not bCrashed And Len(lvRule) = 0 Then svLimit = True
         If lvRule = "R7" Or lvFrozen Then
             ' the build's wait ended by R7 or R5: nothing more is waited for, and FinishBuild gives exit 5 (a run's
             ' FinishBuild gives exit 3 when the Executing line had not come)
         ElseIf oRun And ConsoleStore.ExecSeen() Then
             ' the procedure is running: RunWait below waits for it, not for the reply or push 236
             bStage = BS_RUN
+        ElseIf oServe And ConsoleStore.ExecSeen() Then
+            ' serve's build: the file is written and the procedure is running; nothing more is waited for
         ElseIf bReplied Then
             bStage = BS_PUSH
             ' push 236 follows a reply that says success; after a failed build it does not come (checked on
@@ -2883,8 +2989,8 @@ Oops:
         Do
             If bSentinel Or bCrashed Or ConsoleStore.IsTruncated() Then Exit Do
             If Len(lvStopEvent) > 0 Then
-                ' R2: the procedure stopped; its output is all read
-                LvFire "R2", MsLong(bExecTicks, lvStopTicks), "Executing line", lvStopEvent, lvStopText
+                ' R2: the procedure stopped; its output is all read (serve goes by the event with the rules off too)
+                If lvOn Then LvFire "R2", MsLong(bExecTicks, lvStopTicks), "Executing line", lvStopEvent, lvStopText
                 Exit Do
             End If
             If lvFrozen Then
@@ -2930,6 +3036,7 @@ Oops:
     Private Sub BuildClear()
         bLastOut = Proc.NowTicks()
         ConsoleStore.TakeClear
+        If oServe And oRun And ConsoleStore.ExecSeen() Then Serve.SrvClear
     End Sub
 
     ' What a truncated capture says about itself (the message of exit 5, and the one line on standard error).
@@ -2969,7 +3076,8 @@ Oops:
         End If
         If sentAt >= 0 And afterOk Then
             rReturned = 1
-        ElseIf oExpectSentinel Then
+        ElseIf oExpectSentinel Or (oServe And ConsoleStore.ExecSeen() And lvStopEvent <> "stopped_execution") Then
+            ' (serve: the event says that an error or Stop ended it, or none has come and it is still running)
             rReturned = 0
         Else
             rReturned = -1
@@ -3064,12 +3172,17 @@ Oops:
         End If
         If rReturned = 0 Then
             rExit = 5
-            If lvRule = "R2" Then
-                Dim how As String = lvEvent
-                If Len(lvText) > 0 Then how = how & ": " & lvText
-                rMessage = "the procedure ended before it returned (" & how & "; liveness rule R2); what it printed is printed all the same"
+            If lvRule = "R2" Or (oServe And Len(lvStopEvent) > 0) Then
+                Dim how As String = lvStopEvent
+                If Len(lvStopText) > 0 Then how = how & ": " & lvStopText
+                If lvRule = "R2" Then how = how & "; liveness rule R2"
+                rMessage = "the procedure ended before it returned (" & how & "); what it printed is printed all the same"
             ElseIf lvRule = "R5" Then
                 rMessage = "the procedure did not return: the compiler stopped answering while it ran" & LvFrozenText() & "; what it printed is printed all the same"
+            ElseIf oServe And bRunTimedOut Then
+                rMessage = "the procedure was still running after " & Harness.SecText(oRunTimeoutMs) & " s; what it printed is printed all the same"
+            ElseIf oServe Then
+                rMessage = "the procedure was still running, and had printed nothing for " & Harness.SecText(oQuietMs) & " s; what it printed is printed all the same"
             Else
                 rMessage = "the procedure ended before it returned (End, or an error that ended the run), or it was still running and silent after " & CStr(oQuietMs) & " ms; what it printed is printed all the same"
             End If
@@ -3181,7 +3294,11 @@ Oops:
             If oRun And inRun Then WebSocket.StopLoop
             Exit Sub
         End If
+        Dim running As Boolean = ConsoleStore.ExecSeen()
         Dim first As Long = ConsoleStore.TakeOutput(Html, EvTime, AsHtml)
+        If oServe And oRun And ConsoleStore.ExecSeen() Then
+            If running Then Serve.SrvConsole Html Else Serve.SrvConsole AfterExecuting(Html)
+        End If
         For i = first To ConsoleStore.ConsoleLineCount() - 1
             ln = ConsoleStore.LineTrimmed(i)
             If BuildLogRule.IsCrashLine(ln) Then BuildCrashLine
@@ -3210,7 +3327,8 @@ Oops:
                 ' (a run's build wait ends here too: push 236 and the doBuild reply come only after the procedure
                 ' has ended, so a procedure that never ends would otherwise keep the wait for BUILD_WAIT_MS and
                 ' --run-timeout would never start)
-                If inRun And (bStage = BS_RUN Or (bStage = BS_REPLY And oRun)) Then WebSocket.StopLoop
+                ' (so does the build of `serve`, which does not wait for the procedure)
+                If inRun And (bStage = BS_RUN Or (bStage = BS_REPLY And (oRun Or oServe))) Then WebSocket.StopLoop
             End If
             If oRun Then
                 If ConsoleText.SameText(ConsoleStore.LineRaw(i), oSentinel) Then bSentinel = True
@@ -3322,8 +3440,9 @@ Oops:
         Return b.Value()
     End Function
 
-    ' The fields `build --json` adds to the compile's object, tbbuild's `built` and `buildLog` among them.
-    Public Function BuildJsonFields() As String
+    ' The fields `build --json` adds to the compile's object, tbbuild's `built` and `buildLog` among them. WithMs False
+    ' (serve): without buildMs, whose times are counted from a start of their own.
+    Public Function BuildJsonFields(Optional ByVal WithMs As Boolean = True) As String
         Dim b As New JsonBuf
         Dim i As Long
         Dim tDone As LongLong = MarkTicks("build done")
@@ -3337,7 +3456,7 @@ Oops:
         b.Append ",""buildReply"":" & IIf(Len(bReply) > 0, bReply, "null")
         b.Append ",""buildPush"":" & BoolJson(bPushed)
         b.Append ",""cacheServer"":" & CacheServer.JsonObject()
-        b.Append ",""buildMs"":{""doBuildToDone"":" & MsBetween(MarkTicks("doBuild sent"), tDone) & ",""launchToDone"":" & MsBetween(tLaunch, tDone) & ",""startToDone"":" & MsBetween(tStart, tDone) & "}"
+        If WithMs Then b.Append ",""buildMs"":{""doBuildToDone"":" & MsBetween(MarkTicks("doBuild sent"), tDone) & ",""launchToDone"":" & MsBetween(tLaunch, tDone) & ",""startToDone"":" & MsBetween(tStart, tDone) & "}"
         Return b.Value()
     End Function
 
@@ -3355,6 +3474,516 @@ Oops:
         If tDone <> 0 Then
             b.Append "compile done: " & MsBetween(tLaunch, tDone) & " ms after the launch, " & MsBetween(tStart, tDone) & " ms after the start"
         End If
+        Return b.Value()
+    End Function
+
+    ' ================================================================================
+    ' A project kept open (tblaunch serve, contract 48): what Serve.twin asks of the compiler
+    ' ================================================================================
+
+    ' Serve.twin takes the requests and answers them; here is what each does, in the compiler SvOpen started. Between two
+    ' requests the phase is PH_OPEN: everything the compiler sends is read, and nothing is waited for.
+    '
+    ' An edit is one didChangeV2 with the whole text (NOTES.md, "A compiler kept open"). Its compile is done once the last
+    ' edit of each file is answered, the compiler is idle and nothing it sent is unread. No compilationStarted is waited
+    ' for: an idle compiler can hold one back.
+    '
+    ' After each request Serve asks SvOver whether the compiler goes on.
+
+    Private Const SV_SETTLE_QUIET_MS As Long = 150
+
+    Private Type SvMemory
+        cb As Long
+        PageFaultCount As Long
+        PeakWorkingSetSize As LongPtr
+        WorkingSetSize As LongPtr
+        QuotaPeakPagedPoolUsage As LongPtr
+        QuotaPagedPoolUsage As LongPtr
+        QuotaPeakNonPagedPoolUsage As LongPtr
+        QuotaNonPagedPoolUsage As LongPtr
+        PagefileUsage As LongPtr
+        PeakPagefileUsage As LongPtr
+        PrivateUsage As LongPtr
+    End Type
+    Private Declare PtrSafe Function SvGetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal hProcess As LongPtr, ByVal Counters As LongPtr, ByVal cb As Long) As Long
+
+    Public Sub SetServe()
+        oServe = True
+        Proc.WaitPumps = True
+    End Sub
+
+    ' ---- the program's own waiting ---------------------------------------------------------
+
+    ' Reads on until SvWake, or until the compiler goes away (SvLost).
+    Public Sub SvIdle()
+        inRun = True
+        WebSocket.Run 0
+        inRun = False
+    End Sub
+
+    ' Ends SvIdle's wait. With no wait running there is nothing to end: the caller looks before it waits again.
+    Public Sub SvWake()
+        If inRun Then WebSocket.StopLoop
+    End Sub
+
+    ' Ends the request being carried out: every wait returns, and the compiler can only be ended after it.
+    Public Sub SvCancel()
+        Proc.WaitCancelled = True
+        sFail 2, "the request was ended"
+    End Sub
+
+    ' Between two requests: the compiler crashed or went away.
+    Public Function SvLost() As Boolean
+        Return rFailed
+    End Function
+
+    ' ---- open and end ------------------------------------------------------------------------
+
+    ' Loads and compiles Project in a compiler of its own, as `compile` does. True when a compiler was started, which SvEnd
+    ' has to end; the result is RunObject's.
+    Public Function SvOpen(ByVal Project As String, ByVal Arch As String, ByVal IdeExe As String, ByVal TimeoutMs As Long) As Boolean
+        oRun = False
+        oRaw = False
+        If Not OpenProject(Project, Arch, IdeExe, TimeoutMs) Then Return False
+        NoteVersion
+        SvRest
+        svRowsOk = Not rFailed
+        Return True
+    End Function
+
+    ' Ends the compiler: by Shutdown when it can take one, else by its job. Its exit code as JSON, null for the job's.
+    Public Function SvEnd() As String
+        LvStopTimer
+        StopCrashTimer
+        ' a procedure that is running keeps the main thread, so Shutdown would not be taken
+        If svRuns Then tStalled = True
+        phase = PH_END
+        EndSession cp
+        Dim i As Long
+        For i = 0 To 3
+            ' their ends, read later, are nobody's
+            chId(i) = 0
+            chOpen(i) = False
+        Next
+        If cp.Exited Then Return Proc.UnsignedText(cp.ExitCode)
+        Return "null"
+    End Function
+
+    ' Why the compiler has to be ended after a request, or after it was lost between two: "crash", "liveness", "limit" or
+    ' "failed"; "" when it goes on.
+    Public Function SvOver() As String
+        If svRefused Then
+            ' nothing was asked of the compiler
+            rFailed = False
+            Return ""
+        End If
+        ' (a crash line is the end also when the run finished before R1's drain had passed)
+        If Len(bCloseText) > 0 Or bCrashed Or rExit = 4 Or Len(crashText) > 0 Or lvCrashArmed Then Return "crash"
+        ' (R2: the procedure ended. R6: the project has none to run. Neither says anything against the compiler)
+        If Len(lvRule) > 0 And lvRule <> "R2" And lvRule <> "R6" Then Return "liveness"
+        If svLimit Or bRunTimedOut Or ConsoleStore.IsTruncated() Then Return "limit"
+        ' A compiler whose LLVM has refused code does not last: it went on to write native exceptions in about half of the
+        ' rounds tried, at any time after (NOTES.md, "Contract 48")
+        If rFailed Or rLlvmRefused Then Return "failed"
+        Return ""
+    End Function
+
+    ' ---- the requests ------------------------------------------------------------------------
+
+    ' Whether `edit` may name Path, as `sources` gives it.
+    Public Function SvHasFile(ByVal Path As String) As Boolean
+        Return CompileDone.IsEditable("twinbasic:" & Path)
+    End Function
+
+    ' Gives the compiler the new text of each of N files, each named once, and waits for the compile.
+    Public Sub SvEdit(ByRef Paths() As String, ByRef Texts() As String, ByVal N As Long)
+        Dim i As Long
+        Dim at() As Long
+        SvBegin
+        If SvAwaitProcedure() Then
+            ReDim at(N - 1)
+            For i = 0 To N - 1
+                at(i) = SvFileAt("twinbasic:" & Paths(i))
+                If rFailed Then Exit For
+            Next
+            If Not rFailed Then
+                For i = 0 To N - 1
+                    svText(at(i)) = SvAsPacked(Paths(i), Texts(i))
+                    CacheServer.ScanText svText(at(i))
+                    SvSend at(i)
+                Next
+                SvCompile
+            End If
+        End If
+        SvRest
+    End Sub
+
+    ' Builds what the compiler has. ForRun (SetRun was called): and waits for the [RunAfterBuild] procedure.
+    Public Sub SvBuild(ByVal ForRun As Boolean)
+        oRun = ForRun
+        If Not ForRun Then oRaw = False
+        SvBegin
+        If rCounts(0) > 0 Then
+            rExit = 1
+        ElseIf SvReady(True) Then
+            RunBuild
+            If oRun And rBuildSeen Then RunFinish
+            If ConsoleStore.ExecSeen() Then
+                svRan = True
+                svRuns = Len(lvStopEvent) = 0
+                svExecTicks = bExecTicks
+                svStopped = lvStopEvent = "stopped_at_error" Or lvStopEvent = "stopped_at_breakpoint"
+            End If
+        End If
+        SvRest
+    End Sub
+
+    ' Runs Expression as a case of `run --tests`.
+    Public Sub SvEvaluate(ByVal Expression As String, ByRef Pass As Boolean, ByRef Detail As String, ByRef TimedOut As Boolean)
+        Pass = False
+        TimedOut = False
+        oRun = False
+        SvBegin
+        If rCounts(0) > 0 Then
+            Detail = "not run: the project has compile errors"
+            rExit = 1
+            Exit Sub
+        End If
+        If SvReady(False) Then
+            phase = PH_TEST
+            bStage = BS_TESTS
+            Dim allowed As Boolean = True
+            If oLlvm Or CacheServer.ProjectAsksLlvm() Then
+                bStage = BS_LICENCE
+                allowed = LicenceGate(True)
+                bStage = BS_TESTS
+            End If
+            If allowed Then
+                CacheServer.Ensure installRoot, oLlvm
+                oTestLimitMs = Harness.CompilerRunMs()
+                PhaseBegin "compilerRun"
+                If Not rFailed Then
+                    svRan = True
+                    If EvaluateCase(Expression, Pass, Detail, TimedOut) And TimedOut Then svLimit = True
+                End If
+                PhaseEnd "compilerRun"
+            End If
+        End If
+        If rFailed Or (svLimit And Not TimedOut) Then Detail = Tests.OneLine(rMessage)
+        SvRest
+    End Sub
+
+    ' ---- their steps ---------------------------------------------------------------------------
+
+    ' The state a request starts from: the build's and the run's, and what the last request left. Not the crash's: a crash
+    ' line read between two requests is still true.
+    Private Sub SvBegin()
+        Dim seq As Long = tSeq
+        ResetBuildRun
+        tSeq = seq      ' one count for every evaluation, so that an answer is never another's
+        mkCount = 0
+        phCount = 0
+        noteCount = 0
+        tStart = Proc.NowTicks()
+        rExit = 0
+        If Not rFailed Then rMessage = ""
+        lvRule = ""
+        lvMs = 0
+        lvBaseline = ""
+        lvEvent = ""
+        lvText = ""
+        lvStopEvent = ""
+        lvStopText = ""
+        lvStopTicks = 0
+        svLimit = False
+        svRefused = False
+    End Sub
+
+    ' After a request: the project is open, and nothing waits for anything.
+    Private Sub SvRest()
+        lvHbJudge = False
+        settling = False
+        bStage = BS_LICENCE
+        If Not rFailed Or svRefused Then phase = PH_OPEN
+    End Sub
+
+    ' Rule R5 judges the wait that begins here: its clock starts now, since it is not kept between two requests.
+    Private Sub SvWatch()
+        lvHbAlive = Proc.NowTicks()
+        lvHbFresh = True
+        lvHbJudge = lvOn
+    End Sub
+
+    ' Waits for a procedure that a build or a run left running, up to compilerRun's limit from its start. True also when it
+    ' still runs then: the text that is sent next ends it. False when the compiler failed meanwhile.
+    Private Function SvAwaitProcedure() As Boolean
+        If svRuns Then
+            waitingFor = "the [RunAfterBuild] procedure's end"
+            SvWatch
+            Do While svRuns
+                Dim left As Long = Harness.CompilerRunMs() - ElapsedMs(svExecTicks)
+                If left <= 0 Then Exit Do
+                Wait IIf(left < 100, left, 100)
+                If rFailed Then Exit Do
+                If lvFrozen Then
+                    sFail SvNeverCode(), "the compiler stopped answering while a [RunAfterBuild] procedure ran" & LvFrozenText()
+                    Exit Do
+                End If
+            Loop
+            lvHbJudge = False
+        End If
+        Return Not rFailed
+    End Function
+
+    ' Makes the compiler ready to run code. A file's text is sent again when that is needed: to end a procedure that outlived
+    ' its limit or that an error stopped, and (Fresh) to give module variables their first values when code has run.
+    Private Function SvReady(ByVal Fresh As Boolean) As Boolean
+        If Not SvAwaitProcedure() Then Return False
+        If Not (svRuns Or svStopped Or (Fresh And svRan)) Then Return True
+        If svLast < 0 Then
+            svLast = SvFileAt(CompileDone.SourceUri(0))
+            If rFailed Then Return False
+        End If
+        SvSend svLast
+        SvCompile
+        Return Not rFailed And rExit = 0
+    End Function
+
+    ' The index of a file's texts, the loaded one read from the compiler's own files the first time.
+    Private Function SvFileAt(ByVal Uri As String) As Long
+        Dim i As Long
+        For i = 0 To svFileCount - 1
+            If StrComp(svUri(i), Uri, vbBinaryCompare) = 0 Then Return i
+        Next
+        svFsId = NextId(ccFs)
+        svFsGot = False
+        Dim name() As Byte = Codec.StringToUtf8(Mid$(Uri, Len("twinbasic:") + 1))
+        Dim frame() As Byte = Codec.BuildRequest(1, svFsId, shRaw, 0, 0, noBytes, name)
+        If Not WebSocket.SendBinary(chId(ccFs), frame, Codec.ByteCount(frame)) Then
+            sFail 2, "fs: request 1 could not be sent"
+            Return -1
+        End If
+        Dim t0 As LongLong = Proc.NowTicks()
+        SvWatch
+        Do While Not svFsGot And Not rFailed
+            Dim left As Long = oTimeoutMs - ElapsedMs(t0)
+            If lvFrozen Then
+                sFail SvNeverCode(), "the compiler stopped answering before it gave the text of " & Mid$(Uri, Len("twinbasic:") + 1) & LvFrozenText()
+            ElseIf left <= 0 Then
+                svLimit = True
+                sFail SvNeverCode(), "the compiler did not give the text of " & Mid$(Uri, Len("twinbasic:") + 1) & " within " & CStr(oTimeoutMs) & " ms"
+            Else
+                Wait left
+            End If
+        Loop
+        lvHbJudge = False
+        svFsId = -1
+        If Not rFailed And Not svFsOk Then sFail 2, "the compiler could not give the text of " & Mid$(Uri, Len("twinbasic:") + 1)
+        If rFailed Then Return -1
+        If svFileCount = 0 Then
+            ReDim svUri(15)
+            ReDim svText(15)
+            ReDim svLoaded(15)
+        ElseIf svFileCount > UBound(svUri) Then
+            ReDim Preserve svUri(svFileCount * 2 - 1)
+            ReDim Preserve svText(svFileCount * 2 - 1)
+            ReDim Preserve svLoaded(svFileCount * 2 - 1)
+        End If
+        svUri(svFileCount) = Uri
+        svLoaded(svFileCount) = SvAsPacked(Uri, svFsText)
+        svText(svFileCount) = svLoaded(svFileCount)
+        svFsText = ""
+        svFileCount += 1
+        Return svFileCount - 1
+    End Function
+
+    ' The fs channel's answer to SvFileAt: the file's bytes.
+    Private Sub SvGotText(ByVal Code As Long, ByRef Payload() As Byte)
+        svFsGot = True
+        svFsOk = Code = 0
+        svFsText = ""
+        If svFsOk And Codec.ByteCount(Payload) > 0 Then svFsText = Codec.Utf8ToString(Payload)
+        If inRun Then WebSocket.StopLoop
+    End Sub
+
+    ' A text as a loaded folder would have it (impexp's ToCrlf): in a .twin, .bas or .cls file a line feed with no carriage
+    ' return before it gets one, since the compiler misreads a bare one in an edit. A lone return stays. A byte order mark
+    ' is no part of the text.
+    Private Function SvAsPacked(ByVal Path As String, ByVal Text As String) As String
+        If Len(Text) > 0 Then
+            If (AscW(Left$(Text, 1)) And &HFFFF&) = &HFEFF& Then Text = Mid$(Text, 2)
+        End If
+        Dim p As String = LCase$(Path)
+        If Right$(p, 5) <> ".twin" And Right$(p, 4) <> ".bas" And Right$(p, 4) <> ".cls" Then Return Text
+        Return Replace(Replace(Text, vbCrLf, vbLf), vbLf, vbCrLf)
+    End Function
+
+    ' Sends the text of file At. Its answer is awaited by SvCompile.
+    Private Sub SvSend(ByVal At As Long)
+        svVersion += 1
+        Dim id As String = CStr(svNextId)
+        svNextId += 1
+        Dim j As String = "{""id"":" & id & ",""method"":""textDocument/didChangeV2"",""params"":{""textDocument"":{""uri"":" & Json.Quote(svUri(At)) & ",""version"":" & CStr(svVersion) & "},""contentChanges"":"""",""isActiveEditor"":false,""caretColumn"":1,""caretLine"":1}}"
+        svLast = At
+        svRowsOk = False
+        svAwait = svAwait & "," & id & ","
+        If Trace.IsOn() Then Trace.Log "tx language didChangeV2 id=" & id & " " & svUri(At) & " " & CStr(Len(svText(At))) & " characters"
+        If Not WebSocket.SendText(chId(ccLanguage), ":" & CStr(Codec.ByteCount(Codec.StringToUtf8(j))) & "," & j & svText(At)) Then sFail 2, "language: an edit could not be sent"
+    End Sub
+
+    ' A response on the language channel.
+    Private Sub SvReplied(ByVal IdText As String)
+        If Len(svAwait) = 0 Then Exit Sub
+        svAwait = Replace(svAwait, "," & Replace(IdText, """", "") & ",", "")
+        If inRun And Len(svAwait) = 0 Then WebSocket.StopLoop
+    End Sub
+
+    ' Waits for the compile of the texts just sent, and works out the rows. The result is rExit's: 0, 1, 3 or 4.
+    Private Sub SvCompile()
+        Dim t0 As LongLong = Proc.NowTicks()
+        Dim tReplied As LongLong
+        Dim left As Long
+        Dim idle As Long
+        Dim unread As Long
+        If rFailed Then Exit Sub
+        PhaseBegin "compile"
+        phase = PH_COMPILE
+        settling = True
+        waitingFor = "the compile"
+        CompileDone.NoteProgress CompilerCpuMs(), "edit"
+        SvWatch
+        Do While Len(svAwait) > 0 And Not rFailed
+            left = oTimeoutMs - ElapsedMs(t0)
+            If left <= 0 Then
+                svLimit = True
+                SvNeverSettled
+                Exit Do
+            End If
+            Wait IIf(left < CPU_CHECK_MS, left, CPU_CHECK_MS)
+            If rFailed Or Len(svAwait) = 0 Then Exit Do
+            If lvOn And Not lvFrozen Then
+                Dim gained As Long = CompileDone.SpinGainedMs(CompilerCpuMs(), projBytes, True)
+                If gained > 0 Then LvFire "R3", gained, CompileDone.SpinBaseline(), "", ""
+            End If
+            If Len(lvRule) > 0 Then SvNeverSettled
+        Loop
+        tReplied = Proc.NowTicks()
+        Do While Not rFailed
+            ' the compiler's state first, then what is unread, as in RunStages
+            idle = CompilerIdle.IdleState(compilerPid)
+            unread = SettleUnread()
+            If unread = 0 And idle = CompileDone.IDLE_YES Then Exit Do
+            If unread = 0 And idle = CompileDone.IDLE_UNKNOWN And ElapsedMs(tReplied) >= SV_SETTLE_QUIET_MS Then
+                If CompileDone.SettleQuietMs() >= SV_SETTLE_QUIET_MS Then Exit Do
+            End If
+            If ElapsedMs(tReplied) >= CompileDone.SETTLE_LIMIT_MS Then
+                sNote "the compile settled by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after the edit was answered): " & CompilerIdle.IdleText() & " of the compiler"
+                Exit Do
+            End If
+            Wait IIf(unread > 0, 1, CompileDone.IDLE_CHECK_MS)
+            If lvFrozen Then SvNeverSettled
+        Loop
+        lvHbJudge = False
+        settling = False
+        PhaseEnd "compile"
+        If Not rFailed And Len(crashText) > 0 Then sFail 4, "the compiler crashed: " & crashText & CrashFilesText()
+        If rFailed Then Exit Sub
+        phase = PH_OPEN
+        ' an edit ends a procedure that runs or that stopped, and its variables are gone
+        svRuns = False
+        svStopped = False
+        svRan = False
+        Dim i As Long
+        rRowCount = 0
+        For i = 0 To 3
+            rCounts(i) = 0
+        Next
+        BuildRows
+        svRowsOk = True
+        rExit = IIf(rCounts(0) > 0, 1, 0)
+        If Trace.IsOn() Then Trace.Log "serve: the edit's compile is done, " & MsBetween(t0, Proc.NowTicks()) & " ms, answered after " & MsBetween(t0, tReplied) & " ms"
+    End Sub
+
+    ' The compile of an edit that never finished, as NeverSettledMessage says it of the first one.
+    Private Sub SvNeverSettled()
+        If Len(crashText) > 0 Then
+            sFail 4, "the compiler crashed: " & crashText & CrashFilesText()
+            Exit Sub
+        End If
+        Dim m As String = "no finished compile within " & CStr(oTimeoutMs) & " ms (the edit was not answered)"
+        If lvRule = "R3" Then m = "the compile of the edit does not finish: the compiler used " & CStr(lvMs) & " ms of CPU without publishing" & LvSuffix("R3")
+        If lvRule = "R5" Then m = "the compile of the edit does not finish" & LvFrozenText()
+        sFail SvNeverCode(), m
+    End Sub
+
+    ' 3, or 2 for a run, whose 3 says that no procedure ran (contract 2.3).
+    Private Function SvNeverCode() As Long
+        If oRun Then Return 2
+        Return 3
+    End Function
+
+    ' The text of the output event that holds the Executing line, after that line.
+    Private Function AfterExecuting(ByVal Text As String) As String
+        Dim p As Long = InStr(Text, ConsoleStore.EXECUTING_PREFIX)
+        If p = 0 Then Return ""
+        p = InStr(p, Text, vbLf)
+        If p = 0 Then Return ""
+        Return Mid$(Text, p + 1)
+    End Function
+
+    ' ---- what Serve says of them ----------------------------------------------------------------
+
+    ' The members every compile's result has: exit, message, rows and counts (when the compile finished), liveness and
+    ' crashFiles.
+    Public Function SvFields() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        b.Append """exit"":" & CStr(rExit) & ",""message"":" & JsonOrNull(rMessage)
+        If svRowsOk Then
+            b.Append ",""rows"":["
+            For i = 0 To rRowCount - 1
+                If i > 0 Then b.Append ","
+                b.Append Json.Quote(rRows(i))
+            Next
+            b.Append "],""counts"":[" & CStr(rCounts(0)) & "," & CStr(rCounts(1)) & "," & CStr(rCounts(2)) & "," & CStr(rCounts(3)) & "]"
+        End If
+        b.Append LivenessJson()
+        b.Append ",""crashFiles"":" & CrashFilesJson()
+        Return b.Value()
+    End Function
+
+    Public Function SvExit() As Long
+        Return rExit
+    End Function
+
+    ' The compiler's private memory in KB, as JSON: null when there is no compiler, or Windows gives no answer.
+    Public Function SvMemoryKb() As String
+        Dim m As SvMemory
+        If cp.hProcess = 0 Then Return "null"
+        m.cb = LenB(m)
+        If SvGetProcessMemoryInfo(cp.hProcess, VarPtr(m), m.cb) = 0 Then Return "null"
+        If m.PrivateUsage = 0 Then Return "null"      ' it has ended
+        Return CStr(CLngLng(m.PrivateUsage) \ 1024)
+    End Function
+
+    Public Function SvVersionJson() As String
+        Return JsonOrNull(rVersion)
+    End Function
+
+    ' The files whose text is not the one loaded, as a JSON array of `sources`' paths.
+    Public Function SvEditedJson() As String
+        Dim b As New JsonBuf
+        Dim i As Long
+        Dim n As Long
+        b.Append "["
+        For i = 0 To svFileCount - 1
+            If StrComp(svText(i), svLoaded(i), vbBinaryCompare) <> 0 Then
+                If n > 0 Then b.Append ","
+                b.Append Json.Quote(Mid$(svUri(i), Len("twinbasic:") + 1))
+                n += 1
+            End If
+        Next
+        b.Append "]"
         Return b.Value()
     End Function
 

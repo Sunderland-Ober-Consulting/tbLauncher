@@ -1,4 +1,5 @@
-// The Node client of `tblaunch ide --control` (CONTRACT.md 2.8, "The control channel"). Ours, not shipped.
+// The Node client of `tblaunch ide --control` (CONTRACT.md 2.8, "The control channel") and of `tblaunch serve` (2.10).
+// Ours, not shipped.
 //
 //   const ide = await startControl({ exe, args: [project, "--no-save"], env, stdout, stderr });
 //   await ide.c.send("Page.enable");               // before the page is loaded
@@ -12,7 +13,14 @@
 // they take a DevTools connection: send, evaluate, on, onClose and close, each call with a time limit. A port sends every
 // event of an enabled domain and the channel only those subscribed to, so the names in EVENTS are subscribed to at the
 // start, and subscribe() takes more. The rest is the channel's own: request, quit, events, seq, onEvent, hello, exiting.
-import { execFileSync } from "node:child_process";
+//
+//   const tb = await startServe({ exe, args: ["--ide", ide], onConsole: (e) => ... });
+//   const opened = await tb.open("C:\\work\\Thing", { arch: "win64" });    // the run object of `compile --json`
+//   const { rows } = await tb.edit({ "/Thing/Sources/Main.twin": text });   // nothing is saved
+//   const { run } = await tb.run();                                       // build, evaluate, status and closeProject too
+//   await tb.quit(0);
+//   const code = await tb.exited;
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import net from "node:net";
@@ -44,31 +52,30 @@ async function open(name, timeout, over) {
 }
 
 /**
- * Connects to a tblaunch started with --control <name>, and waits for its hello.
+ * The messages of both programs: a JSON object a line each way, over a pair of streams.
  *
- * @param {string} name
- * @param {object} [o]
- * @param {number} [o.timeout]    milliseconds a call may take (default 30000); a call can pass its own
- * @param {string[]} [o.events]   the protocol events subscribed to at once (default EVENTS)
- * @param {() => boolean} [o.over]  whether the program has ended, which ends the wait for its pipe
+ * @param {import("node:stream").Readable} from   tblaunch's lines
+ * @param {import("node:stream").Writable} to     where requests go
+ * @param {object} o
+ * @param {number} o.timeout       milliseconds a request may take; a request can pass its own, and 0 is no limit
+ * @param {string} o.what          the channel's name in messages
+ * @param {string} [o.hint]        why a request may have had no answer
  */
-export async function connectControl(name, { timeout = 30000, events: names = EVENTS, over } = {}) {
-  const socket = await open(name, 20000, over);
+function lineClient(from, to, { timeout, what, hint = "" }) {
   const pending = new Map();
   const history = [];
   const onEvents = new Set();
-  const onMethods = [];
   const onCloses = [];
   let closed = false;
   let nextId = 1;
   let rest = [];
   let greet;
   let refuse;
+  const c = { hello: null, exiting: null };
   const hello = new Promise((ok, fail) => {
     greet = ok;
     refuse = fail;
   });
-  const c = { name, socket, hello: null, exiting: null };
 
   function take(line) {
     const m = JSON.parse(line);
@@ -84,26 +91,25 @@ export async function connectControl(name, { timeout = 30000, events: names = EV
     if (m.event === "exiting") c.exiting = m;
     history.push(m);
     for (const f of [...onEvents]) f(m);
-    if (m.event === "cdp") for (const f of onMethods) f({ method: m.name, params: m.params });
   }
-  socket.on("data", (b) => {
-    for (let from = 0; ; ) {
-      const at = b.indexOf(10, from);
-      if (at < 0) {
-        if (from < b.length) rest.push(b.subarray(from));
+  from.on("data", (b) => {
+    for (let at = 0; ; ) {
+      const end = b.indexOf(10, at);
+      if (end < 0) {
+        if (at < b.length) rest.push(b.subarray(at));
         return;
       }
-      rest.push(b.subarray(from, at));
+      rest.push(b.subarray(at, end));
       const line = Buffer.concat(rest).toString("utf8");
       rest = [];
-      from = at + 1;
+      at = end + 1;
       take(line);
     }
   });
-  socket.on("error", () => {}); // a close follows
-  socket.on("close", () => {
+  for (const s of new Set([from, to])) s.on("error", () => {}); // a close follows
+  from.on("close", () => {
     closed = true;
-    const why = new Error(`the control channel closed${c.exiting ? ` (exit ${c.exiting.code}: ${c.exiting.why})` : ""}`);
+    const why = new Error(`${what} closed${c.exiting ? ` (exit ${c.exiting.code}: ${c.exiting.why})` : ""}`);
     refuse(why);
     for (const p of pending.values()) p.fail(why);
     pending.clear();
@@ -112,20 +118,58 @@ export async function connectControl(name, { timeout = 30000, events: names = EV
 
   c.request = (op, members = {}, { timeout: ms = timeout } = {}) =>
     new Promise((ok, fail) => {
-      if (closed) return fail(new Error("the control channel is closed"));
+      if (closed) return fail(new Error(`${what} is closed`));
       const id = nextId++;
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        fail(new Error(`${members.method ?? op} had no answer in ${ms / 1000} s -- the page may be blocked by a javascript dialog or a synchronous host call`));
-      }, ms);
-      timer.unref?.();
+      const timer = ms
+        ? setTimeout(() => {
+            pending.delete(id);
+            fail(new Error(`${members.method ?? op} had no answer in ${ms / 1000} s${hint}`));
+          }, ms)
+        : null;
+      timer?.unref?.();
       const end = (f) => (v) => {
         clearTimeout(timer);
         f(v);
       };
       pending.set(id, { ok: end(ok), fail: end(fail) });
-      socket.write(`${JSON.stringify({ id, op, ...members })}\n`);
+      to.write(`${JSON.stringify({ id, op, ...members })}\n`);
     });
+  c.onClose = (f) => onCloses.push(f);
+  c.quit = (code = 0) => c.request("quit", { code });
+  c.seq = () => history.length;
+  c.events = (since = 0) => history.slice(since);
+  c.onEvent = (f) => {
+    onEvents.add(f);
+    return () => onEvents.delete(f);
+  };
+  c.greeted = async () => {
+    const timer = setTimeout(() => refuse(new Error("no hello in 30 s")), 30000);
+    try {
+      c.hello = await hello;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return c;
+}
+
+/**
+ * Connects to a tblaunch started with --control <name>, and waits for its hello.
+ *
+ * @param {string} name
+ * @param {object} [o]
+ * @param {number} [o.timeout]    milliseconds a call may take (default 30000); a call can pass its own
+ * @param {string[]} [o.events]   the protocol events subscribed to at once (default EVENTS)
+ * @param {() => boolean} [o.over]  whether the program has ended, which ends the wait for its pipe
+ */
+export async function connectControl(name, { timeout = 30000, events: names = EVENTS, over } = {}) {
+  const socket = await open(name, 20000, over);
+  const onMethods = [];
+  const c = lineClient(socket, socket, { timeout, what: "the control channel", hint: " -- the page may be blocked by a javascript dialog or a synchronous host call" });
+  Object.assign(c, { name, socket });
+  c.onEvent((m) => {
+    if (m.event === "cdp") for (const f of onMethods) f({ method: m.name, params: m.params });
+  });
   c.send = (method, params = {}, o) => c.request("cdp", { method, params }, o);
   c.subscribe = (n) => c.request("subscribe", { name: n });
   c.evaluate = async (expression, { awaitPromise = false, timeout: ms = timeout } = {}) => {
@@ -134,24 +178,51 @@ export async function connectControl(name, { timeout = 30000, events: names = EV
     return r.result.value;
   };
   c.on = (f) => onMethods.push(f);
-  c.onClose = (f) => onCloses.push(f);
   c.close = () => socket.destroy();
-  c.quit = (code = 0) => c.request("quit", { code });
-  c.seq = () => history.length;
-  c.events = (since = 0) => history.slice(since);
-  c.onEvent = (f) => {
-    onEvents.add(f);
-    return () => onEvents.delete(f);
-  };
-
-  const timer = setTimeout(() => refuse(new Error("no hello in 30 s")), 30000);
-  try {
-    c.hello = await hello;
-  } finally {
-    clearTimeout(timer);
-  }
+  await c.greeted();
   // not waited for: they are answered once the WebView2 is there, before any request sent after them
   for (const n of names) c.subscribe(n).catch(() => {});
+  return c;
+}
+
+/**
+ * Starts `tblaunch serve`, as a child of this process on this process's desktop, and waits for its hello. It shows no
+ * window, and ends with this process, whose end closes its standard input.
+ *
+ * The result has open, edit, build, run, evaluate, closeProject, status and quit, which give the request's result or throw an
+ * Error with the answer's `code`; request, events, onEvent and the rest of the channel; `exited`, a promise of the exit code; `child`.
+ * No request has a time limit here unless `timeout` says so: tblaunch has its own.
+ *
+ * @param {object} o
+ * @param {string} o.exe
+ * @param {string[]} [o.args]     serve's options
+ * @param {object} [o.env]
+ * @param {number} [o.timeout]
+ * @param {(text: string) => void} [o.onStderr]   its notes and failures; this process's standard error without it
+ * @param {(event: object) => void} [o.onConsole] the `console` events
+ */
+export async function startServe({ exe, args = [], env = process.env, timeout = 0, onStderr, onConsole }) {
+  const child = spawn(exe, ["serve", ...args], { env, windowsHide: true, stdio: ["pipe", "pipe", onStderr ? "pipe" : "inherit"] });
+  const exited = new Promise((ok) => {
+    child.once("error", () => ok(null));
+    child.once("close", (code) => ok(code));
+  });
+  child.stderr?.setEncoding("utf8").on("data", onStderr);
+  const c = lineClient(child.stdout, child.stdin, { timeout, what: "tblaunch serve" });
+  Object.assign(c, { child, exited });
+  if (onConsole)
+    c.onEvent((m) => {
+      if (m.event === "console") onConsole(m);
+    });
+  c.open = (project, members = {}) => c.request("open", { project, ...members });
+  // { "<file>": text, ... }, or the request's own array
+  c.edit = (edits) => c.request("edit", { edits: Array.isArray(edits) ? edits : Object.entries(edits).map(([file, text]) => ({ file, text })) });
+  c.build = () => c.request("build");
+  c.run = (members = {}) => c.request("run", members);
+  c.evaluate = (expression) => c.request("evaluate", { expression });
+  c.closeProject = () => c.request("close");
+  c.status = () => c.request("status");
+  await c.greeted();
   return c;
 }
 

@@ -9,6 +9,10 @@
 //   stall-limit the same with the default limit: exit 5 at the limit, no liveness member, the limit's message
 //   stall-off   the same with --liveness off: exit 5 at the build limit, no liveness member, contract 37's message
 //   plain       no hook: exit 0, no liveness member
+// A stalled case whose compiler was suspended only after its build was over has tested nothing, and is run again, at most
+// three times in all: on a busy machine tblaunch can read the first progress event that late (NOTES.md, "r7-check: a
+// build stopped too late"). Such a run wrote its file and its compiler did not end at Shutdown; one stopped in time
+// writes no file, so a rule that fails to end it is never taken for this.
 // Exit 0 when every case is as above, 1 otherwise.
 //
 //   node experiments/r7-llvm/r7-check.mjs --exe <tblaunch.exe> [--arch win32|win64] [--ide <twinBASIC.exe>]
@@ -43,6 +47,14 @@ try {
   const src = path.join(lane.tmp, "src");
   cpSync(path.join(LR, "projects", "llvmbuild", "src"), src, { recursive: true });
   const run = async (name, extra, hook) => {
+    for (let i = 1; ; i++) {
+      const r = await runOnce(name, extra, hook);
+      const late = hook && r.code === 0 && r.j?.built && !r.j.exited && (r.j.notes ?? []).some((n) => n.startsWith("the compiler did not end within"));
+      if (!late || i === 3) return r;
+      console.log(`     ${name}: the compiler was stopped after its build was over (${r.wall} ms): run again`);
+    }
+  };
+  const runOnce = async (name, extra, hook) => {
     const out = path.join(lane.tmp, `out-${name}`);
     mkdirSync(out, { recursive: true });
     const args = ["build", src, "--arch", values.arch, "--llvm", "--json", "--ide", lane.exe, "--out", out, ...extra];

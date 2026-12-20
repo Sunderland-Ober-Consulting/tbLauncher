@@ -1,6 +1,6 @@
 # Phase 6: the control channel and `serve`
 
-**Approved, with all five proposals at its end (the owner, 2026-12-19). Steps 1 and 2 are done.** PLAN-launcher.md's Phase 6 asks for JSON lines
+**Approved, with all five proposals at its end (the owner, 2026-12-19). Steps 1 to 4 are done.** PLAN-launcher.md's Phase 6 asks for JSON lines
 over a named pipe or stdio, commands and events, a small Node client, and `serve` with a pool of compilers. It is done
 when one of the docs repo's lanes, rewritten in a scratch copy to use the channel, passes.
 
@@ -155,12 +155,11 @@ Each ends in something that can be used, and each contract is put to the owner i
 1. **Probe: done** (2026-12-19; NOTES.md, "The control channel's pipe"; `jobs/control-pipe.job.json`). The design holds on win32
    and win64. Its module is now `src/launcher/Sources/Control.twin`. It added one thing: the main
    thread takes the client's data for 50 ms at most before timers, paints and keys get their turn.
-2. **Contract 47, `ide --control`**, with the client: **built and checked** (2026-12-19; NOTES.md, "Contract 47"). The install is
-   the owner's word.
-3. **The lane passes: Phase 6's criterion is met.**
-4. **Probe, with no IDE:** an edit sent by tblaunch; a second edit at once; a build of text never saved; two builds and two
+2. **Contract 47, `ide --control`**, with the client: **done** (2026-12-19; NOTES.md, "Contract 47").
+3. **The lane passes: Phase 6's criterion is met** (2026-12-19; NOTES.md, "The docs lanes on the control channel"), with ten more lanes.
+4. **Probe: done, and it works** (2026-12-19; NOTES.md, "A compiler kept open"; `jobs/serve-probe.job.json`). With no IDE: an edit sent by tblaunch; a second edit at once; a build of text never saved; two builds and two
    runs in one compiler; how an edit's compile is known to be done when the edit changes nothing.
-5. **Contract 48, `serve`.**
+5. **Contract 48, `serve`:** drafted ([CONTRACT-48-draft.md](CONTRACT-48-draft.md)) and approved (2026-12-19), not built.
 6. **Measure, then decide on `--ahead`.**
 
 **Checks:** every probe and test from a job file. The landing job and the whole webview-ide job after step 2, since the
@@ -170,10 +169,11 @@ same text on disk.
 
 ## What could go wrong
 
-- **An edit may not behave as the page's does.** The page's edits are captured (PROTOCOL-verified.md, the `didChangeV2`
+- **An edit may not behave as the page's does.** (Settled by step 4: it does.) The page's edits are captured (PROTOCOL-verified.md, the `didChangeV2`
   notes), but tblaunch has never sent one. If it fails, `serve` is left with the pool's 0.15 s, and is hardly worth
   building. That is why step 4 comes before contract 48.
-- **A compiler kept for hours** may grow or slow down. To measure in step 4.
+- **A compiler kept for hours** may grow or slow down. Step 4: it grows, by about 0.1 MB an edit of
+  a small project and 2.5 MB a step with tblaunch's own sources, and does not slow down. Contract 48 has to say what `serve` does about it.
 - **Splitting `Session`** touches every verb. The corpus catches a difference, but the step is the largest here.
 
 ## For the owner: all five answered yes (2026-12-19)

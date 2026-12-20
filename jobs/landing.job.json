@@ -31,6 +31,7 @@
     { "name": "default-settings", "plain": true, "cwd": "..",
       "run": ["node", "tools/default-settings-check.mjs"] },
     { "name": "rules", "plain": true, "cwd": "..",
+      "env": { "TB_COMPILE_TIMEOUT": "20" },
       "run": ["node", "tests/rules/run.mjs"] },
 
     { "name": "smoke-32", "plain": true, "after": ["build"], "cwd": "..",

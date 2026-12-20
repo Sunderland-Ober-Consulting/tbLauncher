@@ -36,6 +36,7 @@ const MODULES = [
       noteCount: "noteList",
       tResCount: ["tResName", "tResPass", "tResDetail", "tResTimedOut"],
       crashFileCount: "crashFiles",
+      svFileCount: ["svUri", "svText", "svLoaded"],
     },
     // Assigned by Compile (or its first steps) before anything reads them, or filled only by a reply whose arrival a
     // reset rHave* flag records.
@@ -55,6 +56,7 @@ const MODULES = [
     counted: {
       cdSrcCount: "cdSrcUri",
       cdFileCount: "cdFileUri",
+      cdFormCount: "cdFormUri",
       cdPubCount: ["cdPubUri", "cdPubDoc", "cdPubFresh"],
       cdStartCount: "cdStartIds",
     },

@@ -296,7 +296,7 @@ Module Opts
 
     ' --project-id's value, as a braced GUID in capitals: "auto" becomes a new one, a GUID with or without its braces is
     ' put in capitals and braced. False when it is neither.
-    Private Function NormalizeGuid(ByRef Text As String) As Boolean
+    Public Function NormalizeGuid(ByRef Text As String) As Boolean
         If LCase$(Text) = "auto" Then
             Text = NewGuid()
             Return True

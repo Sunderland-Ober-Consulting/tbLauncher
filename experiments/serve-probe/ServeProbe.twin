@@ -1,0 +1,31 @@
+' ServeProbe.twin: what the serve probe asks Windows about the compiler (serve-probe.mjs adds it to its copy of tblaunch).
+Module ServeProbe
+
+    Private Type SpMemory
+        cb As Long
+        PageFaultCount As Long
+        PeakWorkingSetSize As LongPtr
+        WorkingSetSize As LongPtr
+        QuotaPeakPagedPoolUsage As LongPtr
+        QuotaPagedPoolUsage As LongPtr
+        QuotaPeakNonPagedPoolUsage As LongPtr
+        QuotaNonPagedPoolUsage As LongPtr
+        PagefileUsage As LongPtr
+        PeakPagefileUsage As LongPtr
+        PrivateUsage As LongPtr
+    End Type
+
+    Private Declare PtrSafe Function SpGetProcessMemoryInfo Lib "kernel32" Alias "K32GetProcessMemoryInfo" (ByVal hProcess As LongPtr, ByVal Counters As LongPtr, ByVal cb As Long) As Long
+    Private Declare PtrSafe Function SpGetProcessHandleCount Lib "kernel32" Alias "GetProcessHandleCount" (ByVal hProcess As LongPtr, ByRef Count As Long) As Long
+
+    ' The process's private memory in KB and its handles, as JSON members.
+    Public Function SpProcessFields(ByVal hProcess As LongPtr) As String
+        Dim m As SpMemory
+        Dim handles As Long
+        m.cb = LenB(m)
+        If SpGetProcessMemoryInfo(hProcess, VarPtr(m), m.cb) = 0 Then Return ",""privateKb"":null"
+        SpGetProcessHandleCount hProcess, handles
+        Return ",""privateKb"":" & CStr(CLngLng(m.PrivateUsage) \ 1024) & ",""handles"":" & CStr(handles)
+    End Function
+
+End Module

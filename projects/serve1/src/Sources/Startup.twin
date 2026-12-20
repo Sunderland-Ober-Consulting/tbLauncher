@@ -1,0 +1,23 @@
+' launcher-re serve1: experiments/serve-probe edits, builds and runs this project in one compiler. Runs says whether a
+' run starts with fresh module variables; Word is in another file, so an edit there changes what this one prints.
+Module Startup
+    Private Runs As Long
+
+    ' The exe says which text it was built from, in the file the runner names.
+    Public Sub Main()
+        Dim path As String = Environ$("LR_SERVE_FILE")
+        If Len(path) = 0 Then Exit Sub
+        Open path For Output As #1
+        Print #1, Word() & " " & Larger(Of Long)(3, 4)
+        Close #1
+    End Sub
+
+    [RunAfterBuild]
+    Public Sub Report()
+        Runs = Runs + 1
+        Debug.Print "word " & Word() & " runs " & Runs
+        Debug.Print "larger " & Larger(Of Long)(3, 4)
+        ' AFTER
+        Debug.Print "end"
+    End Sub
+End Module

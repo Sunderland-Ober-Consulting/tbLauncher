@@ -58,6 +58,8 @@ Module CompileDone
     Private cdSrcCount As Long
     Private cdFileUri() As String
     Private cdFileCount As Long
+    Private cdFormUri() As String          ' the project's own form files (.tbform), which `serve` may edit too
+    Private cdFormCount As Long
     Private cdPubUri() As String
     Private cdPubDoc() As JsonValue
     Private cdPubFresh() As Boolean        ' the file published since the latest compilationStarted
@@ -76,6 +78,7 @@ Module CompileDone
     Public Sub ClearRule()
         cdSrcCount = 0
         cdFileCount = 0
+        cdFormCount = 0
         cdPubCount = 0
         cdStartCount = 0
         cdHaveTree = False
@@ -138,6 +141,7 @@ Module CompileDone
         Else
             AddUnique cdFileUri, cdFileCount, "twinbasic:" & q
             If Not excl And IsSourceName(nm) Then AddUnique cdSrcUri, cdSrcCount, "twinbasic:" & q
+            If Not excl And Right$(LCase$(nm), 7) = ".tbform" Then AddUnique cdFormUri, cdFormCount, "twinbasic:" & q
         End If
     End Sub
 
@@ -290,9 +294,10 @@ Module CompileDone
     End Function
 
     ' The CPU time the compiler has gained since the latest progress event, when that is the allowance or more and the
-    ' compile is not done: the compile is spinning. 0 otherwise, and when either CPU time is not known.
-    Public Function SpinGainedMs(ByVal CpuMs As Long, ByVal ProjectBytes As LongLong) As Long
-        If cdIsDone Or cdCpuBase < 0 Or CpuMs < 0 Then Return 0
+    ' compile is not done: the compile is spinning. 0 otherwise, and when either CPU time is not known. Edited: the
+    ' compile is the one an edit of a project kept open started (`serve`), so that the first one is done all along.
+    Public Function SpinGainedMs(ByVal CpuMs As Long, ByVal ProjectBytes As LongLong, Optional ByVal Edited As Boolean = False) As Long
+        If (cdIsDone And Not Edited) Or cdCpuBase < 0 Or CpuMs < 0 Then Return 0
         Dim gained As Long = CpuMs - cdCpuBase
         If gained < SpinAllowanceMs(ProjectBytes) Then Return 0
         Return gained
@@ -307,6 +312,16 @@ Module CompileDone
         Dim i As Long
         For i = 0 To cdSrcCount - 1
             If StrComp(cdSrcUri(i), Uri, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    ' Whether `serve` may edit the file: a source of the project, or one of its form files.
+    Public Function IsEditable(ByVal Uri As String) As Boolean
+        Dim i As Long
+        If IsSource(Uri) Then Return True
+        For i = 0 To cdFormCount - 1
+            If StrComp(cdFormUri(i), Uri, vbBinaryCompare) = 0 Then Return True
         Next
         Return False
     End Function

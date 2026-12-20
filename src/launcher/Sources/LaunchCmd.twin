@@ -118,7 +118,7 @@ Module LaunchCmd
             If O.DoTests Then
                 Session.SetBuild False, "", Not O.Register
             Else
-                Session.SetBuild True, OutDir(O.OutArg), Not O.Register
+                Session.SetBuild True, OutFolder(O.OutArg), Not O.Register
             End If
         End If
         Session.SetCompilerOptions Opts.EffectiveOptions(O), Opts.OptionName(O)
@@ -139,7 +139,7 @@ Module LaunchCmd
     End Sub
 
     ' --out as a full path without trailing backslashes (a drive root keeps its own); "" when not given.
-    Private Function OutDir(ByVal OutArg As String) As String
+    Public Function OutFolder(ByVal OutArg As String) As String
         If Len(OutArg) = 0 Then Return ""
         Dim d As String = Install.FullPath(OutArg)
         Do While Len(d) > 3 And Right$(d, 1) = "\"

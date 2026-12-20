@@ -67,7 +67,7 @@ prints no version (`--version` is an unknown verb there: exit 2). Source: `Harne
 
 **The verbs:** `compile`, `build` and `run` (2.1 to 2.3), `broker` (2.4), the test and diagnostic verbs (2.5),
 impexp's commands (2.7), `ide` (2.8, from version 9) and `decode` (2.9, from version 11). `ide` and `decode` parse
-their own command lines: an option of theirs takes its value from the next argument only.
+their own command lines: an option of theirs takes its value from the next argument only. `serve` (2.10, from version 48) keeps a project open for a tool.
 
 **tblaunch's version** (from version 9) is `<contract>.<n>`, a string: the contract version, a dot, and the number
 of the install within that contract (9.0 the first install of contract 9). It is for people: a caller decides by
@@ -185,7 +185,8 @@ It takes every `compile` option, and:
 | `--build-timeout` | seconds, decimals allowed | 10 | the whole build, from `doBuild` sent (section 5, stage `build`; section 2.6) |
 
 The build is asked for only after the licence result is known (section 5, stage `licence`).
-A `[RunAfterBuild]` procedure is not waited for by `build`. (`compile` has no `--llvm`: it is an unknown option there.)
+`build` waits for a `[RunAfterBuild]` procedure to end, up to the build limit; a procedure still running then is cut off, with
+exit 0 and no note. (`compile` has no `--llvm`: it is an unknown option there.)
 
 Text output: `compile`'s, then `built: <file>`; for exit 5 also the build log, one line each.
 `built` is the path of the `[LINKER] SUCCESS created output file '<path>'` line, or for a package
@@ -866,6 +867,98 @@ error: the refusal or the failure, `tblaunch decode: <message>`, and for a mista
 the command line (nothing on standard output). Checked by `experiments/webview-ide/decode-check.mjs`: per-channel
 counts equal to `probe/decode-app.mjs`'s on relay logs and tbprobe captures, no key in the output, and the refusals.
 
+### 2.10 `serve` (version 48)
+
+`tblaunch serve` keeps a project open in a compiler, with no IDE, and takes requests on standard input: edits that are not saved,
+builds, runs, evaluations. It needs no desktop and no window. One project at a time: a tool that wants more at once starts more
+programs. Source: `Serve.twin`, `Session.twin` ("A project kept open"), `Control.twin`.
+
+It takes `--ide`, `--community`, `--no-compiler-trace`, `--no-cache-server`, `--cache-threads`, `--child-stderr`, `--trace` and the options of section
+2.6 but `--package`, which mean what they mean for `run`. A project on the command line is refused (exit 2): `open` names it.
+
+**Lines.** As the control channel's (2.8): each way one JSON object a line, UTF-8, ended by a line feed; requests on standard input;
+answers and events on standard output. A request is `{"id", "op", ...}`, its answer `{"id", "result"}` or `{"id", "error", "code"}`. A
+request with no `id` is carried out and not answered. Unknown members are ignored. The first line is
+`{"event":"hello","contractVersion":48,"version":"48.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
+error.
+
+| `op` | Members | Does |
+|---|---|---|
+| `open` | `project`; `arch`, `out`, `register`, `compilerOptions`, `projectId`, `package` | ends the project that is open, then loads and compiles this one in a new compiler. The members are the options of those names (2.1, 2.2, 2.6): `register` is true or false, the others are strings |
+| `edit` | `edits`: `[{"file", "text"}, ...]` | gives the compiler these files' whole new texts and waits for the compile. **Nothing is written to disk.** `file` is a path of `open`'s `sources`, or of one of the project's form files (`.tbform`); of two edits of one file the last holds. A line feed with no carriage return before it is given one in a `.twin`, `.bas` or `.cls` file, as when a folder is loaded; a byte order mark at the start is dropped |
+| `build` | | builds what the compiler has, edits included |
+| `run` | `sentinel`, `maxOutput`, `raw` | builds, then waits for the `[RunAfterBuild]` procedure and gives what it printed. The members are the options of those names (2.3): a string, a number, true or false |
+| `evaluate` | `expression` | runs a procedure as a case of `run --tests` (2.3): a failed assertion and an unhandled error end it and are its result |
+| `close` | | ends the project that is open. **At any time**: a request being carried out is answered with the error `closed` |
+| `status` | | what is open. At any time |
+| `quit` | `code` | ends the program, `close` first, with that code, 0 when not given. At any time |
+
+- **One request at a time.** One that comes while another is carried out gets the error `busy`, but for `close`, `status` and `quit`.
+- **A file that was added, renamed or deleted on disk, and `Settings`, need a new `open`.** `edit` takes only files the project had then.
+- **Every `run` starts with fresh module variables**, and after an unhandled error, as with a compiler of its own: `serve` sends the
+  compiler a file's text again when a procedure has run since the last edit. `evaluate` does not: what one evaluation leaves in a
+  variable the next one sees, as from case to case of `run --tests`, until an edit, a `build` or a `run`.
+- **A `build` of a project with a `[RunAfterBuild]` procedure runs the procedure**, as the verb's does, but unlike the verb does not wait for it. The
+  next request waits, up to `compilerRun`'s limit. At the limit `serve` sends the compiler a file's text again, which ends the procedure, and ends
+  the compiler only when that does not help. The same goes for a procedure that a `run` left running: one that printed nothing for `compilerRunQuiet`,
+  or that goes on after its sentinel.
+- **LLVM**: an edit that adds an attribute asking for it counts as the loaded text does (2.2, 2.3). One that takes it out goes on counting, for the
+  licence's refusal and for the cache server, until the next `open`.
+
+**Results.** A compile with errors, a failed build and a run that went wrong are results, with the `exit` and `message` of the verb. An
+`error` says that the request was not carried out.
+
+| `op` | `result` |
+|---|---|
+| `open` | the run object of `compile` (3.2), and `memoryKb` |
+| `edit` | `exit` (0, 1, 3 or 4), `message`, `rows`, `counts`, `ms`, `memoryKb`, and `liveness`, `crashFiles` as in 3.2. The rows are the whole project's |
+| `build` | the members of `edit`, with the `exit` of `build`, and those of 3.3 but `buildMs` |
+| `run` | those of `build`, with the `exit` of `run`, and `run` (3.4) |
+| `evaluate` | `pass`, `detail`, `timedOut` as in 3.4's `tests`, `ms`, `memoryKb` |
+| `close` | `exitCode`: the compiler's after Shutdown, `null` when it had to be ended |
+| `status` | `state` (`closed`, `open`, `busy`, `ended`), and unless it is `closed`: `project`, `arch`, `compilerPid`, `compilerVersion`, `memoryKb`, `edited` (the files whose text is not the one loaded). `busy` alone until the first `open` has begun |
+
+- `rows` and `counts` are left out when the compile of the text did not finish (`exit` 3 or 4).
+- `open` gives a result with `exit` 2 for a project that is not there or cannot be loaded. The state is then `closed` when no compiler was started, else
+  `ended`.
+- `ms` is the time from the request read to the result, and `phases` is left out but in `open`. `memoryKb` is the compiler's private memory.
+- **`build`, `run` and `evaluate` with compile errors** build nothing: `exit` 1, or `pass` false, as the verbs.
+- **`run.returned`** is true when the sentinel came; false when an unhandled error, a failed assertion or `Stop` ended the procedure, which is exit 5 with
+  the debugger's text in `message`; false too, with exit 5, when the procedure was still running at the end: at `compilerRun`'s limit, at a verdict of
+  R5, or silent for `compilerRunQuiet`; `null` otherwise: the procedure returned or ran `End`, and no event says which.
+- **After a crash, a time limit or a verdict of a liveness rule, but for R2 and R6** (a `run` with no procedure to run)**,** the request is answered and the compiler is ended: the state is `ended`, and
+  every request but `open`, `close`, `status` and `quit` gets the error `notOpen`. So it is when the compiler crashes or is ended between two
+  requests, **and after a build or a run with an LLVM refusal** (2.2): a compiler that goes on after one crashes soon, often enough. Nothing starts again
+  by itself. `compilerEnded` comes before the answer. For R3 the `baseline` of an edit's `liveness` is `"edit"`.
+- **The compiler grows with every edit and build.** `serve` sets no limit: a tool that keeps a project open for long looks at `memoryKb`,
+  and opens the project again and sends its edits again when it is too much. A win32 compiler has 2 GB, or 4 GB with a large address
+  aware stub.
+
+| `code` | When |
+|---|---|
+| `badRequest` | a member is missing or of the wrong kind, or a value the option would refuse |
+| `noSuchOp`, `failed` | as in 2.8 |
+| `busy` | another request is being carried out |
+| `notOpen` | no project is open, or its compiler has ended |
+| `noSuchFile` | `edit`: a file that is neither one of the project's `sources` nor one of its form files. None of the request's edits is sent |
+| `closed` | a `close` or `quit` ended the request |
+
+| `event` | Members | When |
+|---|---|---|
+| `hello` | above | first |
+| `compiler` | `pid`, `arch` | a compiler was started |
+| `phase` | `name` | a phase of section 2.6 begins; not `compilerRunQuiet`, which is known only once it is over |
+| `console` | `text`, or `clear`: true | the procedure of a `run` printed, or ran `Debug.Cls`. `run.output` has it all at the end |
+| `compilerEnded` | `pid`, `exitCode`, `why` (`open`, `close`, `quit`, `crash`, `limit`, `liveness`, `failed`) | a compiler ended. `failed`: for another reason than these, such as a project it could not load, or an LLVM refusal |
+| `exiting` | `code`, `why` | last. `why` is `quit`, `the end of standard input` or `failed: <why>` |
+
+**Exit codes of `serve`**: `quit`'s; 0 at the end of standard input; 1 when a line is not a JSON object or is longer than 64 MB, or when
+more than 256 MB wait to be read from it, or when standard output cannot be written; 2 for a mistake in the command line, no install, or no standard
+input or output. Its compiler ends with it, however it ends. The end of standard input ends a request that is being carried out, so a tool keeps it
+open until it has its answers.
+
+Checked by `tests/serve/serve-check.mjs` (`jobs/serve.job.json`). A Node client: `tools/tb-control.mjs`, `startServe`.
+
 ## 3. The `--json` object
 
 One line on standard output, for `compile`, `build` and `run`. It has the shape of
@@ -1240,7 +1333,15 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 47.
+A build that reports none is version 1. The newest is 48.
+
+### Version 48 (2026-12-20)
+
+A project can be kept open with no IDE. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 6; plan/CONTRACT-48-draft.md). Changes
+from version 47:
+
+- **Added**: the verb `serve` (2.10).
+- **tblaunch is 48.0.** The other verbs are unchanged.
 
 ### Version 47 (2026-12-19)
 

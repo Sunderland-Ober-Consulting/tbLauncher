@@ -4452,3 +4452,147 @@ project opened by a script and through the channel (the same events and page tex
 in the event model. Landing 26 of 26 (`20261219-215558-46740-c822`). The whole webview-ide job 189 of 191 (`20261219-215558-11544-6808`): every
 unit from before passed, and the two that failed were the check of the crashed page above. With it corrected and tblaunch's sources unchanged,
 the set passes, 11 of 11 (`20261219-221233-4240-01cd`).
+
+## The docs lanes on the control channel (Phase 6, step 3)
+
+2026-12-19, BETA 1063, tblaunch 47.0 as installed, win32 and win64. **The docs repo's `watches` lane passes over the channel, its five tests**
+(`jobs/control-lanes.job.json`, `20261219-222625-6708-8b08`): Phase 6's criterion. No port is open, and there is no scratch copy: the docs repo's
+runner, test and lane class run as they are. `experiments/docs-lanes/control-hook.mjs` is preloaded, and gives the lane class (`tb-lane.mjs`)
+another `launchIde` and `attachIde`, `control-ide.mjs`'s; the rest of `tb-ide.mjs`, `waitForCompile` included, is the docs repo's.
+
+- **What a lane needs of a connection:** `send`, `evaluate`, `on`, `close`, and what `attachIde` adds: `dialogs`, `pageBlocked` and `wire`
+  (`watchCompiles`, which reads the page's sockets from the `Network` events). The channel gives all of it, with no change to the contract.
+- **What `load` saves:** the script that makes the IDE's settings the defaults is there before the page, so the docs repo's second
+  connection, its race for the page and its reload are not needed. The script's marker was there at the first load in all 36 starts.
+- **Ten more IDE lanes pass the same way**, on both (`20261219-222650-19176-6372`): `breakpoints`, `debugger`, `export`, `packages`, `code-editor`,
+  `console-space`, `object-browser`, `forms`, `hover-values`, `break-into`. The others, and the add-in lanes, were not run over the channel.
+
+## A compiler kept open: the probe behind `serve` (Phase 6, step 4)
+
+2026-12-19, BETA 1063, win32 and win64. `experiments/serve-probe` adds `SessionPart.twin` to a copy of tblaunch's sources, which then
+carries out a file of steps (edits, builds and runs, debugger requests) after its first compile, in the same compiler, with no IDE.
+tblaunch's own sources are unchanged. `jobs/serve-probe.job.json`, 11 of 11 units (`20261219-225653-26704-35cc`). An edit's rows are
+compared with the installed tblaunch's `compile` of the same texts on disk, a run's lines with its `run`.
+
+**It works, so `serve` is worth building.**
+
+| | from the edit to its rows | builds |
+|---|---|---|
+| `projects/serve1` (three small files) | median about 20 ms; 24 under `system-load`, at most 69 | 6 to 20 ms, the procedure's run included |
+| tblaunch's own sources (83 files published), win32 | 121 to 148 ms, at most 176; its open took 1,231 ms | 109 to 165 ms |
+
+- **An edit** is one `didChangeV2` with the whole text, to a file that was never opened or read. All 16 kinds tried gave the right rows:
+  an error in another file, a generic's body, an empty file, non-ASCII text, a version lower than the last among them. Nothing is written to disk.
+- **An edit that changes nothing** starts a compile and is answered like any other, even with the same text and version.
+- **Of several edits of one file at once, only the last is sure of an answer:** two at once gave one reply, the second's. Replies for
+  different files come in any order. So the wait is for the last edit of each file, by its id.
+- **The rule for done:** those replies, then the settle of contract 25 (every thread of the compiler waiting, then nothing unread). Right
+  in 400 of 400 edits under `system-load`, each watched 100 ms longer, and in 3,840 of 3,840 of the long runs, which were not watched.
+  No diagnostics came late.
+- **A `compilationStarted` must not be waited for, nor counted on:** once it was read 1.3 ms after the rule had said done, its compile's
+  diagnostics already read (`20261219-225343-48120-4309`): an idle compiler can hold it, as it can the `threads` reply. So the page's rule, every
+  source since the latest start, would have waited for ever there.
+- **A build of text never saved** has that text: the exe, run, says so, and so does the compiler's own run. The exe differs from one built from disk in
+  about 2,000 bytes, and so do two built from disk.
+- **A second run with no edit between keeps the first one's module variables.** An edit, the same text again included, gives fresh ones. So
+  `serve` sends a file's text again before a `run` that follows a run with no edit between. Whether the IDE does the same was not looked at.
+- **After an unhandled error the main thread stays stopped:** the next `doBuild` is answered only by the line `ERROR: main thread is busy.`, and
+  the wait runs to its limit. `terminate {threadId:-1}` ends the run (the variables stay); `terminateMainThreadIfBusy` does not; an edit does
+  both. Sending the text again before the run covers this too. `End` leaves nothing behind.
+- **The compiler grows, and does not slow down.** 1,920 edits and 40 builds took win32 from 375 to 565 MB and win64 from 2,359 to 2,605; the
+  handles and the times stayed level. With tblaunch's sources, 32 edits and 4 builds took it from 437 to 526 MB, about 2.5 MB a step: a
+  win32 compiler would reach 2 GB after some 600. So `serve` should report the compiler's memory, or open the project again past a limit.
+
+**Not checked:** a run stopped at its time limit; hours of use (the long runs took under a minute); the large project's rows against a compile from
+disk (they were compared with one another and with its open). The rest of what was left then is in the next section.
+
+## A compiler kept open: LLVM, a running procedure, line feeds, a form, a DLL
+
+2026-12-19, BETA 1063, win32 and win64: the five further steps of the probe, the groups `llvm`, `busy`, `lf`, `form` and `dll` of
+`experiments/serve-probe/serve-probe.mjs` (`jobs/serve-probe.job.json`, set `more`; the whole job passed,
+25 of 25 units, `20261219-231949-51932-75a0`). Every edit's rows, and every build's exit code, message, lines and
+exe, are compared with the installed tblaunch 47.0 on the same texts on disk.
+
+- **LLVM builds work in a compiler kept open:** text never saved, after an error, after a build LLVM refused, and ten more in a row. They took 8 to
+  240 ms, the procedure's run included. **An attribute that an edit adds** (`[CompilerOptions("+llvm")]`) takes effect with the next build: the
+  procedure's `Debug.Assert` condition is no longer evaluated, and is again once the attribute is taken out. Such a build sent no progress
+  event, so rule R7 has nothing to go by there. On win64 the exe of one text is 30,208 or 30,720 bytes from one build to the next, from disk too.
+- **The `build` verb does wait for a `[RunAfterBuild]` procedure,** against what CONTRACT.md 2.2 said until now: push 236 and the `evaluate` response come only
+  after the procedure has ended. A loop of 1.5 s kept `build` for 1.8 s. One that outlives the build limit is cut off there, and the result is exit 0
+  with no note (47.0, a loop of 6 s and a limit of 3 s). The `[BUILD] Executing` line comes within 20 ms of `doBuild`, so a build that does
+  not wait can end there.
+- **An edit ends a procedure that is running,** whichever file it edits, and whether the loop calls `DoEvents`, sleeps or does neither: the compiler
+  writes `[EDIT & CONTINUE] not yet supported.  Aborting.`, and the edit's rows come as usual, 33 to 87 ms after it. The next build is right.
+- **A second `doBuild` while one runs** gets only `ERROR: main thread is busy.`, and the procedure goes on to its end.
+- **`terminate`** sent 300 ms into the loop ends it within 33 ms, in all three kinds. Sent within a millisecond of the Executing line it is answered and
+  ends nothing, or leaves the loop with no `DoEvents` stopped as at a breakpoint: it came before the procedure had begun.
+- **An edit with bare line feeds is misread.** Rows have the wrong lines (7 for 4), a line continued with `_` is an error, and a build fails with a
+  codegen error. From disk the same text is right, since `impexp` gives each such line feed its return as it packs a folder, in `.twin`, `.bas` and `.cls`
+  files. With the same done to an edit's text, every row and build is the disk's. A lone carriage return is read as a line end, and needs nothing.
+- **A form is edited like any other file,** its `.tbform` too, with or without returns: a new caption and a new text box were in the next build's exe,
+  and code that names the text box compiled. The contract's `sources` does not list form files.
+- **An ActiveX DLL builds again and again,** its type library with the members of the latest text. Nothing was registered. It differs from the one
+  built from disk in the library too, in up to about 190 bytes; what they are was not looked at, nor whether two from disk differ there.
+
+**Not checked:** a procedure stuck in a call that does not return, such as a message box, when an edit comes; `.tbcontrol` files.
+
+## r7-check: a build stopped too late
+
+2026-12-19, BETA 1063. `r7-check`'s `stall-limit` and `stall-off` ended with exit 0 on a full machine, once on win32 (`20261219-202451-13672-a795`) and
+once on win64 (`20261219-233438-15700-6ed6`), where the hook `llvm-stall` should have stopped the compiler in its build. `jobs/stall-cause.job.json`:
+
+- **Not the cache:** a build whose code the LLVM cache server had already was stopped in time in 24 of 24 runs, as one of new code was, and so were
+  32 of 32 under `system-load` (`20261219-233911-52828-b0a0`, `20261219-234346-45196-f8d2`).
+- **tblaunch read the first progress event after the build was over.** A changed copy that takes that event 500 ms late gives the same picture in 20 of
+  20 runs (`20261219-234605-12428-9355`): exit 0, about 7.3 s, the file written, and the note that the compiler did not end within 5 s of Shutdown, since
+  it was suspended only then. A small build takes about 120 ms, so a pause that long is enough. A larger project is no cure: cached, it is as fast.
+- **The check runs such a case again,** at most three times in all, and says so. A compiler stopped in time writes no file, so a rule that does not end
+  the build is not taken for this.
+
+That the two failures were this is inferred from their times and exit codes; their JSON was not kept.
+
+`json-same` leaves a run's `buildPush` out of the comparison since the same day: the run ends at its sentinel, and push 236 is read before that or not, in
+either build (the difference came both ways round). A build's is still compared.
+
+## Contract 48: `serve`
+
+2026-12-20, BETA 1063, win32 and win64. `tblaunch serve` (CONTRACT.md 2.10) as drafted in plan/CONTRACT-48-draft.md. `jobs/serve.job.json`,
+checks in `tests/serve/serve-check.mjs`: 42 of 42 units (`20261220-153305-55972-9c32`), four of them under `system-load`, and the landing job 26 of 26
+(`20261220-153305-39036-dc12`), on the same sources.
+
+**How it is built.**
+
+- **A request is taken in the window message that brought it, and carried out in `CmdServe`'s own loop.** Inside the message, no further line would be
+  handed over until the request was done (`Control.GotData`), so neither `close` nor `busy` could work. `Take` answers `status` and refuses; the rest waits for
+  the loop.
+- **`close`, `quit` and the end of the input end a request through `sFail`**, which every wait already obeys. The handshake has a wait of its own, with no
+  message loop: with `Proc.WaitPumps` it takes the channel's messages too. Not interrupted: Shutdown (at most 5 s), packing, and a cache server's start.
+- **Between two requests the phase is PH_OPEN**: everything is read and nothing is waited for. Only R1's crash line (its colour and its start) counts there,
+  since a procedure nobody waits for may print any words.
+- **The loaded text of a file comes from the compiler**, by the fs channel's request 1, the first time the file is edited. It still has the loaded text after an
+  edit. `edited` is worked out from it, and a file never edited can be sent again.
+- **Of several edits of one file only the last is sent**, so each edit sent has an answer.
+- **Standard input and output** are Control.twin's second way in. A pipe among them is used with an OVERLAPPED, which a handle of either kind takes. After the
+  end of the input the answers still go out, so `mute` does not follow it, as it does for a pipe whose client has gone.
+
+**What the checks found.**
+
+| | |
+|---|---|
+| the corpus: the samples and the docs repo's bugs/, 206 projects on each architecture, opened one after another, 51 or 52 to a program | every one gives `compile`'s exit, rows, counts and crash files |
+| 1,998 edits and 41 runs in one compiler | all right; median 27 ms from the request to the rows, at most 125; win32 grew from 379 to 577 MB, win64 from 2,359 to 2,619 |
+| edits of tblaunch's own sources | `compile`'s rows; median 176 to 222 ms from run to run |
+| `close`, `quit` and the end of the input, idle and in each phase from the handshake to a run | answered within 36 ms, under load too; nothing left running |
+| a crash, a spin, a frozen and a killed compiler, in an open, an edit, a build, a run and between two requests | the state `ended`, and the next `open` works |
+
+Found by them and mended before the first install: the last answer and `exiting` were lost at the end of the input; and a run cut off at its limit, or by R5, had
+exit 0, since with no wrapper nothing had said that the procedure had not returned (it is exit 5 now, as `run` gives for a folder); and a compiler frozen while a
+file's loaded text was asked for was waited for up to the compile limit (rule R5 judges that wait now).
+
+**After a build that LLVM refused, the compiler does not last.** A refused `run` or `build`, then an edit to right code and a run, again and again in one
+compiler: in 91 of 160 rounds something went wrong, on win32 and win64 alike, with a `NATIVE EXCEPTION: ACCESS_VIOLATION` line at address 0 or
+`0x200000000` some time later, in the next edit, the next run, or between two. The same texts only edited in, and never built: none in 200 rounds
+(`jobs/serve.job.json`, units `refused-*`; `20261220-002109-42712-83db` and the run after it). The probe of step 4 had tried one refusal on each
+architecture, and had called it safe. So `serve` ends the compiler after a refusal, always, and says `failed`. Why the compiler does it was not looked at.
+
+**Not checked:** a procedure stuck in a message box; `.tbcontrol` files; a project on a network path.

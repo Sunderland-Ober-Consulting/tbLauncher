@@ -1,0 +1,5 @@
+Module Helper
+    Public Function Word() As String
+        Word = "marker-alpha"
+    End Function
+End Module

@@ -21,11 +21,11 @@
 ' off, every phase behaves as in contract 5. The rules it turns on are Session's (plan/PLAN-liveness.md R1, R2, R6; R3 from contract 29, R7 from 38, R5 from 39; R8 is ExeRun's, from 39).
 Module Harness
 
-    Public Const CONTRACT_VERSION As Long = 47
+    Public Const CONTRACT_VERSION As Long = 48
     ' The version a person reads: <contract>.<n>, n counting the installs within that contract. It is set by hand, with
     ' the project's version in Settings (versionMajor.versionMinor.0.0) and a section of CHANGELOG.md; build.mjs refuses
     ' an install where the three disagree, or where the sources changed and this did not (CONTRACT.md section 9).
-    Public Const TBLAUNCH_VERSION As String = "47.0"
+    Public Const TBLAUNCH_VERSION As String = "48.0"
     Public Const FILE_VERSION As Long = 2
 
     Public Const HP_HANDSHAKE As Long = 0
@@ -239,6 +239,18 @@ Module Harness
             oOpt(HP_EXERUN) = v
         End If
         Return r
+    End Function
+
+    ' `serve`: the limits of the project about to be opened, Name being its --package ("" for none). False, with the message
+    ' printed, as Resolve.
+    Public Function ResolveFor(ByVal Name As String) As Boolean
+        oPackage = Name
+        Return Resolve()
+    End Function
+
+    ' Whether --harness was given, without which a package has no limits of its own.
+    Public Function HasFile() As Boolean
+        Return Len(oFile) > 0
     End Function
 
     ' Works out every phase's value from the file, the --package's entry in it, the variables and the options. False

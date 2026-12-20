@@ -74,6 +74,8 @@ Module Launcher
                 code = LaunchCmd.Run(args, VERB_BUILD)
             Case "run"
                 code = LaunchCmd.Run(args, VERB_RUN)
+            Case "serve"
+                code = Serve.CmdServe(args)
             Case "broker"
                 code = BrokerHost.Dispatch(args)
             Case "decode"

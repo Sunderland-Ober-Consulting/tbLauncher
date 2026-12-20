@@ -1,0 +1,16 @@
+{
+  "project": "launcher-re",
+  "job": "control-lanes",
+  "version": "0.10",
+  "params": {"beta":"1063","dir":"out\\launcher","suite":"ide","only":"^watches$"},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
+  "logs": "../out/drover/control-lanes",
+  "needs": [{"tree":".."}],
+  "services": [
+    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60}
+  ],
+  "processes": [
+    {"name":"lanes-32","plain":true,"cwd":"..","run":["node","experiments/docs-lanes/control-lanes.mjs","{dir}\\tblaunch.exe","{suite}","{only}","{jobdir}\\l32"]},
+    {"name":"lanes-64","plain":true,"cwd":"..","run":["node","experiments/docs-lanes/control-lanes.mjs","{dir}\\tblaunch64.exe","{suite}","{only}","{jobdir}\\l64"]}
+  ]
+}
