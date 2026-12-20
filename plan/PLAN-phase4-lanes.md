@@ -7,6 +7,13 @@ list of what stands between.
 **Read first, then run** (2026-12-18 and 19): BETA 1063, the docs repo at `b5fed8a3`. The A and B gaps were read from the
 code, the C gaps found by running every lane on contract 42; contract 43 closed C1 and C2.
 
+## `help-offline` passes on both programs
+
+Run `20261220-160121-48488-c846` (218 s; outputs in `out/docs-lanes/`), on the sources of 48.0 and the docs repo at `88345de1`, whose
+`b8064191` mends the lane: 98 of 98 tests on the shipped IDE and on tblaunch. **So every lane meets the criterion.** A run just
+before it (`20261220-155310-42484-f365`, `out/docs-lanes-run11/`) failed 20 tests on the shipped IDE and 7 on tblaunch, and does not count:
+the docs session's `addin-test` ran its `help` lanes at the same time, on the same settings key.
+
 ## `help-offline`, after a build of the docs site
 
 Run `20261219-150651-26936-441d` (92 s; outputs in `out/docs-lanes-run6/`), on the sources of 44.0: the lane starts now, and
@@ -135,7 +142,7 @@ owner, 2026-12-19).
 
 1. Contract 44, [CONTRACT-44-draft.md](CONTRACT-44-draft.md): built, which closes A1, A4, B1, B5 and `Shell`'s links.
 2. The WEBPAGE panel: [CONTRACT-45-draft.md](CONTRACT-45-draft.md), built; every lane on it as on contract 44.
-3. `help-offline` on both: fails on both alike (above); again once the docs session has dealt with its archive.
+3. `help-offline` on both: passes (above).
 4. The owner's day of use, with `Shell` and the WEBPAGE panel (above) first.
 
 The add-in lanes bring the add-in that root requests 30, 45 and 46 wait for: once one loads, those can be captured

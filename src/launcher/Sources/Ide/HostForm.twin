@@ -14,6 +14,7 @@ Class HostForm
     Private Const RRF_RT_REG_DWORD As Long = &H10
     Private Const WM_NCLBUTTONDOWN As Long = &HA1
     Private Const HTCAPTION As Long = 2
+    Private Declare PtrSafe Function HfSetWindowText Lib "user32" Alias "SetWindowTextW" (ByVal hWnd As LongPtr, ByVal lpString As LongPtr) As Long
 
     Private host As HostApp
     Private ready As Boolean
@@ -156,6 +157,7 @@ Class HostForm
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.RecentsHookSource()
             HostOpts.LogLine "page hook: the recent lists are the page's own (window.__tbRecents, window.__tbVb6Recents)"
         End If
+        WebView.AddScriptToExecuteOnDocumentCreated FileDrop.HookSource()
         ready = True
         ' a control client has the page loaded itself (load), once it has put its scripts in and subscribed
         If IdeControl.CtrActive() Then
@@ -200,6 +202,7 @@ Class HostForm
 
     Private Sub WebView_NewWindowRequested(ByVal IsUserInitiated As Boolean, IsHandled As Boolean, ByVal Uri As String, ByVal HasPosition As Long, ByVal HasSize As Long, ByVal Left As Long, ByVal Top As Long, ByVal Width As Long, ByVal Height As Long, ByVal ShouldDisplayMenuBar As Long, ByVal ShouldDisplayStatus As Long, ByVal ShouldDisplayToolbar As Long, ByVal ShouldDisplayScrollBars As Long) Handles WebView.NewWindowRequested
         IsHandled = True
+        If FileDrop.IsFile(Uri) Then Exit Sub
         HostOpts.LogLine "new window refused: " & Uri
     End Sub
 
@@ -348,7 +351,10 @@ Class HostForm
             Case "box": HostBox.Show CStr(Arg), Me.hWnd
             Case "start-failed": StartFailed ""
             Case "control-ready": IdeControl.CtrIdeReady
-            Case "title": Me.Caption = CStr(Arg)
+            Case "title"
+                ' not Me.Caption: setting it on a maximized form makes the maximized size the one Restore goes back to
+                Dim title As String = CStr(Arg)
+                HfSetWindowText Me.hWnd, StrPtr(title)
             Case "minimize": Me.WindowState = vbMinimized
             Case "maximize": Me.WindowState = vbMaximized
             Case "restore": Me.WindowState = vbNormal
@@ -361,6 +367,7 @@ Class HostForm
                 Dim flag() As String = Split(CStr(Arg), ",")
                 If ready Then WebView.ExecuteScript "if (typeof liveDEPOption === 'boolean' && typeof liveLAAOption === 'boolean') { liveDEPOption = " & flag(0) & "; liveLAAOption = " & flag(1) & "; if (typeof autoRestartHistory === 'object') autoRestartHistory = [performance.now()]; }"
                 If ready Then WebView.ExecuteScript HIDE_EMPTY_EDITOR
+            Case "open-dropped": If ready Then WebView.ExecuteScript "if (typeof openProject === 'function') openProject();"
             Case "titlebar": HostFrame.SetFrameless Me.hWnd, Not CBool(Arg)
             Case "focus": If ready Then WebView.MoveFocus
             Case "devtools": If ready Then WebView.OpenDevToolsWindow

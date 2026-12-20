@@ -377,7 +377,8 @@ Class HostApp
     Public Function OpenProject(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenProject", a, b, c, d, e
-        Dim chosen As String = HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT)
+        Dim chosen As String = FileDrop.Take()
+        If Len(chosen) = 0 Then chosen = HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT)
         If Len(chosen) > 0 Then HostState.NextProject chosen
         Return Answer(chosen)
     Failed:

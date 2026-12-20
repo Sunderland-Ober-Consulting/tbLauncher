@@ -1,0 +1,128 @@
+{
+  "project": "launcher-re",
+  "job": "serve-ahead",
+  "version": "0.11",
+  "params": {
+    "beta": "1063",
+    "rounds": "10"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/serve-ahead",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine",
+      "version": "broker-hold-2",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "source",
+      "plain": true,
+      "cwd": "..",
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "source", "{jobdir}\\src"]
+    },
+    {
+      "name": "build",
+      "plain": true,
+      "cwd": "..",
+      "after": ["source"],
+      "width": [
+        1,
+        2
+      ],
+      "run": ["node", "build.mjs", "launcher", "--src", "{jobdir}\\src", "--out", "{jobdir}\\build", "--jobs", "{n}"]
+    },
+    {
+      "name": "gap-small-32",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32", "--projects", "serve1,diag-load", "--rounds", "{rounds}", "--burst", "0"]
+    },
+    {
+      "name": "burst-small-32",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32", "--projects", "serve1,diag-load", "--rounds", "0", "--burst", "6"]
+    },
+    {
+      "name": "gap-small-64",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--arch", "win64", "--projects", "serve1,diag-load", "--rounds", "{rounds}", "--burst", "0"]
+    },
+    {
+      "name": "burst-small-64",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--arch", "win64", "--projects", "serve1,diag-load", "--rounds", "0", "--burst", "6"]
+    },
+    {
+      "name": "gap-large-32",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32", "--projects", "form,big", "--rounds", "{rounds}", "--big", "{jobdir}\\src\\launcher", "--burst", "0"]
+    },
+    {
+      "name": "burst-large-32",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32", "--projects", "form,big", "--rounds", "0", "--big", "{jobdir}\\src\\launcher", "--burst", "4"]
+    },
+    {
+      "name": "gap-large-64",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--arch", "win64", "--projects", "form,big", "--rounds", "{rounds}", "--big", "{jobdir}\\src\\launcher", "--burst", "0"]
+    },
+    {
+      "name": "burst-large-64",
+      "plain": true,
+      "cwd": "..",
+      "after": ["build"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--arch", "win64", "--projects", "form,big", "--rounds", "0", "--big", "{jobdir}\\src\\launcher", "--burst", "4"]
+    },
+    {
+      "name": "load-32",
+      "plain": true,
+      "cwd": "..",
+      "after": ["gap-small-32", "burst-small-32", "gap-small-64", "burst-small-64", "gap-large-32", "burst-large-32", "gap-large-64", "burst-large-64"],
+      "holds": ["system-load"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32", "--projects", "serve1", "--rounds", "{rounds}", "--burst", "0"]
+    },
+    {
+      "name": "load-64",
+      "plain": true,
+      "cwd": "..",
+      "after": ["gap-small-32", "burst-small-32", "gap-small-64", "burst-small-64", "gap-large-32", "burst-large-32", "gap-large-64", "burst-large-64"],
+      "holds": ["system-load"],
+      "run": ["node", "experiments/serve-ahead/serve-ahead.mjs", "measure", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--arch", "win64", "--projects", "serve1", "--rounds", "{rounds}", "--burst", "0"]
+    }
+  ],
+  "sets": {
+    "idle": {
+      "only": ["source", "build", "gap-small-32", "burst-small-32", "gap-small-64", "burst-small-64", "gap-large-32", "burst-large-32", "gap-large-64", "burst-large-64"]
+    }
+  }
+}

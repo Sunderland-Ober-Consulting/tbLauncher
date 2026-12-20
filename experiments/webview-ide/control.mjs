@@ -10,6 +10,8 @@
 //   late    no client within 20 s
 //   names   a name in use
 //   safe    safeMode, when the target is picked by hand
+//   window  the window maximized and back 40 times, the next step asked for as soon as the page shows the last one or a little
+//           later: how often the page's size does not follow (jobs/window-toggle.job.json)
 //   same    one project opened by a script and through the channel: the same events, and the same page text
 // An <exe> named twinBASIC.exe is started with no verb (contract 44).
 //
@@ -120,6 +122,33 @@ async function start(project, { more = [], secs = 120, connect } = {}) {
 }
 
 const cases = {
+  async window() {
+    const r = await start("diag-load");
+    await r.c.request("load");
+    const tb = await controlTb(r.c);
+    await opened(tb);
+    const width = () => r.c.evaluate("innerWidth");
+    const normal = await width();
+    const stuck = { maximized: 0, normal: 0 };
+    const lag = [];
+    for (let i = 0; i < 40; i++) {
+      await tb.window("maximized");
+      const t0 = Date.now();
+      if (!(await until(async () => (await width()) > normal, 2000))) stuck.maximized++;
+      lag.push(Date.now() - t0);
+      await sleep((i % 5) * 60);
+      await tb.window("normal");
+      if (!(await until(async () => (await width()) === normal, 2000))) {
+        stuck.normal++;
+        const page = await r.c.evaluate("JSON.stringify([innerWidth, innerHeight, document.visibilityState])");
+        console.log(`     round ${i}, ${(i % 5) * 60} ms after: the page is still ${page}`);
+      }
+    }
+    console.log(`fact the page showed the maximized width after ${lag.sort((a, b) => a - b)[20]} ms (median), at most ${lag.at(-1)}`);
+    check("the page follows the window, 40 times there and back", !stuck.maximized && !stuck.normal, stuck);
+    await r.c.quit(0);
+    await r.end("window", 0, "quit");
+  },
   async ops() {
     const r = await start("diag-load");
     const { c } = r;

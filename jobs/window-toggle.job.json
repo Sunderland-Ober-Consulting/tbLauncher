@@ -1,0 +1,44 @@
+{
+  "project": "launcher-re",
+  "job": "window-toggle",
+  "version": "0.10",
+  "params": {
+    "beta": "1063",
+    "out": "out/window-toggle"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1",
+    "LR_WV_OUT": "{root}\\..\\{out}"
+  },
+  "logs": "../out/drover/window-toggle",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/Warden/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-2",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"installed-32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","installed-32","{root}\\..\\out\\launcher\\tblaunch.exe","window"]},
+    {"name":"new-32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","new-32","{jobdir}\\build\\launcher\\tblaunch.exe","window"]},
+    {"name":"installed-64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","installed-64","{root}\\..\\out\\launcher\\tblaunch64.exe","window"]},
+    {"name":"new-64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/webview-ide/control.mjs","new-64","{jobdir}\\build\\launcher\\tblaunch64.exe","window"]}
+  ]
+}

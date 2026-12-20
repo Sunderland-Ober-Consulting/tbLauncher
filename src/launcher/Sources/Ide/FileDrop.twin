@@ -1,0 +1,93 @@
+' A file dropped on the IDE's page (contract 49). The browser asks for a new window on a dropped file, with its path as a
+' file: address, for each of several files in turn, and the first that is a project opens as File > Open Project opens it: the
+' page's own openProject asks the host for a path (HostApp.OpenProject), which gets this one and no dialog, and then
+' offers to save the open project. The shipped IDE lets the browser download the file.
+'
+' The page has drop handlers of its own for what is dragged inside it, and the code editor puts a dropped file's name into
+' the code. HookSource keeps a drag of files from all of them, and changes nothing else: the browser then does what it does
+' with a file.
+Module FileDrop
+
+    Private Const HELD_MS As Long = 5000
+    Private Const FILE_URL As String = "file:///"
+
+    Private held As String       ' the project the page is about to ask for (Take)
+    Private heldAt As LongLong
+
+    Public Function HookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {" & vbLf
+        s = s & "    window.addEventListener(type, (e) => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) e.stopImmediatePropagation(); }, true);" & vbLf
+        s = s & "  }" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+    ' A new window the page or the browser asks for: True when it is a file's, which is dealt with here.
+    Public Function IsFile(ByVal Uri As String) As Boolean
+        If LCase$(Left$(Uri, 5)) <> "file:" Then Return False
+        Dim path As String = PathOf(Uri)
+        If Not IsProject(path) Then
+            HostOpts.LogLine "dropped file ignored, not a project: " & path
+        ElseIf Len(Waiting()) > 0 Then
+            HostOpts.LogLine "dropped file ignored, another is being opened: " & path
+        Else
+            HostOpts.LogLine "dropped project: " & path
+            held = path
+            heldAt = Clock.NowTicks()
+            HostFiles.Later "open-dropped"
+        End If
+        Return True
+    End Function
+
+    ' The dropped project, once, for the page's OpenProject; "" when none waits.
+    Public Function Take() As String
+        Dim path As String = Waiting()
+        held = ""
+        Return path
+    End Function
+
+    ' A page that never asks (one still loading) must not leave the path to a later Open Project.
+    Private Function Waiting() As String
+        If Len(held) = 0 Then Return ""
+        If Clock.TicksToUs(Clock.NowTicks() - heldAt) \ 1000 > HELD_MS Then held = ""
+        Return held
+    End Function
+
+    Private Function IsProject(ByVal Path As String) As Boolean
+        Dim p As Long = InStrRev(Path, ".")
+        If p = 0 Then Return False
+        Select Case LCase$(Mid$(Path, p))
+            Case ".twinproj", ".twinpack", ".vbp"
+                Return True
+        End Select
+        Return False
+    End Function
+
+    ' file:///C:/a%20b.vbp is C:\a b.vbp, and file://server/share/a.vbp is \\server\share\a.vbp. The browser writes every
+    ' character outside ASCII as the %XX of its UTF-8 bytes.
+    Private Function PathOf(ByVal Uri As String) As String
+        Dim rest As String
+        If LCase$(Left$(Uri, Len(FILE_URL))) = FILE_URL Then rest = Mid$(Uri, Len(FILE_URL) + 1) Else rest = Mid$(Uri, 6)
+        If Len(rest) = 0 Then Return ""
+        Dim b() As Byte
+        ReDim b(0 To Len(rest) - 1)
+        Dim n As Long = 0
+        Dim i As Long = 1
+        Do While i <= Len(rest)
+            Dim ch As String = Mid$(rest, i, 1)
+            Dim hexText As String = Mid$(rest, i + 1, 2)
+            If ch = "%" And hexText Like "[0-9A-Fa-f][0-9A-Fa-f]" Then
+                b(n) = CByte("&H" & hexText)
+                i += 3
+            Else
+                b(n) = CByte(AscW(ch) And &HFF)
+                i += 1
+            End If
+            n += 1
+        Loop
+        Return Replace(Proc.Utf8Text(VarPtr(b(0)), n), "/", "\")
+    End Function
+
+End Module

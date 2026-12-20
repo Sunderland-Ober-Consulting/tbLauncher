@@ -1,0 +1,41 @@
+{
+  "project": "launcher-re",
+  "job": "drop-probe",
+  "version": "0.10",
+  "params": {
+    "beta": "1063",
+    "out": "out/drop-probe"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1",
+    "LR_WV_OUT": "{root}\\..\\{out}"
+  },
+  "logs": "../out/drover/drop-probe",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/Warden/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-2",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"drop-tb32","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","run","drop-tb32","{root}\\..\\out\\launcher\\tblaunch.exe","90","../s6/drop-probe.js","--stage","p=sample9","--","--read","@S5","@p"]},
+    {"name":"drop-tb64","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","run","drop-tb64","{root}\\..\\out\\launcher\\tblaunch64.exe","90","../s6/drop-probe.js","--stage","p=sample9","--","--read","@S5","@p"]}
+  ]
+}

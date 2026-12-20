@@ -4596,3 +4596,60 @@ compiler: in 91 of 160 rounds something went wrong, on win32 and win64 alike, wi
 architecture, and had called it safe. So `serve` ends the compiler after a refusal, always, and says `failed`. Why the compiler does it was not looked at.
 
 **Not checked:** a procedure stuck in a message box; `.tbcontrol` files; a project on a network path.
+
+## A compiler started ahead, for `serve`
+
+2026-12-20, BETA 1063, win32 and win64: step 6 of plan/PLAN-phase6-channel.md. `jobs/serve-ahead.job.json`, a changed copy of 48.0 that starts a spare
+compiler of the variant last used after each `open` and takes it for the next one, beside the same program without it, opens in pairs. 12 of 12 units
+(`20261220-161409-23360-2694`); the first run (`20261220-161036-41244-1d6c`) ran four units at once in place of eight, so its times are the lower ones. Its
+units failed only by the probe's own check of the opens with no gap, which named the wrong spare; its times with no gap are not used.
+
+| medians, ms | an open without | with | saved, pair by pair |
+|---|---|---|---|
+| small projects and the EXE template, 0.5 s between opens, four units at once | 834 to 906 | 629 to 714 | 162 to 220 |
+| the same, eight at once | 1,416 to 1,591 | 963 to 1,188 | 213 to 440 |
+| tblaunch's own sources, four at once / eight at once | 1,393 to 1,410 / 2,081 to 2,187 | 1,127 to 1,185 / 1,820 to 2,027 | 206 to 284 / 117 to 392 |
+| `serve1` under `system-load` | 1,811 and 1,953 | 1,522 and 1,613 | 201 and 451 |
+| small projects and the template, no gap between opens, eight at once | 1,116 to 1,506 | 1,223 to 1,347 | not in pairs: from 159 less to 107 more |
+
+- **What goes is the start, 203 to 237 ms with four at once, down to 10 to 19.** The rest, loading the project and its packages, is 570 to 650 ms and stays.
+- **With no gap the spare is not ready**: it is started when the open's answer goes out, and takes its processor time from that same open.
+- **The spare waits with 179 MB of private memory on win32 and 2,148 MB on win64** (working set 53 and 60 MB).
+- The spare fits only the next project of the same variant (architecture, DEP, large addresses); no other case was tried.
+
+## Contract 49: a project dropped on the IDE's window
+
+2026-12-20, BETA 1063, win32 and win64. `Sources/Ide/FileDrop.twin`, as approved in plan/CONTRACT-49-draft.md.
+
+**What a drop does with nothing done about it** (`jobs/drop-probe.job.json`, `20261220-172640-24532-04da`, on 48.0; DevTools drags of files by path):
+
+- The browser asks for a new window on each dropped file, in their order and within a millisecond, with a `file:///` address: `NewWindowRequested`, which
+  tblaunch refused. So the host has the whole path, and needs no file interface of WebView2's. The page stays.
+- The code editor takes the drop as well and puts the file's name into the code (Monaco's own drop handling). The Project Explorer, the menu bar and the
+  toolbar do nothing with it.
+- With the drag events of files kept from the page by a capturing listener on the window, the new windows are asked for just the same, and the code stays.
+
+**How it is built.** The first dropped project is held, and the page's own `openProject()` is called on the next timer tick. It asks the host for a path first
+(`HostApp.OpenProject`), which gets the held one, and only then offers to save; so Save, Discard Changes, Cancel and a `.vbp`'s import are the page's. A
+page that never asks must not leave the path to a later Open Project, so it is held for 5 s at most. The address is decoded here: the browser
+writes each character outside ASCII as its UTF-8 bytes.
+
+**Checked** by `s6/drop-check.js` (units `ck-drop-*` of the webview-ide job): names with letters outside ASCII, spaces, `#` and `%`, an extension in capitals, a
+name with none, other files, several at once, a drop on the code, a drag of text as before, the three answers to the question about changes, a later Open
+Project, a `.twinpack` and a `.vbp`. The `.twinpack` is a project packed under that name, not a package as a build writes it.
+
+**Not checked:** a drag from Explorer (a private desktop has no mouse); a file on a network share; a page with a project's program running.
+
+### The window that stayed large
+
+Found by the control checks, which failed on it three times in two runs of the webview-ide job. The page sets the window's title each time the window is
+maximized or restored, and the host did it with `Me.Caption`. **Setting a maximized form's `Caption` makes the maximized rectangle the one Restore
+goes back to** (BETA 1063, win32 and win64; the runtime's doing, not narrowed outside tblaunch), so the window kept the screen's size from then on. A
+restore asked for before the title was set came out right, which is why the checks mostly passed. `SetWindowTextW` does not do it.
+`jobs/window-toggle.job.json`, 40 times maximized and back (`20261220-180923-1044-6b08`): 48.0 wrong 39 times on each architecture, with the change none.
+
+### The shipped IDE remembers a check's project
+
+`ck-s6-real` took another picture from its second run on: the shipped IDE keeps a project's open folders and tabs in the user's registry
+(`ProjectState`, a value for each path), and opened the project with the folders open, so that the script had nothing to click and no row was selected.
+`s5/node-tb.mjs` removes its own project's value before and after a run, for a project under `out/` only. Runs before this left about 45 such values.

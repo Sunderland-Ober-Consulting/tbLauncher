@@ -363,6 +363,8 @@ Shows the install's own IDE page in a window of tblaunch's, as twinBASIC.exe doe
 the page asks for are tblaunch's children, in jobs that end with it. The window opens on the desktop tblaunch runs
 on. <project> opens at the start. The page reaches each compiler through tblaunch's relay (CONTRACT.md section 2.8).
 
+A .twinproj, .vbp or .twinpack file dropped on the window opens as File > Open Project opens it.
+
 The IDE's state (its options, layouts, window, project states and recent files) is the installed IDE's, unless
 --settings, --no-save or --default-settings says otherwise.
 

@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 49.0 (contract 49), 2026-12-20
+
+### Added
+
+- `tblaunch ide` opens a project that you drop on its window: a `.twinproj`, `.vbp` or `.twinpack` file, as File > Open Project
+  would. It asks first when the open project has unsaved changes. Other files are ignored, and a file dropped on the code
+  editor no longer puts its name into the code.
+
+### Fixed
+
+- The window of `tblaunch ide` goes back to its earlier size when it is restored after being maximized. It often stayed as large as the
+  screen.
+
 ## 48.0 (contract 48), 2026-12-20
 
 ### Added

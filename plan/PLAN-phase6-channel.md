@@ -160,7 +160,8 @@ Each ends in something that can be used, and each contract is put to the owner i
 4. **Probe: done, and it works** (2026-12-19; NOTES.md, "A compiler kept open"; `jobs/serve-probe.job.json`). With no IDE: an edit sent by tblaunch; a second edit at once; a build of text never saved; two builds and two
    runs in one compiler; how an edit's compile is known to be done when the edit changes nothing.
 5. **Contract 48, `serve`:** drafted ([CONTRACT-48-draft.md](CONTRACT-48-draft.md)) and approved (2026-12-19), not built.
-6. **Measure, then decide on `--ahead`.**
+6. **Measure, then decide on `--ahead`:** measured (2026-12-20; NOTES.md, "A compiler started ahead, for `serve`"): about 0.2 s of a 0.85 s open when the opens
+   are apart, nothing sure when they follow at once, for 2.1 GB of private memory on win64. **Not built (the owner, 2026-12-20), so Phase 6 is done.**
 
 **Checks:** every probe and test from a job file. The landing job and the whole webview-ide job after step 2, since the
 runner is split; the landing job and the run checks after step 5, since `Session` is. For `serve`, each project of the

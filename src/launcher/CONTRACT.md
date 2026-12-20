@@ -565,6 +565,11 @@ shows it.
   quote, a space or a control character is not taken. With `--script`, or with `TB_ADDIN_TEST=1` in the environment,
   the log says `open <url>`, the answer is True, and nothing is opened. Any other command is logged, not run, and
   answered False.
+- **A dropped file** (version 49): a `.twinproj`, `.vbp` or `.twinpack` file (the extension in any case) dropped on the IDE's
+  page opens as File > Open Project opens it, with that file as the one chosen and no dialog, so the page asks first
+  when the open project has unsaved changes. Of several files the first project opens. Any other file is ignored; the log names each.
+  The page does not see a drag of files, so the code editor does not put the file's name into the code; a drag inside the
+  page is not touched. The WEBPAGE panel's site is not part of this. Source: `Sources/Ide/FileDrop.twin`.
 - **Message boxes** (version 44), titled `twinBASIC IDE`, for a person: none with `--script`, `--answer-dialogs` or
   `--buildAndExit32/64`. Source: `Sources/Ide/HostBox.twin`.
   - A file of the install is missing: `ERROR: failed to load the twinBASIC EXE:` (or `DLL:`), the file's path in the
@@ -734,7 +739,7 @@ and `Sources/Ide/IdeOps.twin`, which the runner shares.
   number. Its answer is `{"id", "result"}`, or `{"id", "error", "code"}`, `error` a text for people and `code` one of `badRequest`,
   `noSuchOp`, `failed`. Answers may come in another order than their requests. A request with no `id` is carried out and not
   answered. Unknown members are ignored. An event is `{"event", ...}`, with no `id`.
-- **The first line** is `{"event":"hello","contractVersion":47,"version":"47.0","mode":"ide","pid":n}`. `contractVersion` is the
+- **The first line** is `{"event":"hello","contractVersion":49,"version":"49.0","mode":"ide","pid":n}`. `contractVersion` is the
   channel's version too.
 
 | `op` | Members | Does |
@@ -879,7 +884,7 @@ It takes `--ide`, `--community`, `--no-compiler-trace`, `--no-cache-server`, `--
 **Lines.** As the control channel's (2.8): each way one JSON object a line, UTF-8, ended by a line feed; requests on standard input;
 answers and events on standard output. A request is `{"id", "op", ...}`, its answer `{"id", "result"}` or `{"id", "error", "code"}`. A
 request with no `id` is carried out and not answered. Unknown members are ignored. The first line is
-`{"event":"hello","contractVersion":48,"version":"48.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
+`{"event":"hello","contractVersion":49,"version":"49.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
 error.
 
 | `op` | Members | Does |
@@ -1333,7 +1338,16 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 48.
+A build that reports none is version 1. The newest is 49.
+
+### Version 49 (2026-12-20)
+
+A project dropped on the IDE's window opens. Asked for and approved by the owner on 2026-12-20 (plan/CONTRACT-49-draft.md). Changes from
+version 48:
+
+- **Added**: the dropped file (2.8). Before, every dropped file was refused, and the code editor put its name into the code.
+- **Fixed**: a window that is maximized and then restored goes back to its earlier size, by a person and by `window` (2.8) alike.
+- **tblaunch is 49.0.** The other verbs are unchanged.
 
 ### Version 48 (2026-12-20)
 

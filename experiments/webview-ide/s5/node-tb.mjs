@@ -15,9 +15,10 @@
 // console after it, and a picture to _unsettled-open.png; wv-job.mjs keeps both. The wait has failed all the same.
 import { launchIde, attachIde, shutdownIde, waitForCompile, compileOutcome } from "../../../../../scripts/lib/tb-ide.mjs";
 import { findIde } from "../../../../../scripts/lib/tb-install.mjs";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const argv = process.argv.slice(2);
 const script = path.resolve(argv[0]);
@@ -30,6 +31,17 @@ mkdirSync(path.join(out, "appdata"), { recursive: true });
 const t0 = Date.now();
 const log = (s) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)} ${s}`);
 
+// The shipped IDE saves a project's state (its open folders and tabs) in the user's registry under the project's path, and
+// opens the next one there with it: a check's second run began with the Project Explorer's folders open. So the state of
+// this run's project is removed before the run and after it: that one value, and only for a project under this
+// repository's out folder, which is never a person's.
+const OURS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../out") + path.sep;
+function forgetProject() {
+  if (!project?.toLowerCase().startsWith(OURS.toLowerCase())) return;
+  // exit 1: there is none
+  spawnSync("reg", ["delete", "HKCU\\Software\\VB and VBA Program Settings\\twinBASIC_IDE\\ProjectState", "/v", project, "/f"], { windowsHide: true, stdio: "ignore" });
+}
+forgetProject();
 const run = await launchIde({ exe: ide, project, env: { APPDATA: path.join(out, "appdata") }, browserArgs: ["--force-device-scale-factor=1 --disable-lcd-text", process.env.LR_BROWSER_ARGS].filter(Boolean).join(" ") });
 log(`IDE pid ${run.pid} port ${run.port}`);
 let code = 1;
@@ -141,6 +153,7 @@ try {
   c.close();
 } finally {
   shutdownIde(run);
+  forgetProject();
   log(`exit ${code}`);
 }
 process.exit(code);
