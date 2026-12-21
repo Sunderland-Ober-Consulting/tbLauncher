@@ -18,6 +18,7 @@
   const tb = {
     cdp: (method, params) => call('cdp', { method, params: params || {} }),
     subscribe: (name) => call('subscribe', { name }),
+    unsubscribe: (name) => call('unsubscribe', { name }),
     readFile: (path, encoding) => call('readFile', { path, encoding: encoding || 'utf8' }),
     writeFile: (path, data, encoding) => {
       if (typeof data !== 'string') return Promise.reject(new TypeError('writeFile: the data is a string (utf8 text, or base64 with "base64"), not ' + typeof data));

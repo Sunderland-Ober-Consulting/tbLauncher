@@ -696,15 +696,20 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   `key(name, {ctrl, shift, alt, meta})`, `type(text)`, `frames(n)` (resolves after n animation frames),
   `addStyle(css, {id})` (into the document and every shadow root, once for each id), `quiet()` (no animation,
   transition or caret), `text()` (the page's visible text, shadow roots and shown text boxes included) and
-  `captureScreenshot(path, {clip, selector, snap, format, stable})` or `captureScreenshot({clip, ...})` (base64;
+  `captureScreenshot(path, {clip, selector, snap, format, stable, want})` or `captureScreenshot({clip, ...})` (base64;
   writes `path` under `--out` when given; it throws when `selector` matches nothing shown; `stable` captures until two
   captures in a row are equal; when none are by the end of 5.5 s it takes the later of the last two that are within a
   capture's noise of each other, and logs a line saying so, and it throws only when no two were even within noise,
-  version 34). A capture's noise is the docs repo's rule (`scripts/lib/shot-change.mjs`, `withinNoise`), the same in
-  both: a pixel's difference is its largest channel's, seen over black and over white; a difference of 1 level is none;
-  in a band 4 pixels wide along the picture's edges no pixel more than 48 levels apart, elsewhere none more than 16; and
-  no more than 0.5% of the pixels apart by more than 1 level. How the capture settles follows the docs repo's
-  `settleCapture` (`scripts/lib/shot-settle.mjs`) for a capture with no picture wanted.
+  version 34). `want` (version 52) is a picture's PNG as base64, and implies `stable`: the captures stop at one equal
+  to it, which is returned as it was given, or at two in a row that are equal and within its noise; otherwise they go
+  on, further apart once two agree, to the end of 5.5 s, and settle as with no picture wanted. A `want` that is no PNG
+  tblaunch decodes is within the noise of nothing; one that is not a string throws. A capture's noise is the docs
+  repo's rule (`scripts/lib/shot-change.mjs`, `withinNoise`): a pixel's difference is its largest channel's, seen over
+  black and over white; a difference of 1 level is none; in a band 4 pixels wide along the picture's edges no pixel
+  more than 48 levels apart, elsewhere none more than 16; and no more than 0.5% of the pixels apart by more than 1
+  level. How the capture settles is the docs repo's `settleCapture` (`scripts/lib/shot-settle.mjs`). **The code is the
+  docs repo's own** (version 52): tblaunch carries its `shot-change.mjs`, `shot-settle.mjs`, `png-decode.mjs` and
+  `shot-caption.mjs` as they were when it was built, and imports them at the first capture that settles.
 - **`tb.ide` (version 16)** is helpers for the twinBASIC IDE's page. Its names are contract; what each does follows the
   IDE build the script runs against, since it uses the page's own globals and classes. Members: `command(id)`,
   `theme()` and `theme('dark' | 'light')`, `menu(name, item, {close})` (`close` true when not given),
@@ -1340,7 +1345,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 51.
+A build that reports none is version 1. The newest is 52.
+
+### Version 52 (2026-12-21)
+
+The runner's screenshot code is the docs repo's own, and a capture can stop at a wanted picture. Asked for by the owner on
+2026-12-21 (plan/PLAN-tb-std-shared.md): the docs repo is canonical for that code (the owner, 2026-12-19), and `want`
+is the rule the owner approved for the docs repo's shoot_docs on 2026-12-20. Changes from version 51:
+
+- **Added** (section 2.8, `tb.page.captureScreenshot`): the option `want`, a picture's PNG as base64.
+- **Changed** (section 2.8): the noise rule, how a capture settles and the PNG decoder are no longer tblaunch's copies but
+  the docs repo's modules, built in. A capture with no `want` settles as before, with the same result, log line and
+  error text.
+- **tblaunch is 52.0.**
 
 ### Version 51 (2026-12-21)
 

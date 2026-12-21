@@ -3,8 +3,10 @@
 // tb.writeFile, tb.answerDialog and the events: no host op of its own.
 //   tb.page  a browser page, any page: CDP and the DOM, nothing of twinBASIC.
 //   tb.ide   the twinBASIC IDE page: its globals and classes, which can change between IDE builds.
-// A function body over `tb`: splice-bootstrap.py wraps it into the runner's bootstrap ("// @TB-STD@" there), and
-// s5/node-tb.mjs runs it as new Function("tb", ...) on its own tb, so a script runs the same against the shipped IDE.
+// A function body over `tb`: Runner.twin's RunBootstrapHtml wraps it into the runner's bootstrap, the resource
+// RUNNER\runner-bootstrap.js ("// @TB-STD@" there). tools/tb-control.mjs and s5/node-tb.mjs run it as
+// new Function("tb", ...) on a tb of their own, so a script runs the same over the control channel and against the
+// shipped IDE.
 // It removes nothing: every primitive stays as it was.
 
 const json = JSON.stringify;
@@ -37,95 +39,39 @@ const RECT_JS = (sel) => `(() => {
 const QUIET_CSS =
   '*,*::before,*::after{animation:none !important;transition:none !important;caret-color:transparent !important;scroll-behavior:auto !important}' +
   '.monaco-editor .cursors-layer{visibility:hidden !important}';
-const CAPTURE_BUDGET_MS = 5500;
-// A PNG (base64) as {width, height, rgba}: 8-bit grey, grey+alpha, RGB or RGBA, not interlaced; null for any other
-// kind. Pure JS over DecompressionStream, so the runner and s5/node-tb.mjs decode alike (shoot-lib.js has the same).
-async function decodePng(b64) {
-  const png = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  const dv = new DataView(png.buffer);
-  let w = 0, h = 0, kind = -1, ok = false;
-  const idat = [];
-  for (let p = 8; p + 8 <= png.length; ) {
-    const len = dv.getUint32(p);
-    const type = String.fromCharCode(...png.subarray(p + 4, p + 8));
-    if (type === 'IHDR') {
-      w = dv.getUint32(p + 8);
-      h = dv.getUint32(p + 12);
-      kind = png[p + 17];
-      ok = png[p + 16] === 8 && png[p + 20] === 0 && [0, 2, 4, 6].includes(kind);
-    } else if (type === 'IDAT') idat.push(png.subarray(p + 8, p + 8 + len));
-    else if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  if (!ok) return null;
-  const raw = new Uint8Array(await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
-  const bpp = { 0: 1, 2: 3, 4: 2, 6: 4 }[kind];
-  const stride = w * bpp;
-  const px = new Uint8Array(stride * h);
-  for (let y = 0; y < h; y++) {
-    const f = raw[y * (stride + 1)];
-    const src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-    const row = px.subarray(y * stride, (y + 1) * stride);
-    const up = y ? px.subarray((y - 1) * stride, y * stride) : null;
-    for (let x = 0; x < stride; x++) {
-      const a = x >= bpp ? row[x - bpp] : 0;
-      const b = up ? up[x] : 0;
-      const c = up && x >= bpp ? up[x - bpp] : 0;
-      let v = src[x];
-      if (f === 1) v += a;
-      else if (f === 2) v += b;
-      else if (f === 3) v += (a + b) >> 1;
-      else if (f === 4) {
-        const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c);
-        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      row[x] = v;
+// ---- the docs repo's screenshot modules ---------------------------------------------------------------------------
+// The docs repo is canonical for the code that judges and settles a capture (the owner, 2026-12-19;
+// plan/PLAN-tb-std-shared.md): its scripts/lib/shot-change.mjs (the noise rule), shot-settle.mjs (how the captures
+// settle), png-decode.mjs (a PNG's pixels) and what they import, as they are. tblaunch carries them as resources
+// (RUNNER\, from the docs checkout through tBLaunch.json), and RunBootstrapHtml puts their texts in SHARED in place of
+// the line below; tools/tb-control.mjs and s5/node-tb.mjs put the docs checkout's in. Each is imported once, at the
+// first capture that needs one: from a blob: URL in a page, a data: URL in Node, its relative imports made the URLs of
+// the others.
+// @SHARED@
+const SHARED_IMPORT = /((?:^|\n)\s*(?:import|export)\b[^;'"]*?\bfrom\s*)(["'])\.\/([\w.-]+\.mjs)\2/g;
+let sharedModules = null;
+const shared = () => (sharedModules ??= loadShared());
+async function loadShared() {
+  if (typeof SHARED === 'undefined') throw new Error('tb-std: the docs repo\'s modules were not given (SHARED)');
+  const urls = new Map();
+  const urlOf = (name) => {
+    if (urls.has(name)) {
+      if (!urls.get(name)) throw new Error(`tb-std: ${name} imports itself, through others`);
+      return urls.get(name);
     }
-  }
-  if (kind === 6) return { width: w, height: h, rgba: px };
-  const rgba = new Uint8Array(w * h * 4);
-  for (let i = 0, s = 0; i < w * h; i++, s += bpp) {
-    const d = i * 4;
-    if (kind === 2) [rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]] = [px[s], px[s + 1], px[s + 2], 255];
-    else if (kind === 0) [rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]] = [px[s], px[s], px[s], 255];
-    else [rgba[d], rgba[d + 1], rgba[d + 2], rgba[d + 3]] = [px[s], px[s], px[s], px[s + 1]];
-  }
-  return { width: w, height: h, rgba };
+    if (typeof SHARED[name] !== 'string') throw new Error(`tb-std: no docs module ${name}`);
+    urls.set(name, null);
+    const text = SHARED[name].replace(SHARED_IMPORT, (_, head, q, dep) => `${head}${q}${urlOf(dep)}${q}`) + `\n//# sourceURL=tblaunch-docs/${name}`;
+    const url = typeof window !== 'undefined'
+      ? URL.createObjectURL(new Blob([text], { type: 'text/javascript' }))
+      : `data:text/javascript;charset=utf-8,${encodeURIComponent(text)}`;
+    urls.set(name, url);
+    return url;
+  };
+  const [change, settle, png] = await Promise.all(['shot-change.mjs', 'shot-settle.mjs', 'png-decode.mjs'].map((n) => import(urlOf(n))));
+  return { change, settle, png };
 }
-// The docs repo's noise rule (scripts/lib/shot-change.mjs, pixelDiff and withinNoise, docs 81f5b624), the same code: a
-// pixel's difference is its largest channel's, seen over black and over white, rounded; a difference of NOISE_FLOOR
-// levels or less is none; in a band NOISE_RIM pixels wide along the edges none more than max(levels,
-// NOISE_RIM_LEVELS) apart, elsewhere none more than `levels`; no more than `share` of the pixels apart beyond the floor.
-const NOISE_LEVELS = 16;
-const NOISE_SHARE = 0.005;
-const NOISE_FLOOR = 1;
-const NOISE_RIM = 4;
-const NOISE_RIM_LEVELS = 48;
-function pixelDiff(A, i, B, j) {
-  const a = A.rgba[i + 3];
-  const b = B.rgba[j + 3];
-  let d = 0;
-  for (let k = 0; k < 3; k++) {
-    const black = (A.rgba[i + k] * a - B.rgba[j + k] * b) / 255;
-    d = Math.max(d, Math.abs(black), Math.abs(black - (a - b)));
-  }
-  return Math.round(d);
-}
-function withinNoise(A, B, { levels = NOISE_LEVELS, share = NOISE_SHARE, floor = NOISE_FLOOR, rim = NOISE_RIM, rimLevels = NOISE_RIM_LEVELS } = {}) {
-  if (!A || !B || A.width !== B.width || A.height !== B.height) return false;
-  const W = A.width, H = A.height;
-  const most = Math.max(1, Math.floor(W * H * share));
-  const edgeLevels = Math.max(levels, rimLevels);
-  let apart = 0;
-  for (let p = 0; p < W * H; p++) {
-    const d = pixelDiff(A, p * 4, B, p * 4);
-    if (d <= floor) continue;
-    const x = p % W, y = (p - x) / W;
-    const edge = Math.min(x, y, W - 1 - x, H - 1 - y);
-    if (d > (edge < rim ? edgeLevels : levels) || ++apart > most) return false;
-  }
-  return true;
-}
+const bytesOf = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const VISIBLE_TEXT_JS = `(() => {
   const out = [];
   const take = (e) => { if (e.innerText) out.push(e.innerText); };
@@ -222,12 +168,16 @@ const page = {
   // values of shown text boxes, which innerText leaves out
   text: () => tb.evaluate(VISIBLE_TEXT_JS),
   // Page.captureScreenshot: the base64; written to path (under --out) when one is given. clip {x, y, width, height}
-  // or selector (its rect); snap rounds the clip out to device pixels; stable captures back to back until two in a row
-  // are equal (a still page's in-process captures are byte-stable from the first: plan 24), and when none are by the
-  // end of 5.5 s, takes the later of the last two within the docs repo's noise rule of each other, throwing only when
-  // no two were (the docs repo's settleCapture, scripts/lib/shot-settle.mjs, docs 57ff9854; contract 34).
-  async captureScreenshot(path, { clip = null, selector = null, snap = false, format = 'png', stable = false } = {}) {
+  // or selector (its rect); snap rounds the clip out to device pixels. stable (and want) settle the capture by the docs
+  // repo's settleCapture (scripts/lib/shot-settle.mjs), as shoot_docs settles its own: with no picture wanted, the
+  // first of two captures in a row that are equal (a still page's in-process captures are byte-stable from the first:
+  // plan 24), and when none are by the end of 5.5 s, the later of the last two within the noise rule of each other,
+  // throwing only when no two were (contract 34). want, a picture's PNG as base64 (contract 52), implies stable: the
+  // captures stop at one equal to it, or at two in a row that are equal and within its noise rule; else they go on,
+  // further apart, to the end of 5.5 s, and the last two that agreed are taken, as with no picture wanted.
+  async captureScreenshot(path, { clip = null, selector = null, snap = false, format = 'png', stable = false, want = null } = {}) {
     if (path && typeof path === 'object') return page.captureScreenshot(null, path);
+    if (want != null && typeof want !== 'string') throw new Error('tb.page.captureScreenshot: want is a PNG as base64');
     if (selector) {
       clip = await page.rect(selector);
       if (!clip) throw new Error(`tb.page.captureScreenshot: nothing shown matches ${json(selector)}`);
@@ -235,26 +185,42 @@ const page = {
     if (clip && snap) clip = await page.snap(clip);
     const params = { format };
     if (clip) params.clip = { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 };
-    let data = (await tb.cdp('Page.captureScreenshot', params)).data;
-    if (stable) {
-      const t0 = Date.now();
-      let near = null;
-      let lastPixels = null;
-      for (;;) {
-        const next = (await tb.cdp('Page.captureScreenshot', params)).data;
-        if (next === data) break;
-        const nextPixels = await decodePng(next);
-        lastPixels ??= await decodePng(data);
-        if (withinNoise(lastPixels, nextPixels)) near = next;
-        if (Date.now() - t0 >= CAPTURE_BUDGET_MS) {
-          if (near === null) throw new Error("tb.page.captureScreenshot: the page kept changing: no two captures in a row were equal, nor within a capture's noise");
-          await tb.log(`tb.page.captureScreenshot: settled by noise: no two captures in a row were equal in ${Date.now() - t0} ms`);
-          data = near;
-          break;
-        }
-        data = next;
-        lastPixels = nextPixels;
+    let data;
+    if (!stable && want == null) data = (await tb.cdp('Page.captureScreenshot', params)).data;
+    else {
+      const { settle, png } = await shared();
+      // each capture's bytes, and the base64 they came as
+      const base64 = new Map();
+      const wants = [];
+      if (want != null) {
+        wants.push(bytesOf(want));
+        base64.set(wants[0], want);
       }
+      // a PNG that does not decode is no picture: a size equal to none, within no noise of anything
+      const decode = async (bytes) => (await png.decodePng(bytes)) ?? { width: NaN, height: NaN, rgba: new Uint8Array(0) };
+      const t0 = Date.now();
+      let r;
+      try {
+        r = await settle.settleCapture({
+          next: async () => {
+            const b64 = (await tb.cdp('Page.captureScreenshot', params)).data;
+            const bytes = bytesOf(b64);
+            base64.set(bytes, b64);
+            return bytes;
+          },
+          decode,
+          wants,
+          noise: want == null ? null : {},
+          budgetMs: settle.CAPTURE_BUDGET_MS,
+          gaps: settle.CAPTURE_GAPS,
+          sleep: (ms) => tb.sleep(ms),
+        });
+      } catch (e) {
+        if (/no two captures in a row/.test(e.message)) throw new Error(`tb.page.captureScreenshot: the page kept changing: ${e.message}`);
+        throw e;
+      }
+      if (r.how === 'noise') await tb.log(`tb.page.captureScreenshot: settled by noise: no two captures in a row were equal in ${Date.now() - t0} ms`);
+      data = base64.get(r.png);
     }
     if (path) await tb.writeFile(path, data, 'base64');
     return data;

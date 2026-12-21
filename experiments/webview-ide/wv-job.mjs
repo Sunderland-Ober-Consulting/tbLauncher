@@ -53,7 +53,8 @@
 //                                   run ended by itself with that code, its standard error names the reason (5: the
 //                                   build, 8: Safe Mode; empty for 0), and an exe was written for 0 and none for 8
 //   shots-equal <name> <a> <b>      the two runs' shot.png byte for byte (a form scenario relayed and with --no-relay)
-//   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b>: passes when
+//   same <name> <a> <b>             every PNG under <a> (under LR_WV_OUT) against its namesake under <b> (under
+//                                   LR_WV_OUT, or @DOCS: the docs repo's docs folder): passes when
 //                                   at least one was compared and each is byte-identical, differs by at most 3
 //                                   levels (the raster wobble, plan 27), is within its noise allowance (the docs
 //                                   repo's withinNoise, imported: a difference of 1 level is none, a band 4 pixels
@@ -63,12 +64,15 @@
 //                                   (its picture, inside its box, by at most its levels); a size difference fails.
 //                                   Differing pixels are marked in magenta under <name>-marks
 //   console <name> <a> <b>          s6/console-probe's line in two runs, the same but for stderr
+//   bootstrap <name> <a>            <a>/bootstrap.js (s6/bootstrap-dump.js) against the script the RUNNER resources
+//                                   make: passes when it is the same, character for character
 //
 // Exit codes: 0 passed, 1 failed, 2 a mistake in the command line or the setup.
 import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
 import { NOISE_FLOOR, NOISE_LEVELS, NOISE_RIM, NOISE_RIM_LEVELS, NOISE_SHARE, withinNoise } from "../../../../scripts/lib/shot-change.mjs";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
 import { acquireLlvmCache } from "../../tools/llvm-cache/llvm-cache.mjs";
+import { runnerText, withShared } from "../../tools/tb-std-source.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -408,7 +412,8 @@ const steps = {
     const [name, a, b] = positional;
     logFile = path.join(OUT, `${name}.txt`);
     const { known, noise = [] } = JSON.parse(readFileSync(path.join(E, "known-diffs.json"), "utf8"));
-    const [A, B] = [a, b].map((d) => path.join(OUT, d));
+    // @DOCS: the docs files themselves, which a runner check's pictures are judged against (plan/PLAN-retire-s5-setups.md)
+    const [A, B] = [a, b].map((d) => (d === "@DOCS" ? DOCS : path.join(OUT, d)));
     if (!existsSync(A) || !existsSync(B)) verdict(false, `${name}: ${existsSync(A) ? b : a} is missing`);
     const walk = (d) => readdirSync(d).flatMap((n) => (statSync(path.join(d, n)).isDirectory() ? walk(path.join(d, n)) : [path.join(d, n)]));
     let compared = 0, bad = 0;
@@ -485,6 +490,32 @@ const steps = {
     };
     const [x, y] = [line(a), line(b)];
     verdict(!!y && x === y, `${name}: ${x === y ? `as the shipped IDE's: ${x}` : `DIFFERS: ${x || "(none)"} / the shipped IDE: ${y || "(none)"}`}`);
+  },
+
+  // the runner's script as s6/bootstrap-dump.js wrote it, against the one its RUNNER resources make: Runner.twin's
+  // RunBootstrapHtml, done again here
+  bootstrap() {
+    const [name, a] = positional;
+    logFile = path.join(OUT, `${name}.txt`);
+    const got = path.join(OUT, a, "bootstrap.js");
+    if (!existsSync(got)) verdict(false, `${name}: ${a}/bootstrap.js is missing`);
+    const resource = (n) => runnerText(readFileSync(path.join(ROOT, "src", "launcher", "Resources", "RUNNER", n), "utf8"));
+    // tb-std.js with its SHARED, the docs checkout's modules (the build took its RUNNER copies of them from there)
+    const std = withShared(resource("tb-std.js"));
+    const lines = resource("runner-bootstrap.js")
+      .split("\n")
+      .flatMap((l) => {
+        if (l.trim() !== "// @TB-STD@") return [l];
+        const pad = l.slice(0, l.length - l.trimStart().length);
+        return [`${pad}// tb.page and tb.ide: tb-std.js`, `${pad}((tb) => {`, std, `${pad}})(tb);`];
+      });
+    // the page is "<script>" & vbLf, each line & vbLf, "</script>": the script's text starts with a line end
+    const want = `\n${lines.join("\n")}\n`;
+    const have = readFileSync(got, "utf8");
+    if (have === want) verdict(true, `${name}: the runner's script is its resources', ${have.length} characters`);
+    const at = [...want].findIndex((c, i) => c !== have[i]);
+    const line = want.slice(0, at).split("\n").length;
+    verdict(false, `${name}: the runner's script differs from its resources' at line ${line}: ${JSON.stringify(have.split("\n")[line - 1])} / ${JSON.stringify(want.split("\n")[line - 1])}`);
   },
 };
 

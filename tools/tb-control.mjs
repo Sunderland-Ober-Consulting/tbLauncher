@@ -22,13 +22,11 @@
 //   const code = await tb.exited;
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { TB_STD, tbStdSource } from "./tb-std-source.mjs";
 
 const DOCS = new URL("../../../scripts/lib/", import.meta.url).href;
-const TB_STD = fileURLToPath(new URL("../experiments/webview-ide/s5/tb-std.js", import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // what the docs repo's tools listen for on a DevTools connection (attachIde, tb-wire.mjs)
@@ -316,6 +314,7 @@ export async function controlTb(c) {
       }
     },
   };
-  new Function("tb", `${readFileSync(TB_STD, "utf8")}\n//# sourceURL=${TB_STD.replace(/\\/g, "/")}`)(tb);
+  // tb-std.js as the runner's page has it, the docs checkout's modules in its SHARED (tools/tb-std-source.mjs)
+  new Function("tb", `${tbStdSource()}\n//# sourceURL=${TB_STD.replace(/\\/g, "/")}`)(tb);
   return tb;
 }

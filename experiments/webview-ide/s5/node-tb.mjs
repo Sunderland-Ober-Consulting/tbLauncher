@@ -19,6 +19,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { TB_STD, tbStdSource } from "../../../tools/tb-std-source.mjs";
 
 const argv = process.argv.slice(2);
 const script = path.resolve(argv[0]);
@@ -138,9 +139,8 @@ try {
       }
     },
   };
-  // tb.page and tb.ide, as the runner's bootstrap has them
-  const std = new URL("tb-std.js", import.meta.url);
-  new Function("tb", readFileSync(std, "utf8") + `\n//# sourceURL=${std}`)(tb);
+  // tb.page and tb.ide, as the runner's bootstrap has them: tb-std.js with the docs repo's modules in its SHARED
+  new Function("tb", `${tbStdSource()}\n//# sourceURL=${pathToFileURL(TB_STD)}`)(tb);
   const AsyncFunction = (async () => {}).constructor;
   const f = new AsyncFunction("tb", readFileSync(script, "utf8") + `\n//# sourceURL=${pathToFileURL(script)}`);
   try {

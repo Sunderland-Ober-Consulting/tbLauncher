@@ -6,6 +6,10 @@
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\out\\limits\\ides" },
   "logs": "../out/drover/limits",
   "needs": [ { "tree": ".." } ],
+  "resources": [
+    { "name": "tbdocs-office-host", "count": 1, "scope": "machine" },
+    { "name": "tb-addin-settings", "count": 1, "scope": "machine" }
+  ],
   "services": [
     { "name": "tbbroker", "cwd": "..",
       "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
@@ -30,22 +34,8 @@
               "--project", "sample:6", "--arch", "win64", "--lanes", "{n}", "--runs", "{runs}"] },
 
     {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
-    {"name":"ck-gly-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-gly-real","glyphs.js","--stage","p=sample","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-np-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-np-real","no-project.js","--","--read","@DOCS"]},
-    {"name":"ck-sub-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-sub-real","submenus.js","--","--read","@DOCS"]},
-    {"name":"ck-dm-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-dm-real","debug-menus.js","--stage","p=debugging","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-cm-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-cm-real","code-menus.js","--stage","p=code-chapter","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-code-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-code-real","code.js","--stage","p=code","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-fus-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-fus-real","settings-fusion.js","--stage","p=settings-fusion","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-sym-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-sym-real","settings-symbols.js","--stage","p=settings-symbols","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-spl-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-spl-real","splash.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-proj-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-proj-real","project.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-s9-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-s9-real","sample9.js","--stage","p=sample9","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-pst-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-pst-real","projects-start.js","--","--read","@DOCS"]},
-    {"name":"ck-prf-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-prf-real","projects-refs.js","--stage","p=projects-refs","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-com-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-com-real","community.js","--stage","p=helpdemo","--","--read","@DOCS","--project","@p"]},
-    {"name":"ck-cle-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-cle-real","codelens.js","--stage","p=codelens","--","--read","@DOCS","--project","@p"]},
+    {"name":"shots-shipped","plain":true,"cwd":"..","after":["prepare"],"holds":["tbdocs-office-host","tb-addin-settings"],"run":["node","experiments/docs-shots/setups-run.mjs","{root}\\..\\out\\limits\\ides\\shots-shipped","--setups","no-project,glyphs,debugging,code-chapter,code,settings-fusion,settings-symbols,splash,project,sample9,projects-start,projects-refs,community,codelens","--shipped"]},
     {"name":"ck-cp-real","plain":true,"cwd":"..","after":["prepare"],"run":["node","experiments/webview-ide/wv-job.mjs","oracle","ck-cp-real","../s6/console-probe.js","--pack","p=experiments/webview-ide/s6/console-probe","--","--read","@S5","--project","@p"]}
   ],
-  "sets": { "compiles": { "exclude": ["ck-*", "prepare"] } }
+  "sets": { "compiles": { "exclude": ["ck-*", "shots-*", "prepare"] } }
 }

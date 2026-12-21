@@ -5,7 +5,7 @@
 //   freeze-compile      `compile`, suspended at StartCompiler's reply: exit 3, liveness {rule R5, baseline "debugger
 //                       frame", ms 1000 to 1999}, the message "no finished compile within ... (liveness rule R5)"; the
 //                       compile phase ends within 2.5 s
-//   freeze-compile-off  the same with --liveness off: exit 3 at the compile limit (10 s), no liveness member
+//   freeze-compile-off  the same with --liveness off: exit 3 at the compile limit (20 s from contract 51), no liveness member
 //   freeze-build        `build`, suspended right after doBuild: exit 5, R5, "the compiler stopped answering during the
 //                       build; ... (liveness rule R5)"; the build phase ends within 2.5 s
 //   freeze-run          `run`, suspended at the Executing line: exit 5, R5, run.timedOut, "the procedure did not return:
@@ -118,7 +118,7 @@ try {
     const m = r.j?.message ?? "";
     if (r.code !== 3) p.push(`exit ${r.code}, not 3`);
     if (r.j?.liveness) p.push(`liveness ${JSON.stringify(r.j.liveness)} with --liveness off`);
-    if (!m.startsWith("no finished compile within 10000 ms") || m.includes("liveness rule")) p.push(`message "${m}"`);
+    if (!m.startsWith("no finished compile within 20000 ms") || m.includes("liveness rule")) p.push(`message "${m}"`);
     judge("freeze-compile-off", p, `exit ${r.code}, ${r.wall} ms, message "${m}"${r.j ? "" : ` (stdout: ${r.text})`}`);
   }
   await frozen("freeze-build", "build", "freeze-build", 5, "the compiler stopped answering during the build; ", "build");

@@ -7,6 +7,18 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 52.0 (contract 52), 2026-12-21
+
+### Added
+
+- A script's `tb.page.captureScreenshot` takes `want`, a picture's PNG as base64: the captures stop as soon as one is
+  that picture, or two in a row agree and are within its noise, so a picture that has not changed is taken at once.
+
+### Changed
+
+- The code that compares and settles captures is the docs repo's own, built into tblaunch, in place of tblaunch's
+  copies of it. Captures with no `want` settle as before.
+
 ## 51.0 (contract 51), 2026-12-21
 
 ### Changed

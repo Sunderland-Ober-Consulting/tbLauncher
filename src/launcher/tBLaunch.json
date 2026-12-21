@@ -21,6 +21,10 @@
 		["../../../../scripts/broker/src/Sources/BrokerRequest.twin", "Sources/Broker/BrokerRequest.twin"],
 		["../../../../scripts/broker/src/Sources/BrokerServer.twin", "Sources/Broker/BrokerServer.twin"],
 		["../../../../scripts/broker/src/Sources/BrokerText.twin", "Sources/Broker/BrokerText.twin"],
-		["../../../../scripts/broker/src/Sources/BrokerWaiter.twin", "Sources/Broker/BrokerWaiter.twin"]
+		["../../../../scripts/broker/src/Sources/BrokerWaiter.twin", "Sources/Broker/BrokerWaiter.twin"],
+		["../../../../scripts/lib/shot-caption.mjs", "Resources/RUNNER/shot-caption.mjs"],
+		["../../../../scripts/lib/shot-change.mjs", "Resources/RUNNER/shot-change.mjs"],
+		["../../../../scripts/lib/shot-settle.mjs", "Resources/RUNNER/shot-settle.mjs"],
+		["../../../../scripts/lib/png-decode.mjs", "Resources/RUNNER/png-decode.mjs"]
 	]
 }
