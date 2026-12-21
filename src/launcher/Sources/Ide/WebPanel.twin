@@ -1,7 +1,7 @@
 ' The IDE's WEBPAGE panel (contract 45): a second WebView2, HostForm's Panel control, laid over the body of the page's
 ' panel. The page's nine ...AdditionalWebview2... members keep here what they ask for, and what touches a WebView2 is
 ' done from the message loop (HostFiles.Later), in the page's order. What the page sends and what the shipped shell
-' does with it is plan/CONTRACT-45-draft.md.
+' does with it is plan/CONTRACT-45-draft.md (removed; in git).
 '
 ' Unlike the shipped shell, the second WebView2 is made when the panel is first shown, so that an IDE whose panel stays
 ' closed starts no second browser and visits no site; and its sites run with web security on. A closed panel is one whose

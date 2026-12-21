@@ -1,4 +1,4 @@
-// Liveness R7 (plan/PLAN-liveness.md section 4): how an LLVM build's progress events are spaced, from the traces of
+// Liveness R7 (plan/PLAN-liveness.md section 3): how an LLVM build's progress events are spaced, from the traces of
 // settle-loop.mjs --cmd build --llvm (tblaunch's trace line "build progress percent10=<n>", from contract 37's sources
 // on). For each group of traces (the file name up to "-L<lanes>-run<NN>"), and in all:
 //   first  doBuild sent -> the first progress event

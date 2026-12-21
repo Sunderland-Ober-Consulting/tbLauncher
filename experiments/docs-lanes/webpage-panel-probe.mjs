@@ -1,4 +1,4 @@
-// What the shipped IDE's WEBPAGE panel does (plan/CONTRACT-45-draft.md, "The probe, before the build"): the steps of
+// What the shipped IDE's WEBPAGE panel does (plan/CONTRACT-45-draft.md (removed; in git), "The probe, before the build"): the steps of
 // jobs/webpage-panel-probe.job.json. Each starts the shipped IDE of BETA TB_BETA on a private desktop, from a copy of the
 // install under TEMP, with an APPDATA of its own, the docs tools' IDE_FLAGS and a web server of its own on 127.0.0.1. Its
 // browsers resolve no other host, so that the panel's first address, https://www.google.com, is never reached.

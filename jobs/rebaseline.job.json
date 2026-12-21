@@ -27,7 +27,7 @@
         "modules/Warden/services/tbbroker/hold.py"
       ],
       "scope": "machine",
-      "version": "broker-hold-2",
+      "version": "broker-hold-3",
       "ready": {
         "line": "\"broker\":\"ready\""
       },

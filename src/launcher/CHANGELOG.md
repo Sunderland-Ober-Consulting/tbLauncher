@@ -7,6 +7,10 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 49.1 (contract 49), 2026-12-21
+
+Nothing changes for users: comments and notes only.
+
 ## 49.0 (contract 49), 2026-12-20
 
 ### Added

@@ -6,7 +6,7 @@
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WV_OUT":"{root}\\..\\{out}"},
   "logs": "../out/drover/icon-raster",
   "needs": [{"tree":".."}],
-  "services": [{"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
+  "services": [{"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-3","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
   "processes": [
     {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
     {"name":"real","plain":true,"cwd":"..","after":["prepare"],"env":{"LR_BROWSER_ARGS":"--disable-gpu"},"run":["node","experiments/webview-ide/wv-job.mjs","oracle","real","icon-raster.js","--stage","p=sample","--","--read","@DOCS","--project","@p"]},

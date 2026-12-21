@@ -28,7 +28,7 @@
         "modules/Warden/services/tbbroker/hold.py"
       ],
       "scope": "machine",
-      "version": "broker-hold-2",
+      "version": "broker-hold-3",
       "ready": {
         "line": "\"broker\":\"ready\""
       },
@@ -43,7 +43,7 @@
         "4"
       ],
       "scope": "machine",
-      "version": "lease-v6-t4-3",
+      "version": "lease-v6-t4-4",
       "ready": {
         "line": "\"serverPid\""
       },

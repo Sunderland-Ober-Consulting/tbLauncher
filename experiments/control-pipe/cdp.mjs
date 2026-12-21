@@ -1,4 +1,4 @@
-// Runs cdp.js in a tblaunch (plan/CONTRACT-47-draft.md's evidence), on a private desktop, on a copy of projects/diag-load.
+// Runs cdp.js in a tblaunch (plan/CONTRACT-47-draft.md (removed; in git)'s evidence), on a private desktop, on a copy of projects/diag-load.
 // jobs/control-cdp.job.json runs it.
 //   node cdp.mjs <tblaunch.exe> <folder>
 // Exit code: the script's, the number of answers that were no.

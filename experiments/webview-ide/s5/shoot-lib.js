@@ -279,6 +279,9 @@ async function plainCapture(clip, { away = null, keep = null, solid = null, want
         decode,
         wants: wanted ? [wanted] : [],
         rects: masks,
+        // two in a row that agree within the allowance of `want` end it (docs 57bcecb5): the test made after the loop,
+        // masks and all, so that what stops the captures here is not found to differ there
+        noise: { ...noise, rects: masks },
         budgetMs: CAPTURE_BUDGET_MS,
         gaps: CAPTURE_GAPS,
         sleep: (ms) => tb.sleep(ms),
@@ -304,7 +307,7 @@ async function plainCapture(clip, { away = null, keep = null, solid = null, want
       taken.noise = true;
       await tb.log(`settled by noise: no two captures in a row were equal (${captures} capture(s) in ${Date.now() - t0} ms)`);
     }
-    // the noise test against the file comes after the loop, never inside it, as shoot_docs's keep() has it
+    // the test that settled it as `near`, made again for every other way it can settle, as shoot_docs's keep() does
     if (wanted && withinNoise(await decode(wanted), await decode(settled.png), { ...noise, rects: masks })) return { ...taken, data: want, equal: true, near: true };
     return taken;
   } finally {

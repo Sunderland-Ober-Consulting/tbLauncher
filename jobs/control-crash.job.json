@@ -7,7 +7,7 @@
   "logs": "../out/drover/control-crash",
   "needs": [{"tree":".."}],
   "services": [
-    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-2","ready":{"line":"\"broker\":\"ready\""},"hold":60}
+    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-3","ready":{"line":"\"broker\":\"ready\""},"hold":60}
   ],
   "processes": [
     {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},

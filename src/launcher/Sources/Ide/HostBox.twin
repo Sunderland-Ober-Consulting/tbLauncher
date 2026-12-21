@@ -1,5 +1,5 @@
 ' The host's own message boxes (contract 44): a start that failed, and a compiler that could not be started. Their title,
-' and their text for a missing file, are the shipped shell's (plan/CONTRACT-44-draft.md). Nothing else is said in a box.
+' and their text for a missing file, are the shipped shell's (plan/CONTRACT-44-draft.md (removed; in git)). Nothing else is said in a box.
 '
 ' A run that nobody watches has no boxes (Wanted): the log, and standard error for a failed start, have the same message.
 Module HostBox

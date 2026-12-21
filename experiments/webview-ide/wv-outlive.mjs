@@ -1,4 +1,4 @@
-// Can a WebView2 process outlive `tblaunch ide`? (plan/CONTRACT-46-draft.md's open annoyance.) tblaunch is started with no
+// Can a WebView2 process outlive `tblaunch ide`? (plan/CONTRACT-46-draft.md (removed; in git)'s open annoyance.) tblaunch is started with no
 // project on a private desktop and, unlike every other run here, in no job of the starter's: what it leaves behind is left.
 // Once its log names the browser process, every process whose command line names the run's own profile is listed, tblaunch
 // is ended one way, and each listed process is watched until it has gone, 20 s at most.

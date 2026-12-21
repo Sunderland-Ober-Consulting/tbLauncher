@@ -1342,7 +1342,7 @@ A build that reports none is version 1. The newest is 49.
 
 ### Version 49 (2026-12-20)
 
-A project dropped on the IDE's window opens. Asked for and approved by the owner on 2026-12-20 (plan/CONTRACT-49-draft.md). Changes from
+A project dropped on the IDE's window opens. Asked for and approved by the owner on 2026-12-20 (plan/CONTRACT-49-draft.md (removed; in git)). Changes from
 version 48:
 
 - **Added**: the dropped file (2.8). Before, every dropped file was refused, and the code editor put its name into the code.
@@ -1351,7 +1351,7 @@ version 48:
 
 ### Version 48 (2026-12-20)
 
-A project can be kept open with no IDE. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 6; plan/CONTRACT-48-draft.md). Changes
+A project can be kept open with no IDE. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 6; plan/CONTRACT-48-draft.md (removed; in git)). Changes
 from version 47:
 
 - **Added**: the verb `serve` (2.10).
@@ -1360,7 +1360,7 @@ from version 47:
 ### Version 47 (2026-12-19)
 
 `ide` can be operated by a tool over a named pipe. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 6;
-plan/CONTRACT-47-draft.md). Changes from version 46, all in section 2.8:
+plan/CONTRACT-47-draft.md (removed; in git)). Changes from version 46, all in section 2.8:
 
 - **Added**: `--control <name>`, its operations, events and exit codes.
 - **tblaunch is 47.0.** Nothing changes without `--control`, and the other verbs are unchanged.
@@ -1368,7 +1368,7 @@ plan/CONTRACT-47-draft.md). Changes from version 46, all in section 2.8:
 ### Version 46 (2026-12-19)
 
 The annoyances of the shipped host that were left. Approved by the owner on 2026-12-19 (PLAN-launcher.md, Phase 4;
-plan/CONTRACT-46-draft.md). Changes from version 45, all in section 2.8:
+plan/CONTRACT-46-draft.md (removed; in git)). Changes from version 45, all in section 2.8:
 
 - **Changed**: `ide` starts the compiler variant the project's settings need at once. Before, a project without
   `project.largeAddressAware` got two compilers, and a script one `compiler` and one `compilerEnded` event more.
@@ -1379,7 +1379,7 @@ plan/CONTRACT-46-draft.md). Changes from version 45, all in section 2.8:
 
 ### Version 45 (2026-12-19)
 
-`ide` hosts the WEBPAGE panel. Approved by the owner on 2026-12-19 (Phase 4; plan/CONTRACT-45-draft.md, with what the
+`ide` hosts the WEBPAGE panel. Approved by the owner on 2026-12-19 (Phase 4; plan/CONTRACT-45-draft.md (removed; in git), with what the
 shipped IDE does). Changes from version 44, all in section 2.8:
 
 - **Added**: the panel's second WebView2, behind the nine `...AdditionalWebview2...` members. Before, they were logged and
@@ -1389,7 +1389,7 @@ shipped IDE does). Changes from version 44, all in section 2.8:
 ### Version 44 (2026-12-19)
 
 `ide` for a person, and as the install's `twinBASIC.exe`. Approved by the owner on 2026-12-19 (Phase 4;
-plan/CONTRACT-44-draft.md, with what the shipped IDE does). Changes from version 43, all in section 2.8:
+plan/CONTRACT-44-draft.md (removed; in git), with what the shipped IDE does). Changes from version 43, all in section 2.8:
 
 - **Added**: a message box for a start that failed and for a compiler that could not be started; the shipped text for
   a missing file. Before, only the log had the message. A tool that gives none of `--script`, `--answer-dialogs` and
