@@ -4,7 +4,8 @@
 //   LR_WV_OUT=<folder> TB_BETA=<n> node experiments/webview-ide/control.mjs <name> <exe> <case>...
 //
 // Cases:
-//   ops     each operation and event once, each kind of error, requests before `ready`, a script put in before `load`
+//   ops     each operation and event once, each kind of error, requests before `ready`, a script put in before `load`;
+//           unsubscribe (contract 50)
 //   ends    each way a run ends, its exit code, its last line, and that its children are gone
 //   limits  a client that stops reading, and a line that is too long
 //   late    no client within 20 s
@@ -168,6 +169,7 @@ const cases = {
       ["cdp without a method", c.request("cdp"), "badRequest"],
       ["cdp with an array", c.request("cdp", { method: "Page.enable", params: [] }), "badRequest"],
       ["subscribe without a name", c.request("subscribe"), "badRequest"],
+      ["unsubscribe without a name", c.request("unsubscribe"), "badRequest"],
       ["a window state there is not", c.request("window", { state: "sideways" }), "badRequest"],
       ["a quit code that is text", c.request("quit", { code: "7" }), "badRequest"],
       ["an answer that is no text", c.request("answerDialog", { answer: 1 }), "badRequest"],
@@ -211,6 +213,33 @@ const cases = {
     const box = await tb.waitFor("cdp", { since, timeout: 10000, test: (m) => m.name === "Page.javascriptDialogOpening" });
     await c.send("Page.handleJavaScriptDialog", { accept: true });
     check("the page's confirm, answered through cdp", box.params.message === "q" && (await until(() => c.evaluate("window.__said === true"), 5000)) === true);
+    // unsubscribe (contract 50): an event no longer comes once unsubscribed, and comes again once subscribed again. That
+    // it did not come is shown by a marker of another kind sent after it: events come in the order the page raised them.
+    await c.send("Runtime.enable");
+    const logged = (text, from) => tb.waitFor("cdp", { since: from, timeout: 10000, test: (m) => m.name === "Runtime.consoleAPICalled" && m.params.args?.[0]?.value === text });
+    await c.subscribe("Runtime.consoleAPICalled");
+    let at = tb.seq();
+    await c.evaluate("console.log('tb-sub-a')");
+    check("a subscribed event comes", !!(await logged("tb-sub-a", at).catch(() => null)));
+    check("unsubscribe answers null", (await c.unsubscribe("Runtime.consoleAPICalled")) === null);
+    check("a second unsubscribe is no error", (await c.unsubscribe("Runtime.consoleAPICalled")) === null);
+    check("unsubscribing a name never subscribed is no error", (await c.unsubscribe("Animation.animationStarted")) === null);
+    at = tb.seq();
+    await c.evaluate("console.log('tb-sub-b')");
+    await c.subscribe("Runtime.exceptionThrown");
+    await c.evaluate("setTimeout(() => { throw new Error('tb-sub-marker'); }, 0)");
+    const marker = await tb
+      .waitFor("cdp", { since: at, timeout: 10000, test: (m) => m.name === "Runtime.exceptionThrown" && /tb-sub-marker/.test(m.params.exceptionDetails?.exception?.description ?? "") })
+      .catch(() => null);
+    const leaked = tb.events(at).some((m) => m.event === "cdp" && m.name === "Runtime.consoleAPICalled");
+    check("an unsubscribed event does not come (a later marker did)", !!marker && !leaked, { marker: !!marker, leaked });
+    await c.unsubscribe("Runtime.exceptionThrown");
+    await c.subscribe("Runtime.consoleAPICalled");
+    at = tb.seq();
+    await c.evaluate("console.log('tb-sub-c')");
+    check("subscribed again, it comes again", !!(await logged("tb-sub-c", at).catch(() => null)));
+    await c.unsubscribe("Runtime.consoleAPICalled");
+    await c.send("Runtime.disable");
     // a link, and the native dialogs
     const answer = await c.evaluate(`hostAppObject.Shell('cmd.exe /c start "link" "https://example.com/a"')`, { awaitPromise: true });
     check("a link is an event", answer === true && tb.events(since).some((m) => m.event === "link" && m.url === "https://example.com/a"), answer);

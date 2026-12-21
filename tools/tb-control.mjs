@@ -168,16 +168,26 @@ export async function connectControl(name, { timeout = 30000, events: names = EV
   const c = lineClient(socket, socket, { timeout, what: "the control channel", hint: " -- the page may be blocked by a javascript dialog or a synchronous host call" });
   Object.assign(c, { name, socket });
   c.onEvent((m) => {
-    if (m.event === "cdp") for (const f of onMethods) f({ method: m.name, params: m.params });
+    if (m.event === "cdp") for (const { f } of [...onMethods]) f({ method: m.name, params: m.params });
   });
   c.send = (method, params = {}, o) => c.request("cdp", { method, params }, o);
   c.subscribe = (n) => c.request("subscribe", { name: n });
+  // contract 50: that event no more; a name not subscribed is no error. Over an older tblaunch it fails with code noSuchOp
+  c.unsubscribe = (n) => c.request("unsubscribe", { name: n });
   c.evaluate = async (expression, { awaitPromise = false, timeout: ms = timeout } = {}) => {
     const r = await c.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise }, { timeout: ms });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? JSON.stringify(r.exceptionDetails));
     return r.result.value;
   };
-  c.on = (f) => onMethods.push(f);
+  // returns a function that removes this f (a second call does nothing), as the docs repo's tb-cdp.mjs attach does
+  c.on = (f) => {
+    const entry = { f };
+    onMethods.push(entry);
+    return () => {
+      const i = onMethods.indexOf(entry);
+      if (i >= 0) onMethods.splice(i, 1);
+    };
+  };
   c.close = () => socket.destroy();
   await c.greeted();
   // not waited for: they are answered once the WebView2 is there, before any request sent after them
@@ -260,6 +270,7 @@ export async function controlTb(c) {
   const tb = {
     cdp: (method, params) => c.send(method, params),
     subscribe: c.subscribe,
+    unsubscribe: c.unsubscribe,
     evaluate: (expression, o) => c.evaluate(expression, { awaitPromise: !!o?.awaitPromise }),
     log: (...parts) => c.request("log", { text: parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ") }),
     window: (state) => c.request("window", { state }),

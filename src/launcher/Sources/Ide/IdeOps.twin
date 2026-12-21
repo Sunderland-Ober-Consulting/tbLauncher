@@ -5,6 +5,7 @@
 '   cdp {method, params}        a DevTools protocol method on the IDE's page; the result is the protocol's result
 '   subscribe {name}            the IDE page's protocol event of that name, from now on as {event: "cdp", name, params}
 '                               (its domain must be enabled, e.g. Page.enable)
+'   unsubscribe {name}          that event no more (contract 50); a name not subscribed is no error
 '   log {text}                  a "script:" or "control:" line in the log
 '   window {state}              the IDE window maximized, normal or minimized (the page hears of it as from the user)
 '   answerDialog {answer}       the host's next native dialog (open, save, choose folder) is not shown and answers
@@ -39,6 +40,9 @@ Module IdeOps
                 HostForm.PageCdp OpsField(M, "method"), pj, "op " & Id
             Case "subscribe"
                 HostForm.PageSubscribe OpsField(M, "name")
+                OpsAnswer Id, "null"
+            Case "unsubscribe"
+                HostForm.PageUnsubscribe OpsField(M, "name")
                 OpsAnswer Id, "null"
             Case "log"
                 HostOpts.LogLine Who() & ": " & OpsField(M, "text")

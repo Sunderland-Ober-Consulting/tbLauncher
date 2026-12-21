@@ -644,7 +644,8 @@ debugging port and no Node. Source: `Sources/Ide/Runner.twin`, `RunnerForm`.
   answer settles; nothing waits inside a WebView2 callback.
 - `tb.cdp(method, params)` calls a DevTools protocol method on the IDE's page (in process: the WebView2's
   `CallDevToolsProtocolMethod`) and gives the protocol's result; a protocol error rejects with its message.
-  `tb.subscribe(name)` passes that protocol event of the page to the script (its domain must be enabled).
+  `tb.subscribe(name)` passes that protocol event of the page to the script (its domain must be enabled), and
+  `tb.unsubscribe(name)` no longer does (a name not subscribed is no error).
   `tb.evaluate(expression, {awaitPromise})` is `Runtime.evaluate` by value.
 - `tb.readFile(path, "utf8" | "base64")` reads a file under the script's folder, `--out` or a `--read` folder; a
   relative path is against the script's folder. `tb.writeFile(path, data, "utf8" | "base64")` makes or replaces a
@@ -739,14 +740,15 @@ and `Sources/Ide/IdeOps.twin`, which the runner shares.
   number. Its answer is `{"id", "result"}`, or `{"id", "error", "code"}`, `error` a text for people and `code` one of `badRequest`,
   `noSuchOp`, `failed`. Answers may come in another order than their requests. A request with no `id` is carried out and not
   answered. Unknown members are ignored. An event is `{"event", ...}`, with no `id`.
-- **The first line** is `{"event":"hello","contractVersion":49,"version":"49.0","mode":"ide","pid":n}`. `contractVersion` is the
+- **The first line** is `{"event":"hello","contractVersion":50,"version":"50.0","mode":"ide","pid":n}`. `contractVersion` is the
   channel's version too.
 
 | `op` | Members | Does |
 |---|---|---|
 | `load` | | loads the IDE's page, with the command line's project. **Nothing is loaded before it.** A second is an error |
 | `cdp` | `method`, `params` | a DevTools protocol method on the IDE's page. `result` is the protocol's. Before `load` too |
-| `subscribe` | `name` | that protocol event, from now on, as the event `cdp` (its domain must be enabled) |
+| `subscribe` | `name` | that protocol event, from now on, as the event `cdp` (its domain must be enabled). A second is no error |
+| `unsubscribe` | `name` | that protocol event no more. A name not subscribed is no error, and the names a client subscribed to at its start may be unsubscribed too |
 | `window` | `state` | `maximized`, `normal` or `minimized` |
 | `answerDialog` | `answer` | the host's next native dialog gets this path, `""` for cancelled. Answers queue, one for each dialog |
 | `log` | `text` | a `control:` line in the log |
@@ -884,7 +886,7 @@ It takes `--ide`, `--community`, `--no-compiler-trace`, `--no-cache-server`, `--
 **Lines.** As the control channel's (2.8): each way one JSON object a line, UTF-8, ended by a line feed; requests on standard input;
 answers and events on standard output. A request is `{"id", "op", ...}`, its answer `{"id", "result"}` or `{"id", "error", "code"}`. A
 request with no `id` is carried out and not answered. Unknown members are ignored. The first line is
-`{"event":"hello","contractVersion":49,"version":"49.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
+`{"event":"hello","contractVersion":50,"version":"50.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
 error.
 
 | `op` | Members | Does |
@@ -1338,7 +1340,16 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 49.
+A build that reports none is version 1. The newest is 50.
+
+### Version 50 (2026-12-21)
+
+A tool can stop a protocol event it subscribed to. Asked for by the docs session, for one way of listening to protocol events over
+the port and the channel alike, and approved by the owner on 2026-12-21. Changes from version 49:
+
+- **Added**: the operation `unsubscribe` (2.8), and `tb.unsubscribe(name)` for a script. Over version 49 the channel answers it
+  with `noSuchOp`, and a script's call is rejected with "no such op".
+- **tblaunch is 50.0.** The other verbs are unchanged.
 
 ### Version 49 (2026-12-20)
 

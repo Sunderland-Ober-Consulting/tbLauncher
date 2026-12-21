@@ -6,7 +6,8 @@
 //   tblaunch ide --size 1280x880 --settings <app> --no-save --answer-dialogs --exit-after 90
 //         --script <this file> --out <dir> --read <the docs repo's docs folder>
 //
-// Writes <out>/Links.png. Exit 0 when the picture equals the docs file, 1 when it differs or a step failed.
+// Writes <out>/IDE/Images/Links.png, under its docs path, so that the job's `same` step judges it against the shipped
+// IDE's (ck-np-real's, by no-project.js). Exit 0 when the picture equals the docs file, 1 when it differs or a step failed.
 //
 // What is shoot_docs's here: the no-project setup's prepare (the page at 1280x880 x2 and scale100, the New / Open
 // dialog, PAGE_DEFAULTS, Cancel, the dark theme, the mouse parked) and the Links shot (the clip of #findUsOnline
@@ -78,7 +79,7 @@ const clip = { x: icons.x, y: bar.y, width: icons.width, height: bar.height };
 await tb.log(`clip ${JSON.stringify(await tb.page.snap(clip))} at ${ms()}`);
 await tb.page.quiet();
 await tb.page.frames();
-const picked = await tb.page.captureScreenshot('Links.png', { clip, snap: true, stable: true });
+const picked = await tb.page.captureScreenshot('IDE/Images/Links.png', { clip, snap: true, stable: true });
 const want = await tb.readFile(DOCS + '/IDE/Images/Links.png', 'base64');
 if (picked !== want) {
   await tb.log(`Links.png differs from docs/IDE/Images/Links.png (captured at ${ms()})`);

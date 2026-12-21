@@ -258,6 +258,11 @@ Class HostForm
         WebView.SubscribeDevToolsProtocolEvent EventName
     End Sub
 
+    ' Contract 50. A name not subscribed is no error, as a second subscribe is not.
+    Public Sub PageUnsubscribe(ByVal EventName As String)
+        WebView.UnsubscribeDevToolsProtocolEvent EventName
+    End Sub
+
     ' The window "maximized", "normal" or "minimized"; "" when done, else why not. The page
     ' hears of it as from the user (Form_Resize posts WINDOW-MAXIMIZED or WINDOW-NORMAL).
     Public Function SetWindowState(ByVal State As String) As String

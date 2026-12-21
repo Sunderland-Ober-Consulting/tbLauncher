@@ -101,7 +101,7 @@ Module IdeControl
             Exit Sub
         End If
         Select Case op
-            Case "cdp", "subscribe", "load"
+            Case "cdp", "subscribe", "unsubscribe", "load"
                 If Not ideReady Then
                     early.Add M
                     Exit Sub
@@ -137,7 +137,7 @@ Module IdeControl
                 If Not M.Find("params") Is Nothing Then
                     If M.Find("params").Kind <> jkObject Then Return "params is not an object"
                 End If
-            Case "subscribe"
+            Case "subscribe", "unsubscribe"
                 If Len(IdeOps.OpsField(M, "name")) = 0 Or Not IsText(M, "name") Then Return "name is missing, or no string"
             Case "window"
                 If Not IsText(M, "state") Then Return "state is missing, or no string"

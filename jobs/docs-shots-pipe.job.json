@@ -1,0 +1,30 @@
+{
+  "project": "launcher-re",
+  "job": "docs-shots-pipe",
+  "version": "0.19",
+  "params": { "only": ".", "stage": null, "docs": null, "launcher": "out\\launcher\\tblaunch64.exe", "nodeopts": "", "timeout": "" },
+  "env": { "NODE_NO_WARNINGS": "1", "NODE_OPTIONS": "{nodeopts}", "SHOT_TIME_OUT": "{timeout}",
+           "TB_PIPE_CLIENT": "{root}\\..\\tools\\tb-control.mjs" },
+  "logs": "../out/drover/docs-shots-pipe",
+  "needs": [ { "tree": ".." } ],
+  "resources": [
+    { "name": "tbdocs-office-host", "count": 1, "scope": "machine" },
+    { "name": "tb-addin-settings", "count": 1, "scope": "machine" }
+  ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-3",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    {
+      "name": "shoot_docs",
+      "cwd": "{docs}",
+      "run": ["node", "scripts/shoot_docs.mjs", "--drover", "--only", "{only}",
+              "--pipe-launcher", "{root}\\..\\{launcher}",
+              "--stage", "{root}\\..\\out\\docs-shots-pipe\\{stage}"],
+      "leave": 45
+    }
+  ]
+}

@@ -2202,3 +2202,19 @@ restore asked for before the title was set came out right, which is why the chec
 `ck-s6-real` took another picture from its second run on: the shipped IDE keeps a project's open folders and tabs in the user's registry
 (`ProjectState`, a value for each path), and opened the project with the folders open, so that the script had nothing to click and no row was selected.
 `s5/node-tb.mjs` removes its own project's value before and after a run, for a project under `out/` only. Runs before this left about 45 such values.
+
+## Contract 50: `unsubscribe` (2026-12-21, BETA 1063)
+
+Asked for by the docs session, which lets every protocol-event listener of its tools go through one helper that subscribes a name with its first
+listener and unsubscribes it with its last, over a DevTools port and the channel alike; approved by the owner on 2026-12-21.
+
+**How it is built.** `unsubscribe {name}` is IdeOps's, so a script has it too (`tb.unsubscribe`), and the channel queues it until the WebView2 is
+there, as `subscribe`. It is the WebView2 package's `UnsubscribeDevToolsProtocolEvent`, which does nothing for a name not subscribed, as its
+`SubscribeDevToolsProtocolEvent` does nothing for a name subscribed already: so neither is an error. The names `connectControl` subscribes at the
+start are not special. The client's `on(f)` returns a remover since the same day (no contract: the client is ours).
+
+**Checked** by the `ops` case of `experiments/webview-ide/control.mjs` (units `control-ops32`, `-ops64`, `control-as-ide`; J-3721): an event comes, stops
+once unsubscribed, comes again once subscribed again; a second unsubscribe and a name never subscribed answer null; no name is `badRequest`. That an
+unsubscribed event did not come is shown by an event of another kind raised after it, which did: none waits for silence.
+
+**Not checked:** `tb.unsubscribe` from a script (the same operation, reached through the runner's `call`).

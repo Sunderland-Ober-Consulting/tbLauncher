@@ -5,7 +5,7 @@
 ' {id, result} or {id, error} with PostWebMessageAsJson; tb's methods are promises over that. Nothing waits inside a
 ' WebView2 callback.
 '
-' The ops: cdp, subscribe, log, window and answerDialog are IdeOps.twin's, which the control channel has too; and
+' The ops: cdp, subscribe, unsubscribe, log, window and answerDialog are IdeOps.twin's, which the control channel has too; and
 '   readFile {path, encoding}   the file's text ("utf8") or bytes ("base64"); a relative path is against the
 '                               script's folder; only under the script's folder, --out and each --read
 '   writeFile {path, data, encoding}   makes or replaces the file (and its folders); a relative path is against
@@ -288,6 +288,7 @@ Module Runner
         b.Append "  const tb = {" & vbLf
         b.Append "    cdp: (method, params) => call('cdp', { method, params: params || {} })," & vbLf
         b.Append "    subscribe: (name) => call('subscribe', { name })," & vbLf
+        b.Append "    unsubscribe: (name) => call('unsubscribe', { name })," & vbLf
         b.Append "    readFile: (path, encoding) => call('readFile', { path, encoding: encoding || 'utf8' })," & vbLf
         b.Append "    writeFile: (path, data, encoding) => {" & vbLf
         b.Append "      if (typeof data !== 'string') return Promise.reject(new TypeError('writeFile: the data is a string (utf8 text, or base64 with ""base64""), not ' + typeof data));" & vbLf
