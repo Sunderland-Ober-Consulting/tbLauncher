@@ -139,7 +139,7 @@ Options:
   sets compiler.debugOptions and compiler.buildOptions to <s>, in place of the project's values (compile checks no
   licence; see build --help for LLVM)
 - --compile-timeout <s>
-  the limit on the compile, in seconds (default 10; alias --timeout)
+  the limit on the compile, in seconds (default 20; alias --timeout)
 - --harness <file>
   reads the phases' limits from the file (the docs repo's test/harness.json format, version 1 or 2; a missing or
   newer version, or an unknown key, is exit 2)

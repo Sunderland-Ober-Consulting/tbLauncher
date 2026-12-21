@@ -7,6 +7,13 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 51.0 (contract 51), 2026-12-21
+
+### Changed
+
+- A compile may take 20 seconds before tblaunch ends it, where it was 10, as the docs repo's tools allow. A compile that is
+  slow only because the machine is busy no longer fails. `--compile-timeout` still sets another limit.
+
 ## 50.0 (contract 50), 2026-12-21
 
 ### Added

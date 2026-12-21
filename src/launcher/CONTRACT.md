@@ -113,7 +113,7 @@ Compiles with no IDE. Source: `LaunchCmd.twin`, `Session.twin`.
 | `--json` | none | off | one line of JSON in place of the text (section 3) |
 | `--community` | none | off | PreInitialize is sent an empty licence key (section 6.2) |
 | `--no-compiler-trace` | none | off | version 17. PreInitialize's first field is 0 in place of 1: the compiler starts without TRACE-MODE, as up to version 16. Diagnostics come about 25 to 30 ms (about 5%) sooner on a small project, and a crash gives no `crashFiles` (section 6.1, step 7). `build` and `run` take it too |
-| `--compile-timeout` | seconds, decimals allowed | 10 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
+| `--compile-timeout` | seconds, decimals allowed | 20 | the compile wait (section 5, stage `compile`). `--timeout` is an alias. This and the other per-phase options, the variables and `--harness` are section 2.6 |
 | `--compiler-options` | string | none | sets `compiler.debugOptions` and `compiler.buildOptions` to the string, replacing the project's values (section 6.5). tbrun's option and spelling. `compile` takes it though it builds nothing, and checks no licence |
 | `--harness` | file | none | reads the shared harness file (section 2.6) |
 | `--package` | name | none | version 18. The package the project's samples or tests are of, named as the harness file names it: its entry in the file's `packageTimeouts` applies (section 2.6). Needs `--harness`. `build`, `run` and `--version` take it too |
@@ -459,7 +459,7 @@ Applies to `compile`, `build`, `run` and `--version` through one option table, `
   | Phase | Option | Variable | Default |
   |---|---|---|---|
   | `handshake`, `load`, `setup`, `licence` | none | none | 20, 20, 10, 10 |
-  | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` | 10 |
+  | `compile` | `--compile-timeout` | `TB_COMPILE_TIMEOUT` | 20 (10 before version 51) |
   | `build` | `--build-timeout` | `TB_BUILD_TIMEOUT` | 10 |
   | `compilerRun` | `--compiler-run-timeout` | `TB_COMPILER_RUN_TIMEOUT` | 10 |
   | `compilerRunQuiet` | `--compiler-run-quiet` | `TB_COMPILER_RUN_QUIET` | 8 |
@@ -740,7 +740,7 @@ and `Sources/Ide/IdeOps.twin`, which the runner shares.
   number. Its answer is `{"id", "result"}`, or `{"id", "error", "code"}`, `error` a text for people and `code` one of `badRequest`,
   `noSuchOp`, `failed`. Answers may come in another order than their requests. A request with no `id` is carried out and not
   answered. Unknown members are ignored. An event is `{"event", ...}`, with no `id`.
-- **The first line** is `{"event":"hello","contractVersion":50,"version":"50.0","mode":"ide","pid":n}`. `contractVersion` is the
+- **The first line** is `{"event":"hello","contractVersion":51,"version":"51.0","mode":"ide","pid":n}`. `contractVersion` is the
   channel's version too.
 
 | `op` | Members | Does |
@@ -886,7 +886,7 @@ It takes `--ide`, `--community`, `--no-compiler-trace`, `--no-cache-server`, `--
 **Lines.** As the control channel's (2.8): each way one JSON object a line, UTF-8, ended by a line feed; requests on standard input;
 answers and events on standard output. A request is `{"id", "op", ...}`, its answer `{"id", "result"}` or `{"id", "error", "code"}`. A
 request with no `id` is carried out and not answered. Unknown members are ignored. The first line is
-`{"event":"hello","contractVersion":50,"version":"50.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
+`{"event":"hello","contractVersion":51,"version":"51.0","mode":"serve","pid":n}`. Notes and failures of the program's own go to standard
 error.
 
 | `op` | Members | Does |
@@ -1089,7 +1089,7 @@ from that page, section 8 lists it.
 | handshake | `CreateProcessW` of the stub | its 42 handshake bytes on standard output | 20 s (10 s before version 31) | file | exit 2 | none |
 | load | the handshake (the root socket is connected next, where the clock starts; see Open) | the reply to AllProjectsLoaded on the root channel (PreInitialize, Initialize, LoadProject and its packages fall in it) | 20 s (10 s before version 24) | file | exit 2, "no answer from the compiler within 20 s" | none (R1 is never armed before this reply) |
 | setup | that reply | StartCompiler's reply (fs, language and debugger sockets, the file tree) | 10 s | file | exit 2 | R1: a crash line ends it, exit 4 |
-| compile | StartCompiler's reply | every source file (`.twin`, `.bas`, `.cls`: version 36; 3.2, `sources`) has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle. A project with no source file never finishes this stage | 10 s | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3; R5 (version 39): a frozen compiler ends it, exit 3 (2 for `run`) |
+| compile | StartCompiler's reply | every source file (`.twin`, `.bas`, `.cls`: version 36; 3.2, `sources`) has published diagnostics since the latest `compilationStarted` (id 1 after id 0 counts as id 0: version 26); then the settle. A project with no source file never finishes this stage | 20 s (10 s before version 51) | `--compile-timeout` (`--timeout`), `TB_COMPILE_TIMEOUT`, file | exit 3, or 4 if a crash line was seen | R1: a crash line ends it, exit 4; R3 (version 29): a compiler that gains CPU time with no progress ends it, exit 3; R5 (version 39): a frozen compiler ends it, exit 3 (2 for `run`) |
 | settle | the compile's end | every thread of the compiler's process waiting, then nothing it sent unread on any channel (`CompileDone.SettleNow`; looked at again every 5 ms, `IDLE_CHECK_MS`), and the reply to the `threads` request read, when the request was sent (version 27). When Windows gives no answer about the threads, 150 ms with no further publish (`SETTLE_MS`), as before version 25 | 10 s (`SETTLE_LIMIT_MS`) | fixed | the compile settles as it is, with a note (`the compile settled by its limit ...`); the rows are the latest of each file | R1, as compile |
 | licence | the compile ended with no errors and a build is asked for | root push 250 | 10 s | file | exit 5, no build asked for | R5 (version 39): a frozen compiler ends it, exit 5 (not for `--tests`) |
 | build | `doBuild` sent | the whole build: the doBuild reply or push 236 or, for a run, the Executing line; **and the waits below, which count against the same clock** | 10 s | `--build-timeout`, `TB_BUILD_TIMEOUT`, file | exit 5 | R1: a crash line ends the build's wait; the log decides (exit 5; 4 for `run`); R7 (version 38): an LLVM build with no progress event for 10 s (2 s in version 38) ends, exit 5; R5 (version 39): a frozen compiler ends the build's first wait, exit 5 (3 for a `run` with a success line and no Executing line) |
@@ -1340,7 +1340,17 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 50.
+A build that reports none is version 1. The newest is 51.
+
+### Version 51 (2026-12-21)
+
+The compile's limit is 20 s. Asked for by the owner on 2026-12-21 ("change the compile timeout to 20s across the board"), with
+the docs repo's `test/harness.json`, whose values the built-in defaults equal: compiles ran 1 to 2 s past 10 s on a busy machine. Changes from
+version 50:
+
+- **Changed**: the built-in default of `compile` (2.6, section 5) from 10 s to 20 s. A run given `--compile-timeout`, `TB_COMPILE_TIMEOUT` or
+  a harness file with its own value is unchanged.
+- **tblaunch is 51.0.** Nothing else changes.
 
 ### Version 50 (2026-12-21)
 

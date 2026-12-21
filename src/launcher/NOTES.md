@@ -2218,3 +2218,10 @@ once unsubscribed, comes again once subscribed again; a second unsubscribe and a
 unsubscribed event did not come is shown by an event of another kind raised after it, which did: none waits for silence.
 
 **Not checked:** `tb.unsubscribe` from a script (the same operation, reached through the runner's `call`).
+
+## Contract 51: the compile's limit is 20 s (2026-12-21)
+
+The owner moved the docs repo's `test/harness.json` `compile` from 10 to 20 s "across the board" (docs `46349026`, on `staging` from `68b2b3e0`):
+compiles ran 1 to 2 s past 10 s on a busy machine. The built-in defaults equal that file's values (2.6), so `Harness.DefaultMs` gives 20 s too, and
+`phase2/harness-file-check.mjs`'s `DEFAULTS` with it. The landing job's `rules` unit had `TB_COMPILE_TIMEOUT` 20 since 2026-12-20 for the same
+reason; that is the default now, and the override is gone. Nothing else moved: the other phases keep their limits.

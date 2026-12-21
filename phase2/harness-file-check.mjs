@@ -37,7 +37,7 @@ if (values.tblaunch) useTblaunch(path.resolve(values.tblaunch));
 const only = values.only ? new RegExp(values.only) : null;
 
 // The built-in defaults (contract 2.6), which equal the docs repo's file.
-const DEFAULTS = { handshake: 20, load: 20, setup: 10, compile: 10, licence: 10, build: 10, compilerRun: 10, compilerRunQuiet: 8, exeRun: 10 };
+const DEFAULTS = { handshake: 20, load: 20, setup: 10, compile: 20, licence: 10, build: 10, compilerRun: 10, compilerRunQuiet: 8, exeRun: 10 };
 const TIMEOUTS = { projectOpen: 10, ...DEFAULTS };
 const v1 = (extra = {}) => ({ version: 1, exclusions: {}, timeouts: { ...TIMEOUTS }, ...extra });
 const v2 = (pkgs, extra = {}) => ({ version: 2, exclusions: {}, timeouts: { ...TIMEOUTS }, ...(pkgs === undefined ? {} : { packageTimeouts: pkgs }), ...extra });
