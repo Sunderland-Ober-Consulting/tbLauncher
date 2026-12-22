@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 52.2 (contract 52), 2026-12-22
+
+### Changed
+
+- Through `ide --control`, a request costs less the larger it is: an 8 KB script given to `Runtime.evaluate` costs about
+  0.8 ms more than over a DevTools port, where it cost about 2 ms more. Results are unchanged.
+- A script's `tb.page.captureScreenshot` uses the docs repo's current comparison code. Its answers are unchanged: the
+  docs repo's new allowance for thin-line differences applies only to its own rules.
+
 ## 52.1 (contract 52), 2026-12-22
 
 ### Fixed

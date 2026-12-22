@@ -2275,3 +2275,36 @@ Checked: landing J-4036 26 of 26 (and J-4072 under Drover 0.25.0); `pipe-order` 
 (before, 5 of 14), the shipped IDE 1 of 9; webview-ide J-4055 102 of 106, its two failures (`ck-crash-tblaunch`'s Stop that a program did not obey, and
 `shots-pipe-tblaunch64`'s "the IDE never started running the project") passing alone again, 5 of 5 (`20261221-192928-44020-4327`). Start and Stop go on
 the debugger and root channels, which the split does not touch.
+
+## The pipe's cost to the page (2026-12-22, BETA 1063, tblaunch 52.1)
+
+`tbdocs-12`'s A/B had each `evaluate` about 2.5 ms dearer through the pipe than over the port. `experiments/control-pipe/cost-probe.mjs` (job
+`cost-probe`) times both ways in one `ide --control` IDE that has a port as well (`--remote-debugging-port=0` in the environment), on code-chapter's
+project, 200 rounds a unit, idle and under `system-load`, 32 and 64 bits; the job builds the checkout and runs the installed and new builds in turn
+(set `installed`: the installed alone). Medians in ms, J-4091 and J-4095 on 52.1:
+
+| | pipe | port |
+|---|---|---|
+| no page (`unsubscribe` of an unknown name) | 0.16-0.25 | |
+| `evaluate "1"` | 0.4-0.75 | the same |
+| an expression of 8 KB, no escapes | 1.8-2.3 | 0.5-0.85 |
+| 8 KB as page scripts are (a quote pair and a line feed a line) | 2.7 | 0.7 |
+| a result of 64 KB | 2.9-3.8 | 1.6-2.1 |
+
+- **The cost is by the byte, not by the call**, and mostly ours: a 64 KB name to `unsubscribe`, which never reaches the page, took 3 to 5.8 ms. The
+  parser read each character as `AscW(Mid$(s, i, 1))`, a string made per character, through a call with bounds checks; its escape path appended
+  character by character (`AppendUnit`, `ChrW$`), and `WriteQuoted`, which writes `cdp`'s `params` out again, read the same way.
+- **The change** (`Json.twin`): the parser and `WriteQuoted` read a byte copy of the string, the string scans inline, bounds checks off for
+  `JsonParser` and `WriteQuoted` (every read follows a check against `n`), and the escape path appends the runs between escapes. On the new build
+  (`20261222-194145-19440-7411`, idle32, the installed beside it): 8 KB with escapes 1.27 against 0.48 over the port (installed 2.72 against
+  0.70); without escapes 0.88 against 0.51 (1.88 against 0.63); a 64 KB name 1.70 (5.75). Results did not change: nothing in them is parsed.
+- **Left, by the byte:** parsing 8 KB of escapes about 0.55 ms (`opInEsc`); writing `params` out again and the rest about 0.6; 64 KB in about 1.7
+  (`Control.TakeLine` scans each byte in a loop of its own); a 64 KB result 0.8-1.2 ms more than over the port, unexplained (tblaunch only copies it;
+  WebView2's `CallDevToolsProtocolMethod`, or the client, not told apart). Passing `params`' own text instead of writing it out again would remove
+  the second part.
+- **The page's timers are not bunched by the pipe:** a 10 ms `setInterval` in the page, 3 s idle, then with calls without a pause through each way,
+  idle and under load: median 10.0, max 11-16 ms, none over 20, in every unit. `tbdocs-12`'s bunching was not that.
+- Under load the pipe's slowest calls reach 25-395 ms, the port's 2-50: the form's loop busy with something else.
+
+Checked: landing J-4117 26 of 26; `tests/codec` (beta-recheck's `b2-codec`, J-4135, the owner's yes for tbrun): canonical lines identical, JSON
+round trip 602 of 602, indented 602 and 21 edge cases byte-equal, 0 failures.

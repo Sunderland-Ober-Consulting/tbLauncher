@@ -136,8 +136,12 @@ End Class
 ' character in a string, a number as -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?, nothing but
 ' white space after the value. A \u escape is one UTF-16 code unit, so a surrogate pair written
 ' as two escapes becomes the pair; a lone surrogate is kept as it is.
+' Every read of u is at a position that was first checked against n, so the bounds checks are off: with them, and a call
+' per character, a string cost about 45 ns a character (experiments/control-pipe/cost-probe.mjs).
+[ArrayBoundsChecks(False)]
 Class JsonParser
     Private s As String
+    Private u() As Byte        ' s's UTF-16 code units, two bytes each: CharAt reads them with no string made per character
     Private p As Long
     Private n As Long
 
@@ -145,6 +149,7 @@ Class JsonParser
     Public Function ParseDocument(ByVal text As String) As JsonValue
         s = text
         n = Len(text)
+        If n > 0 Then u = text
         p = 1
         SkipWs
         Dim v As JsonValue = ParseValue(0)
@@ -158,7 +163,7 @@ Class JsonParser
     End Sub
 
     Private Function CharAt(ByVal i As Long) As Long
-        Return AscW(Mid$(s, i, 1)) And &HFFFF&
+        Return CLng(u(2 * i - 1)) * 256 Or u(2 * i - 2)
     End Function
 
     Private Sub SkipWs()
@@ -323,7 +328,7 @@ Class JsonParser
         Dim start As Long = p
         Dim c As Long
         Do While p <= n
-            c = CharAt(p)
+            c = CLng(u(2 * p - 1)) * 256 Or u(2 * p - 2)
             If c = 34 Then
                 Dim plain As String = Mid$(s, start, p - start)
                 p = p + 1
@@ -334,20 +339,22 @@ Class JsonParser
             p = p + 1
         Loop
         If p > n Then Fail "unterminated string"
-        ' an escape: continue into a buffer that starts with what was read so far
+        ' an escape: continue into a buffer that starts with what was read so far; the characters between two escapes go
+        ' in as one run
         Dim b As New JsonBuf
-        b.Append Mid$(s, start, p - start)
+        Dim runStart As Long = start
         Do While p <= n
-            c = CharAt(p)
+            c = CLng(u(2 * p - 1)) * 256 Or u(2 * p - 2)
             If c = 34 Then
+                If p > runStart Then b.Append Mid$(s, runStart, p - runStart)
                 p = p + 1
                 Return b.Value()
             End If
             If c < 32 Then Fail "control character in a string"
             If c <> 92 Then
-                b.AppendUnit c
                 p = p + 1
             Else
+                If p > runStart Then b.Append Mid$(s, runStart, p - runStart)
                 p = p + 1
                 If p > n Then Fail "unterminated string"
                 c = CharAt(p)
@@ -371,6 +378,7 @@ Class JsonParser
                         p = p - 1
                         Fail "bad escape"
                 End Select
+                runStart = p
             End If
         Loop
         Fail "unterminated string"
@@ -851,17 +859,21 @@ Failed:
     End Function
 
     ' The string literal JSON.stringify writes: " \ and the control characters escaped (\b \f \n \r
-    ' \t, else \u00xx), a lone surrogate as \udxxx, everything else as it is.
+    ' \t, else \u00xx), a lone surrogate as \udxxx, everything else as it is. Every read of u is at a
+    ' position checked against n.
+    [ArrayBoundsChecks(False)]
     Private Sub WriteQuoted(ByVal b As JsonBuf, ByVal s As String)
         Dim n As Long = Len(s)
         Dim i As Long
         Dim c As Long
         Dim c2 As Long
         Dim runStart As Long = 1
+        Dim u() As Byte        ' s's code units, read with no string made per character
+        If n > 0 Then u = s
         b.AppendUnit 34
         i = 1
         Do While i <= n
-            c = AscW(Mid$(s, i, 1)) And &HFFFF&
+            c = CLng(u(2 * i - 1)) * 256 Or u(2 * i - 2)
             If c < 32 Or c = 34 Or c = 92 Then
                 If i > runStart Then b.Append Mid$(s, runStart, i - runStart)
                 runStart = i + 1
@@ -885,7 +897,7 @@ Failed:
                 End Select
             ElseIf c >= &HD800& And c <= &HDFFF& Then
                 c2 = 0
-                If c <= &HDBFF& And i < n Then c2 = AscW(Mid$(s, i + 1, 1)) And &HFFFF&
+                If c <= &HDBFF& And i < n Then c2 = CLng(u(2 * i + 1)) * 256 Or u(2 * i)
                 If c2 >= &HDC00& And c2 <= &HDFFF& Then
                     i = i + 1
                 Else

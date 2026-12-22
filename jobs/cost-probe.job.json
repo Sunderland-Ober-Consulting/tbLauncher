@@ -1,0 +1,36 @@
+{
+  "project": "launcher-re",
+  "job": "cost-probe",
+  "version": "0.11",
+  "params": { "beta": "1063", "out": "out/cost-probe", "rounds": "200", "events": "docs" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/cost-probe",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"], "scope": "machine",
+      "version": "broker-hold-3", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "idle32", "plain": true, "cwd": "..", "after": ["build"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "idle32", "{root}\\..\\out\\launcher\\tblaunch.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "new-idle32", "plain": true, "cwd": "..", "after": ["idle32"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "new-idle32", "{jobdir}\\build\\launcher\\tblaunch.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "idle64", "plain": true, "cwd": "..", "after": ["new-idle32"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "idle64", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "new-idle64", "plain": true, "cwd": "..", "after": ["idle64"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "new-idle64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "load32", "plain": true, "cwd": "..", "after": ["new-idle64"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "load32", "{root}\\..\\out\\launcher\\tblaunch.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "new-load32", "plain": true, "cwd": "..", "after": ["load32"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "new-load32", "{jobdir}\\build\\launcher\\tblaunch.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "load64", "plain": true, "cwd": "..", "after": ["new-load32"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "load64", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--rounds", "{rounds}", "--events", "{events}"] },
+    { "name": "new-load64", "plain": true, "cwd": "..", "after": ["load64"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/cost-probe.mjs", "new-load64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--rounds", "{rounds}", "--events", "{events}"] }
+  ],
+  "sets": {
+    "installed": { "only": ["idle32", "idle64", "load32", "load64"] }
+  }
+}
