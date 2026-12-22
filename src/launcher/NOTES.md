@@ -2225,3 +2225,53 @@ The owner moved the docs repo's `test/harness.json` `compile` from 10 to 20 s "a
 compiles ran 1 to 2 s past 10 s on a busy machine. The built-in defaults equal that file's values (2.6), so `Harness.DefaultMs` gives 20 s too, and
 `phase2/harness-file-check.mjs`'s `DEFAULTS` with it. The landing job's `rules` unit had `TB_COMPILE_TIMEOUT` 20 since 2026-12-20 for the same
 reason; that is the default now, and the override is gone. Nothing else moved: the other phases keep their limits.
+
+## Contract 52: `tb-std.js` on the docs repo's modules, and `want` (2026-12-21)
+
+The plan and the owner's decisions are [plan/PLAN-tb-std-shared.md](../../plan/PLAN-tb-std-shared.md). `runner-bootstrap.js` and `tb-std.js` are
+resources in `Resources/RUNNER/` (`8e5b055b`); `tBLaunch.json` copies the docs repo's `shot-caption.mjs`, `shot-change.mjs`, `shot-settle.mjs` and
+`png-decode.mjs` there, and `Runner.twin`'s `WithShared` puts their texts in `tb-std.js`'s line `// @SHARED@` as `const SHARED = {...}` (each text
+`Fmt.JsonQuote`d, every `<` written `\u003c`). `tb-std.js` imports them once, at the first capture that settles, from blob: URLs in a page and data: URLs in
+Node, their relative imports rewritten. `tools/tb-std-source.mjs` makes the same text in Node for `tools/tb-control.mjs`, `s5/node-tb.mjs` and
+`wv-job.mjs bootstrap`: it reads a file as `RunnerResource` does and quotes as `JsonQuote` does, upper-case `\u00XX` included, where `JSON.stringify`
+writes lower case (the four modules hold no such character today). The names are `Runner.twin`'s `SHARED_MODULES`, read from the source.
+
+Checks: `tools/tb-std-source.test.mjs` (job `offline`, unit `tb-std-source`), 16 of 16: the text; `stable` with the result, log line and error text it
+had; `want` equal at once, within its noise at two equal, beyond it to the budget, a `want` that does not decode, one that is no string. Landing J-3999
+26 of 26; webview-ide J-3997 105 of 106, the one failure `shots-pipe-tblaunch64` (SignatureHelp; the section below), which runs no `tb-std.js`.
+
+## The relay's split on the language channel (2026-12-21, BETA 1063)
+
+**The fault.** shoot_docs's SignatureHelp failed through the pipe (`ide --control`) under `system-load`, and not over the port or on the shipped IDE:
+`jobs/pipe-order.job.json` (code-chapter only, J-4025 serial and J-4028 side by side): pipe 3 of 7 at 32 bits and 2 of 7 at 64, port 0 of 8, shipped 0 of
+7. The relay is the same in both tblaunch modes, and the edit (`didChangeV2`), `completion` and `foldingRange` share the language connection, which the
+relay streams in order. `experiments/control-pipe/order-probe.mjs` (job `order-probe`: SignatureHelp's step 20 times in one IDE, `--wire` and the page's
+own record; with and without the docs client's protocol events) failed 1 in 80, with no events subscribed, so not the events. In it the completion and
+its edit reached the compiler in **one read** (the same microsecond in the capture), and the compiler answered the completion first, against the old
+text (every symbol, about 1,550 items, in place of 1), then the edit. In every passing try the two arrived 0.2-0.9 ms apart, and the compiler answered
+the edit first, then a completion for the new text. Over the 80 tries: read together 11 times, completion first once; read apart 69 times, never.
+
+**The compiler's part, reproduced with no relay** (`experiments/control-pipe/compiler-race.mjs`, job `compiler-race`): `tblaunch ide --no-relay`, and a
+raw WebSocket client of ours on the compiler's language channel (the page's address and key, `lspSocket.webSocket.url`, never written) sends the page's
+completion for a new version and the `didChangeV2` that makes it, in one write or 20 ms apart, then puts the text back. Six runs (32 and 64 bits, idle
+and under load, two starting "apart"), 20 tries a mode each: one write, the completion answered first against the old text 6 times in 120; apart,
+never in 120. A run's first pair sent in one write failed in 4 of 4 runs; a first pair sent apart was right. The stock IDE meets it too on a busy
+machine: shoot_docs on the shipped IDE failed SignatureHelp once in `pipe-order`'s runs of 2026-12-21. The docs session's WIP.BugHunt.md has the lead
+("The IDE's requests to the compiler"); the narrowed condition and these counts are still to be sent to it (RESUME.md).
+
+**Why the pipe makes it likely.** The page sends the completion, then the edit from a `setTimeout(0)`, under a millisecond apart. The relay reads the
+page's connection on the form's loop (`Tcp.twin`, `WSAAsyncSelect`); when the loop is busy for a millisecond, both frames wait in the socket, and one read
+takes them. Through the pipe the loop also carries the DevTools calls that type the key, at that moment; over the port the browser carries them.
+
+**The fix** (`5f066804`): on the language channel, a page read that holds the end of a frame and more bytes after it is sent up to that end at once,
+and the rest `SPLIT_MS` (10 ms, `USER_TIMER_MINIMUM`) later, from `HostFiles.After "relay-split"` (`HostForm.TimerFired` calls `RelaySplitTick`). Bytes
+read while some are held go after them; the page's close sends them first; the compiler's close drops them. `FirstFrameEnd` reads where the first frame
+ends from the reader's state before the read, and changes nothing. The wire log and the event model read the bytes as they came, so a wire line keeps
+the read's time. It is a heuristic: a read of three frames with the completion second would still send it with its edit. **The cause, the loop's
+delay, is the forwarding thread's to remove** (deferred to 2027 by the owner): a thread of the relay's own that reads the page's language connection and
+sends at once, written as `Control.twin`'s threads are.
+
+Checked: landing J-4036 26 of 26 (and J-4072 under Drover 0.25.0); `pipe-order` on the build, two runs: SignatureHelp through the pipe 0 of 16 completed
+(before, 5 of 14), the shipped IDE 1 of 9; webview-ide J-4055 102 of 106, its two failures (`ck-crash-tblaunch`'s Stop that a program did not obey, and
+`shots-pipe-tblaunch64`'s "the IDE never started running the project") passing alone again, 5 of 5 (`20261221-192928-44020-4327`). Start and Stop go on
+the debugger and root channels, which the split does not touch.

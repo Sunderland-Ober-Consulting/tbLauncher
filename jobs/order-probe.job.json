@@ -1,0 +1,23 @@
+{
+  "project": "launcher-re",
+  "job": "order-probe",
+  "version": "0.11",
+  "params": { "beta": "1063", "out": "out/order-probe", "tries": "20" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/order-probe",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"], "scope": "machine",
+      "version": "broker-hold-3", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "pipe64-docs", "plain": true, "cwd": "..", "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/order-probe.mjs", "pipe64-docs", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--tries", "{tries}", "--events", "docs"] },
+    { "name": "pipe64-none", "plain": true, "cwd": "..", "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/order-probe.mjs", "pipe64-none", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--tries", "{tries}", "--events", "none"] },
+    { "name": "pipe32-docs", "plain": true, "cwd": "..", "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/order-probe.mjs", "pipe32-docs", "{root}\\..\\out\\launcher\\tblaunch.exe", "--tries", "{tries}", "--events", "docs"] },
+    { "name": "pipe32-none", "plain": true, "cwd": "..", "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/order-probe.mjs", "pipe32-none", "{root}\\..\\out\\launcher\\tblaunch.exe", "--tries", "{tries}", "--events", "none"] }
+  ]
+}

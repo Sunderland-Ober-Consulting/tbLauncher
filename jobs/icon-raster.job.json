@@ -1,7 +1,7 @@
 {
   "project": "launcher-re",
   "job": "icon-raster",
-  "version": "0.10",
+  "version": "0.25",
   "params": {"beta":"1063","out":"out/icon-raster","tblaunch":"{root}\\..\\out\\launcher\\tblaunch.exe"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WV_OUT":"{root}\\..\\{out}"},
   "logs": "../out/drover/icon-raster",

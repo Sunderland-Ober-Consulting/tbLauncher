@@ -7,6 +7,13 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 52.1 (contract 52), 2026-12-22
+
+### Fixed
+
+- Through `ide --control` on a busy machine, signature help and folding no longer come back for the text as it was
+  before an edit.
+
 ## 52.0 (contract 52), 2026-12-21
 
 ### Added

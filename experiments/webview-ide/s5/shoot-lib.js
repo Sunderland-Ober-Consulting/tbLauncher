@@ -7,7 +7,9 @@
 // and they are loaded from its scripts folder (a --read of every run, wv-job.mjs) by module-load.js: the noise rule, how
 // the captures settle, the clips and the unsteady regions; and the page's operations: input, frames, cut-outs, menus,
 // dialogs, the theme, the page's size, the panels, the Project Explorer, the editor's tabs and code, the tooltip, the build number a picture
-// shows, and the annotations.
+// shows, and the annotations; a PNG's pixels (png-decode.mjs); the page brought to a setup's start (shot-open.mjs), running and
+// debugging (shot-debug.mjs), and the shot recipes (shot-recipes.mjs), given our capture. Ours still: the capture, which judges
+// against the docs file; the dialogs' waits, which wait for answers; the recent lists' answers, which the docs repo's Node hook gives.
 // So this library gives a promise, which tb.require awaits.
 return (async () => {
 const dirs = [tb.script.replace(/[\\/][^\\/]*$/, ''), ...tb.readDirs].map((d) => d.replace(/\//g, '\\').replace(/\\+$/, ''));
@@ -33,7 +35,6 @@ const conn = {
     return Promise.race([value, late]);
   },
 };
-const OUTLINE = 1;
 // the page's operations, each on `conn`
 const on = (f) => (...args) => f(conn, ...args);
 const input = await shared('lib\\tb-input.mjs');
@@ -71,25 +72,27 @@ const code = await shared('lib\\shot-code.mjs');
 const [codePlace, caretOn, closeFindWidget, breakpointOn] = ['codePlace', 'caretOn', 'closeFindWidget', 'breakpointOn'].map((n) => on(code[n]));
 const tooltips = await shared('lib\\shot-tooltip.mjs');
 const [tooltipOn, tooltipOff] = ['tooltipOn', 'tooltipOff'].map((n) => on(tooltips[n]));
+// a PNG's pixels, from its bytes or its base64, or null for a kind it does not read
+const { decodePng } = await shared('lib\\png-decode.mjs');
+// the page brought to a setup's start (the page's defaults, the theme, the size), the debugging states, and the shot recipes
+const opening = await shared('lib\\shot-open.mjs');
+const debugging = await shared('lib\\shot-debug.mjs');
+const recipeKit = await shared('lib\\shot-recipes.mjs');
 // A dialog opened by its command, finished as our own dialogStill says; `run` takes the picture, and it is closed however that goes.
 const inDialog = (what, run) => menus.inDialog(conn, { ...what, settle: () => dialogStill() }, run);
-// shoot_docs's PAGE_DEFAULTS (docs repo scripts/shoot_docs.mjs, as of BETA 1052). Its recent lists, twinBASIC's and
-// VB6's, are the page's own (__tbRecents, __tbVb6Recents; setRecents): the docs repo's defaults hook answers them for
-// the shipped IDE (scripts/lib/tb-defaults.mjs, its wrapper of the host object), and this proxy answers the same calls
-// the same way for tblaunch's IDE, which has no such hook (under the shipped IDE the hook answers first). The title
-// bar shows the window maximized, as the host tells the page when it maximizes the window (the window is left alone).
-const PAGE_DEFAULTS = `(() => {
-  const blocked = new Set(["RemoveRecentsList"]);
-  window.__tbRecents = "";
-  window.__tbVb6Recents = "";
-  const FRONT_PAGE = "NEWFRONTPAGE";
+// The page's defaults are the docs repo's (shot-open.mjs, PAGE_DEFAULTS_JS), which leaves the recent lists, twinBASIC's
+// and VB6's, to its defaults hook (scripts/lib/tb-defaults.mjs, its wrapper of the host object): a Node module, which
+// no runner script loads, and which tblaunch's IDE does not have. This wrapper answers the same calls the same way, from
+// the page's own __tbRecents and __tbVb6Recents, which PAGE_DEFAULTS_JS empties; once a page. Under the shipped IDE
+// (s5/node-tb.mjs) the hook answers first.
+const HOST_RECENTS_JS = `(() => {
+  if (window.__lrRecentsProxied) return;
+  window.__lrRecentsProxied = true;
+  window.__tbRecents ??= "";
+  window.__tbVb6Recents ??= "";
   hostAppObject = new Proxy(hostAppObject, {
     get(target, key) {
-      if (blocked.has(key)) return async () => undefined;
       const member = Reflect.get(target, key);
-      if (key === "GetIDESetting" || key === "SaveIDESetting") {
-        return (...a) => (String(a[0]) === FRONT_PAGE ? Promise.resolve("") : member(...a));
-      }
       if (key === "ReadFileDataBase64") {
         return (...a) => {
           const file = String(a[0]);
@@ -103,34 +106,10 @@ const PAGE_DEFAULTS = `(() => {
       return member;
     },
   });
-  const differed = [];
-  for (const o of ideOptionsSchema) {
-    const now = JSON.stringify(liveIDEOptions[o.name]);
-    if (now !== JSON.stringify(o.default)) differed.push(o.name + " was " + now);
-    if (o.default === undefined) delete liveIDEOptions[o.name];
-    else liveIDEOptions[o.name] = structuredClone(o.default);
-  }
-  differed.push(...Object.keys(liveIDEOptions2).filter((k) => k !== "projectExplorerFileMode").map((k) => "panel option " + k));
-  liveIDEOptions2 = {};
-  syncDockPanelOptions();
-  if (Object.keys(customPanelLayouts).length) differed.push("custom panel layouts " + Object.keys(customPanelLayouts).join(","));
-  if (activePanelLayoutName !== "<DEFAULT>") differed.push("active panel layout " + JSON.stringify(activePanelLayoutName));
-  if (Object.keys(customKeyboardShortcutGroups).length) differed.push("keyboard groups " + Object.keys(customKeyboardShortcutGroups).join(","));
-  if (activeKeyboardShortcutGroupNames !== "") differed.push("active keyboard groups " + JSON.stringify(activeKeyboardShortcutGroupNames));
-  customPanelLayouts = {};
-  activePanelLayoutName = "<DEFAULT>";
-  customKeyboardShortcutGroups = {};
-  activeKeyboardShortcutGroupNames = "";
   window.HostGetVB6RecentProjects = (done) => done("");
-  window.HostGetRecentsList = (e) => {
-    e.classList.add("frontPageListViewLIST");
-    listviewFromArray(e, [], () => {});
-  };
-  if (!rootMenuMaximize?.classList.contains("isMaximized")) differed.push("the window was not maximized");
-  cefWindowChangeNotification("WINDOW-MAXIMIZED");
-  changedIdeOptions();
-  return JSON.stringify(differed);
 })()`;
+const PAGE_DEFAULTS = opening.PAGE_DEFAULTS_JS;
+const recentsOurs = () => tb.evaluate(HOST_RECENTS_JS);
 
 // A probe may take the captures itself (s6/settle-lib.js): setCapture(fn), called as fn(clip, options, plainCapture).
 let captureHook = null;
@@ -141,72 +120,6 @@ const capture = (clip, options = {}) => (captureHook ? captureHook(clip, options
 
 // a capture's bytes, which the docs repo's modules take, from its base64, which the page and tb.writeFile take
 const bytesOf = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-// A PNG's pixels, from its bytes or its base64, as RGBA bytes (8-bit grey, grey+alpha, RGB or RGBA, not interlaced), or null for any other kind.
-// Pure JS over DecompressionStream, so the runner and s5/node-tb.mjs decode alike.
-async function decodePng(file) {
-  const png = typeof file === 'string' ? bytesOf(file) : file;
-  const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);
-  let w = 0, h = 0, kind = -1, ok = false;
-  const idat = [];
-  for (let p = 8; p + 8 <= png.length; ) {
-    const len = dv.getUint32(p);
-    const type = String.fromCharCode(...png.subarray(p + 4, p + 8));
-    if (type === 'IHDR') {
-      w = dv.getUint32(p + 8);
-      h = dv.getUint32(p + 12);
-      kind = png[p + 17];
-      ok = png[p + 16] === 8 && png[p + 20] === 0 && [0, 2, 4, 6].includes(kind);
-    } else if (type === 'IDAT') idat.push(png.subarray(p + 8, p + 8 + len));
-    else if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  if (!ok) return null;
-  const raw = new Uint8Array(await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
-  const bpp = { 0: 1, 2: 3, 4: 2, 6: 4 }[kind];
-  const stride = w * bpp;
-  const px = new Uint8Array(stride * h);
-  for (let y = 0; y < h; y++) {
-    const f = raw[y * (stride + 1)];
-    const src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-    const row = px.subarray(y * stride, (y + 1) * stride);
-    const up = y ? px.subarray((y - 1) * stride, y * stride) : null;
-    for (let x = 0; x < stride; x++) {
-      const a = x >= bpp ? row[x - bpp] : 0;
-      const b = up ? up[x] : 0;
-      const c = up && x >= bpp ? up[x - bpp] : 0;
-      let v = src[x];
-      if (f === 1) v += a;
-      else if (f === 2) v += b;
-      else if (f === 3) v += (a + b) >> 1;
-      else if (f === 4) {
-        const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c);
-        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      row[x] = v;
-    }
-  }
-  // RGBA is as it stands, and RGB is copied with no array made per pixel: a capture of About has 1.8 million pixels,
-  // and the capture loop decodes one each time round (unsteady regions)
-  if (kind === 6) return { width: w, height: h, rgba: px };
-  const rgba = new Uint8Array(w * h * 4);
-  if (kind === 2) {
-    for (let i = 0, s = 0, d = 0; i < w * h; i++, s += 3, d += 4) {
-      rgba[d] = px[s];
-      rgba[d + 1] = px[s + 1];
-      rgba[d + 2] = px[s + 2];
-      rgba[d + 3] = 255;
-    }
-    return { width: w, height: h, rgba };
-  }
-  for (let i = 0; i < w * h; i++) {
-    const s = px.subarray(i * bpp, (i + 1) * bpp);
-    if (kind === 0) rgba.set([s[0], s[0], s[0], 255], i * 4);
-    else if (kind === 4) rgba.set([s[0], s[0], s[0], s[1]], i * 4);
-    else if (kind === 2) rgba.set([s[0], s[1], s[2], 255], i * 4);
-    else rgba.set(s, i * 4);
-  }
-  return { width: w, height: h, rgba };
-}
 // where in a capture of `clip` the page draws differently from frame to frame of its own accord: the docs repo's
 const unsteadyRects = (clip, unsteady) => rectsOf(conn, clip, unsteady);
 // The two "See your logo here!" boxes of the VIP Gold supporters on About and the splash, the last two of the logos:
@@ -315,60 +228,41 @@ async function plainCapture(clip, { away = null, keep = null, solid = null, want
   }
 }
 
-// The no-project setup's prepare (shoot_docs prepareNoProject), the dark theme.
+// The no-project setup's prepare (the docs repo's prepareNoProjectPage), the dark theme; the page's defaults that
+// differed. The New / Open dialog is finished, as our dialogStill says, before it is closed.
 async function prepareNoProject() {
   await fixPageSize();
   if (!(await waitModal('New / Open', { timeout: 60000 }))) throw new Error('the IDE showed no New / Open dialog');
   await dialogStill();
-  const differed = JSON.parse(await tb.evaluate(PAGE_DEFAULTS));
-  await closeModal('Cancel');
-  await ensureTheme('dark');
-  await parkMouse();
-  await frames();
-  return differed;
+  await recentsOurs();
+  return (await opening.prepareNoProjectPage(conn)).defaults;
 }
 
-// shoot_docs's shots, as { out, take(want) } with take returning capture's result.
-const linksShot = {
-  out: 'IDE/Images/Links.png',
+// shoot_docs's shots, as { out, take(want) } with take returning capture's result. The recipes are the docs repo's
+// (shot-recipes.mjs), whose shots are { out, setup, take({ c }) } and take their pictures with the capture they are
+// given, capture(c, name, clip, options): asOurs makes one of them ours, and the picture it captures is judged against
+// the `want` its take was given. Their dialog shots wait for the dialog to be still for a time, not for its answers,
+// so the dialog functions below stay ours (dialogStill, inDialog, dialogShot, settingsShot).
+let wantNow = null;
+const recipes = recipeKit.shotRecipes({
+  capture: (c, name, clip, options = {}) => capture(clip, { ...options, want: wantNow }),
+  report: (c, text) => tb.log(text),
+});
+const asOurs = (shot) => ({
+  ...shot,
   async take(want) {
-    await resetUi();
-    const bar = await rectOf('#rootStatusBar');
-    const icons = await rectOf('#findUsOnline');
-    if (!bar || !icons) throw new Error('the status bar has no community icons');
-    return capture(snapOut({ x: icons.x, y: bar.y, width: icons.width, height: bar.height }), { away: parkMouse, want });
-  },
-};
-// shoot_docs's menuShot: a menu as a cut-out, the bar item and its drop-down, and the submenu of `item` when given
-// (`subOnly`: the submenu alone). `before()` brings the IDE to the state the menu is shown in, after every menu is
-// closed, and `after()` takes it out of that state once the menu is closed.
-const menuShot = (name, top, item = null, { subOnly = false, before = null, after = null, out = null } = {}) => ({
-  out: out ?? `IDE/Menu/Images/${name}.png`,
-  async take(want) {
-    await resetUi();
+    wantNow = want;
     try {
-      if (before) await before();
-      const drop = await openMenu(top, { close: !before });
-      const title = await rectOf(`#${TOP[top]}`);
-      const sub = item ? await hoverItem(item) : null;
-      let area;
-      let keep;
-      if (subOnly) {
-        area = grow(sub, OUTLINE);
-        keep = ['#contextMenuSUB'];
-      } else {
-        const u = sub ? union(union(title, drop), sub) : union(title, drop);
-        // the outline is outside the sides and the bottom; the bar is above
-        area = { x: u.x - OUTLINE, y: u.y, width: u.width + 2 * OUTLINE, height: u.height + OUTLINE };
-        keep = [`#${TOP[top]}`, '#contextMenu', ...(sub ? ['#contextMenuSUB'] : [])];
-      }
-      return await capture(snapOut(area), { keep, want });
+      return await shot.take({ c: conn });
     } finally {
-      await closeMenus();
-      if (after) await after();
+      wantNow = null;
     }
   },
 });
+const OUTLINE = recipeKit.OUTLINE;
+const linksShot = asOurs(recipes.linksShot);
+// a menu as a cut-out (the docs repo's menuShot): `before` and `after` are called with the connection, which ours ignore
+const menuShot = (name, top, item = null, options = {}) => asOurs(recipes.menuShot(name, top, item, options));
 const menuBarShot = {
   out: 'IDE/Menu/Images/Menu.png',
   async take(want) {
@@ -389,17 +283,11 @@ const menuBarShot = {
 // ---- the sample project's panels (shoot_docs's glyphs setup)
 
 // The element matching `css` in the docked panel headed `title`.
-const inDocked = (title, css) => () => dockedRect(title, css);
+const inDocked = (title, css) => () => recipeKit.inDocked(title, css)(conn);
 // The icon in front of a Project Explorer row.
 const treeIcon = (text) => () => explorer.treeIcon(text)(conn);
 // The first element matching `css` that is drawn, as a rectangle.
-const shownRect = (css) =>
-  tb.evaluate(`(() => {
-  const e = [...document.querySelectorAll(${JSON.stringify(css)})].find((x) => x.getBoundingClientRect().width > 0);
-  if (!e) return null;
-  const r = e.getBoundingClientRect();
-  return { x: r.x, y: r.y, width: r.width, height: r.height };
-})()`);
+const shownRect = on(recipeKit.shownRect);
 
 // ---- annotated pictures (the primitives and their anchors: the docs repo's scripts/svgshot/annotate.mjs)
 
@@ -407,49 +295,11 @@ const shownRect = (css) =>
 const PE_ROW = (text) => ({ css: `${panelSel('PROJECT EXPLORER')} .itemNode`, text, own: true });
 // A point `dy` below the panel's top edge, `dx` from its left edge, where a label ends.
 const LEFT_OF = (panel, dy, dx = -30) => ({ of: panel, at: 'top-left', dx, dy });
-// shoot_docs's annotatedPanelShot: the panel (and the menu `open` shows, if any) on a plain ground of the colour of its
-// own body, the annotations drawn over, and the clip as large as they need.
-const annotatedPanelShot = (out, id, size, { open = null, annotate: primitives = [], before = null, after = null, away = true } = {}) => ({
-  out,
-  async take(want) {
-    await resetUi();
-    const sel = panelSel(id);
-    try {
-      const box = await floatPanel(id, { ...size, left: 280 });
-      if (before) await before();
-      // the body's colour, as the first of it and its ancestors that is not transparent
-      const ground = await tb.evaluate(`(() => {
-  // the Toolbox has no sectionBody: the panel's own then
-  const body = document.querySelector(${JSON.stringify(`${sel} .sectionBody`)}) ?? document.querySelector(${JSON.stringify(sel)});
-  for (let e = body; e; e = e.parentElement) {
-    const k = getComputedStyle(e).backgroundColor;
-    if (!/^rgba\\(.*, 0\\)$/.test(k) && k !== "transparent") return k;
-  }
-  return null;
-})()`);
-      if (!ground) throw new Error(`the ${id} panel has no background colour`);
-      if (open) await open();
-      const menu = open ? await rectOf('#contextMenu') : null;
-      // an empty submenu leaves a box of a few pixels in the page
-      const submenu = open && (await menuItems(true)).length ? await rectOf('#contextMenuSUB') : null;
-      let area = menu ? union(box, menu) : box;
-      if (submenu) area = union(area, submenu);
-      try {
-        const drawn = primitives.length ? (await annotate(primitives)).box : null;
-        area = grow(drawn ? union(area, drawn) : area, 8);
-        // the menus only when they are open: a closed one leaves its empty box in the page, which a kept one draws
-        const keep = [sel, ...(menu ? ['#contextMenu'] : []), ...(submenu ? ['#contextMenuSUB'] : []), `#${LAYER_ID}`];
-        return await capture(snapOut(area), { away: away ? parkMouse : null, keep, solid: ground, want });
-      } finally {
-        await unannotate();
-        await closeMenus();
-      }
-    } finally {
-      if (after) await after();
-      await unfloatPanel(id);
-    }
-  },
-});
+// The docs repo's annotatedPanelShot, as ours took it: the picture's path first. The panel (and the menu `open` shows)
+// on a plain ground of the colour of its own body, the annotations drawn over; `open`, `before` and `after` are called
+// with the connection.
+const annotatedPanelShot = (out, id, size, options = {}) =>
+  asOurs(recipes.annotatedPanelShot(out.replace(/^.*\//, '').replace(/\.png$/, ''), id, size, { ...options, out }));
 
 // The sample setup's prepare (shoot_docs's Lane.open waits for the compile, then prepareSample), the dark theme.
 // Returns the settled event and the page options that differed from their defaults.
@@ -464,76 +314,21 @@ const PROJECT_READY = `(() => { try {
 async function prepareSample() {
   const settled = await tb.waitFor('settled', { since: 0, timeout: 60000 });
   if (!(await waitFor(() => tb.evaluate(PROJECT_READY), { timeout: 60000, interval: 100 }))) throw new Error('no project became ready within 60 s');
-  const differed = JSON.parse(await tb.evaluate(PAGE_DEFAULTS));
-  // the Project Explorer starts in the file view whatever the IDE saved (in the page only)
-  await tb.evaluate('switchToProjectExplorerFileMode()');
-  await ensureTheme('dark');
-  await fixPageSize();
-  await parkMouse();
+  await recentsOurs();
+  // the docs repo's prepareSamplePage: the defaults, the Project Explorer's file view, the theme, the size, the mouse parked
+  const differed = (await opening.prepareSamplePage(conn)).defaults;
   return { settled, differed };
 }
 
-// An icon clipped to its element's box: `find()` returns the rectangle.
-const glyphShot = (name, find, { prepare = null, restore = null, away = true } = {}) => ({
-  out: `IDE/Images/${name}.png`,
-  async take(want) {
-    await resetUi();
-    try {
-      if (prepare) await prepare();
-      const r = await find();
-      if (!r) throw new Error(`no element for the ${name} icon`);
-      return await capture(snapOut(r), { away: away ? parkMouse : null, want });
-    } finally {
-      if (restore) await restore();
-    }
-  },
-});
-// The icon of an entry of the Add submenu (Sources > right click > Add), the mouse left on Add.
-const addMenuIcon = (name, text) =>
-  glyphShot(
-    name,
-    () =>
-      tb.evaluate(`(() => {
-  const row = [...document.querySelectorAll("#contextMenuSUB > .contextMenuItem")].find((e) => e.innerText.trim().startsWith(${JSON.stringify(text)}));
-  const e = row?.querySelector(".contextMenuItemIcon");
-  if (!e) return null;
-  const r = e.getBoundingClientRect();
-  return { x: r.x, y: r.y, width: r.width, height: r.height };
-})()`),
-    {
-      away: false,
-      async prepare() {
-        await peOpen('Sources', true);
-        await peRightClick('Sources');
-        await hoverItem('Add');
-      },
-      restore: closeMenus,
-    },
-  );
-const sourcesOpen = () => peOpen('Sources', true);
-const glyphShots = () => [
-  glyphShot('Settings', inDocked('PROJECT EXPLORER', '[title="Project Settings"]')),
-  glyphShot('Toggle', inDocked('PROJECT EXPLORER', '[title^="Toggle file view"]')),
-  glyphShot('Add', inDocked('PROJECT EXPLORER', '[title="Add..."]')),
-  glyphShot('Folder', treeIcon('Sources'), { prepare: sourcesOpen }),
-  glyphShot('File-Green', treeIcon('CHANGELOG.md'), { prepare: sourcesOpen }),
-  glyphShot('tB-Green', treeIcon('frmMain.tbform'), { prepare: sourcesOpen }),
-  glyphShot('tB-Red', treeIcon('MainModule.twin'), { prepare: sourcesOpen }),
-  addMenuIcon('tB-Blue', 'Add Module (.BAS)'),
-  addMenuIcon('tB-Orange', 'Add Class (.CLS)'),
-  glyphShot('DebugConsole_AutoScroll', inDocked('DEBUG CONSOLE', '[title="Auto Scroll"]')),
-  glyphShot('DebugConsole_Clear', inDocked('DEBUG CONSOLE', '[title="Clear Debug Console"]')),
-  glyphShot('DebugConsole_Options', inDocked('DEBUG CONSOLE', '.ellipsesIcon2')),
-  glyphShot('DebugConsole_Input', inDocked('DEBUG CONSOLE', '.debugConsoleEntryMarker')),
-  glyphShot('Clear', () => shownRect(`${panelSel('WATCHES')} [title="Clear Watches"]`), {
-    prepare: () => floatPanel('WATCHES', { width: 300, height: 76 }),
-    restore: () => unfloatPanel('WATCHES'),
-  }),
-];
+// An icon clipped to its element's box (the docs repo's glyphShot): `find`, `prepare` and `restore` are called with
+// the connection.
+const glyphShot = (name, find, options = {}) => asOurs(recipes.glyphShot(name, find, options));
+// the glyphs setup's icons, the docs repo's
+const glyphShots = () => recipes.glyphShots.map(asOurs);
 
 // ---- the code editor (shoot_docs's code-chapter setup)
 
-const CHAPTER_FILE = (name) => `/FeatureTour/Sources/${name}`;
+const { CHAPTER_FILE } = debugging;
 // The chapter's files open as tabs, in this order, and no other tab; with `layout`, the default layout first.
 async function chapterTabs(names, { layout = true } = {}) {
   await resetUi();
@@ -773,10 +568,9 @@ async function tooltipShotTake(sel, want) {
 const DEMO_FILE = '/Inventory/Sources/Inventory.twin';
 async function prepareProject() {
   const settled = await tb.waitFor('settled', { since: 0, timeout: 60000 });
-  await openFile(DEMO_FILE, { line: 1, column: 1 });
-  const differed = JSON.parse(await tb.evaluate(PAGE_DEFAULTS));
-  await ensureTheme('dark');
-  await fixPageSize();
+  await recentsOurs();
+  // the docs repo's prepareProjectPage: the file open at its first line, the defaults, the theme, the size
+  const differed = (await opening.prepareProjectPage(conn, DEMO_FILE)).defaults;
   return { settled, differed };
 }
 
@@ -826,84 +620,21 @@ const settingsShot = (out, { command: id = 'tbProject_ShowSettings', prepare = n
 
 // ---- running and debugging (shoot_docs's debugging setup: the code chapter's project with test/shots/debugging)
 
-const LOOP_LINE = 'subtotal = subtotal + items(i).Quantity * price';
-const codeExecuting = () => tb.evaluate('!!context.codeExecuting?.value');
-const isPaused = () => tb.evaluate('!!context.atBreakpoint?.value');
-const removePointer = () => tb.evaluate('document.getElementById("tbShotPointer")?.remove()');
+// The docs repo's (shot-debug.mjs): running, pausing and the DEBUG CONSOLE, and the states the Debug and Run menus are
+// shown in.
+const { LOOP_LINE } = debugging;
 // A function key pressed and released as a keyboard does (tb-operate.mjs's pressKey, for F1 to F12 only).
 const pressFKey = (name) => pressKey(name);
-// The value a panel's tree shows for the row at `names` (from the top), or null.
-const treeValue = (panel, names) =>
-  tb.evaluate(`(() => {
-  let f = ${panel}.tree.rootFolder;
-  for (const n of ${JSON.stringify(names)}) f = f && Object.values(f.entries || {}).find((e) => e.name === n);
-  return f ? ((f.customRenderData || {}).value ?? null) : null;
-})()`);
-// The DEBUG CONSOLE emptied with its own button.
-async function clearConsole() {
-  if (await tb.evaluate('debugConsoleContent.dataNodes.length === 0')) return;
-  const clear = await rectOf('[title="Clear Debug Console"]');
-  if (!clear) throw new Error('the DEBUG CONSOLE has no Clear button');
-  await clickAt(clear.x + clear.width / 2, clear.y + clear.height / 2);
-  if (!(await waitFor(() => tb.evaluate('debugConsoleContent.dataNodes.length === 0'), { timeout: 5000 }))) throw new Error('the DEBUG CONSOLE was not cleared');
-  await parkMouse();
-}
-// Nothing running, no breakpoint, no watch, no tab, the default layout and an empty console.
-async function debugReset() {
-  await resetUi();
-  await removePointer();
-  for (let i = 0; i < 3 && (await codeExecuting()); i++) {
-    await command('tbDebug_Stop');
-    await waitFor(async () => !(await codeExecuting()), { timeout: 15000, interval: 100 });
-  }
-  if (await codeExecuting()) throw new Error('the program would not end');
-  await command('tbDebug_BreakpointsClear');
-  await command('tbWatches_Clear');
-  await closeTabs([], { discard: true });
-  await defaultLayout();
-  await clearConsole();
-  await frames();
-}
-async function startRun() {
-  await command('tbDebug_StartOrContinue');
-  if (!(await waitFor(() => codeExecuting(), { timeout: 60000, interval: 100 }))) throw new Error('the IDE never started running the project');
-  await frames();
-}
-async function waitStop(test, what) {
-  const ok = await waitFor(async () => (await isPaused()) && (await test()), { timeout: 60000, interval: 150 });
-  if (!ok) throw new Error(`the program did not stop ${what}`);
-  await frames();
-}
-// Main run with a breakpoint on Total's loop line, stopped there on the loop's first pass (i = 0); Inventory open.
-async function pausedInTotal() {
-  await openFile(CHAPTER_FILE('Inventory.twin'));
-  await breakpointOn(LOOP_LINE);
-  await clearConsole();
-  await startRun();
-  await waitStop(async () => (await treeValue('variablesPanel', ['Locals', 'i'])) === '0', 'at the breakpoint in Total');
-  // the panels fill in turn: wait for the call stack's two frames
-  const frames2 = await waitFor(
-    () => tb.evaluate('Object.values(liveStackTraceInfo).some((t) => Object.values(t || {}).filter((f) => f && f.name).length >= 2)'),
-    { timeout: 10000, interval: 100 },
-  );
-  if (!frames2) throw new Error('the Call Stack never showed Total and Main');
-}
-// The Debug menu's state: Total paused, the caret in the code; the Run menu's: Checks' WaitAWhile run with F6.
-async function pausedForMenu() {
-  await debugReset();
-  await pausedInTotal();
-  const top = (await codePlace('Public Function Total')).line;
-  await caretOn(LOOP_LINE, { offset: 4, top });
-  if (!(await tb.evaluate('editor.hasTextFocus()'))) throw new Error('the code editor does not have the focus');
-}
-async function runningForMenu() {
-  await debugReset();
-  await openFile(CHAPTER_FILE('Checks.twin'));
-  await caretOn('started = Timer', { offset: 4 });
-  await command('tbDebug_RunOrPreview');
-  if (!(await waitFor(() => codeExecuting(), { timeout: 30000, interval: 100 }))) throw new Error('F6 never started WaitAWhile');
-  await frames();
-}
+const [codeExecuting, isPaused, startRun, stopRun, consoleText, clearConsole, consoleRun, fixTimeTaken, debugReset, addWatch] = [
+  'codeExecuting', 'isPaused', 'startRun', 'stopRun', 'consoleText', 'clearConsole', 'consoleRun', 'fixTimeTaken', 'debugReset', 'addWatch',
+].map((n) => on(debugging[n]));
+// the panel's tree value at `names`; waitStop's `test` and `what`; pausedInTotal's { pass, also, before }
+const treeValue = on(debugging.treeValue);
+const waitStop = on(debugging.waitStop);
+const pausedInTotal = on(debugging.pausedInTotal);
+// as menuShot's `before`, which is called with the connection: these take nothing of their own
+const pausedForMenu = () => debugging.pausedForMenu(conn);
+const runningForMenu = () => debugging.runningForMenu(conn);
 
 const themedOut = (out, theme) => (theme === 'dark' ? out : out.replace(/\.png$/, '.light.png'));
 
@@ -941,5 +672,5 @@ async function shootAll(shots, docs, { prefix = '' } = {}) {
   return differ;
 }
 
-return { IDE_SIZE, SCALE, TOP, snapOut, union, grow, quiet, frames, rectOf, mouseMove, parkMouse, clickAt, pressEscape, menuItems, closeMenus, menuOpened, openMenu, hoverItem, modals, waitModal, closeModal, resetUi, pageIsDark, ensureTheme, fixPageSize, PAGE_DEFAULTS, cutoutOn, cutoutOff, capture, setCapture, decodePng, unsteadyRects, VIP_GOLD_SPARES, DOCS_NOISE, command, inDocked, treeIcon, shownRect, panelSel, panelCommand, undock, floatPanel, unfloatPanel, peNode, peFind, peOpen, peRightClick, afterReveal, openFile, setCursor, codePlace, caretOn, editorTabs, closeTabs, closeFindWidget, defaultLayout, CHAPTER_FILE, chapterTabs, focusCode, atSize, toolbarRect, editorPanelRect, buildConfiguration, codeLines, SAMPLE_FILE, TOP_MODAL, dialogStill, dialogBackgrounds, dialogShot, inDialog, tooltipOn, tooltipOff, tooltipShotTake, DEMO_FILE, prepareProject, settingPart, nameUserAsUserIn, nameUserAsUser, LIBRARY_REFERENCES, referencesAnswered, settingsShot, LOOP_LINE, codeExecuting, isPaused, pressFKey, treeValue, clearConsole, debugReset, waitForEditAnswer, breakpointOn, startRun, waitStop, pausedInTotal, pausedForMenu, runningForMenu, prepareNoProject, prepareSample, linksShot, menuShot, menuBarShot, glyphShot, glyphShots, annotate, unannotate, PE_ROW, LEFT_OF, annotatedPanelShot, themedOut, shootAll };
+return { IDE_SIZE, SCALE, TOP, snapOut, union, grow, quiet, frames, rectOf, mouseMove, parkMouse, clickAt, pressEscape, menuItems, closeMenus, menuOpened, openMenu, hoverItem, modals, waitModal, closeModal, resetUi, pageIsDark, ensureTheme, fixPageSize, PAGE_DEFAULTS, cutoutOn, cutoutOff, capture, setCapture, decodePng, unsteadyRects, VIP_GOLD_SPARES, DOCS_NOISE, command, inDocked, treeIcon, shownRect, panelSel, panelCommand, undock, floatPanel, unfloatPanel, peNode, peFind, peOpen, peRightClick, afterReveal, openFile, setCursor, codePlace, caretOn, editorTabs, closeTabs, closeFindWidget, defaultLayout, CHAPTER_FILE, chapterTabs, focusCode, atSize, toolbarRect, editorPanelRect, buildConfiguration, codeLines, SAMPLE_FILE, TOP_MODAL, dialogStill, dialogBackgrounds, dialogShot, inDialog, tooltipOn, tooltipOff, tooltipShotTake, DEMO_FILE, prepareProject, settingPart, nameUserAsUserIn, nameUserAsUser, LIBRARY_REFERENCES, referencesAnswered, settingsShot, LOOP_LINE, codeExecuting, isPaused, pressFKey, treeValue, clearConsole, debugReset, waitForEditAnswer, breakpointOn, startRun, stopRun, consoleText, consoleRun, fixTimeTaken, addWatch, waitStop, pausedInTotal, pausedForMenu, runningForMenu, prepareNoProject, prepareSample, linksShot, menuShot, menuBarShot, glyphShot, glyphShots, annotate, unannotate, PE_ROW, LEFT_OF, annotatedPanelShot, themedOut, shootAll };
 })();

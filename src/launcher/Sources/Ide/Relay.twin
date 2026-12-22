@@ -8,7 +8,13 @@
 ' and server frames are not masked.
 '
 ' Page to compiler, bytes stream through as they come. On root a frame reader notes each message's opcode and id,
-' to know Initialize's. Compiler to page, bytes are held until a frame is whole and then sent on, so that a frame
+' to know Initialize's. One exception, on the language channel: a read that holds the end of a frame and more bytes
+' after it is sent up to that end at once, and the rest SPLIT_MS later (with whatever comes meanwhile), so that the
+' compiler never reads two of the page's frames as one. Two frames the page sent apart can come to the relay in one read
+' when the form's loop was busy, and the compiler answers a completion against the text it has when the edit that makes
+' the completion's version comes in the same read; in a later read, it waits for it (RESUME.md, the pipe's
+' request-before-edit lead). The wire log and the event model read the bytes as they came, so a wire line has the read's
+' time, not the later send's. Compiler to page, bytes are held until a frame is whole and then sent on, so that a frame
 ' can be changed: the ports now, later a script's reply taken out. A frame longer than HOLD_MAX streams through
 ' unheld.
 '
@@ -45,7 +51,9 @@ Module Relay
     Private Const PAGE_JOIN_MAX As Long = 65536   ' a page message longer than this is not decoded (JoinClient)
     Private Const YIELD_MS As Long = 50         ' TcpSetYield: timers still tick while a package upload streams
     Private Const CH_ROOT As Long = 0
+    Private Const CH_LANGUAGE As Long = 3
     Private Const CH_COUNT As Long = 6          ' root, then the Initialize reply's order: fs, debugger, language, formImage, liveBackup
+    Private Const SPLIT_MS As Long = 10         ' how long the bytes after a frame's end wait on the language channel (USER_TIMER_MINIMUM)
     Private Const ZERO_KEY As String = "00000000-0000-0000-0000-000000000000"
     Private Const RL_CREATE_ALWAYS As Long = 2
     Private Const RL_FILE_ATTRIBUTE_NORMAL As Long = &H80
@@ -78,6 +86,10 @@ Module Relay
         Pb() As Byte
         Pn As Long
         PCap As Long
+        ' page to compiler, language channel: the bytes after a frame's end, held for SPLIT_MS (RelaySplitTick)
+        Db() As Byte
+        Dn As Long
+        DCap As Long
         ' page to compiler: the reader
         CHttp As Boolean            ' still in the upgrade request
         CHead() As Byte
@@ -132,6 +144,7 @@ Module Relay
     Private lisRelay(0 To TCP_MAX_SOCK - 1) As Long
     Private lisChan(0 To TCP_MAX_SOCK - 1) As Long
     Private started As Boolean
+    Private splitPending As Boolean   ' a "relay-split" timer is set
     Private wireH As LongPtr
     Private wireSocks As Long
     Private qpcFreq As LongLong
@@ -353,7 +366,23 @@ Module Relay
         On Error GoTo Failed
         conns(k).BytesIn += Length
         If conns(k).UpLive Then
-            TcpSend conns(k).UpId, Data, 0, Length
+            If conns(k).Dn > 0 Then
+                ' bytes are held back: these go after them
+                Append conns(k).Db, conns(k).Dn, conns(k).DCap, Data, 0, Length
+            Else
+                Dim cut As Long = -1
+                If conns(k).Channel = CH_LANGUAGE Then cut = FirstFrameEnd(k, Data, Length)
+                If cut > 0 And cut < Length Then
+                    TcpSend conns(k).UpId, Data, 0, cut
+                    Append conns(k).Db, conns(k).Dn, conns(k).DCap, Data, cut, Length - cut
+                    If Not splitPending Then
+                        splitPending = True
+                        HostFiles.After SPLIT_MS, "relay-split"
+                    End If
+                Else
+                    TcpSend conns(k).UpId, Data, 0, Length
+                End If
+            End If
         ElseIf Not conns(k).UpGone Then
             Append conns(k).Pb, conns(k).Pn, conns(k).PCap, Data, 0, Length
         End If
@@ -404,6 +433,8 @@ Module Relay
         UnmapConn Id
         conns(k).PageGone = True
         If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the page's end failed (" & Why & ")"
+        ' what is held back goes before the close (TcpClose sends its queue first)
+        If conns(k).Dn > 0 Then SendHeld k
         If Not conns(k).UpGone Then TcpClose conns(k).UpId
         Finish k
         Exit Sub
@@ -418,6 +449,7 @@ Module Relay
         UnmapConn Id
         conns(k).UpGone = True
         conns(k).UpLive = False
+        conns(k).Dn = 0
         If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the compiler's end failed (" & Why & ")"
         If Not conns(k).PageGone Then
             ' a frame the compiler left unfinished goes on as it is, and the page sees the close after it
@@ -470,6 +502,84 @@ Module Relay
         Dim blank As RlConn
         conns(k) = blank
     End Sub
+
+    ' The "relay-split" timer (HostForm.TimerFired): every connection's held-back bytes go to the compiler.
+    Public Sub RelaySplitTick()
+        splitPending = False
+        Dim k As Long
+        For k = 0 To connCount - 1
+            If conns(k).InUse And conns(k).Dn > 0 Then SendHeld k
+        Next
+    End Sub
+
+    ' Connection K's held-back bytes to the compiler, when its end is open (else they go nowhere), and the buffer emptied.
+    Private Sub SendHeld(ByVal k As Long)
+        On Error GoTo Failed
+        If conns(k).UpLive And Not conns(k).UpGone Then TcpSend conns(k).UpId, conns(k).Db, 0, conns(k).Dn
+        conns(k).Dn = 0
+        If conns(k).DCap > SHRINK_ABOVE Then
+            Erase conns(k).Db
+            conns(k).DCap = 0
+        End If
+        Exit Sub
+    Failed:
+        Abort k, "page to compiler, held bytes"
+    End Sub
+
+    ' Where in Data the first of the page's frames that ends in it ends (the offset just past it), read from the state
+    ' the reader (ReadClient) is in before Data; -1 when none ends in it, or while the upgrade request is still coming.
+    ' It changes nothing: ReadClient reads the same bytes after.
+    Private Function FirstFrameEnd(ByVal k As Long, ByRef Data() As Byte, ByVal Length As Long) As Long
+        Dim hb(0 To 13) As Byte
+        Dim hn As Long
+        Dim hneed As Long
+        Dim inPay As Boolean
+        Dim togo As LongLong
+        Dim plen As LongLong
+        Dim p As Long
+        Dim i As Long
+        If conns(k).CHttp Then Return -1
+        hn = conns(k).Hn
+        For i = 0 To hn - 1
+            hb(i) = conns(k).Hb(i)
+        Next
+        hneed = conns(k).HNeed
+        inPay = conns(k).InPayload
+        togo = conns(k).Togo
+        Do While p < Length
+            If inPay Then
+                If CLngLng(Length - p) < togo Then Return -1
+                Return p + CLng(togo)
+            End If
+            hb(hn) = Data(p)
+            hn += 1
+            p += 1
+            If hn = 2 Then
+                hneed = 2
+                Select Case hb(1) And 127
+                    Case 126: hneed += 2
+                    Case 127: hneed += 8
+                End Select
+                If (hb(1) And 128) <> 0 Then hneed += 4
+            End If
+            If hn >= 2 And hn = hneed Then
+                plen = hb(1) And 127
+                If plen = 126 Then
+                    plen = CLngLng(hb(2)) * 256 + hb(3)
+                ElseIf plen = 127 Then
+                    plen = 0
+                    For i = 2 To 9
+                        plen = plen * 256 + hb(i)
+                    Next
+                End If
+                If plen = 0 Then Return p
+                hn = 0
+                inPay = True
+                togo = plen
+            End If
+        Loop
+        Return -1
+    End Function
 
     ' An error Tcp caught in a handler (each handler here closes its connection on an error first) or in its dispatch.
     Private Sub RelayFault(ByVal Why As String)

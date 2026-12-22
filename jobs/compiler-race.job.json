@@ -1,0 +1,27 @@
+{
+  "project": "launcher-re",
+  "job": "compiler-race",
+  "version": "0.11",
+  "params": { "beta": "1063", "out": "out/compiler-race", "tries": "20" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/compiler-race",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"], "scope": "machine",
+      "version": "broker-hold-3", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "race64", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/control-pipe/compiler-race.mjs", "race64", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--tries", "{tries}"] },
+    { "name": "race32", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/control-pipe/compiler-race.mjs", "race32", "{root}\\..\\out\\launcher\\tblaunch.exe", "--tries", "{tries}"] },
+    { "name": "race64-load", "plain": true, "cwd": "..", "holds": ["system-load"], "after": [{ "name": "race64", "ended": true }],
+      "run": ["node", "experiments/control-pipe/compiler-race.mjs", "race64-load", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--tries", "{tries}"] },
+    { "name": "race32-load", "plain": true, "cwd": "..", "holds": ["system-load"], "after": [{ "name": "race32", "ended": true }],
+      "run": ["node", "experiments/control-pipe/compiler-race.mjs", "race32-load", "{root}\\..\\out\\launcher\\tblaunch.exe", "--tries", "{tries}"] },
+    { "name": "apart-first64", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/control-pipe/compiler-race.mjs", "apart-first64", "{root}\\..\\out\\launcher\\tblaunch64.exe", "--tries", "{tries}", "--first", "apart"] },
+    { "name": "apart-first32", "plain": true, "cwd": "..",
+      "run": ["node", "experiments/control-pipe/compiler-race.mjs", "apart-first32", "{root}\\..\\out\\launcher\\tblaunch.exe", "--tries", "{tries}", "--first", "apart"] }
+  ]
+}
