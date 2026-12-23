@@ -960,6 +960,7 @@ error.
 | `busy` | another request is being carried out |
 | `notOpen` | no project is open, or its compiler has ended |
 | `noSuchFile` | `edit`: a file that is neither one of the project's `sources` nor one of its form files. None of the request's edits is sent |
+| `noText` | `edit` (version 55): the compiler has no text for a file, which is a linked file that cannot be read (2.7; its compile row is TB5261). None of the request's edits is sent, and the project stays open. Put the file back and `open` again. Version 54 gave a result with `exit` 2 and ended the compiler |
 | `closed` | a `close` or `quit` ended the request |
 
 | `event` | Members | When |
@@ -1352,7 +1353,17 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 54.
+A build that reports none is version 1. The newest is 55.
+
+### Version 55 (2026-12-23)
+
+`serve` and a linked file that cannot be read. Chosen by the owner on 2026-12-23, when the checks of linked files showed
+what version 54 did. Changes from version 54:
+
+- **Changed** (section 2.10): an `edit` that names a linked file the compiler has no text for is answered with the new
+  error `noText`. None of the request's edits is sent, and the project stays open. Version 54 answered with a result of
+  `exit` 2, `the compiler could not give the text of <file>`, and ended the compiler, though 2 is no `exit` of `edit`.
+- **tblaunch is 55.0**, and `contractVersion` is 55. No option and no limit changes.
 
 ### Version 54 (2026-12-23)
 

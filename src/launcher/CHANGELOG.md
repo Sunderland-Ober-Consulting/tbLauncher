@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 55.0 (contract 55), 2026-12-23
+
+### Changed
+
+- `tblaunch serve`: an `edit` of a linked file that cannot be read on disk is refused with the error `noText`. None of
+  the request's edits is sent and the project stays open. Before, the answer was a result with exit 2 and the compiler
+  was ended.
+
 ## 54.1 (contract 54), 2026-12-23
 
 ### Fixed

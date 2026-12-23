@@ -202,7 +202,7 @@ async function groupOps() {
   }
 
   const s = await start();
-  check("hello is the first line", s.events()[0].event === "hello" && s.hello.contractVersion === 48 && /^48\.\d+$/.test(s.hello.version) && s.hello.mode === "serve" && s.hello.pid === s.child.pid, s.hello);
+  check("hello is the first line", s.events()[0].event === "hello" && s.hello.contractVersion >= 48 && new RegExp(`^${s.hello.contractVersion}\\.\\d+$`).test(s.hello.version) && s.hello.mode === "serve" && s.hello.pid === s.child.pid, s.hello);
   check("status of nothing", same(await s.status(), { state: "closed" }), await s.status());
   for (const [what, p, code] of [
     ["no op", () => s.request(undefined), "badRequest"],
@@ -1025,9 +1025,14 @@ async function groupLinks() {
   const o3 = await s.open1(project, { out: outDir });
   check("an open with the linked file gone: compile errors, and the compiler goes on", o3.exit === 1 && (await s.status()).state === "open", { exit: o3.exit, message: o3.message, rows: (o3.rows ?? []).slice(0, 3), sources: o3.sources });
   if (o3.exit === 1) {
-    const e3 = await refusal(s.edit({ [at]: word("marker-given") }));
-    fact("an edit of the missing file", e3.result ? { exit: e3.result.exit, message: e3.result.message, state: (await s.status()).state } : e3);
+    // an edit of it is refused, with the other edits of the request, and the compiler goes on (contract 55)
+    const startAt = o3.sources.find((f) => /\/Startup\.twin$/.test(f));
+    const e3 = await refusal(s.edit({ [startAt]: swap(startup, "' AFTER", "Debug.Print 1"), [at]: word("marker-given") }));
+    const st = await s.status();
+    check("an edit of the missing file: the error noText, nothing sent, and the compiler goes on", e3.code === "noText" && e3.message.includes(at) && st.state === "open" && same(st.edited, []), [e3, st]);
     check("and the file is still gone", !existsSync(disk));
+    const e4 = await s.edit({ [startAt]: startup });
+    check("an edit of another file after it", e4.exit === 1 && e4.rows.some((row) => /TB5261/.test(row)), e4);
   }
   await end(s, "links");
 }

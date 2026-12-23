@@ -423,6 +423,10 @@ Module Serve
             End If
         Next
         Session.SvEdit paths, texts, n
+        If Len(Session.SvNoTextFile()) > 0 Then
+            Refuse "edit: the compiler has no text for " & Session.SvNoTextFile() & ": a linked file that cannot be read", "noText"
+            Exit Sub
+        End If
         Report ""
     End Sub
 

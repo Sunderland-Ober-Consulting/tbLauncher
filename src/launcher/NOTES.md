@@ -2376,9 +2376,12 @@ the folder has the folder's copy (`links-check`'s `run-file`, `build-file`, `fol
 `links-32` and `links-64`, set `links`, J-4650): the linked file is one of `sources`; the text `serve` sends again for a fresh run is the file's, since
 it asks the compiler for it; an edit is not written to the linked file; a change to the file on disk while the project is open is not in the next
 run, and a new `open` has it, as for any file changed on disk; an `open` with the file gone has those compile errors and the compiler goes on.
-**Left as it is:** an `edit` that gives a text for the linked file while it is gone has exit 2, "the compiler could not give the text of
-/ServeProbe/Sources/Helper.twin", and the state is `ended`: `SvFileAt` asks the compiler for the loaded text before it sends the first edit of a
-file, and the compiler has none. 2 is not among the exits 2.10 lists for `edit`.
+**Contract 55.** In 54 an `edit` that gave a text for the linked file while it was gone had exit 2, "the compiler could not give the text of
+/ServeProbe/Sources/Helper.twin", and the state was `ended`: `SvFileAt` asks the compiler for the loaded text before it sends the first edit of a
+file, and the compiler has none. 2 is not among the exits 2.10 lists for `edit`. The owner chose a refusal (2026-12-23): `SvEdit` asks for every
+file's loaded text before it sends anything, and when the compiler has none for one (`SvFileAt` with `MayLack`, `svNoText`) the request is
+answered with the error `noText`, nothing is sent and the project stays open. `SvReady`'s own use of `SvFileAt` fails as before. Checked: the
+serve job J-4727, 43 of 44 (`reset-check` wanted `svNoText` reset in `ResetState`; with it J-4756, the six units run, pass), landing J-4728, 26 of 26.
 
 **Two faults of 54.0, in what tblaunch reads of a project file in process.** `Tests.WalkEntry` took an entry's content as its text, and
 `CacheServer.ScanProject` scanned the project file's bytes, and for a linked file both hold only the path. So `tests-list` of the project file gave

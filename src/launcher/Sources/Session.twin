@@ -203,6 +203,7 @@ Module Session
     Private svFsId As Long               ' the fs channel's request for a loaded text; -1 when none
     Private svFsGot As Boolean
     Private svFsOk As Boolean
+    Private svNoText As String
     Private svFsText As String
     Private svRuns As Boolean            ' a procedure that a build or a run started has not ended
     Private svExecTicks As LongLong      ' when it started
@@ -562,6 +563,7 @@ Module Session
         svRan = False
         svLimit = False
         svRefused = False
+        svNoText = ""
         svRowsOk = False
         ResetBuildRun
     End Sub
@@ -3590,6 +3592,12 @@ Oops:
 
     ' ---- the requests ------------------------------------------------------------------------
 
+    ' The file of the last `edit` that the compiler had no text for, "" when it had every one: a linked file that cannot be
+    ' read (contract 55). None of that request's edits was sent.
+    Public Function SvNoTextFile() As String
+        Return svNoText
+    End Function
+
     ' Whether `edit` may name Path, as `sources` gives it.
     Public Function SvHasFile(ByVal Path As String) As Boolean
         Return CompileDone.IsEditable("twinbasic:" & Path)
@@ -3602,11 +3610,12 @@ Oops:
         SvBegin
         If SvAwaitProcedure() Then
             ReDim at(N - 1)
+            ' every file's loaded text first: when the compiler has none for one, nothing has been sent yet
             For i = 0 To N - 1
-                at(i) = SvFileAt("twinbasic:" & Paths(i))
-                If rFailed Then Exit For
+                at(i) = SvFileAt("twinbasic:" & Paths(i), True)
+                If rFailed Or Len(svNoText) > 0 Then Exit For
             Next
-            If Not rFailed Then
+            If Not rFailed And Len(svNoText) = 0 Then
                 For i = 0 To N - 1
                     svText(at(i)) = SvAsPacked(Paths(i), Texts(i))
                     CacheServer.ScanText svText(at(i))
@@ -3697,6 +3706,7 @@ Oops:
         lvStopTicks = 0
         svLimit = False
         svRefused = False
+        svNoText = ""
     End Sub
 
     ' After a request: the project is open, and nothing waits for anything.
@@ -3741,7 +3751,7 @@ Oops:
         If Not SvAwaitProcedure() Then Return False
         If Not (svRuns Or svStopped Or (Fresh And svRan)) Then Return True
         If svLast < 0 Then
-            svLast = SvFileAt(CompileDone.SourceUri(0))
+            svLast = SvFileAt(CompileDone.SourceUri(0), False)
             If rFailed Then Return False
         End If
         SvSend svLast
@@ -3749,8 +3759,10 @@ Oops:
         Return Not rFailed And rExit = 0
     End Function
 
-    ' The index of a file's texts, the loaded one read from the compiler's own files the first time.
-    Private Function SvFileAt(ByVal Uri As String) As Long
+    ' The index of a file's texts, the loaded one read from the compiler's own files the first time. A file the compiler
+    ' answers with no text for (a linked file that cannot be read): with MayLack, -1 and svNoText names it, and nothing has
+    ' failed; without, the request fails.
+    Private Function SvFileAt(ByVal Uri As String, ByVal MayLack As Boolean) As Long
         Dim i As Long
         For i = 0 To svFileCount - 1
             If StrComp(svUri(i), Uri, vbBinaryCompare) = 0 Then Return i
@@ -3778,7 +3790,13 @@ Oops:
         Loop
         lvHbJudge = False
         svFsId = -1
-        If Not rFailed And Not svFsOk Then sFail 2, "the compiler could not give the text of " & Mid$(Uri, Len("twinbasic:") + 1)
+        If Not rFailed And Not svFsOk Then
+            If MayLack Then
+                svNoText = Mid$(Uri, Len("twinbasic:") + 1)
+                Return -1
+            End If
+            sFail 2, "the compiler could not give the text of " & Mid$(Uri, Len("twinbasic:") + 1)
+        End If
         If rFailed Then Return -1
         If svFileCount = 0 Then
             ReDim svUri(15)
