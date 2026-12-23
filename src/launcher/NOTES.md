@@ -2418,3 +2418,59 @@ the project file only when its own bytes did not already settle it. J-4656: `lin
 
 Checked: landing J-4616 25 of 26, `3-run` alone again J-4621 1,666 of 1,666. In J-4616 one VBCCR18 batch of `3-run` ended with "no answer from the
 compiler within 20 s (waiting for LoadProject's reply)", a load that passed the limit once; everything that ran matched.
+
+## Contract 56: a compiler that is not the process started (2026-12-23, BETA 1064)
+
+Asked for by the Linux session (launcher-re 20), whose acceptance runs `tblaunch build ... --stub "wsl.exe ... lhost.py ..."`: the compiler
+runs under WSL and the process tblaunch started is `wsl.exe`. Its text is section 8 of `linux/work/s4b2/design-4b2.md` in the worktree
+`.claude/launcher-re-s4b2`.
+
+**What 55.1 did,** read from the sources. Three checks asked Windows about the process started (`compilerPid`, `cp.hProcess`): the settle
+(`CompilerIdle.IdleState`), R3 and R5 (both through `CompilerCpuMs`). A wrapper that waits for its child is idle and gains no CPU time, so the
+settle could end as soon as nothing was unread, with a publish still to come; R3 never fired; and R5 lost its second sign of life, so a busy
+compiler with no debugger frame for 1 s counted as frozen. `--liveness off` turned off R3 and R5 and left the settle.
+
+**56.0.** PreInitialize's reply holds the compiler's own pid, in the load stage, before any of the three runs. When it differs from the pid
+started, `compilerElsewhere` is set beside the note that was already written: `CompilerIdleNow` then gives `IDLE_UNKNOWN` with Windows not
+asked, and `CompilerCpuMs` gives -1. Both were already what the code did when Windows gave no answer: the settle falls back on its quiet time
+(`SETTLE_MS`, 150 ms), and `SpinGainedMs` and the heartbeat's timer give no verdict. The settle's note says why. `serve` and `ide` take no
+`--stub`.
+
+**The owner's choices** (2026-12-23):
+- The fallback for every wrapper. Not built: looking the returned pid up when it is a process in tblaunch's own job (`cmd /c`, a debugger), so
+  that those keep the idle settle, R3 and R5. A pid from another system could name an unrelated Windows process, hence the job test it would need.
+- The quiet time stays 150 ms "for now". Contract 25 left the quiet time because a wall-clock window says nothing on a busy machine, and a
+  compiler behind WSL's forwarding of 127.0.0.1 may publish later than that. The evidence to wait for: the Linux session's comparison of `rows`
+  between its two sides on a project with generics.
+- R5 gives no verdict, and does not judge by debugger frames alone: a compiler that is busy and silent on that channel for 1 s shows life
+  only by its CPU time (5.1: a flood starves the channel), and R5's allowance for lateness (`LV_LAG_MS`) covers tblaunch being late, not a pause
+  of the WSL machine. A wrong verdict fails a good build; no verdict only makes a real freeze as slow to report as the stage's limit. To take up
+  again once the Linux runs show how the heartbeat behaves under WSL.
+
+**The desktop** (the same message's second point; said in CONTRACT.md 6.1 step 5, nothing changed): `Proc.Launch` names no desktop and tblaunch
+does not change its error mode, so the stub, a wrapper and a procedure run inside the compiler are on the desktop tblaunch was started on, and
+a box they open is neither read nor closed. A desktop option, as `run --exe` leases one, was the other wish: not built.
+
+**A refused connect is tried again** (the Linux session's second message, at the owner's word: "Let's go with 'tblaunch retries each
+channel's connect for longer'"). What it saw on 55.0 and 55.1: 9 of 29 builds that reached a connection ended exit 2 with `<channel>: connect
+failed (could not connect to the server (Winsock error 10061))` (root 3, fs 1, language 4, debugger 1), each 2.0 to 2.4 s after the last good
+step, its host alive and listening; its probe of a connect from Windows to a port WSL had just opened took 0.5 to 1.3 s in 38 of 40 tries, and
+2 were refused after 2.1 and 2.5 s (`linux/work/s4b2/keep/` in the worktree `.claude/launcher-re-s4b2`). tblaunch tried once: the 2 s are
+Windows' own, which sends a refused connect again before it reports it. Built: `ConnectChannel` starts a channel's connect; `SClose` of a
+channel never opened asks `ConnectAgain`, which, for error 10061, in the load or setup stage, while the program started runs
+(`Proc.WaitCompilerExit(cp, 0)`) and under 10 s from the channel's first connect, has a one-shot timer of 100 ms start it again. The stage's
+`Wait` runs on, so the limits are untouched. Chosen here, the Linux session having left it to the contract: for every run and not only
+behind `--stub` (the root connects before PreInitialize says whether the compiler is elsewhere, and a compiler on this machine listens before
+it names a port, so nothing changes for it); a compiler that died is not waited for, since the program started is checked first.
+
+**The check:** `phase2/stub-wrapper-check.mjs`, units `stub-wrapper-32` and `-64` of the landing job, with `cmd /c {stub} --compiler=0` as the
+wrapper: a compile of a project with a generic class and one error has the exit and rows of the run without `--stub`, and both notes; with
+`{stub} --compiler=0` neither note; `interface-extends-itself` behind the wrapper ends at the compile limit with no `liveness`; a `run` whose
+procedure sleeps 1.5 s between two lines ends with exit 0 and both lines. For the connect, `phase2/late-port-stub.mjs` as the wrapper: it
+names a root port of its own and listens on it 3 s later (connected at try 2, 3.2 and 3.3 s after the first began, exit and rows as plain),
+never (exit 2 after 5 tries in 11.3 and 11.5 s), or ends after its handshake (exit 2 in under 3 s, no further try). J-4838: 8 of 8 on each
+architecture. Landing J-4842, 28 of 28. The serve job's `reset-check` then wanted `compilerElsewhere` reset in `ResetState` (J-4853); with
+it, serve's set `quick` J-4856, 5 of 5, and the landing job's two `stub-wrapper` and two `smoke` units again, J-4859.
+**Not checked:** a frozen compiler behind a wrapper (the test hook suspends the process started, which is the wrapper); a late port of the
+fs, language or debugger channel (the compiler names those inside the protocol; the code is the root's); the same under `system-load`; and
+WSL, which is the Linux session's to run.

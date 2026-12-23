@@ -7,6 +7,20 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 56.0 (contract 56), 2026-12-23
+
+### Changed
+
+- `--stub` with a wrapper around the compiler (`cmd /c`, a debugger, `wsl.exe` for a compiler under WSL): tblaunch no
+  longer judges the compiler by the wrapper's process. When the compiler reports another process id than the program
+  that was started, the compile settles after 150 ms with no further diagnostics, and a note says so; the rules that
+  end a compiler that spins or has frozen by its CPU time (R3, R5) are off for that run, and the limits end it.
+  Before, a compile could settle while the compiler was still publishing, and a busy compiler could be ended as frozen.
+  Nothing of this changes without `--stub`.
+- A connection to the compiler that is refused because nothing listens on the port yet is tried again, for up to 10 s
+  and within the stage's limit, where it failed at once with `connect failed (... Winsock error 10061)`. A compiler
+  behind WSL can name a port before Windows can reach it. A note says when a later try connected.
+
 ## 55.1 (contract 55), 2026-12-23
 
 ### Changed

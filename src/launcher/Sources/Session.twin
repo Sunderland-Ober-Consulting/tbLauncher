@@ -293,6 +293,14 @@ Module Session
     Private chNext(0 To 3) As Long
     Private chWhy(0 To 3) As String
     Private chDec(0 To 3) As CodecDecoder
+    ' A refused connect is tried again (contract 56; ConnectChannel, ConnectAgain): the compiler's host may open a port
+    ' later than it names it (WSL's forwarding of 127.0.0.1 took up to 2.5 s for the Linux sub-project).
+    Private Const CONNECT_RETRY_MS As Long = 10000     ' no new try this long after a channel's first connect began
+    Private Const CONNECT_RETRY_GAP_MS As Long = 100   ' from a refusal to the next try (Windows itself takes about 2 s to report one)
+    Private chStart(0 To 3) As LongLong  ' when the channel's first connect began
+    Private chRefused(0 To 3) As Long    ' its connects refused so far
+    Private chAgain(0 To 3) As Boolean   ' to be connected again when connTimer fires
+    Private connTimer As LongPtr
     Private rootKind() As Long
     Private fsTreeId As Long
     Private auxOpened As Long
@@ -308,6 +316,7 @@ Module Session
     Private allLoaded As Boolean
     Private startReplied As Boolean
     Private compilerPid As Long
+    Private compilerElsewhere As Boolean ' PreInitialize gave another pid than compilerPid's (a --stub wrapper): contract 56
 
     ' ---- what the page computes before it talks to the compiler -----------------------
 
@@ -417,6 +426,7 @@ Module Session
         End If
         rPid = cp.Pid
         compilerPid = cp.Pid
+        compilerElsewhere = False
         rRootPort = cp.Port
         Mark "handshake"
         PhaseEnd "handshake", MarkTicks("handshake")
@@ -508,7 +518,13 @@ Module Session
             chWasOpen(i) = False
             chNext(i) = 0
             chWhy(i) = ""
+            chStart(i) = 0
+            chRefused(i) = 0
+            chAgain(i) = False
         Next
+        If connTimer <> 0 Then KillTimer 0, connTimer
+        connTimer = 0
+        compilerElsewhere = False
         ReDim rootKind(63)
         fsTreeId = -1
         auxOpened = 0
@@ -618,7 +634,6 @@ Module Session
     ' The stages. A stage's Run returns when its handlers stop the loop (StageCheck, or a failure),
     ' or when its limit passes.
     Private Sub RunStages(ByRef C As CompilerProcess)
-        Dim why As String
         Dim ok As Boolean
         Dim i As Long
         For i = 0 To 3
@@ -630,12 +645,7 @@ Module Session
         phase = PH_LOAD
         PhaseBegin "load", MarkTicks("handshake")
         waitingFor = "the root connection"
-        Dim url As String = "ws://127.0.0.1:" & CStr(C.Port) & "/" & C.Key & "/root"
-        chId(ccRoot) = WebSocket.Connect(url, AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
-        If chId(ccRoot) = 0 Then
-            sFail 2, "root: connect failed (" & why & ")"
-            Exit Sub
-        End If
+        If Not ConnectChannel(ccRoot) Then Exit Sub
         If Trace.IsOn() Then Trace.Log "run load begin"
         ok = Wait(Harness.LoadMs())
         If Trace.IsOn() Then Trace.Log "run load end ok=" & CStr(ok) & " allLoaded=" & CStr(allLoaded)
@@ -655,17 +665,8 @@ Module Session
         PhaseBegin "setup", MarkTicks("AllProjectsLoaded reply")
         phase = PH_SETUP
         waitingFor = "the fs, language and debugger connections"
-        Dim names(1 To 3) As String
-        names(1) = "fs"
-        names(2) = "language"
-        names(3) = "debugger"
-        For i = 1 To 3
-            url = "ws://127.0.0.1:" & CStr(PortOf(i)) & "/" & C.Key & "/" & names(i)
-            chId(i) = WebSocket.Connect(url, AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
-            If chId(i) = 0 Then
-                sFail 2, names(i) & ": connect failed (" & why & ")"
-                Exit Sub
-            End If
+        For i = ccFs To ccDebugger
+            If Not ConnectChannel(i) Then Exit Sub
         Next
         If Trace.IsOn() Then Trace.Log "run setup begin (fs, language, debugger connecting)"
         ok = Wait(Harness.SetupMs())
@@ -729,7 +730,7 @@ Module Session
         Dim settleHow As Long
         Dim settleChecks As Long
         Do
-            Dim idle As Long = CompilerIdle.IdleState(compilerPid)
+            Dim idle As Long = CompilerIdleNow()
             Dim unread As Long = SettleUnread()
             Dim owed As Boolean = threadsSent And Not threadsReplied
             settleHow = CompileDone.SettleNow(idle, unread, owed)
@@ -749,6 +750,8 @@ Module Session
             sNote "the compile settled by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after it was done): the compiler did not answer the request for its version"
         ElseIf settleHow = CompileDone.SS_LIMIT Then
             sNote "the compile settled by its limit (" & CStr(CompileDone.SETTLE_LIMIT_MS \ 1000) & " s after it was done): " & CompilerIdle.IdleText() & " of the compiler"
+        ElseIf settleHow = CompileDone.SS_QUIET And compilerElsewhere Then
+            sNote "the compile settled by its quiet time: the compiler is not the process that was started"
         ElseIf settleHow = CompileDone.SS_QUIET Then
             sNote "the compile settled by its quiet time: Windows gave no answer about the compiler's threads"
         End If
@@ -838,9 +841,19 @@ Module Session
         Loop
     End Function
 
-    ' The CPU time the compiler's process has used since it started, kernel and user, in ms: -1 when Windows gives none.
+    ' Whether every thread of the compiler's process is waiting (CompilerIdle.IdleState). Contract 56: IDLE_UNKNOWN,
+    ' with Windows not asked, when the compiler is not the process that was started (a --stub wrapper; PreInitialize
+    ' gave another pid): the process started says nothing of the compiler, so the settle is its quiet time.
+    Private Function CompilerIdleNow() As Long
+        If compilerElsewhere Then Return CompileDone.IDLE_UNKNOWN
+        Return CompilerIdle.IdleState(compilerPid)
+    End Function
+
+    ' The CPU time the compiler's process has used since it started, kernel and user, in ms: -1 when Windows gives none,
+    ' and (contract 56) when the compiler is not the process that was started, so that R3 and R5 give no verdict.
     Private Function CompilerCpuMs() As Long
         Dim created As LongLong, ended As LongLong, kernel As LongLong, user As LongLong
+        If compilerElsewhere Then Return -1
         If cp.hProcess = 0 Then Return -1
         If GetProcessTimes(cp.hProcess, created, ended, kernel, user) = 0 Then Return -1
         Return CLng((kernel + user) \ 10000)
@@ -1191,6 +1204,7 @@ Module Session
         chWasOpen(ch) = True
         If ch = ccDebugger Then WebSocket.SetMaxMessage Id, MAX_DEBUGGER_MESSAGE
         If Trace.IsOn() Then Trace.Log "open " & Codec.ChannelName(ch) & " (ws" & CStr(Id) & ") phase=" & CStr(phase)
+        If chRefused(ch) > 0 Then sNote Codec.ChannelName(ch) & ": connected at try " & CStr(chRefused(ch) + 1) & ", " & CStr(ElapsedMs(chStart(ch))) & " ms after the first began (the others were refused, Winsock error 10061)"
         If ch = ccRoot Then
             Mark "root connected"
             waitingFor = "PreInitialize's reply"
@@ -1211,6 +1225,55 @@ Module Session
         Exit Sub
 Oops:
         sFail 2, "internal error in the open handler: " & Err.Description
+    End Sub
+
+    ' Starts channel Ch's connection: the root's port and the key are the handshake's, the other ports Initialize's
+    ' reply's. False with the run failed when no connection could be started.
+    Private Function ConnectChannel(ByVal Ch As Long) As Boolean
+        Dim why As String
+        Dim port As Long = cp.Port
+        If Ch <> ccRoot Then port = PortOf(Ch)
+        If chStart(Ch) = 0 Then chStart(Ch) = Proc.NowTicks()
+        chId(Ch) = WebSocket.Connect("ws://127.0.0.1:" & CStr(port) & "/" & cp.Key & "/" & Codec.ChannelName(Ch), AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
+        If chId(Ch) <> 0 Then Return True
+        sFail 2, Codec.ChannelName(Ch) & ": connect failed (" & why & ")"
+        Return False
+    End Function
+
+    ' Contract 56: channel Ch's connect was refused (Winsock 10061: nothing listens on the port yet). True when it will
+    ' be tried again, CONNECT_RETRY_GAP_MS from now: in the load and setup stages, while the program that was started
+    ' still runs, and up to CONNECT_RETRY_MS after the channel's first connect began. The stage's limit runs on.
+    Private Function ConnectAgain(ByVal Ch As Long) As Boolean
+        If rFailed Or (phase <> PH_LOAD And phase <> PH_SETUP) Then Return False
+        If InStr(chWhy(Ch), "(Winsock error 10061)") = 0 Then Return False
+        If ElapsedMs(chStart(Ch)) >= CONNECT_RETRY_MS Then Return False
+        If Proc.WaitCompilerExit(cp, 0) Then Return False
+        chRefused(Ch) += 1
+        If Trace.IsOn() Then Trace.Log Codec.ChannelName(Ch) & ": connect refused (" & CStr(chRefused(Ch)) & "), " & CStr(ElapsedMs(chStart(Ch))) & " ms after the first began; to be tried again"
+        chWhy(Ch) = ""
+        chAgain(Ch) = True
+        If connTimer = 0 Then connTimer = SetTimer(0, 0, CONNECT_RETRY_GAP_MS, AddressOf ConnTimerProc)
+        Return True
+    End Function
+
+    ' Windows calls this, so it handles its own errors (Guard.twin).
+    Private Sub ConnTimerProc(ByVal HWnd As LongPtr, ByVal Msg As Long, ByVal TimerId As LongPtr, ByVal Tick As Long)
+        On Error GoTo Oops
+        KillTimer 0, TimerId
+        ' a message KillTimer did not take back: the timer it was for has been stopped
+        If TimerId <> connTimer Then Exit Sub
+        connTimer = 0
+        Dim ch As Long
+        For ch = 0 To 3
+            If chAgain(ch) Then
+                chAgain(ch) = False
+                If rFailed Or (phase <> PH_LOAD And phase <> PH_SETUP) Then Exit Sub
+                If Not ConnectChannel(ch) Then Exit Sub
+            End If
+        Next
+        Exit Sub
+Oops:
+        Guard.Die "the connect timer procedure (Session.twin)"
     End Sub
 
     Private Sub SError(ByVal Id As Long, ByVal Why As String)
@@ -1235,7 +1298,8 @@ Oops:
             Exit Sub
         End If
         If Not wasOpen Then
-            sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")"
+            If ConnectAgain(ch) Then Exit Sub
+            sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")" & IIf(chRefused(ch) > 0, " after " & CStr(chRefused(ch) + 1) & " tries in " & CStr(ElapsedMs(chStart(ch))) & " ms", "")
             Exit Sub
         End If
         If phase = PH_BUILD And ch = ccDebugger And ConsoleStore.ExecSeen() And Code = WebSocket.WS_CLOSE_TOO_BIG Then
@@ -1404,7 +1468,10 @@ Oops:
                     Exit Sub
                 End If
                 Dim pid As Long = Codec.RdI32(Payload, pos, n)
-                If pid <> compilerPid Then sNote "PreInitialize returned pid " & CStr(pid) & ", not the " & CStr(compilerPid) & " that was started"
+                If pid <> compilerPid Then
+                    sNote "PreInitialize returned pid " & CStr(pid) & ", not the " & CStr(compilerPid) & " that was started"
+                    compilerElsewhere = True
+                End If
                 Mark "PreInit reply"
                 waitingFor = "Initialize's reply"
                 ' Initialize: flags 0x10, 0, the packages' names, the language JSON
@@ -3888,7 +3955,7 @@ Oops:
         tReplied = Proc.NowTicks()
         Do While Not rFailed
             ' the compiler's state first, then what is unread, as in RunStages
-            idle = CompilerIdle.IdleState(compilerPid)
+            idle = CompilerIdleNow()
             unread = SettleUnread()
             If unread = 0 And idle = CompileDone.IDLE_YES Then Exit Do
             If unread = 0 And idle = CompileDone.IDLE_UNKNOWN And ElapsedMs(tReplied) >= SV_SETTLE_QUIET_MS Then
