@@ -55,7 +55,8 @@ Module IdeControl
         If ending Then Exit Sub
         Dim m As JsonValue
         Dim why As String
-        If Json.TryParse(Line, m, why) Then
+        ' params, cdp's, is checked and not built: its text goes to the page as it came (IdeOps.OpsDo)
+        If Json.TryParse(Line, m, why, "params") Then
             If m.Kind <> jkObject Then why = "it is another value"
         End If
         If Len(why) > 0 Then

@@ -2309,6 +2309,32 @@ project, 200 rounds a unit, idle and under `system-load`, 32 and 64 bits; the jo
 Checked: landing J-4117 26 of 26; `tests/codec` (beta-recheck's `b2-codec`, J-4135, the owner's yes for tbrun): canonical lines identical, JSON
 round trip 602 of 602, indented 602 and 21 edge cases byte-equal, 0 failures.
 
+### `params` as its own text, and the line's scan (2026-12-23, BETA 1064, tblaunch 55.1)
+
+- **`params` is passed through.** `Json.TryParse` takes a `rawKey`: the root object's member of that name, when an object or an array, is checked
+  against the grammar by `SkipValue` (the same reads, failures and messages as `ParseValue`, nothing made) and its value has its source text in
+  `Raw` and no members. `IdeControl.GotLine` asks for `params`, and `IdeOps.OpsDo` gives `Raw` to WebView2; a script's `params` (Runner) is built
+  and written out as before. What WebView2 gets differs from before only in spelling (white space, `\/`, a `\u` escape of a plain character).
+- **`Control.TakeLine`** finds the line feed with ntdll's `memchr` (a `CDecl` Declare), not a loop of its own.
+- **Measured** (J-4772, idle, the installed 55.0 beside the new build, pipe less port in the same unit, 32 / 64 bits): 8 KB as page scripts are
+  1.25 / 1.39 ms to 0.58 / 0.59; 8 KB with no escapes 0.66 / 0.70 to 0.47 / 0.50; a 48 KB name less the bare op 1.92 / 1.84 to 1.31 / 1.51. The
+  machine was busy (`eval1` 0.9-1.8 ms, 0.4-0.75 the day before), so only differences within a unit count.
+- **What is left of 8 KB in is not the parser's:** an `unsubscribe` of an 8 KB name, parsed in full, costs 0.11-0.14 ms over the bare op, and
+  `evalBig` reads the same bytes with less work, yet costs 0.5 ms over the port. The other 0.35 ms is between `CallDevToolsProtocolMethod` and
+  its answer, by subtraction; nothing timed it inside.
+- **A result's cost is by the byte too, not the pipe's 64 KB buffer:** 48 KB out costs 1.1-1.4 ms over the port, 64 KB 1.3-1.8, with no step at
+  the buffer's size. Not told apart further: the package's handler (the text copied into two `Array`s for two `RaiseEventByName`), our copies and
+  the two `WideCharToMultiByte`, WebView2's own delivery, the client. A time taken inside tblaunch around the handler and `CtlSend` would split it.
+- **`opEcho64`'s 5 ms** (a refusal that quotes 64 KB) is `Fmt.JsonQuote`, which reads and writes each character with a call (`GetMem2`,
+  `PutMem2`). Only errors and events with long texts pay it. Left as it is: it differs from `Json.Quote` in a lone surrogate, which it keeps.
+- **A lone surrogate in `params`** (the line's `\ud800`) is refused by WebView2: "cdp failed: Class not registered". `Json.Serialize` wrote the
+  same escape, so 55.0 should refuse it too; not tried there.
+
+Checked: `control-pipe` J-4778 10 of 10; landing J-4784 26 of 26; the control set 9 of 11, the two `control-limits` units failing "a client
+that stops reading" (its 400 MB in 30 s, on a busy machine; seen once before, 2026-12-21) and passing run again (J-4783); `control-ops` with the
+new check "a script's text reaches the page as sent", 32 and 64; `tests/codec` (`b2-codec`, J-4789, the owner's yes for tbrun): 0 failures.
+tblaunch 55.1.
+
 ## BETA 1064 re-check (contract 53)
 
 2026-12-22 and 23, the owner's word: `jobs/beta-recheck.job.json --param beta=1064`, results in `out/recheck/1064/` (1061 skipped, as 1059 and 1060

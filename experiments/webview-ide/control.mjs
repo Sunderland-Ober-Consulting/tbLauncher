@@ -213,6 +213,11 @@ const cases = {
     const box = await tb.waitFor("cdp", { since, timeout: 10000, test: (m) => m.name === "Page.javascriptDialogOpening" });
     await c.send("Page.handleJavaScriptDialog", { accept: true });
     check("the page's confirm, answered through cdp", box.params.message === "q" && (await until(() => c.evaluate("window.__said === true"), 5000)) === true);
+    // params goes to the page as its own text: characters outside ASCII and the Basic Multilingual Plane, a tab and a
+    // quote, five UTF-16 units in the page's string. (A lone surrogate, an escape in the line, WebView2 refuses: "cdp
+    // failed: Class not registered".)
+    const odd = `'${String.fromCodePoint(0xe9, 0x1f600)}\t"'.length`;
+    check("a script's text reaches the page as sent", (await c.evaluate(odd)) === 5);
     // unsubscribe (contract 50): an event no longer comes once unsubscribed, and comes again once subscribed again. That
     // it did not come is shown by a marker of another kind sent after it: events come in the order the page raised them.
     await c.send("Runtime.enable");

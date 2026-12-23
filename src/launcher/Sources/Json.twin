@@ -25,6 +25,8 @@ Class JsonValue
     Public IsInteger As Boolean    ' a number written with no fraction and no exponent
     Public IntValue As LongLong    ' that number's value, when IsInteger
     Public DblValue As Double      ' every number's value as a Double
+    Public Raw As String           ' an object's or array's source text, when the parser checked it and did not build it
+                                   ' (TryParse's rawKey): it then has no members
     Private mKeys() As String
     Private mItems() As JsonValue
     Private mCount As Long
@@ -144,9 +146,13 @@ Class JsonParser
     Private u() As Byte        ' s's UTF-16 code units, two bytes each: CharAt reads them with no string made per character
     Private p As Long
     Private n As Long
+    Private rawKey As String   ' the root object's member that is checked and not built, "" for none
 
-    ' Raises error vbObjectError + 3000 with the position (1-based, in UTF-16 units) on bad input.
-    Public Function ParseDocument(ByVal text As String) As JsonValue
+    ' Raises error vbObjectError + 3000 with the position (1-based, in UTF-16 units) on bad input. A member of the root
+    ' object named keepRaw, when it is an object or an array, is checked against the grammar as any other and not built:
+    ' its value has Raw, its source text, and no members.
+    Public Function ParseDocument(ByVal text As String, Optional ByVal keepRaw As String = "") As JsonValue
+        rawKey = keepRaw
         s = text
         n = Len(text)
         If n > 0 Then u = text
@@ -230,7 +236,11 @@ Class JsonParser
             If CharAt(p) <> 58 Then Fail "':' expected"
             p = p + 1
             SkipWs
-            v.SetMember key, ParseValue(depth + 1)
+            If depth = 0 And Len(rawKey) > 0 And key = rawKey Then
+                v.SetMember key, RawValue(depth + 1)
+            Else
+                v.SetMember key, ParseValue(depth + 1)
+            End If
             SkipWs
             If p > n Then Fail "unterminated object"
             Dim c As Long = CharAt(p)
@@ -243,6 +253,134 @@ Class JsonParser
         Loop
         Return v
     End Function
+
+    ' An object or an array checked and not built: its kind, and its text in Raw. Any other value as ParseValue gives it.
+    Private Function RawValue(ByVal depth As Long) As JsonValue
+        If p > n Then Fail "unexpected end of text"
+        Dim c As Long = CharAt(p)
+        If c <> 123 And c <> 91 Then Return ParseValue(depth)
+        Dim start As Long = p
+        SkipValue depth
+        Dim v As JsonValue
+        If c = 123 Then Set v = Json.NewObject() Else Set v = Json.NewArray()
+        v.Raw = Mid$(s, start, p - start)
+        Return v
+    End Function
+
+    ' The Skip procedures read what the Parse ones read, fail where they fail and with their messages, and make nothing.
+    Private Sub SkipValue(ByVal depth As Long)
+        If depth > 512 Then Fail "nesting too deep"
+        If p > n Then Fail "unexpected end of text"
+        Dim c As Long = CharAt(p)
+        Dim isInt As Boolean
+        Select Case c
+            Case 123
+                SkipObject depth
+            Case 91
+                SkipArray depth
+            Case 34
+                SkipString
+            Case 116
+                Expect "true"
+            Case 102
+                Expect "false"
+            Case 110
+                Expect "null"
+            Case Else
+                If c = 45 Or (c >= 48 And c <= 57) Then
+                    ScanNumber isInt
+                Else
+                    Fail "unexpected character"
+                End If
+        End Select
+    End Sub
+
+    Private Sub SkipObject(ByVal depth As Long)
+        Dim c As Long
+        p = p + 1
+        SkipWs
+        If p <= n Then
+            If CharAt(p) = 125 Then
+                p = p + 1
+                Exit Sub
+            End If
+        End If
+        Do
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            If CharAt(p) <> 34 Then Fail "object member name expected"
+            SkipString
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            If CharAt(p) <> 58 Then Fail "':' expected"
+            p = p + 1
+            SkipWs
+            SkipValue depth + 1
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            c = CharAt(p)
+            p = p + 1
+            If c = 125 Then Exit Do
+            If c <> 44 Then
+                p = p - 1
+                Fail "',' or '}' expected"
+            End If
+        Loop
+    End Sub
+
+    Private Sub SkipArray(ByVal depth As Long)
+        Dim c As Long
+        p = p + 1
+        SkipWs
+        If p <= n Then
+            If CharAt(p) = 93 Then
+                p = p + 1
+                Exit Sub
+            End If
+        End If
+        Do
+            SkipWs
+            SkipValue depth + 1
+            SkipWs
+            If p > n Then Fail "unterminated array"
+            c = CharAt(p)
+            p = p + 1
+            If c = 93 Then Exit Do
+            If c <> 44 Then
+                p = p - 1
+                Fail "',' or ']' expected"
+            End If
+        Loop
+    End Sub
+
+    ' p is on the opening quote; leaves p after the closing one.
+    Private Sub SkipString()
+        Dim c As Long
+        p = p + 1
+        Do While p <= n
+            c = CLng(u(2 * p - 1)) * 256 Or u(2 * p - 2)
+            If c = 34 Then
+                p = p + 1
+                Exit Sub
+            End If
+            If c < 32 Then Fail "control character in a string"
+            p = p + 1
+            If c = 92 Then
+                If p > n Then Fail "unterminated string"
+                c = CharAt(p)
+                p = p + 1
+                Select Case c
+                    Case 34, 92, 47, 98, 102, 110, 114, 116
+                    Case 117
+                        ParseHex4
+                    Case Else
+                        p = p - 1
+                        Fail "bad escape"
+                End Select
+            End If
+        Loop
+        Fail "unterminated string"
+    End Sub
 
     Private Function ParseArray(ByVal depth As Long) As JsonValue
         Dim v As JsonValue = Json.NewArray()
@@ -272,8 +410,15 @@ Class JsonParser
 
     Private Function ParseNumber() As JsonValue
         Dim start As Long = p
-        Dim isInt As Boolean = True
+        Dim isInt As Boolean
+        ScanNumber isInt
+        Return Json.NewNumberFromText(Mid$(s, start, p - start), isInt)
+    End Function
+
+    ' Leaves p after the number; isInt when it has no fraction and no exponent.
+    Private Sub ScanNumber(ByRef isInt As Boolean)
         Dim c As Long
+        isInt = True
         If CharAt(p) = 45 Then p = p + 1
         If p > n Then Fail "bad number"
         c = CharAt(p)
@@ -305,8 +450,7 @@ Class JsonParser
                 SkipDigits
             End If
         End If
-        Return Json.NewNumberFromText(Mid$(s, start, p - start), isInt)
-    End Function
+    End Sub
 
     Private Function DigitAt(ByVal i As Long) As Boolean
         If i > n Then Return False
@@ -428,11 +572,12 @@ Module Json
         Return parser.ParseDocument(text)
     End Function
 
-    ' True and the value, or False and the reason, with no error raised.
-    Public Function TryParse(ByVal text As String, ByRef result As JsonValue, ByRef message As String) As Boolean
+    ' True and the value, or False and the reason, with no error raised. With rawKey, the root object's member of that
+    ' name, when an object or an array, is checked and not built: it has its source text in Raw (ParseDocument).
+    Public Function TryParse(ByVal text As String, ByRef result As JsonValue, ByRef message As String, Optional ByVal rawKey As String = "") As Boolean
         On Error GoTo Failed
         Dim parser As New JsonParser
-        Set result = parser.ParseDocument(text)
+        Set result = parser.ParseDocument(text, rawKey)
         message = ""
         Return True
 Failed:

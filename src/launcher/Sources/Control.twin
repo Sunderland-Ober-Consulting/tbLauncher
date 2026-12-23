@@ -62,6 +62,7 @@ Module Control
     Private Declare PtrSafe Function DispatchMessageW Lib "user32" (ByVal lpMsg As LongPtr) As LongPtr
     Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
     Private Declare PtrSafe Function GetFileType Lib "kernel32" (ByVal hFile As LongPtr) As Long
+    Private Declare PtrSafe Function memchr CDecl Lib "ntdll" (ByVal buf As LongPtr, ByVal c As Long, ByVal count As LongPtr) As LongPtr
 
     Public Delegate Sub CtlOpenProc ()
     Public Delegate Sub CtlLineProc (ByVal Line As String)
@@ -552,10 +553,13 @@ Oops:
     End Sub
 
     Private Function TakeLine(ByRef Line As String) As Boolean
-        Dim i As Long
         Dim last As Long = rbStart + rbLen - 1
-        For i = rbStart + rbSeen To last
-            If rb(i) = 10 Then
+        If rbLen > rbSeen Then
+            ' the C runtime's scan, not a loop here
+            Dim base As LongPtr = VarPtr(rb(rbStart))
+            Dim hit As LongPtr = memchr(base + rbSeen, 10, rbLen - rbSeen)
+            If hit <> 0 Then
+                Dim i As Long = rbStart + CLng(hit - base)
                 Dim n As Long = i - rbStart
                 If n > 0 And rb(rbStart + n - 1) = 13 Then n -= 1
                 Line = ""
@@ -569,7 +573,7 @@ Oops:
                 rbSeen = 0
                 Return True
             End If
-        Next
+        End If
         rbSeen = rbLen
         If rbLen > lineLimit Then Finish CTL_END_LINE, "a line of more than " & CStr(lineLimit) & " bytes"
         Return False

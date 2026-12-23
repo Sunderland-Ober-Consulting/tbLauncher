@@ -8,13 +8,14 @@
 // as order-probe.mjs stages it. Once it is open, each round times, one call after another, alternating which way goes
 // first:
 //   op       the pipe alone: unsubscribe of a name never subscribed (no page, no protocol)
-//   opIn8, opIn64   the same with a name of 8 KB and of 64 KB: the bytes in, and no page
+//   opIn8, opIn48, opIn64   the same with a name of 8 KB, 48 KB and 64 KB: the bytes in, and no page (48 KB fits one
+//            read of the pipe's 64 KB, 64 KB and the rest of its line takes two)
 //   opInEsc  the same with evalEsc's expression as the name: its escapes parsed, and no page
 //   opEcho64 an op of a 64 KB name, refused with that name in its error: 64 KB each way, and no page
 //   eval1    Runtime.evaluate "1"                                        pipe and port
 //   evalBig  Runtime.evaluate of an expression of about 8 KB, result 1   pipe and port
 //   evalEsc  the same size, with quotes and a line feed on every line (escapes in its JSON), as page scripts are
-//   evalOut  Runtime.evaluate whose result is a string of about 64 KB    pipe and port
+//   evalOut48, evalOut  Runtime.evaluate whose result is a string of 48 KB and of 64 KB    pipe and port
 // Then the page's timers: a 10 ms setInterval in the page, its gaps recorded for 3 s each while nothing is called, while
 // the pipe is called without a pause, and while the port is.
 // --events docs subscribes to what the docs client does (tb-control.mjs's EVENTS) and enables Page and Network, as
@@ -61,6 +62,7 @@ const BIG = `(() => { /* ${"x".repeat(8000)} */ return 1; })()`;
 // about 8 KB too, written as page scripts are: a line feed and quotes on every line, so its JSON is full of escapes
 const ESC = `(() => {\n${Array.from({ length: 220 }, (_, i) => `  const a${i} = "say \\"x\\" here";\n`).join("")}  return 1;\n})()`;
 const OUTPUT = `"y".repeat(65536)`;
+const OUTPUT48 = `"y".repeat(48000)`; // a line that fits one read of the pipe's, where 64 KB takes two
 const TIMER_START = `(() => { window.__lrGaps = []; let last = performance.now();
   clearInterval(window.__lrTimer);
   window.__lrTimer = setInterval(() => { const t = performance.now(); window.__lrGaps.push(t - last); last = t; }, 10);
@@ -113,16 +115,18 @@ try {
     add(k, performance.now() - t);
   };
   const NAME8 = `Lr.${"n".repeat(8000)}`;
+  const NAME48 = `Lr.${"n".repeat(48000)}`;
   const NAME64 = `Lr.${"n".repeat(65536)}`;
   for (let r = 0; r < rounds; r++) {
     await timed("op pipe", () => c.unsubscribe("Lr.never"));
     await timed("opIn8 pipe", () => c.unsubscribe(NAME8));
+    await timed("opIn48 pipe", () => c.unsubscribe(NAME48));
     await timed("opIn64 pipe", () => c.unsubscribe(NAME64));
     await timed("opInEsc pipe", () => c.unsubscribe(ESC));
     // refused, and the refusal names the op: 64 KB each way, and no page
     await timed("opEcho64 pipe", () => c.request(NAME64).then(() => { throw new Error("an unknown op was not refused"); }, (e) => { if (e.code !== "noSuchOp") throw e; }));
     const order = r % 2 ? ["port", "pipe"] : ["pipe", "port"];
-    for (const [kind, expression] of [["eval1", "1"], ["evalBig", BIG], ["evalEsc", ESC], ["evalOut", OUTPUT]]) {
+    for (const [kind, expression] of [["eval1", "1"], ["evalBig", BIG], ["evalEsc", ESC], ["evalOut48", OUTPUT48], ["evalOut", OUTPUT]]) {
       for (const w of order) await timed(`${kind} ${w}`, () => ways[w]("Runtime.evaluate", { expression, returnByValue: true }));
     }
   }

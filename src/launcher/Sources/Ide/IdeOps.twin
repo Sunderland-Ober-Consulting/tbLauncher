@@ -36,7 +36,11 @@ Module IdeOps
             Case "cdp"
                 Dim p As JsonValue = M.Find("params")
                 Dim pj As String = "{}"
-                If Not p Is Nothing Then pj = Json.Serialize(p)
+                ' the control channel's params is its own text, checked and not built (IdeControl.GotLine); a script's
+                ' is built
+                If Not p Is Nothing Then
+                    If Len(p.Raw) > 0 Then pj = p.Raw Else pj = Json.Serialize(p)
+                End If
                 HostForm.PageCdp OpsField(M, "method"), pj, "op " & Id
             Case "subscribe"
                 HostForm.PageSubscribe OpsField(M, "name")

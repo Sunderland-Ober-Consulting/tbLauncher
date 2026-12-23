@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 55.1 (contract 55), 2026-12-23
+
+### Changed
+
+- Through `ide --control`, a `cdp` request with large `params` costs less: an 8 KB script given to `Runtime.evaluate`,
+  written as page scripts are, costs about 0.6 ms more than over a DevTools port, where it cost about 1.3 ms more.
+  `params` now goes to the page as the text the client sent, not written out again; the page gets the same value.
+
 ## 55.0 (contract 55), 2026-12-23
 
 ### Changed
