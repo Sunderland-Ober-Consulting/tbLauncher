@@ -7,6 +7,20 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 54.0 (contract 54), 2026-12-23
+
+### Added
+
+- Linked files, which twinBASIC BETA 1064 added (a file a project holds as the path of a file on disk). `tblaunch export`
+  writes a linked file's text in its place and lists the links in a file named `.links` at the top of the folder, and
+  `tblaunch import` makes those files linked again. `import` exits 5 when a linked file on disk differs from the folder's copy
+  of it, and both exit 4 when a linked file cannot be read.
+
+### Changed
+
+- `compile`, `build` and `run` of a project folder leave a `.links` at its top out of the project and pack the folder's
+  own copies of the files it lists. Before, `.links` would have been packed as a file of the project.
+
 ## 53.0 (contract 53), 2026-12-22
 
 ### Changed

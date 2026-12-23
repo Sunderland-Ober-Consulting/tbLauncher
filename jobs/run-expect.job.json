@@ -3,7 +3,7 @@
   "job": "run-expect",
   "version": "0.10",
   "params": {
-    "beta": "1063",
+    "beta": "1064",
     "max": "25",
     "tblaunch": "out\\launcher\\tblaunch.exe",
     "llvmBatch": "20",
@@ -40,15 +40,15 @@
       "run": [
         "python",
         "modules/Warden/services/llvm-cache/hold.py",
-        "4"
+        "2"
       ],
       "scope": "machine",
-      "version": "lease-v6-t4-4",
+      "version": "lease-v6-t2-1",
       "ready": {
         "line": "\"serverPid\""
       },
       "hold": 15,
-      "lanes": 4,
+      "lanes": 2,
       "busy": "start"
     }
   ],

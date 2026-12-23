@@ -12,9 +12,9 @@
       "scope": "machine", "version": "broker-hold-3",
       "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
     { "name": "llvm-cache", "cwd": "..",
-      "run": ["python", "modules/Warden/services/llvm-cache/hold.py", "4"],
-      "scope": "machine", "version": "lease-v6-t4-4",
-      "ready": { "line": "\"serverPid\"" }, "hold": 15, "lanes": 4, "busy": "start" }
+      "run": ["python", "modules/Warden/services/llvm-cache/hold.py", "2"],
+      "scope": "machine", "version": "lease-v6-t2-1",
+      "ready": { "line": "\"serverPid\"" }, "hold": 15, "lanes": 2, "busy": "start" }
   ],
   "processes": [
     { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
@@ -23,6 +23,9 @@
     { "name": "container", "plain": true, "after": ["build"], "cwd": "..",
       "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe", "LR_PREFIX": "lr-ck-cont" },
       "run": ["node", "phase2/container-check.mjs"] },
+    { "name": "links", "plain": true, "after": ["build"], "cwd": "..",
+      "env": { "LR_PREFIX": "lr-ck-lk" },
+      "run": ["node", "phase2/links-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
     { "name": "harness-file", "plain": true, "after": ["build"], "cwd": "..",
       "env": { "LR_PREFIX": "lr-ck-hf" },
       "run": ["node", "phase2/harness-file-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },

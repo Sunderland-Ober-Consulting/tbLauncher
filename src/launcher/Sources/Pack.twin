@@ -7,6 +7,8 @@
 ' which reads the folder for it (the Source* functions below):
 '   * the files a tBLaunch.json in the root names are packed at the paths it gives, and the JSON itself is
 '     left out (see LoadIncludes);
+'   * a .links in the root, impexp's list of an export's linked files, is left out, and the folder's copies of
+'     those files are packed as ordinary files;
 '   * with SetExe, Sources gains TbRun.twin; with SetWrap, the probe's file is wrapped; with SetSink, the
 '     Settings packed get the VB reference's overrideSymbol;
 '   * paths of 240 characters or more are read through the \\?\ prefix; a folder nested more than 64 deep,
@@ -47,6 +49,7 @@ Module Pack
     Private settingsPath As String
     Private Const TBRUN_FILE As String = "TbRun.twin"
     Private Const INC_FILE As String = "tBLaunch.json"
+    Private Const LINKS_FILE As String = ".links"
     Private incSrc() As String
     Private incDst() As String
     Private incCount As Long
@@ -366,16 +369,18 @@ Module Pack
         Return False
     End Function
 
-    ' Leaves tBLaunch.json (a file, in any case) out of the root's entries.
+    ' Leaves tBLaunch.json and .links (a file, in any case) out of the root's entries. .links is impexp's list of
+    ' the files an export found linked (BETA 1064): the folder's own copies of them are packed as ordinary files,
+    ' as the docs repo's packTree packs them, since a project packed in memory has no folder a link could start from.
     Private Sub DropIncFile(ByRef Names() As String, ByRef IsDir() As Boolean, ByRef Count As Long)
         Dim i As Long
         Dim j As Long = 0
         For i = 0 To Count - 1
-            If IsDir(i) Or Len(Names(i)) <> Len(INC_FILE) Then
+            If IsDir(i) Then
                 Names(j) = Names(i)
                 IsDir(j) = IsDir(i)
                 j += 1
-            ElseIf PkLower(Names(i), True) <> PkLower(INC_FILE, True) Then
+            ElseIf PkLower(Names(i), True) <> PkLower(INC_FILE, True) And PkLower(Names(i), True) <> PkLower(LINKS_FILE, True) Then
                 Names(j) = Names(i)
                 IsDir(j) = IsDir(i)
                 j += 1

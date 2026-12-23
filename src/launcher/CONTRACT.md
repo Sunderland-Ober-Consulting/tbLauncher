@@ -100,7 +100,9 @@ Rules for every verb:
   the file `<parent of the folder>\<folder name>.twinproj`; the folder is never written.
   A `tBLaunch.json` in the folder, `{"include":[[input, path-in-project], ...]}`, names extra
   files to pack (inputs relative to the JSON; the JSON itself is not packed). Any refusal of it
-  is exit 2 before a compiler starts.
+  is exit 2 before a compiler starts. A `.links` in the folder, the list `tblaunch export` writes of a
+  project's linked files (2.7), is not packed either, and it is not read: the folder's own copies of
+  those files are packed as ordinary files, also in what `--import` writes (from version 54).
 
 ### 2.1 `compile <project>`
 
@@ -493,9 +495,14 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   `.twinpack` into a folder; `import <project> <folder> [--overwrite]` packs a folder into one; `settings`, `licence`,
   `changelog` and `readme <project>` print the project's `Settings`, `LICENCE.md`, `CHANGELOG.md` and `README.md` as
   stored; `--self-test` runs impexp's built-in tests. They start no compiler and need no install.
+- **Linked files** (from version 54; twinBASIC BETA 1064): a project entry that holds the path of a file on disk, a
+  leading backslash meaning relative to the folder of the project file. `export` writes the linked file's text in its
+  place and a `.links` at the top of the folder, a line for each: its path in the project, a tab, the stored path.
+  `import` makes each file `.links` names a link again, with that path, and does not pack `.links`.
 - **Exit codes are impexp's**: 0 done; 1 failed for another reason; 2 a mistake in the command line; 3 refused, a file
-  exists and `--overwrite` is not set; 4 the project, the folder or the document does not exist; 5 the project is
-  damaged or not one, or the folder has no `Settings`; 6 done, with a warning (the folder holds files the project does
+  exists and `--overwrite` is not set; 4 the project, the folder, the document or a linked file does not exist; 5 the project is
+  damaged or not one, the folder has no `Settings`, or a linked file differs from the folder's copy of it (line
+  endings aside); 6 done, with a warning (the folder holds files the project does
   not, or the project holds a name twice). An error impexp does not handle is `  ERROR: <description>` on standard
   error and exit 1, as in impexp.
 - **Shown the same** by the docs repo's `scripts/check_impexp_parity.mjs` with `IMPEXP_EXE` naming `tblaunch.exe` or
@@ -1345,7 +1352,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 53.
+A build that reports none is version 1. The newest is 54.
+
+### Version 54 (2026-12-23)
+
+Linked files. Asked for by the owner on 2026-12-23 ("integrate the impexp changes"), after the docs repo's impexp learned them
+(BETA 1064's). Changes from version 53:
+
+- **Added** (section 2.7): `export` and `import` carry linked files through a `.links` file, as impexp does. Exit 4 also
+  means a linked file that cannot be read, exit 5 also a linked file that differs from the folder's copy.
+- **Changed** (section 2.1): a project folder's `.links` is left out of the project, and the folder's copies of the
+  files it lists are packed. Nothing changes for a folder that has no `.links`.
+- A `.twinproj` with linked files is given to the compiler as any other: the compiler reads the links.
+- **tblaunch is 54.0**, and `contractVersion` is 54. No option and no limit changes.
 
 ### Version 53 (2026-12-22)
 

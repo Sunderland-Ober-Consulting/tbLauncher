@@ -2341,4 +2341,32 @@ between folder and file).
   program did not stop at the breakpoint in Total". Seen once in J-4055 on 1063; five times in two runs here. Whether the night's load or
   something since 52.1 makes it frequent is open (RESUME.md).
 
-**Not done:** the run checks' baselines for 1064 (`run-expect`, `rebaseline` still default to 1063); no LLVM build mode of the corpus.
+**The run checks' baselines for 1064** (installed 53.0; `jobs/run-expect.job.json --param beta=1064`, J-4547, 1,933 s): `exe-win32` 19 entries (1063: 16; gone
+`GdiPlus/Metafile.md#2`, new `Metafile.md#4`, `VB/ListBox/index.md#5`, `mouse-keys`, `mouse-navigation`), `exe-win64` 10, the same ten, both verified;
+`llvm-exe-win32` 172 (gone `TBMANLIB_Diagnostic/FileHelper.md#4`; new `VBCCR18/TreeView/TvwNode.md#3`, `tbSkiaPackage/Skia.md#1`, `VB/ListBox/index.md#5`;
+`tsJson/Json.md#28` and `JsonArray.md#1` changed) with Generics' group (5), `llvm-exe-win64` 38 (new `TvwNode.md#3`; `RichTextBox/DragAndDrop.md#1`
+changed). The docs pages changed between the two baselines too, so a difference is not the beta's alone. `llvm64-s2`'s final run exited 1 on a
+flaky sample that no file holds: `VBCCR18/LabelW.md#2` under LLVM win64 did not return once (c0000005) and ran when tried again. `run-expect` and
+`rebaseline` default to 1064.
+
+**Not done:** no LLVM build mode of the corpus.
+
+## Linked files (contract 54, 2026-12-23, BETA 1064)
+
+BETA 1064 added linked files: a project entry of flag 8 whose content is the path of a file on disk, a leading backslash meaning relative to the
+project file's folder. The docs repo's impexp carries them since its `bbded5d0` (`ProjectFormat.FLAG_LINKED`, `Outcome.Linked`; no name of ours clashes):
+`export` writes the file's text in its place and a `.links` at the tree's top, `import` links the listed files again, exit 5 when the disk copy
+differs from the tree's and exit 4 for a link that cannot be read. `tblaunch export` and `import` are that code, so they have it from this build on.
+
+**Folder mode.** `Impexp.PackTree`, which `Pack.PackFolder` calls, packs a `.links` as a plain file. The docs repo's `packTree` (tbbuild's and tbrun's
+staging) ignores `.links` and packs the tree's copies, since a staged copy has no folder a relative link could start from. tblaunch packs in memory,
+the same case, so `Pack.DropIncFile` now leaves `.links` out of the root as it leaves `tBLaunch.json` out; `--import` writes that same pack. The
+compiler is given a `.twinproj` with links as any other and reads the links itself.
+
+**The check:** `phase2/links-check.mjs`, unit `links` of `jobs/checks.job.json`, on a copy of `projects/serve1` whose `Helper.twin` is linked: import,
+export (the same `.links` and text), a clean compile of the project file, errors in `Helper.twin` once the linked file is broken on disk (so the
+compiler reads the link, not a copy), import's exit 5, a clean compile of the folder with the link still broken and no source named `.links`, what
+`--import` writes (the file itself, no `.links`), and export's exit 4 for a missing linked file. J-4615: 8 of 8.
+
+Checked: landing J-4616 25 of 26, `3-run` alone again J-4621 1,666 of 1,666. In J-4616 one VBCCR18 batch of `3-run` ended with "no answer from the
+compiler within 20 s (waiting for LoadProject's reply)", a load that passed the limit once; everything that ran matched.
