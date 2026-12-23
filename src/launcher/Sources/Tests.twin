@@ -1031,12 +1031,13 @@ Oops:
         Dim child As Entry
         For i = 1 To root.Children.Count
             Set child = root.Children(i)
-            If Not child.IsFile And TextKit.LowerAscii(child.Name, False) = "sources" Then WalkEntry child, "", 1
+            If Not child.IsFile And TextKit.LowerAscii(child.Name, False) = "sources" Then WalkEntry File, child, "", 1
         Next
         Return True
     End Function
 
-    Private Sub WalkEntry(ByVal Folder As Entry, ByVal Rel As String, ByVal Depth As Long)
+    ' A linked file's text is read from the file it names (LinkedText), as the compiler reads it.
+    Private Sub WalkEntry(ByVal File As String, ByVal Folder As Entry, ByVal Rel As String, ByVal Depth As Long)
         If Depth > MAX_DEPTH Then Exit Sub
         Dim i As Long
         Dim child As Entry
@@ -1046,11 +1047,11 @@ Oops:
             Set child = Folder.Children(i)
             If child.IsFile Then
                 If IsTwinName(child.Name) Then
-                    size = child.GetContent(data)
+                    size = LinkedText.Bytes(File, child, data)
                     LoadAdd Rel & child.Name, TextKit.Utf8Decode(data, 0, size)
                 End If
             Else
-                WalkEntry child, Rel & child.Name & "\", Depth + 1
+                WalkEntry File, child, Rel & child.Name & "\", Depth + 1
             End If
         Next
     End Sub

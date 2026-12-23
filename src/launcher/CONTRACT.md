@@ -320,7 +320,7 @@ Exit codes (tbrun's where they apply):
 
 - **The cases are found before any compiler starts**, in the text of the sources, so a project with none costs nothing.
   `<project>` is a project folder (its `Sources` folder, every `.twin` file in it and below, read from disk as `tbrun`
-  reads a tree; `tBLaunch.json` includes are not read) or a packed `.twinproj` (its `Sources` read in process with
+  reads a tree; `tBLaunch.json` includes are not read) or a packed `.twinproj` (a linked file's text from the file it names, from 54.1; its `Sources` read in process with
   impexp's reader, never unpacked to disk; tbrun takes only a folder). Either way the files are taken in the order of
   their paths with `\` as separator (a plain code-unit sort) and a file is named by its path under `Sources` with `/`:
   `Tests/Probe.twin`. A line ends at CR LF, LF or a lone CR.
@@ -1365,6 +1365,10 @@ Linked files. Asked for by the owner on 2026-12-23 ("integrate the impexp change
   files it lists are packed. Nothing changes for a folder that has no `.links`.
 - A `.twinproj` with linked files is given to the compiler as any other: the compiler reads the links.
 - **tblaunch is 54.0**, and `contractVersion` is 54. No option and no limit changes.
+- **54.1** (2026-12-23): what tblaunch reads of a project file itself, before a compiler starts, takes a linked file's
+  text from the file it names (`LinkedText.twin`): the test cases of `run --tests` and `tests-list` (2.3), and the
+  attributes that ask for LLVM (2.3, 6.4). 54.0 read the stored path as the text, so it found no case and no attribute
+  in a linked file. A linked file that cannot be read has no text there, as the compiler has none (TB5261).
 
 ### Version 53 (2026-12-22)
 

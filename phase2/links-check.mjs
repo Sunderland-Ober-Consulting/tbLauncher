@@ -16,6 +16,15 @@
 //                 packed), and no source named .links
 //   folder-import `compile <the tree> --import`: the project written holds the file itself, and no .links
 //   missing       the linked file gone: `tblaunch export` of the project is exit 4
+//   missing-compile  and `tblaunch compile` of it has errors: the compiler has no text for the file
+// Between them, with the linked file's text changed on disk since the import:
+//   run-file      `tblaunch run <the project file>` prints the word of the file on disk
+//   build-file    `tblaunch build <the project file>`: the exe holds that word and not the old one
+//   folder-run    `tblaunch run <the tree>` prints the tree's word
+//   tests-file    a linked file with a test case: `tests-list` of the project file gives what it gives of the tree,
+//                 and `run --tests` runs the case
+//   llvm-file     (--llvm; needs the cache server) a linked file with [CompilerOptions("+llvm")]: `build` of the
+//                 project file sees the cache server as `build` of the tree does
 //
 // tblaunch is started only through runTblaunch (a private desktop leased from the broker, phase2/lib.mjs).
 // Exit codes: 0 every case passed, 1 a case failed, 2 the check could not run.
@@ -31,6 +40,7 @@ const { values } = parseArgs({
     tblaunch: { type: "string" },
     ide: { type: "string" },
     keep: { type: "boolean", default: false },
+    llvm: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -67,8 +77,9 @@ const tail = (r) => `${r.stdout}${r.stderr}`.trim().split(/\r?\n/).slice(-3).joi
 const lf = (s) => s.replace(/\r\n/g, "\n");
 
 /** A compile with --json: the process's result and runs[0]. */
-async function compile(target, more = []) {
-  const r = await runTblaunch(["compile", target, "--json", "--ide", ide, ...more], { tag: "lk" });
+const compile = (target, more = []) => verb("compile", target, more);
+async function verb(name, target, more = []) {
+  const r = await runTblaunch([name, target, "--json", "--ide", ide, ...more], { tag: "lk" });
   let run = null;
   try {
     run = JSON.parse(r.stdout.trim())?.runs?.[0] ?? null;
@@ -121,8 +132,33 @@ try {
   // ---- file: the compiler reads the link
   report("file", clean(await compile(project)));
 
+  // ---- run-file, build-file: the build takes the file on disk as it is now, not the text the project was made from
+  writeFileSync(linked, good.toString("utf8").replace("marker-alpha", "marker-linked"));
+  {
+    const c = await verb("run", project, ["--out", path.join(work, "out-run")]);
+    const d = [];
+    if (!c.run) d.push(`standard output is not tblaunch's JSON (exit ${c.r.code}): ${tail(c.r)}`);
+    else {
+      if (c.r.code !== 0) d.push(`exit ${c.r.code}, not 0: ${c.run.message ?? ""}`);
+      if (!(c.run.run?.output ?? []).includes("word marker-linked runs 1")) d.push(`the procedure printed ${JSON.stringify(c.run.run?.output)}`);
+    }
+    report("run-file", d);
+  }
+  {
+    const c = await verb("build", project, ["--out", path.join(work, "out-build")]);
+    const d = [];
+    if (!c.run) d.push(`standard output is not tblaunch's JSON (exit ${c.r.code}): ${tail(c.r)}`);
+    else if (c.r.code !== 0 || !c.run.built || !existsSync(c.run.built)) d.push(`exit ${c.r.code}, built ${c.run.built}: ${c.run.message ?? ""}`);
+    else {
+      const exe = readFileSync(c.run.built);
+      if (!exe.includes(Buffer.from("marker-linked", "utf16le"))) d.push("the exe does not hold the linked file's text");
+      if (exe.includes(Buffer.from("marker-alpha", "utf16le"))) d.push("the exe holds the text the project was made from");
+    }
+    report("build-file", d);
+  }
+
   // ---- link-is-read: the linked file broken on disk
-  writeFileSync(linked, `${good.toString("utf8")}\r\nThis is not twinBASIC (\r\n`);
+  writeFileSync(linked,`${good.toString("utf8")}\r\nThis is not twinBASIC (\r\n`);
   {
     const c = await compile(project);
     const d = [];
@@ -153,6 +189,69 @@ try {
     report("folder", d);
   }
 
+  // ---- folder-run: a run of the folder runs the folder's copy
+  {
+    const c = await verb("run", tree, ["--no-wrap", "--out", path.join(work, "out-folder")]);
+    const d = [];
+    if (!c.run) d.push(`standard output is not tblaunch's JSON (exit ${c.r.code}): ${tail(c.r)}`);
+    else {
+      if (c.r.code !== 0) d.push(`exit ${c.r.code}, not 0: ${c.run.message ?? ""}`);
+      if (!(c.run.run?.output ?? []).includes("word marker-alpha runs 1")) d.push(`the procedure printed ${JSON.stringify(c.run.run?.output)}`);
+    }
+    report("folder-run", d);
+  }
+
+  // ---- tests-file: the test cases of a linked file are found, as the folder's are
+  {
+    const t2 = path.join(work, "tree-tests");
+    cpSync(path.join(LR, "projects", "serve1", "src"), t2, { recursive: true });
+    const checks = '[TestFixture]\r\nModule Checks\r\n    [TestCase]\r\n    Public Sub WordIsThere()\r\n        If Len(Word()) = 0 Then Err.Raise 5\r\n    End Sub\r\nEnd Module\r\n';
+    writeFileSync(path.join(t2, "Sources", "Checks.twin"), checks);
+    writeFileSync(path.join(home, "ext", "Checks.twin"), checks);
+    writeFileSync(path.join(t2, ".links"), "Sources/Checks.twin\t\\ext\\Checks.twin\r\n");
+    const p2 = path.join(home, "Tests.twinproj");
+    const d = [];
+    const imp = await runTblaunch(["import", p2, t2], { tag: "lk" });
+    if (imp.code !== 0) d.push(`import: exit ${imp.code}: ${tail(imp)}`);
+    else {
+      const list = async (target) => {
+        const r = await runTblaunch(["tests-list", target], { tag: "lk" });
+        try {
+          return JSON.stringify(JSON.parse(r.stdout.trim()).tests.map((t) => `${t.fixture}.${t.name} ${t.file}:${t.line}`));
+        } catch {
+          return `exit ${r.code}: ${tail(r)}`;
+        }
+      };
+      const [ofFile, ofFolder] = [await list(p2), await list(t2)];
+      if (ofFile !== ofFolder) d.push(`tests-list of the project file: ${ofFile}; of the folder: ${ofFolder}`);
+      const r = await runTblaunch(["run", p2, "--tests", "--ide", ide], { tag: "lk" });
+      if (r.code !== 0 || !/WordIsThere/.test(r.stdout)) d.push(`run --tests: exit ${r.code}: ${tail(r)}`);
+    }
+    report("tests-file", d);
+  }
+
+  // ---- llvm-file: an attribute of a linked file that asks for LLVM counts, as the folder's does (the cache server)
+  if (values.llvm) {
+    const t3 = path.join(work, "tree-llvm");
+    cpSync(path.join(LR, "projects", "serve1", "src"), t3, { recursive: true });
+    const text = good.toString("utf8").replace("    Public Function Word()", '    [CompilerOptions("+llvm")]\r\n    Public Function Word()');
+    writeFileSync(path.join(t3, "Sources", "Helper.twin"), text);
+    writeFileSync(path.join(home, "ext", "HelperLlvm.twin"), text);
+    writeFileSync(path.join(t3, ".links"), `${REL}\t\\ext\\HelperLlvm.twin\r\n`);
+    const p3 = path.join(home, "Llvm.twinproj");
+    const d = [];
+    const imp = await runTblaunch(["import", p3, t3], { tag: "lk" });
+    if (imp.code !== 0) d.push(`import: exit ${imp.code}: ${tail(imp)}`);
+    else {
+      const ofFolder = await verb("build", t3, ["--out", path.join(work, "out-llvm-folder")]);
+      const ofFile = await verb("build", p3, ["--out", path.join(work, "out-llvm-file")]);
+      const state = (c) => `exit ${c.r.code}, cache server ${c.run?.cacheServer?.state}`;
+      if (!["found", "started"].includes(ofFolder.run?.cacheServer?.state)) d.push(`the folder's build saw no cache server (${state(ofFolder)}): nothing to compare with`);
+      if (state(ofFile) !== state(ofFolder)) d.push(`the project file: ${state(ofFile)} ${ofFile.run?.message ?? ""}; the folder: ${state(ofFolder)}`);
+    }
+    report("llvm-file", d);
+  }
+
   // ---- folder-import: what --import writes holds the file, and no .links
   {
     const c = await compile(tree, ["--import", "--overwrite"]);
@@ -177,6 +276,16 @@ try {
   {
     const r = await runTblaunch(["export", project, path.join(work, "exported-missing")], { tag: "lk" });
     report("missing", r.code === 4 ? [] : [`exit ${r.code}, not 4: ${tail(r)}`]);
+  }
+
+  // ---- missing-compile: the compiler has no text for a link that names no file, so what uses it does not compile
+  {
+    const c = await compile(project);
+    const d = [];
+    if (!c.run) d.push(`standard output is not tblaunch's JSON (exit ${c.r.code}): ${tail(c.r)}`);
+    else if (c.r.code !== 1) d.push(`exit ${c.r.code}, not 1: ${c.run.message ?? ""} counts ${JSON.stringify(c.run.counts)}`);
+    console.log(`fact  missing-compile ${JSON.stringify({ exit: c.r.code, message: c.run?.message, rows: (c.run?.rows ?? []).slice(0, 3) })}`);
+    report("missing-compile", d);
   }
 } catch (e) {
   console.error(`links-check: ${e.stack ?? e.message}`);

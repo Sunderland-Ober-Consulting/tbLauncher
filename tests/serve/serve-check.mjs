@@ -17,6 +17,8 @@
 //   refused  --count rounds of code that LLVM refuses and code that is right: a compiler kept after a refusal wrote native
 //            exceptions in about half of them, so serve ends it (--only: run, build or edit, what is done with the refused code); the trace is kept in out/serve-refused/
 //   long     --count edits, with a build and a run every 50, and the compiler's memory
+//   links    a project file with a linked file (BETA 1064): the text on disk is what runs, an edit of it is not written, and
+//            what a change on disk and a missing file do
 //
 // The check starts itself again on a private desktop (--inner), and there starts serve as a tool does: a child with pipes.
 // A check that fails says FAIL and the run goes on; exit 1 when one did. A line that begins with "fact" is a measurement.
@@ -27,6 +29,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { importProject } from "../../../../scripts/impexp.mjs";
 import { unpackProject } from "../../../../scripts/lib/tb-project.mjs";
 import { launchOnDesktop } from "../../../../scripts/lib/tb-ide.mjs";
 import { DOCS, LR, installExe, killPids, laneFolders, makeLanes, median, processesUnder } from "../../phase2/lib.mjs";
@@ -34,7 +37,7 @@ import { startServe } from "../../tools/tb-control.mjs";
 import { applyIncludes, readIncludes } from "../../tools/tblaunch-json.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
-const GROUPS = ["ops", "ends", "edits", "runs", "big", "corpus", "broken", "llvm", "refused", "long"];
+const GROUPS = ["ops", "ends", "edits", "runs", "big", "corpus", "broken", "llvm", "refused", "long", "links"];
 const [group, ...argv] = process.argv.slice(2);
 const { values: opt } = parseArgs({
   args: argv,
@@ -974,9 +977,64 @@ async function groupLong() {
   await end(s, "long");
 }
 
+// ---- links ----------------------------------------------------------------------------------------------------------
+
+async function groupLinks() {
+  const home = path.join(lane.tmp, "links");
+  const tree = path.join(home, "tree");
+  cpSync(SERVE1, tree, { recursive: true });
+  const disk = path.join(home, "ext", "Helper.twin");
+  mkdirSync(path.dirname(disk), { recursive: true });
+  writeFileSync(disk, readFileSync(path.join(tree, "Sources", "Helper.twin")));
+  writeFileSync(path.join(tree, ".links"), "Sources/Helper.twin\t\\ext\\Helper.twin\r\n");
+  const project = path.join(home, "Linked.twinproj");
+  importProject(project, tree);
+  const outDir = path.join(lane.tmp, "links-out");
+  const first = (r) => (r.run ? printed(r.run)[0] : `exit ${r.exit}: ${r.message}`);
+
+  // the file on disk, not the text the project was made from
+  writeFileSync(disk, word("marker-disk"));
+  const s = await start();
+  const o = await s.open1(project, { out: outDir });
+  const at = (o.sources ?? []).find((f) => /\/Helper\.twin$/.test(f));
+  check("open: a clean compile, and the linked file is a source", o.exit === 0 && !!at, { exit: o.exit, message: o.message, sources: o.sources, rows: o.rows });
+  if (!at) return end(s, "links");
+  let r = await s.run();
+  check("a run prints the word of the file on disk", r.exit === 0 && first(r) === "word marker-disk runs 1", first(r));
+  r = await s.run();
+  check("the same again: the text sent again is the file's", r.exit === 0 && first(r) === "word marker-disk runs 1", first(r));
+
+  // an edit is not written to the linked file
+  const e = await s.edit({ [at]: word("marker-edit") });
+  r = await s.run();
+  check("an edit of the linked file: the run has it", e.exit === 0 && r.exit === 0 && first(r) === "word marker-edit runs 1", [e.exit, first(r)]);
+  check("and the file on disk is as it was", readFileSync(disk, "utf8") === word("marker-disk") && same((await s.status()).edited, [at]), (await s.status()).edited);
+  const back = await s.edit({ [at]: word("marker-disk") });
+  check("the text as it was loaded: no longer edited", back.exit === 0 && same((await s.status()).edited, []), (await s.status()).edited);
+
+  // a change on disk while the project is open: what the next build has is the compiler's own business
+  writeFileSync(disk, word("marker-later"));
+  r = await s.run();
+  fact("a run right after the file changed on disk prints", first(r));
+  const o2 = await s.open1(project, { out: outDir });
+  r = await s.run();
+  check("an open after it has the file's text", o2.exit === 0 && r.exit === 0 && first(r) === "word marker-later runs 1", first(r));
+
+  // the file gone
+  rmSync(disk);
+  const o3 = await s.open1(project, { out: outDir });
+  check("an open with the linked file gone: compile errors, and the compiler goes on", o3.exit === 1 && (await s.status()).state === "open", { exit: o3.exit, message: o3.message, rows: (o3.rows ?? []).slice(0, 3), sources: o3.sources });
+  if (o3.exit === 1) {
+    const e3 = await refusal(s.edit({ [at]: word("marker-given") }));
+    fact("an edit of the missing file", e3.result ? { exit: e3.result.exit, message: e3.result.message, state: (await s.status()).state } : e3);
+    check("and the file is still gone", !existsSync(disk));
+  }
+  await end(s, "links");
+}
+
 if (opt.hold) await hold();
 try {
-  await { ops: groupOps, ends: groupEnds, edits: groupEdits, runs: groupRuns, big: groupBig, corpus: groupCorpus, broken: groupBroken, llvm: groupLlvm, refused: groupRefused, long: groupLong }[group]();
+  await { ops: groupOps, ends: groupEnds, edits: groupEdits, runs: groupRuns, big: groupBig, corpus: groupCorpus, broken: groupBroken, llvm: groupLlvm, refused: groupRefused, long: groupLong, links: groupLinks }[group]();
 } catch (e) {
   check("the group ran to its end", false, e.stack);
 } finally {

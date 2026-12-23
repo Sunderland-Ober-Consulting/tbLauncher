@@ -116,12 +116,46 @@ Module CacheServer
                 Dim data() As Byte
                 Dim size As Long
                 Dim why As String
-                If Container.ReadAll(Path, data, size, why) Then hit = hit Or ScanBytes(data, size)
+                If Container.ReadAll(Path, data, size, why) Then
+                    hit = hit Or ScanBytes(data, size)
+                    If hit < 3 Then hit = hit Or ScanLinked(Path, data, size)
+                End If
             End If
         End If
         cMayLlvm = cEnabled And (hit And 1) <> 0
         cAsksLlvm = (hit And 2) <> 0
     End Sub
+
+    ' ScanBytes over the linked files of a project file (BETA 1064): the file's own bytes hold only their paths, and the
+    ' compiler reads their texts from disk. 0 for a file that is no project, and for a link that cannot be read.
+    Private Function ScanLinked(ByVal Path As String, ByRef Data() As Byte, ByVal Size As Long) As Long
+        Dim root As Entry
+        On Error Resume Next
+        Set root = ProjectFormat.Parse(Data, Size)
+        If Err.Number <> 0 Then Set root = Nothing
+        On Error GoTo 0
+        If root Is Nothing Then Return 0
+        Return ScanLinkedIn(Path, root, 1)
+    End Function
+
+    Private Function ScanLinkedIn(ByVal Path As String, ByVal Folder As Entry, ByVal Depth As Long) As Long
+        If Depth > 64 Then Return 0
+        Dim hit As Long = 0
+        Dim i As Long
+        Dim child As Entry
+        Dim text() As Byte
+        Dim size As Long
+        For i = 1 To Folder.Children.Count
+            Set child = Folder.Children(i)
+            If Not child.IsFile Then
+                hit = hit Or ScanLinkedIn(Path, child, Depth + 1)
+            ElseIf (child.Flags And ProjectFormat.FLAG_LINKED) <> 0 Then
+                size = LinkedText.Bytes(Path, child, text)
+                If size > 0 Then hit = hit Or ScanBytes(text, size)
+            End If
+        Next
+        Return hit
+    End Function
 
     ' A text `serve` is about to give the compiler: an attribute in it counts as one in the loaded project does. One that an
     ' edit takes out goes on counting until the project is opened again: the loaded texts were scanned as a whole.

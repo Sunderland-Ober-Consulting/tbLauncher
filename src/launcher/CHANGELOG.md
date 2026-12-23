@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 54.1 (contract 54), 2026-12-23
+
+### Fixed
+
+- `run --tests` of a project file finds the test cases of a linked file. Before, it read the link's path as the file's
+  text, found no case there, and refused a project whose only cases were in linked files (exit 2).
+- `build` and `run` of a project file see a `[CompilerOptions("+llvm")]` attribute in a linked file, so the LLVM cache
+  server is made ready for the build, and `run` refuses such a project on a licence without LLVM, as for any other file.
+
 ## 54.0 (contract 54), 2026-12-23
 
 ### Added

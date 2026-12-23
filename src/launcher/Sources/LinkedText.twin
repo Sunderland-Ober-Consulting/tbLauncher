@@ -1,0 +1,33 @@
+' A linked file (twinBASIC BETA 1064): a project entry whose content is the path of a file on disk, which holds its
+' text. The compiler reads the link itself. This is for what tblaunch reads of a project file in process, before any
+' compiler starts: the test cases of `run --tests` and the attributes that ask for LLVM. The path is resolved as impexp
+' resolves it (the docs repo's Impexp.LinkTarget, which is private there).
+Module LinkedText
+    ' The text of a file entry of the project file ProjectFile into Data, and its length: the entry's own content, or
+    ' for a linked file the bytes of the file it names. A linked file that cannot be read has no text (0), as the
+    ' compiler has none for it.
+    Public Function Bytes(ByVal ProjectFile As String, ByVal File As Entry, ByRef Data() As Byte) As Long
+        Dim n As Long = File.GetContent(Data)
+        If (File.Flags And ProjectFormat.FLAG_LINKED) = 0 Then Return n
+        Dim onDisk As String = Target(ProjectFile, TextKit.Utf8Decode(Data, 0, n))
+        ReDim Data(0 To 0)
+        If FileSys.KindOf(onDisk) <> FileSys.KIND_FILE Then Return 0
+        On Error GoTo Unreadable
+        n = FileSys.ReadAllBytes(onDisk, Data)
+        Return n
+    Unreadable:
+        ReDim Data(0 To 0)
+        Return 0
+    End Function
+
+    ' The file a stored path names. A leading backslash, and not two, is the folder holding the project file; any
+    ' other path is taken as it is, against that folder if it is relative. Either slash separates.
+    Private Function Target(ByVal ProjectFile As String, ByVal Link As String) As String
+        Dim base As String = FileSys.ParentOf(FileSys.FullPath(ProjectFile))
+        Dim first As String = Left$(Link, 1)
+        Dim second As String = Mid$(Link, 2, 1)
+        If (first = "\" Or first = "/") And second <> "\" And second <> "/" Then Return FileSys.JoinPath(base, Mid$(Link, 2))
+        If second = ":" Or first = "\" Or first = "/" Then Return FileSys.FullPath(Link)
+        Return FileSys.FullPath(FileSys.JoinPath(base, Link))
+    End Function
+End Module

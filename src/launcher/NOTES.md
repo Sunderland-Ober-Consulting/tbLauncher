@@ -2368,5 +2368,24 @@ export (the same `.links` and text), a clean compile of the project file, errors
 compiler reads the link, not a copy), import's exit 5, a clean compile of the folder with the link still broken and no source named `.links`, what
 `--import` writes (the file itself, no `.links`), and export's exit 4 for a missing linked file. J-4615: 8 of 8.
 
+**The other verbs on a project file with a link (54.1).** `ide`: the docs repo's `projects-linked` lane on the installed 54.0 over the control
+channel, 22 of 22 on win32 and win64 (`control-lanes --param only=^projects-linked$`, J-4645), which is also a docs tool giving tblaunch such a
+project. `build` and `run`: the exe and the procedure have the text the file on disk has now, not the text the project was made from, and a run of
+the folder has the folder's copy (`links-check`'s `run-file`, `build-file`, `folder-run`). A link that names no file: the compile has errors, TB5261
+"unable to open file" at line 1 of the linked file and TB5079 where its names are used (`missing-compile`). `serve` (`serve-check.mjs links`, units
+`links-32` and `links-64`, set `links`, J-4650): the linked file is one of `sources`; the text `serve` sends again for a fresh run is the file's, since
+it asks the compiler for it; an edit is not written to the linked file; a change to the file on disk while the project is open is not in the next
+run, and a new `open` has it, as for any file changed on disk; an `open` with the file gone has those compile errors and the compiler goes on.
+**Left as it is:** an `edit` that gives a text for the linked file while it is gone has exit 2, "the compiler could not give the text of
+/ServeProbe/Sources/Helper.twin", and the state is `ended`: `SvFileAt` asks the compiler for the loaded text before it sends the first edit of a
+file, and the compiler has none. 2 is not among the exits 2.10 lists for `edit`.
+
+**Two faults of 54.0, in what tblaunch reads of a project file in process.** `Tests.WalkEntry` took an entry's content as its text, and
+`CacheServer.ScanProject` scanned the project file's bytes, and for a linked file both hold only the path. So `tests-list` of the project file gave
+no case of a linked file and `run --tests` refused the project (exit 2), and `build` reported `cacheServer.state` `not-needed` for a linked file
+with `[CompilerOptions("+llvm")]`, where the folder's build found the server (J-4649, `tests-file` and `llvm-file`). 54.1: `LinkedText.Bytes` gives
+a file entry's text, a linked one's from the file its path names (resolved as impexp's private `LinkTarget` does), and both use it; the scan parses
+the project file only when its own bytes did not already settle it. J-4656: `links-check` 14 of 14; landing J-4662, 26 of 26.
+
 Checked: landing J-4616 25 of 26, `3-run` alone again J-4621 1,666 of 1,666. In J-4616 one VBCCR18 batch of `3-run` ended with "no answer from the
 compiler within 20 s (waiting for LoadProject's reply)", a load that passed the limit once; everything that ran matched.
