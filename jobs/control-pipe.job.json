@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "control-pipe",
   "version": "0.10",
-  "params": {"beta":"1063","tblaunch":"out\\launcher\\tblaunch.exe"},
+  "params": {"beta":"1064","tblaunch":"out\\launcher\\tblaunch.exe"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
   "logs": "../out/drover/control-pipe",
   "needs": [{"tree":".."}],

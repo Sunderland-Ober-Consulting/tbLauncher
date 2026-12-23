@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "serve",
   "version": "0.11",
-  "params": {"beta":"1063","truth":"out\\launcher\\tblaunch.exe","long":"2000","refused":"20"},
+  "params": {"beta":"1064","truth":"out\\launcher\\tblaunch.exe","long":"2000","refused":"20"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
   "logs": "../out/drover/serve",
   "needs": [{"tree":".."}],

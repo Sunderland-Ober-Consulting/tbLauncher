@@ -3,7 +3,7 @@
   "job": "window-toggle",
   "version": "0.10",
   "params": {
-    "beta": "1063",
+    "beta": "1064",
     "out": "out/window-toggle"
   },
   "env": {

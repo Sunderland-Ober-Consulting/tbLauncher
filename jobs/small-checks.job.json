@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "small-checks",
   "version": "0.10",
-  "params": { "beta": "1063", "tblaunch": "out\\launcher\\tblaunch.exe", "only": "Reference/Data-Types/", "ids": "(?<!Single\\.md#1)$", "rounds": "9" },
+  "params": { "beta": "1064", "tblaunch": "out\\launcher\\tblaunch.exe", "only": "Reference/Data-Types/", "ids": "(?<!Single\\.md#1)$", "rounds": "9" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/small-checks",
   "needs": [ { "tree": ".." } ],

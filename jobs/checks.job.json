@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "checks",
   "version": "0.10",
-  "params": { "beta": "1063" },
+  "params": { "beta": "1064" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/checks",
   "needs": [ { "tree": ".." } ],

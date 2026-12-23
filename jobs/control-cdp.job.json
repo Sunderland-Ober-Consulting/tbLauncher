@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "control-cdp",
   "version": "0.10",
-  "params": {"beta":"1063","dir":"out\\launcher"},
+  "params": {"beta":"1064","dir":"out\\launcher"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
   "logs": "../out/drover/control-cdp",
   "needs": [{"tree":".."}],

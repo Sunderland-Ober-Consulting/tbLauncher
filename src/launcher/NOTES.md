@@ -2257,7 +2257,7 @@ completion for a new version and the `didChangeV2` that makes it, in one write o
 and under load, two starting "apart"), 20 tries a mode each: one write, the completion answered first against the old text 6 times in 120; apart,
 never in 120. A run's first pair sent in one write failed in 4 of 4 runs; a first pair sent apart was right. The stock IDE meets it too on a busy
 machine: shoot_docs on the shipped IDE failed SignatureHelp once in `pipe-order`'s runs of 2026-12-21. The docs session's WIP.BugHunt.md has the lead
-("The IDE's requests to the compiler"); the narrowed condition and these counts are still to be sent to it (RESUME.md).
+("The IDE's requests to the compiler"); the narrowed condition and these counts were sent to it on 2026-12-22.
 
 **Why the pipe makes it likely.** The page sends the completion, then the edit from a `setTimeout(0)`, under a millisecond apart. The relay reads the
 page's connection on the form's loop (`Tcp.twin`, `WSAAsyncSelect`); when the loop is busy for a millisecond, both frames wait in the socket, and one read
@@ -2308,3 +2308,37 @@ project, 200 rounds a unit, idle and under `system-load`, 32 and 64 bits; the jo
 
 Checked: landing J-4117 26 of 26; `tests/codec` (beta-recheck's `b2-codec`, J-4135, the owner's yes for tbrun): canonical lines identical, JSON
 round trip 602 of 602, indented 602 and 21 edge cases byte-equal, 0 failures.
+
+## BETA 1064 re-check (contract 53)
+
+2026-12-22 and 23, the owner's word: `jobs/beta-recheck.job.json --param beta=1064`, results in `out/recheck/1064/` (1061 skipped, as 1059 and 1060
+were). 1064 uses the LLVM cache server's registration pipe v6 as 1063 does; its compiler DLLs also hold a pipe name prefix `\\.\pipe\twinBASIC.`
+that 1063's lack, not looked into. Lanes 0.25.0, the machine at 85 to 97% load throughout (other projects' jobs). The corpus is 420 pairs: the docs
+repo gained reproducers since 1063.
+
+**B1** (the 52.2 sources against 1064): the first run (J-4160) compared nothing, since a reproducer reached the docs repo as it started
+(`addressof-declare-calls-nothing`, 418 oracle answers for 420 pairs), and 13 of tbbuild's answers were exit 3 (its limit). The full pass (J-4203):
+**420 pairs, 412 same, 3 explained, 5 unexplained**, the 5 all tbbuild's exit 3 against tblaunch's 0; those five again (J-4229): 5 of 5 same. So
+417 same, 3 explained, 0 unexplained. `out/recheck/1064/b1.json` holds the five-pair run, which wrote over the full pass's: the full pass is in
+`out/drover/beta-recheck/20261222-215510-11360-de35/b1-compare.log`. **Selecting `b1-compare` with `--only` runs `b1-oracle` too** (its `after`),
+the whole oracle again.
+**B2** (53.0; J-4244, 5,312 s at two lanes): row-order 416 of 416, ws-check 539 of 539, handshake 55 of 55, flake-loop 0 timeouts, codec PASS, np4
+text checks 4 of 4, corpus 420 pairs 417 same 3 explained 0 unexplained, build-mode corpus 404 same, 5 explained, 11 unexplained (112 guarded
+builds, 0 registry differences), folder-check 757 of 759 (`interface-extends-itself` win32 as before, and Sample 20 win32, a 512-byte size unit
+between folder and file).
+- **The build-mode 11 unexplained:** the four known since 1042; 512-byte size units (Sample 1b and Sample 6 win32, `stop-at-error-ends-procedure`
+  and `step-key-leaves-step-pending` win64); the `[PACKAGE CHECK]` lines (`_Standard EXE (+VBCCR)` win64, Sample 27); tbbuild's exit 3 (Sample 4 win64).
+- **Landing** J-4374: 24 of 26. `json-same` differs only in the "not checked against" note, which the installed 52.2 gives for 1064 and the build
+  does not (20 cases; gone at the next install). `3-run` failed on the docs repo's new tbSkiaPackage section alone (117 samples, one batch): the
+  package is win64 only and stops a win32 build with `#Error`, and the docs repo builds that template for win64 (`TEMPLATE_ARCH` in its
+  `example-batches.mjs`, docs `842bf4a2`). `3-run-check.mjs` now does the same (`execute`); again (J-4398): 1,654 ran, 1,654 matched, 0 findings
+  (Generics' batch a note, as before).
+- **about-versions** (J-4401): About comes in **one version** on all three hosts, 12 captures a mode, where 1055 and 1063 gave several.
+- **webview-ide** J-4402: 104 of 106. The two are `shots-port-tblaunch` and `shots-pipe-tblaunch64`, in shoot_docs's debugging setups: "the IDE
+  never started running the project" (`shot-debug.mjs`'s wait) three times, and `Paused_Panels.light` "updated" once. Again (J-4418): the same
+  message twice on other pictures, and one IDE of the pipe unit not started ("the program ended before the pipe ... was open", exit 2). **Not
+  1064's:** the same two units with `--param beta=1063` under the same load (J-4430) failed alike, once with that message and once with "the
+  program did not stop at the breakpoint in Total". Seen once in J-4055 on 1063; five times in two runs here. Whether the night's load or
+  something since 52.1 makes it frequent is open (RESUME.md).
+
+**Not done:** the run checks' baselines for 1064 (`run-expect`, `rebaseline` still default to 1063); no LLVM build mode of the corpus.

@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "capture",
   "version": "0.10",
-  "params": { "beta": "1063", "out": "", "scenario": "", "src": "../projects/diag-load/src" },
+  "params": { "beta": "1064", "out": "", "scenario": "", "src": "../projects/diag-load/src" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/capture",
   "needs": [ { "tree": ".." } ],

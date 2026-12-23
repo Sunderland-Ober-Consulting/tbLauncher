@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "serve-probe",
   "version": "0.11",
-  "params": { "beta": "1063", "truth": "out\\launcher\\tblaunch.exe", "stress": "200", "long": "1920", "out": "out\\serve-probe" },
+  "params": { "beta": "1064", "truth": "out\\launcher\\tblaunch.exe", "stress": "200", "long": "1920", "out": "out\\serve-probe" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/serve-probe",
   "needs": [ { "tree": ".." } ],

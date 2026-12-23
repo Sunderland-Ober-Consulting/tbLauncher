@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "control-lanes",
   "version": "0.10",
-  "params": {"beta":"1063","dir":"out\\launcher","suite":"ide","only":"^watches$"},
+  "params": {"beta":"1064","dir":"out\\launcher","suite":"ide","only":"^watches$"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
   "logs": "../out/drover/control-lanes",
   "needs": [{"tree":".."}],

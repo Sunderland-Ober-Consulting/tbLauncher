@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "compiler-race",
   "version": "0.11",
-  "params": { "beta": "1063", "out": "out/compiler-race", "tries": "20" },
+  "params": { "beta": "1064", "out": "out/compiler-race", "tries": "20" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
   "logs": "../out/drover/compiler-race",
   "needs": [ { "tree": ".." } ],

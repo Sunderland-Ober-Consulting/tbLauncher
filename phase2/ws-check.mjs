@@ -580,6 +580,7 @@ if (!values["skip-net"]) {
       ["COMPILER [Win32] v0.15.1052", "0.15.1052", "1052", true, null],
       ["COMPILER [Win32] v0.15.1055", "0.15.1055", "1055", true, null],
       ["COMPILER [Win32] v0.15.1063", "0.15.1063", "1063", true, null],
+      ["COMPILER [Win32] v0.15.1064", "0.15.1064", "1064", true, null],
       ["COMPILER [Win64] v0.15.997", "0.15.997", "997", true, null],
       ["compiler [win64] v0.15.997", "0.15.997", "997", true, null],
       ["COMPILER [Win32] v0.15.997 [IDLE]", "0.15.997", "997", true, null],

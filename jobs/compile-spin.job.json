@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "compile-spin",
   "version": "0.10",
-  "params": { "beta": "1063", "runs": "8", "timeout": "8", "out": "out\\r61a\\spin" },
+  "params": { "beta": "1064", "runs": "8", "timeout": "8", "out": "out\\r61a\\spin" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/compile-spin",
   "needs": [ { "tree": ".." } ],

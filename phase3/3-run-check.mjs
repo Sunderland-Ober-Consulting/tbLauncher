@@ -919,9 +919,12 @@ async function execute(batch, label) {
   const index = runNo++;
   const staged = stageBatch(batch, index);
   if (staged.skip) return { skip: staged.skip };
+  // A template whose package builds for one target alone is built for that one, whatever --arch says, as the docs
+  // repo's check_examples does (TEMPLATE_ARCH in example-batches.mjs: tbSkiaPackage stops a win32 build with #Error).
+  const arch = batchesLib.TEMPLATE_ARCH?.[batch.project] ?? values.arch;
   const args = values.exe
     ? [
-        "run", staged.dir, "--exe", "--print-sink", "--out", staged.outDir, "--no-register", "--arch", values.arch, "--json",
+        "run", staged.dir, "--exe", "--print-sink", "--out", staged.outDir, "--no-register", "--arch", arch, "--json",
         ...timeoutArgs(true), ...harnessArgs(batch.project), "--ide", ide,
         ...(values.llvm ? ["--llvm"] : []),
       ]
@@ -929,7 +932,7 @@ async function execute(batch, label) {
         "run",
         staged.dir,
         "--arch",
-        values.arch,
+        arch,
         "--json",
         "--sentinel",
         RUN_DONE,

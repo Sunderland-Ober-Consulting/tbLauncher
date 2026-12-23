@@ -2,7 +2,7 @@
   "project": "launcher-re",
   "job": "docs-lanes",
   "version": "0.10",
-  "params": { "beta": "1063", "ide": ".", "addin": ".", "times": "1", "exe": "" },
+  "params": { "beta": "1064", "ide": ".", "addin": ".", "times": "1", "exe": "" },
   "env": {
     "TB_BETA": "{beta}",
     "NODE_NO_WARNINGS": "1",
