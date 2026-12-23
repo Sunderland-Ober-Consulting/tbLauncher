@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 56.1 (contract 56), 2026-12-23
+
+### Changed
+
+- The messages about a refused connection name the port: the note of a later try that connected, and the failure after
+  the last try.
+- When a stage's limit ends while a refused connection is still being tried, the limit's message says which channel,
+  which port and how many refusals. Before, it said only what was waited for.
+
 ## 56.0 (contract 56), 2026-12-23
 
 ### Changed

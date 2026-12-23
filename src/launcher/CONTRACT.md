@@ -1215,10 +1215,13 @@ null; the exit code and `message` say why it ended. `handshake.to` equals `load.
    nothing listening on the port yet, which Windows itself reports about 2 s after the connect began. The next try
    starts 100 ms later (`CONNECT_RETRY_GAP_MS`), as long as the program that was started still runs and less than
    10 s (`CONNECT_RETRY_MS`) have passed since the channel's first connect began; the stage's limit (section 5) runs
-   on all the while and ends the run as before. A channel that connects at a later try adds the note `<channel>:
-   connected at try <n>, <ms> ms after the first began (the others were refused, Winsock error 10061)`. One that never
-   does: exit 2, `<channel>: connect failed (could not connect to the server (Winsock error 10061)) after <n> tries in
-   <ms> ms`. Any other failure of a connect, and a refusal once the program started has ended, is exit 2 at once with
+   on all the while and ends the run as before; from 56.1 its message then names each channel still being tried:
+   `no answer from the compiler within <s> s (waiting for <what>); <channel>: the connect to port <p> was refused <n>
+   time(s) (Winsock error 10061) and was still being tried`, once for each such channel. A channel that connects at a
+   later try adds the note `<channel>: connected at try <n>, <ms> ms after the first began (port <p>; the others were
+   refused, Winsock error 10061)`. One that never does: exit 2, `<channel>: connect failed (could not connect to the
+   server (Winsock error 10061)) after <n> tries in <ms> ms (port <p>)`. The port is in both from 56.1.
+   Any other failure of a connect, and a refusal once the program started has ended, is exit 2 at once with
    the message of versions up to 55, `<channel>: connect failed (<why>)`. A compiler on this machine listens before
    it names a port, so this is for a compiler behind `--stub` whose host opens the port late (WSL's forwarding of
    127.0.0.1); it is not tied to `--stub`.
@@ -1399,6 +1402,11 @@ no verdict from R5. Changes from version 55:
 - **Said, not changed** (section 6.1, step 5): the stub is on the desktop tblaunch was started on, and a box it opens
   is neither read nor closed.
 - **tblaunch is 56.0**, and `contractVersion` is 56. No option, no exit code, no JSON field and no limit changes.
+- **56.1** (2026-12-23): the messages of a refused connect name the port (the note of a later try, the failure after
+  the last one), and a stage's limit that ends while a connect is still being tried adds each such channel, its port
+  and its count of refusals to its message (section 6.1, step 7). 56.0's limit message named neither: with fs,
+  language or debugger refused, the 10 s setup limit ends before the 10 s of tries do. Seen by the Linux session,
+  whose refused ports turned out to be in Windows' excluded port ranges, which no further try opens.
 
 ### Version 55 (2026-12-23)
 

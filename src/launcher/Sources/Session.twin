@@ -652,7 +652,7 @@ Module Session
         If rFailed Then Exit Sub
         If Not ok Then
             svLimit = True
-            sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.LoadMs()) & " s (waiting for " & waitingFor & ")"
+            sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.LoadMs()) & " s (waiting for " & waitingFor & ")" & RefusedText()
             Exit Sub
         End If
         If Not allLoaded Then
@@ -674,7 +674,7 @@ Module Session
         If rFailed Then Exit Sub
         If Not ok Then
             svLimit = True
-            sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.SetupMs()) & " s (waiting for " & waitingFor & ")"
+            sFail 2, "no answer from the compiler within " & Harness.SecText(Harness.SetupMs()) & " s (waiting for " & waitingFor & ")" & RefusedText()
             Exit Sub
         End If
         If Not startReplied Then
@@ -1204,7 +1204,7 @@ Module Session
         chWasOpen(ch) = True
         If ch = ccDebugger Then WebSocket.SetMaxMessage Id, MAX_DEBUGGER_MESSAGE
         If Trace.IsOn() Then Trace.Log "open " & Codec.ChannelName(ch) & " (ws" & CStr(Id) & ") phase=" & CStr(phase)
-        If chRefused(ch) > 0 Then sNote Codec.ChannelName(ch) & ": connected at try " & CStr(chRefused(ch) + 1) & ", " & CStr(ElapsedMs(chStart(ch))) & " ms after the first began (the others were refused, Winsock error 10061)"
+        If chRefused(ch) > 0 Then sNote Codec.ChannelName(ch) & ": connected at try " & CStr(chRefused(ch) + 1) & ", " & CStr(ElapsedMs(chStart(ch))) & " ms after the first began (port " & CStr(ChannelPort(ch)) & "; the others were refused, Winsock error 10061)"
         If ch = ccRoot Then
             Mark "root connected"
             waitingFor = "PreInitialize's reply"
@@ -1231,13 +1231,31 @@ Oops:
     ' reply's. False with the run failed when no connection could be started.
     Private Function ConnectChannel(ByVal Ch As Long) As Boolean
         Dim why As String
-        Dim port As Long = cp.Port
-        If Ch <> ccRoot Then port = PortOf(Ch)
+        Dim port As Long = ChannelPort(Ch)
         If chStart(Ch) = 0 Then chStart(Ch) = Proc.NowTicks()
         chId(Ch) = WebSocket.Connect("ws://127.0.0.1:" & CStr(port) & "/" & cp.Key & "/" & Codec.ChannelName(Ch), AddressOf SOpen, AddressOf SMessage, AddressOf SClose, AddressOf SError, why)
         If chId(Ch) <> 0 Then Return True
         sFail 2, Codec.ChannelName(Ch) & ": connect failed (" & why & ")"
         Return False
+    End Function
+
+    ' The port of channel Ch: the root's is the handshake's, the others' Initialize's reply's.
+    Private Function ChannelPort(ByVal Ch As Long) As Long
+        If Ch = ccRoot Then Return cp.Port
+        Return PortOf(Ch)
+    End Function
+
+    ' For a stage limit's message (56.1): the channels whose connect has been refused and that are not open, each with
+    ' its port and the count, so that a limit that ends before the tries do still names them. "" when there is none.
+    Private Function RefusedText() As String
+        Dim ch As Long
+        Dim t As String
+        For ch = 0 To 3
+            If chRefused(ch) > 0 And Not chWasOpen(ch) Then
+                t = t & "; " & Codec.ChannelName(ch) & ": the connect to port " & CStr(ChannelPort(ch)) & " was refused " & CStr(chRefused(ch)) & " time(s) (Winsock error 10061) and was still being tried"
+            End If
+        Next
+        Return t
     End Function
 
     ' Contract 56: channel Ch's connect was refused (Winsock 10061: nothing listens on the port yet). True when it will
@@ -1299,7 +1317,7 @@ Oops:
         End If
         If Not wasOpen Then
             If ConnectAgain(ch) Then Exit Sub
-            sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")" & IIf(chRefused(ch) > 0, " after " & CStr(chRefused(ch) + 1) & " tries in " & CStr(ElapsedMs(chStart(ch))) & " ms", "")
+            sFail 2, Codec.ChannelName(ch) & ": connect failed (" & chWhy(ch) & ")" & IIf(chRefused(ch) > 0, " after " & CStr(chRefused(ch) + 1) & " tries in " & CStr(ElapsedMs(chStart(ch))) & " ms (port " & CStr(ChannelPort(ch)) & ")", "")
             Exit Sub
         End If
         If phase = PH_BUILD And ch = ccDebugger And ConsoleStore.ExecSeen() And Code = WebSocket.WS_CLOSE_TOO_BIG Then

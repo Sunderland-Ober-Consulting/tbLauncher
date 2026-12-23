@@ -2463,6 +2463,19 @@ channel never opened asks `ConnectAgain`, which, for error 10061, in the load or
 behind `--stub` (the root connects before PreInitialize says whether the compiler is elsewhere, and a compiler on this machine listens before
 it names a port, so nothing changes for it); a compiler that died is not waited for, since the program started is checked first.
 
+**The cause was another** (the Linux session's correction the same day, from its first runs on 56.0; `linux/work/s4b2/HANDOVER.md` 7.4 and
+7.5 in `.claude/launcher-re-s4b2`): the ports that never opened lie in Windows' excluded TCP port ranges (`netsh int ipv4 show
+excludedportrange protocol=tcp`, Hyper-V's reservations), 25 of 25, and the 108 that opened lie outside. The compiler under WSL binds a port
+Linux picks, and WSL's forwarder cannot listen on an excluded one on the Windows side (inferred). So the forwarder is not late and no retry
+opens such a port: 22 of its 66 Linux builds lost a channel, none had a "connected at try" note, and its fix is where its ports are chosen.
+The retry did what the contract says and is harmless there. **Seen of ours:** when fs, language or debugger is the refused channel, the 10 s
+setup limit ends before the retry's 10 s (4 refusals in 8.5 s), and the limit's message names no channel and no port, where the root's
+failure names the channel. On the quiet time: `rows` equal byte for byte on 3 Windows and 3 Linux builds of a project with a generic body
+error; two projects only, nothing against 150 ms so far. The owner kept the retry (it still covers a port that opens late).
+**56.1:** `RefusedText` adds each channel refused and not open, with its port and count, to the load and setup limits' messages, and the
+port goes into the note of a later try and the failure after the last (`ChannelPort`). Its check is the case `limit-root`: a load limit of
+5 s from a harness file, against the root port that never opens. Landing J-4995, 28 of 28, the check 9 of 9 on each architecture.
+
 **The check:** `phase2/stub-wrapper-check.mjs`, units `stub-wrapper-32` and `-64` of the landing job, with `cmd /c {stub} --compiler=0` as the
 wrapper: a compile of a project with a generic class and one error has the exit and rows of the run without `--stub`, and both notes; with
 `{stub} --compiler=0` neither note; `interface-extends-itself` behind the wrapper ends at the compile limit with no `liveness`; a `run` whose

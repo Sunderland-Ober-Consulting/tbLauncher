@@ -13,7 +13,9 @@
 //                  as plain, and a note that the root connected at a later try
 //   never-root     the same with a root port that never opens: exit 2, "root: connect failed (...) after N tries in M
 //                  ms", M between 10 and 15 s
-//   dead-root      the same with a wrapper that ends after its handshake: exit 2 with no further try
+//   limit-root     the same with a load limit of 5 s (a harness file): exit 2, the limit's message, which names the
+//                  root channel, its port and how often it was refused (56.1)
+//   dead-root     the same with a wrapper that ends after its handshake: exit 2 with no further try
 // Exit 0 when every case is as above, 1 otherwise, 2 when the check could not run.
 //
 //   node phase2/stub-wrapper-check.mjs --exe <tblaunch.exe> [--arch win32|win64] [--ide <twinBASIC.exe>]
@@ -87,10 +89,10 @@ try {
   writeFileSync(path.join(sleeper, "Sources", "Sleeper.twin"), SLEEP_TWIN.replace(/\n/g, "\r\n"));
   const spin = path.join(DOCS, "bugs", "filed", "interface-extends-itself", "src");
 
-  const run = async (name, verb, project, stub) => {
+  const run = async (name, verb, project, stub, extra = []) => {
     const out = path.join(lane.tmp, `out-${name}`);
     mkdirSync(out, { recursive: true });
-    const args = [verb, project, "--arch", values.arch, "--json", "--ide", lane.exe, ...(verb === "compile" ? [] : ["--out", out]), ...(stub ? ["--stub", stub] : [])];
+    const args = [verb, project, "--arch", values.arch, "--json", "--ide", lane.exe, ...(verb === "compile" ? [] : ["--out", out]), ...(stub ? ["--stub", stub] : []), ...extra];
     const t0 = performance.now();
     const r = await runTblaunch(args, { tag: name, env: lane.env });
     const wall = Math.round(performance.now() - t0);
@@ -151,7 +153,7 @@ try {
   }
   // A refused connect is tried again. late-port-stub.mjs names a root port of its own and listens on it late.
   const late = (mode) => `"${process.execPath}" "${path.join(here, "late-port-stub.mjs")}" ${mode} {stub}`;
-  const TRY_NOTE = /^root: connected at try ([2-9]), (\d+) ms after the first began \(the others were refused, Winsock error 10061\)$/;
+  const TRY_NOTE = /^root: connected at try ([2-9]), (\d+) ms after the first began \(port \d+; the others were refused, Winsock error 10061\)$/;
   {
     const r = await run("late-root", "compile", generic, late(3000));
     const p = [];
@@ -165,11 +167,23 @@ try {
     const r = await run("never-root", "compile", generic, late("never"));
     const p = [];
     const m = r.j?.message ?? "";
-    const got = /^root: connect failed \(could not connect to the server \(Winsock error 10061\)\) after (\d+) tries in (\d+) ms$/.exec(m);
+    const got = /^root: connect failed \(could not connect to the server \(Winsock error 10061\)\) after (\d+) tries in (\d+) ms \(port \d+\)$/.exec(m);
     if (r.code !== 2) p.push(`exit ${r.code}, not 2`);
     if (!got) p.push(`message "${m}"`);
     else if (!(Number(got[1]) >= 2 && Number(got[2]) >= 10000 && Number(got[2]) < 15000)) p.push(`${got[1]} tries in ${got[2]} ms, not 2 or more in 10 to 15 s`);
     judge("never-root", p, `${line(r)}, message "${m}"`);
+  }
+  {
+    // the load limit, 5 s from a harness file, ends before the tries do: its message names the channel and the port
+    const harness = path.join(lane.tmp, "harness-load5.json");
+    const timeouts = { projectOpen: 10, handshake: 20, load: 5, setup: 10, compile: 20, licence: 10, build: 10, compilerRun: 10, compilerRunQuiet: 8, exeRun: 10 };
+    writeFileSync(harness, JSON.stringify({ version: 1, exclusions: {}, timeouts }));
+    const r = await run("limit-root", "compile", generic, late("never"), ["--harness", harness]);
+    const p = [];
+    const m = r.j?.message ?? "";
+    if (r.code !== 2) p.push(`exit ${r.code}, not 2`);
+    if (!/^no answer from the compiler within 5 s \(waiting for the root connection\); root: the connect to port \d+ was refused [1-9] time\(s\) \(Winsock error 10061\) and was still being tried$/.test(m)) p.push(`message "${m}"`);
+    judge("limit-root", p, `${line(r)}, message "${m}"`);
   }
   {
     const r = await run("dead-root", "compile", generic, late("die"));
