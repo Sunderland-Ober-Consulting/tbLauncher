@@ -752,8 +752,17 @@ and `Sources/Ide/IdeOps.twin`, which the runner shares.
   number. Its answer is `{"id", "result"}`, or `{"id", "error", "code"}`, `error` a text for people and `code` one of `badRequest`,
   `noSuchOp`, `failed`. Answers may come in another order than their requests. A request with no `id` is carried out and not
   answered. Unknown members are ignored. An event is `{"event", ...}`, with no `id`.
-- **The first line** is `{"event":"hello","contractVersion":51,"version":"51.0","mode":"ide","pid":n}`. `contractVersion` is the
+- **The first line** is `{"event":"hello","contractVersion":57,"version":"57.0","mode":"ide","pid":n,"visitors":0}`. `contractVersion` is the
   channel's version too.
+- **A visitor is not the client** (version 57). A program that connects to the pipe and closes its end before it has sent a byte
+  is a visitor: one that only looked at the pipe (a stat of the pipe's path, a test for its existence, opens it). tblaunch
+  disconnects it and waits for the next client, for what is left of the 20 s the client has to connect, counted from tblaunch's
+  start. `visitors` in `hello` is how many came before this client. What tblaunch had queued for a visitor, its `hello`
+  included, is never sent to the client. **A client
+  that dies before it has sent a byte is taken for a visitor**, and tblaunch then ends when the 20 s have passed: exit 1, `the
+  control channel ended: no client in 20000 ms (<n> connected and left without sending a byte)`. Up to version 56
+  the first program to connect was the client, and the run ended with exit 1 when it left (`the control channel ended: the
+  client closed its end`); the tool that had started tblaunch then found no pipe.
 
 | `op` | Members | Does |
 |---|---|---|
@@ -1380,7 +1389,21 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 56.
+A build that reports none is version 1. The newest is 57.
+
+### Version 57 (2026-12-23)
+
+`ide --control` and a program that only looks at the pipe. Chosen by the owner on 2026-12-23, after the probe of the starts
+that "ended before the pipe was open" (NOTES.md, "Contract 57"). Changes from version 56:
+
+- **Changed** (section 2.8, the control channel): a program that connects to the pipe and leaves before it has sent a byte is a
+  visitor, not the client. tblaunch waits for the next client within the 20 s a client has to connect. Version 56 ended with
+  exit 1, `the control channel ended: the client closed its end`.
+- **Added**: `visitors` in the `hello` line, the count of visitors before the client.
+- **Changed**: a client that dies before it has sent a byte ends the run only when those 20 s have passed, with the message
+  `no client in 20000 ms (<n> connected and left without sending a byte)`. Version 56 ended at once.
+- `serve`, whose channel is standard input and output, is unchanged, and its `hello` has no `visitors`.
+- **tblaunch is 57.0**, and `contractVersion` is 57. No option, no exit code and no limit changes.
 
 ### Version 56 (2026-12-23)
 

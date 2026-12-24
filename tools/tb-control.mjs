@@ -188,6 +188,9 @@ export async function connectControl(name, { timeout = 30000, events: names = EV
   };
   c.close = () => socket.destroy();
   await c.greeted();
+  // contract 57: other programs opened the pipe before this one, which up to 56 ended tblaunch. Said, so that a run's
+  // output shows that it happened: who opens another program's pipe is not known.
+  if (c.hello.visitors > 0) console.error(`tblaunch: ${c.hello.visitors} other program(s) opened the pipe ${name} and left before this client connected`);
   // not waited for: they are answered once the WebView2 is there, before any request sent after them
   for (const n of names) c.subscribe(n).catch(() => {});
   return c;

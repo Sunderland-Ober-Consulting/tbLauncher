@@ -41,14 +41,15 @@ Module IdeControl
     ' ---- the channel's calls (Control.twin) -----------------------------------------------
 
     Private Sub Opened()
-        HostOpts.LogLine "control: a client connected"
+        ' contract 57: Opened is called again for the client that comes after one that left without sending a byte
+        HostOpts.LogLine "control: a client connected" & IIf(Control.CtlVisitors() > 0, " (" & CStr(Control.CtlVisitors()) & " before it left without sending a byte)", "")
         Greet
         If ideReady Then SendReady
     End Sub
 
     Private Sub Greet()
         greeted = True
-        Control.CtlSend "{""event"":""hello"",""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""version"":" & Fmt.JsonQuote(Harness.TBLAUNCH_VERSION) & ",""mode"":""ide"",""pid"":" & CStr(GetCurrentProcessId()) & "}"
+        Control.CtlSend "{""event"":""hello"",""contractVersion"":" & CStr(Harness.CONTRACT_VERSION) & ",""version"":" & Fmt.JsonQuote(Harness.TBLAUNCH_VERSION) & ",""mode"":""ide"",""pid"":" & CStr(GetCurrentProcessId()) & ",""visitors"":" & CStr(Control.CtlVisitors()) & "}"
     End Sub
 
     Private Sub GotLine(ByVal Line As String)

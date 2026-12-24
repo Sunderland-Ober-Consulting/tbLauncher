@@ -1,0 +1,41 @@
+{
+  "project": "launcher-re",
+  "job": "start-probe",
+  "version": "0.11",
+  "params": { "beta": "1064", "out": "out/start-probe", "at-once": "12", "rounds": "10", "streams": "both" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/start-probe",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/Warden/services/tbbroker/hold.py"], "scope": "machine",
+      "version": "broker-hold-3", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "visit-stat-64", "plain": true, "cwd": "..", "after": ["build"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "visit-stat-64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--at-once", "4", "--rounds", "5", "--streams", "files", "--visit", "stat", "--strict"] },
+    { "name": "visit-stat-32", "plain": true, "cwd": "..", "after": ["build"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "visit-stat-32", "{jobdir}\\build\\launcher\\tblaunch.exe", "--at-once", "4", "--rounds", "5", "--streams", "files", "--visit", "stat", "--strict"] },
+    { "name": "visit-connect-64", "plain": true, "cwd": "..", "after": ["build"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "visit-connect-64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--at-once", "4", "--rounds", "5", "--streams", "files", "--visit", "connect", "--strict"] },
+    { "name": "visit-connect-32", "plain": true, "cwd": "..", "after": ["build"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "visit-connect-32", "{jobdir}\\build\\launcher\\tblaunch.exe", "--at-once", "4", "--rounds", "5", "--streams", "files", "--visit", "connect", "--strict"] },
+    { "name": "plain-64", "plain": true, "cwd": "..", "after": ["build"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "plain-64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--at-once", "4", "--rounds", "5", "--strict"] },
+
+    { "name": "load-64", "plain": true, "cwd": "..", "after": ["build"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "load-64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--at-once", "{at-once}", "--rounds", "{rounds}", "--streams", "{streams}", "--strict"] },
+    { "name": "load-32", "plain": true, "cwd": "..", "after": ["build"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "load-32", "{jobdir}\\build\\launcher\\tblaunch.exe", "--at-once", "{at-once}", "--rounds", "{rounds}", "--streams", "{streams}", "--strict"] },
+    { "name": "load-visit-64", "plain": true, "cwd": "..", "after": ["build"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "load-visit-64", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--at-once", "{at-once}", "--rounds", "{rounds}", "--streams", "{streams}", "--visit", "stat", "--strict"] },
+    { "name": "load-visit-32", "plain": true, "cwd": "..", "after": ["build"], "holds": ["system-load"],
+      "run": ["node", "experiments/control-pipe/start-probe.mjs", "load-visit-32", "{jobdir}\\build\\launcher\\tblaunch.exe", "--at-once", "{at-once}", "--rounds", "{rounds}", "--streams", "{streams}", "--visit", "connect", "--strict"] }
+  ],
+  "sets": {
+    "quick": { "only": ["build", "visit-stat-64", "visit-stat-32", "visit-connect-64", "visit-connect-32", "plain-64"] },
+    "load": { "only": ["build", "load-64", "load-32", "load-visit-64", "load-visit-32"] }
+  }
+}

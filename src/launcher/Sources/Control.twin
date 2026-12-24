@@ -82,6 +82,7 @@ Module Control
     Private Const ERROR_ACCESS_DENIED As Long = 5
     Private Const ERROR_BROKEN_PIPE As Long = 109
     Private Const ERROR_PIPE_BUSY As Long = 231
+    Private Const ERROR_NO_DATA As Long = 232     ' "the pipe is being closed": its client has gone
     Private Const ERROR_PIPE_CONNECTED As Long = 535
     Private Const ERROR_IO_PENDING As Long = 997
     Private Const INVALID_HANDLE As LongPtr = -1
@@ -92,13 +93,14 @@ Module Control
     Private Const WM_CTL_OPEN As Long = 33793     ' WM_APP + 1025
     Private Const WM_CTL_DATA As Long = 33794     ' wParam bytes at lParam, a heap block the main thread frees
     Private Const WM_CTL_END As Long = 33795      ' wParam a CTL_END_ code, lParam a Windows error
+    Private Const WM_CTL_VISITOR As Long = 33796  ' a client left before it sent a byte, and the next is waited for
     Private Const TIMER_HOLD As Long = 1
     Private Const HOLD_MS As Long = 50
     Private Const HOLD_TICK_MS As Long = 15
 
     Private Const READ_BYTES As Long = 65536
     Private Const CREDITS As Long = 16
-    Private Const NODE_HEAD As Long = 16          ' a queued block: the next one's address, then its length at 8, then the bytes
+    Private Const NODE_HEAD As Long = 16          ' a queued block: the next one's address, its length at 8, its client's number at 12, then the bytes
     Private Const FILE_TYPE_PIPE As Long = 3
     Private Const MSG_BYTES As Long = 64          ' room for a MSG: 28 bytes on win32, 48 on win64
 
@@ -148,6 +150,8 @@ Module Control
     Private R_Leave As CtPtrSub
     Private R_SetEvent As CtPtrFn
     Private R_Move As CtMoveProc
+    Private R_Tick As CtErrorProc         ' GetTickCount
+    Private R_Disconnect As CtPtrFn       ' DisconnectNamedPipe
 
     ' set before the threads start, and not changed after
     Private heap As LongPtr
@@ -168,6 +172,10 @@ Module Control
     Private waitClientMs As Long
 
     Private connected As Long             ' 1 once the client is there: the reader sets it, before its message
+    Private connGen As Long               ' the number of the client the pipe has now: the reader counts, the main thread reads
+    Private visitors As Long              ' the main thread's: clients that left before they sent a byte (contract 57)
+    Private openGen As Long               ' the main thread's: the client Opened was last called for. Each queued block carries
+                                          ' it (at 12), and the writer drops a block that is not for the client the pipe has now
 
     ' under the critical section
     Private qHead As LongPtr
@@ -291,6 +299,11 @@ Module Control
         Return connected <> 0
     End Function
 
+    ' How many clients of the pipe left before they sent a byte, by now (contract 57).
+    Public Function CtlVisitors() As Long
+        Return visitors
+    End Function
+
     ' Queues one line. Never waits. Dropped once the channel has ended, and not to be called before a client has connected
     ' (the write would fail, and the writer would write no more).
     Public Sub CtlSend(ByVal Line As String)
@@ -307,6 +320,7 @@ Module Control
         Dim lf As Byte = 10
         RtlMoveMemory node, VarPtr(nothingNext), LenB(Of LongPtr)
         RtlMoveMemory node + 8, VarPtr(size), 4
+        RtlMoveMemory node + 12, VarPtr(openGen), 4
         If n > 0 Then WideCharToMultiByte CP_UTF8, 0, StrPtr(Line), Len(Line), node + NODE_HEAD, n, 0, 0
         RtlMoveMemory node + NODE_HEAD + n, VarPtr(lf), 1
         Dim held As LongPtr
@@ -361,30 +375,55 @@ Module Control
 
     ' ---- the threads: no runtime code ---------------------------------------------------
 
+    ' Waits up to Ms for a client of the pipe. 1 with WM_CTL_OPEN posted for it (wParam its number, connGen); 0 with
+    ' WM_CTL_END posted, when none came or the pipe failed.
+    Private Function WaitClient(ByVal Ms As Long) As Long
+        Dim n As Long
+        Dim e As Long
+        Do
+            If R_Connect(hPipe, ovRead) <> 0 Then Exit Do
+            e = R_Error()
+            If e = ERROR_IO_PENDING Then
+                If R_Wait(evRead, Ms) <> 0 Then
+                    R_Post hwndCtl, WM_CTL_END, CTL_END_NOCLIENT, 0
+                    Return 0
+                End If
+                If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then
+                    e = R_Error()
+                    R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
+                    Return 0
+                End If
+                Exit Do
+            ElseIf e = ERROR_PIPE_CONNECTED Then
+                Exit Do
+            ElseIf e = ERROR_NO_DATA Then
+                ' a visitor that came and left before this thread asked for a client (contract 57)
+                R_Disconnect hPipe
+                R_Post hwndCtl, WM_CTL_VISITOR, 0, 0
+            Else
+                R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
+                Return 0
+            End If
+        Loop
+        connGen = connGen + 1
+        connected = 1
+        R_Post hwndCtl, WM_CTL_OPEN, connGen, 0
+        Return 1
+    End Function
+
+    ' Contract 57: a client of the pipe that leaves before it has sent a byte is a visitor (a program that only looked at
+    ' the pipe: a stat of its path opens it), not the client. The pipe is disconnected and the next client waited for, for
+    ' what is left of the time the first had; the main thread counts the visitor (WM_CTL_VISITOR).
     Private Function ReadLoop(ByVal unused As LongPtr) As Long
         Dim n As Long
         Dim e As Long
         Dim p As LongPtr
+        Dim got As Long
+        Dim t0 As Long
+        Dim left As Long
         If stdio = 0 Then
-            If R_Connect(hPipe, ovRead) = 0 Then
-                e = R_Error()
-                If e = ERROR_IO_PENDING Then
-                    If R_Wait(evRead, waitClientMs) <> 0 Then
-                        R_Post hwndCtl, WM_CTL_END, CTL_END_NOCLIENT, 0
-                        Return 0
-                    End If
-                    If R_Result(hPipe, ovRead, VarPtr(n), 1) = 0 Then
-                        e = R_Error()
-                        R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
-                        Return 0
-                    End If
-                ElseIf e <> ERROR_PIPE_CONNECTED Then
-                    R_Post hwndCtl, WM_CTL_END, CTL_END_ERROR, e
-                    Return 0
-                End If
-            End If
-            connected = 1
-            R_Post hwndCtl, WM_CTL_OPEN, 0, 0
+            t0 = R_Tick()
+            If WaitClient(waitClientMs) = 0 Then Return 0
         End If
         Do
             R_Wait semCredit, -1
@@ -408,14 +447,31 @@ Module Control
                     If R_Result(hIn, ovRead, VarPtr(n), 1) = 0 Then e = R_Error()
                 End If
             End If
-            If e <> 0 Then
+            If e = ERROR_BROKEN_PIPE And stdio = 0 And got = 0 Then
+                ' a visitor: the block goes to the main thread empty, which frees it and gives its credit back
+                connected = 0
+                R_Disconnect hPipe
+                If R_Post(hwndCtl, WM_CTL_DATA, 0, p) = 0 Then
+                    R_Free heap, 0, p
+                    Return 0
+                End If
+                R_Post hwndCtl, WM_CTL_VISITOR, 0, 0
+                left = waitClientMs - (R_Tick() - t0)
+                If left <= 0 Then
+                    R_Post hwndCtl, WM_CTL_END, CTL_END_NOCLIENT, 0
+                    Return 0
+                End If
+                If WaitClient(left) = 0 Then Return 0
+            ElseIf e <> 0 Then
                 R_Free heap, 0, p
                 R_Post hwndCtl, WM_CTL_END, IIfLong(e, ERROR_BROKEN_PIPE), e
                 Return 0
-            End If
-            If R_Post(hwndCtl, WM_CTL_DATA, n, p) = 0 Then
-                R_Free heap, 0, p
-                Return 0
+            Else
+                If n > 0 Then got = 1
+                If R_Post(hwndCtl, WM_CTL_DATA, n, p) = 0 Then
+                    R_Free heap, 0, p
+                    Return 0
+                End If
             End If
         Loop
     End Function
@@ -428,6 +484,9 @@ Module Control
 
     ' After a write has failed it goes on taking blocks, only to free them. The reader says that the client has gone; but
     ' with standard input and output, where the other handle can live on, the writer says that its own has failed.
+    ' Contract 57: on the pipe a failed write is that block's alone, and a block queued for a client that has left (a
+    ' visitor) is dropped unwritten, so the next client is sent only its own lines; once the client has gone for good
+    ' every write fails anyway.
     Private Function WriteLoop(ByVal unused As LongPtr) As Long
         Dim node As LongPtr
         Dim nextNode As LongPtr
@@ -435,6 +494,7 @@ Module Control
         Dim at As Long
         Dim n As Long
         Dim broken As Long
+        Dim gen As Long
         Do
             R_Wait semItem, -1
             R_Enter csBlock
@@ -448,6 +508,11 @@ Module Control
             If node <> 0 Then
                 R_Move VarPtr(size), node + 8, 4
                 at = 0
+                If stdio = 0 Then
+                    ' a block queued for a client that has left is not the next client's
+                    R_Move VarPtr(gen), node + 12, 4
+                    If gen = connGen Then broken = 0 Else broken = 1
+                End If
                 Do While broken = 0 And at < size
                     n = 0
                     If outPlain <> 0 Then
@@ -478,14 +543,21 @@ Module Control
         On Error GoTo Oops
         Select Case uMsg
             Case WM_CTL_OPEN
-                onOpen()
+                ' not for a client that has left since and been replaced: the next one's message follows
+                If CLng(wParam) = connGen Then
+                    openGen = CLng(wParam)
+                    onOpen()
+                End If
+                Return 0
+            Case WM_CTL_VISITOR
+                visitors += 1
                 Return 0
             Case WM_CTL_DATA
                 GotData CLng(wParam), lParam
                 Return 0
             Case WM_CTL_END
                 If wParam = CTL_END_NOCLIENT Then
-                    Finish CTL_END_NOCLIENT, "no client in " & CStr(waitClientMs) & " ms"
+                    Finish CTL_END_NOCLIENT, "no client in " & CStr(waitClientMs) & " ms" & IIf(visitors > 0, " (" & CStr(visitors) & " connected and left without sending a byte)", "")
                 ElseIf wParam = CTL_END_CLIENT Then
                     Finish CTL_END_CLIENT, IIf(stdio <> 0, "the end of standard input", "the client closed its end")
                 Else
@@ -642,6 +714,8 @@ Oops:
         R_Leave = GetProcAddress(k, "LeaveCriticalSection")
         R_SetEvent = GetProcAddress(k, "SetEvent")
         R_Move = GetProcAddress(k, "RtlMoveMemory")
+        R_Tick = GetProcAddress(k, "GetTickCount")
+        R_Disconnect = GetProcAddress(k, "DisconnectNamedPipe")
         R_Post = GetProcAddress(GetModuleHandleW(StrPtr("user32.dll")), "PostMessageW")
     End Sub
 

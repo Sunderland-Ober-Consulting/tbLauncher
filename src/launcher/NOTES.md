@@ -2487,3 +2487,46 @@ it, serve's set `quick` J-4856, 5 of 5, and the landing job's two `stub-wrapper`
 **Not checked:** a frozen compiler behind a wrapper (the test hook suspends the process started, which is the wrapper); a late port of the
 fs, language or debugger channel (the compiler names those inside the protocol; the code is the root's); the same under `system-load`; and
 WSL, which is the Linux session's to run.
+
+## Contract 57: a visitor to the control pipe is not the client (2026-12-23, BETA 1064)
+
+**The failures.** shoot_docs through the pipe, now and then on a busy machine: "the program ended before the pipe ... was open" (twice in
+about 60 pipe units of `pipe-order` on 2026-12-21, once in an ordinary run, J-4418) and once "the control channel closed". It keeps no
+exit code and no tblaunch log of them.
+
+**The probe,** `experiments/control-pipe/start-probe.mjs` (`jobs/start-probe.job.json`): many `ide --control` at once, each started as the
+docs repo's `tb-ide-control.mjs` starts one (a broker slot's desktop, a TEMP and a profile of its own, no project), each with its exit
+code, standard error and `--log` kept; an IDE that greets is told to quit.
+- **Plain starts never failed**, on 56.1: 747 of 747 (16 at once, 25 rounds, win32 and win64, each unit holding `system-load`), the slowest
+  3.5 s to its pipe and hello. (53 more "failed" by the probe's own fault: it could not empty a profile folder the browser of the round
+  before still held. The docs tools catch that error; the probe now does.)
+- **A visitor fails a start every time**, on 56.1, 8 of 8: another program that opens the pipe before the client and closes it again, by
+  `fs.statSync` of the pipe's path (a stat opens it) or by a connection closed at once. tblaunch took it for its client and ended when it
+  left: exit 1, `the control channel ended: the client closed its end`, or `the pipe failed (error 232)` when the visitor had come and gone
+  before the reader thread asked for a client. The real client then finds no pipe: "the program ended before the pipe ... was open", the
+  failures' text.
+- **Not shown:** that the real failures had a visitor, or who it was. The docs session found no stat or existence test of a pipe path in
+  its repository (its audit, 2026-12-23); antivirus and other programs on the machine are not ruled out.
+
+**57.0** (`Control.twin`): the reader thread takes a client that leaves before it has sent a byte for a visitor (`ERROR_BROKEN_PIPE` on the
+read with nothing received, or `ERROR_NO_DATA` from `ConnectNamedPipe`): `DisconnectNamedPipe`, `WM_CTL_VISITOR` to the main thread,
+which counts it, and `WaitClient` again for what is left of the client's 20 s. Each client has a number (`connGen`); `WM_CTL_OPEN` carries
+it and is dropped when that client has been replaced; each queued block carries the number of the client it was queued for (`openGen`, at
+12 in the block's head) and the writer drops a block that is not for the client the pipe has now, so the hello queued for a visitor never
+reaches the client. A failed write on the pipe is that block's alone, where it used to stop the writer for good. `hello` has `visitors`,
+and `tools/tb-control.mjs` prints a line on standard error when it is not 0, so that the next occurrence in a docs run is seen.
+**What it costs:** a client that dies before it has sent a byte now ends the run only when the 20 s have passed.
+
+**How the hello went to the wrong client before the blocks carried a number:** 1 start in 720 under load greeted with `visitors` 0: the
+hello queued for the visitor was written after the client had connected, and the client's own came after it.
+
+**Checks.** The probe, whole, on 57.0 (J-5074): 580 of 580 starts, 280 of them visited (`visit-stat`, `visit-connect`, 20 each on win32
+and win64, and 120 each under `system-load`), every visited start's hello with `visitors` 1 or more. `control-pipe` (J-5101, 10 of 10):
+its cases "the client closed" and "the client killed" now send a line first, since a client that has sent nothing is a visitor, and two
+new cases: the client after two visitors is greeted and answered; a visitor alone ends with "no client in 1500 ms (1 connected and left
+without sending a byte)". The webview-ide job's set `control`, J-5093, 11 of 11; serve's set `quick`, J-5097, 5 of 5. Landing J-5081, 27 of
+28: `r7-check-32`'s `stall` case ended at its 30 s build limit with no LLVM progress event at all, so R7 had nothing to count from; it
+passed run again alone (J-5089), and nothing of the compile or build path uses `Control.twin`.
+
+**The docs session** (`tbdocs-12`, the same day): its `launchIde` in `tb-ide-control.mjs` now says in its failure whether the launcher had
+ended and with what exit code (uncommitted there when told). It was also told of linked files (54.0) and of 56.1.

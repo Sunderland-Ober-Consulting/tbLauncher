@@ -7,6 +7,16 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 57.0 (contract 57), 2026-12-23
+
+### Changed
+
+- `ide --control`: a program that opens the control pipe and closes it again without sending anything no longer ends
+  the IDE. Before, tblaunch took the first program to open the pipe for its client, and ended with exit 1 when it left;
+  a look at the pipe's path by another program (a test for its existence) was enough, and the tool that had started
+  tblaunch then found no pipe. tblaunch now waits for the next client, within the 20 s a client has to connect.
+- The `hello` line has a new member, `visitors`: how many such programs came before the client.
+
 ## 56.1 (contract 56), 2026-12-23
 
 ### Changed

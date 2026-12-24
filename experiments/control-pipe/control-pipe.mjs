@@ -76,7 +76,9 @@ async function connect(name) {
 
 if (verb === "hold") {
   const c = await connect(argv[0]);
-  console.log(await c.next());
+  await c.next();
+  // a line first: a client that has sent nothing when it goes is a visitor (contract 57), which does not end the program
+  console.log(await c.ask("ping 1"));
   await c.closed;
   process.exit(0);
 }
@@ -275,6 +277,7 @@ const cases = {
       if (how === "closed") {
         const c = await connect(p.name);
         await c.next();
+        await c.ask("ping 1"); // as in `hold`: not a visitor
         c.s.destroy();
         gone = performance.now();
       } else if (how === "killed") {
@@ -292,6 +295,24 @@ const cases = {
       }
       const e = await p.end();
       check(`the client ${how}: the program ends`, e.code === 1 && e.text.startsWith("end 1 "), { ...e, ms: +(performance.now() - gone).toFixed(0) });
+    }
+    // contract 57: a program that opens the pipe and leaves without a byte is a visitor, and the client after it is served
+    {
+      const p = await start();
+      const v = await connect(p.name);
+      v.s.destroy();
+      // (an open that does not wait, as openSync's, is refused with EBUSY until the program has let the first go)
+      (await connect(p.name)).s.destroy();
+      const c = await connect(p.name);
+      const first = await c.next();
+      check("after two visitors the client is greeted and answered", first === "hello" && (await c.ask("ping 2")) === "pong 2", { first });
+      c.s.write("quit 0\n");
+      await c.next();
+      check("and the program ends as the client says", (await p.end()).code === 0);
+      const q = await start({ wait: 1500 });
+      (await connect(q.name)).s.destroy();
+      const e = await q.end();
+      check("a visitor alone: no client in time, and the visitor is named", e.code === 1 && e.text.startsWith("end 2 ") && e.text.includes("(1 connected and left without sending a byte)"), e);
     }
   },
 
