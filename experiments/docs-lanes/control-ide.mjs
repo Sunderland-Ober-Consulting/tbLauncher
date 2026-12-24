@@ -34,7 +34,9 @@ export async function launchIde({ exe, project, slot = null, env = {}, browserAr
   delete full.NODE_OPTIONS;
   if (browserArgs) full.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = browserArgs;
   try {
-    const args = [...(project ? [path.resolve(project)] : []), "--ide", exe, "--udf", profile, ...flags];
+    // LR_WIRE, a folder: each IDE writes its relay's capture there (--wire), named by its slot and start time.
+    const wire = process.env.LR_WIRE ? ["--wire", path.join(process.env.LR_WIRE, `wire-${s.slot}-${Date.now()}.txt`)] : [];
+    const args = [...(project ? [path.resolve(project)] : []), "--ide", exe, "--udf", profile, ...wire, ...flags];
     const { run, c } = await startControl({ exe: process.env.LR_TBLAUNCH, args, desktop: s.desktop, env: full });
     open.set(c.name, { c, fixes, userSettings });
     if (own) run.exited.then(() => own.release());

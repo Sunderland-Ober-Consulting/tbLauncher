@@ -2,8 +2,8 @@
   "project": "launcher-re",
   "job": "control-lanes",
   "version": "0.10",
-  "params": {"beta":"1064","dir":"out\\launcher","suite":"ide","only":"^watches$"},
-  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
+  "params": {"beta":"1064","dir":"out\\launcher","suite":"ide","only":"^watches$","wire":"","docs":""},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WIRE":"{wire}","LR_DOCS":"{docs}"},
   "logs": "../out/drover/control-lanes",
   "needs": [{"tree":".."}],
   "services": [

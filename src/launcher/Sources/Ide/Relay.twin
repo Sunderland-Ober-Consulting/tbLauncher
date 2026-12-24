@@ -8,15 +8,25 @@
 ' and server frames are not masked.
 '
 ' Page to compiler, bytes stream through as they come. On root a frame reader notes each message's opcode and id,
-' to know Initialize's. One exception, on the language channel: a read that holds the end of a frame and more bytes
-' after it is sent up to that end at once, and the rest SPLIT_MS later (with whatever comes meanwhile), so that the
-' compiler never reads two of the page's frames as one. Two frames the page sent apart can come to the relay in one read
-' when the form's loop was busy, and the compiler answers a completion against the text it has when the edit that makes
-' the completion's version comes in the same read; in a later read, it waits for it (RESUME.md, the pipe's
-' request-before-edit lead). The wire log and the event model read the bytes as they came, so a wire line has the read's
-' time, not the later send's. Compiler to page, bytes are held until a frame is whole and then sent on, so that a frame
-' can be changed: the ports now, later a script's reply taken out. A frame longer than HOLD_MAX streams through
-' unheld.
+' to know Initialize's. The language channel is the exception (LangFeed, LangPump): the page's frames there are read
+' before they are sent, for two of the compiler's faults (the docs repo's BUGS-TO-REPORT.md has both).
+'  - The split. When a frame's end goes with more bytes waiting behind it, the rest goes SPLIT_MS later (with whatever
+'    comes meanwhile), so that the compiler never reads two of the page's frames as one. Two frames the page sent apart
+'    can come to the relay in one read when the form's loop was busy, and the compiler answers a completion against the
+'    text it has when the edit that makes the completion's version comes in the same read; in a later read, it waits
+'    for it.
+'  - The fold hold. A textDocument/foldingRange request names a version of its file (docVersion), and the compiler
+'    holds it until the change that makes that version has come; but a change that carries only breakpoints never lets
+'    it go, and the page sends one when F9 is pressed in a file not edited since it was opened. The page's folding
+'    provider runs from a timer of its own, so the request can leave first. A folding request that names a version
+'    above every version this connection has named for that file is held, and goes after the didChangeV2 or didClose
+'    that names its version, at the split's next tick; after FOLD_WAIT_MS it goes on whatever came. A file this
+'    connection has named no version of is never held.
+' Every other frame goes as it comes, a long one streamed through as its bytes come (only its first FOLD_PEEK payload
+' bytes are waited for, to read its file and version). The wire log and the event model read the bytes as they came, so
+' a wire line has the read's time, not the later send's. Compiler to page, bytes are held until a frame is whole and then
+' sent on, so that a frame can be changed: the ports now, later a script's reply taken out. A frame longer than HOLD_MAX
+' streams through unheld.
 '
 ' The compiler takes more than one client on a channel, but then sends root, fs and debugger pushes to the newest
 ' connection only, and each language push once per connection (section 17). So the relay opens no connection of
@@ -54,6 +64,8 @@ Module Relay
     Private Const CH_LANGUAGE As Long = 3
     Private Const CH_COUNT As Long = 6          ' root, then the Initialize reply's order: fs, debugger, language, formImage, liveBackup
     Private Const SPLIT_MS As Long = 10         ' how long the bytes after a frame's end wait on the language channel (USER_TIMER_MINIMUM)
+    Private Const FOLD_PEEK As Long = 2048      ' a language frame's payload bytes read before it is sent (all of a shorter one)
+    Private Const FOLD_WAIT_MS As Long = 250    ' how long a held folding request waits for its change at most
     Private Const ZERO_KEY As String = "00000000-0000-0000-0000-000000000000"
     Private Const RL_CREATE_ALWAYS As Long = 2
     Private Const RL_FILE_ATTRIBUTE_NORMAL As Long = &H80
@@ -86,10 +98,20 @@ Module Relay
         Pb() As Byte
         Pn As Long
         PCap As Long
-        ' page to compiler, language channel: the bytes after a frame's end, held for SPLIT_MS (RelaySplitTick)
-        Db() As Byte
-        Dn As Long
-        DCap As Long
+        ' page to compiler, language channel (LangFeed, LangPump)
+        LHttp As Long               ' how much of the upgrade request's closing CRLF CRLF has been seen; 4 once it ended
+        Lq() As Byte                ' the bytes not sent yet, from a frame's start or within the frame being sent
+        Lqn As Long
+        LqCap As Long
+        LStream As LongLong         ' bytes of the frame being sent still to go
+        LUri As String              ' the file that frame names ("" none), the version it names, and whether it makes it
+        LVer As LongLong
+        LNamed As Boolean
+        LMakes As Boolean
+        LGate As Boolean            ' a frame's end went with more waiting: the rest goes at the split tick
+        Rq() As Byte                ' held folding requests let go, to go at the next frame boundary
+        Rqn As Long
+        RqCap As Long
         ' page to compiler: the reader
         CHttp As Boolean            ' still in the upgrade request
         CHead() As Byte
@@ -133,8 +155,28 @@ Module Relay
         KLen As LongLong
     End Type
 
+    ' A folding request the fold hold keeps back (LangPump), and the highest version each connection has named of a file.
+    Private Type RlHeld
+        Conn As Long
+        Uri As String
+        Ver As LongLong
+        At As LongLong              ' Clock.NowTicks when it was held
+        B() As Byte                 ' the whole frame, as the page sent it
+    End Type
+
+    Private Type RlKnown
+        Conn As Long
+        Uri As String
+        Ver As LongLong
+    End Type
+
     Private relays() As RlRelay
     Private relayCount As Long
+    Private held() As RlHeld
+    Private heldCount As Long
+    Private known() As RlKnown
+    Private knownCount As Long
+    Private foldPending As Boolean   ' a "relay-fold" timer is set
     Private conns() As RlConn
     Private connCount As Long
     ' Per Tcp socket, at TcpIndexOf(Id): the Id itself (so that a later socket at the same index is told apart), and
@@ -366,28 +408,17 @@ Module Relay
         On Error GoTo Failed
         conns(k).BytesIn += Length
         If conns(k).UpLive Then
-            If conns(k).Dn > 0 Then
-                ' bytes are held back: these go after them
-                Append conns(k).Db, conns(k).Dn, conns(k).DCap, Data, 0, Length
+            If conns(k).Channel = CH_LANGUAGE Then
+                LangFeed k, Data, 0, Length
             Else
-                Dim cut As Long = -1
-                If conns(k).Channel = CH_LANGUAGE Then cut = FirstFrameEnd(k, Data, Length)
-                If cut > 0 And cut < Length Then
-                    TcpSend conns(k).UpId, Data, 0, cut
-                    Append conns(k).Db, conns(k).Dn, conns(k).DCap, Data, cut, Length - cut
-                    If Not splitPending Then
-                        splitPending = True
-                        HostFiles.After SPLIT_MS, "relay-split"
-                    End If
-                Else
-                    TcpSend conns(k).UpId, Data, 0, Length
-                End If
+                TcpSend conns(k).UpId, Data, 0, Length
             End If
         ElseIf Not conns(k).UpGone Then
             Append conns(k).Pb, conns(k).Pn, conns(k).PCap, Data, 0, Length
         End If
-        ' the reader (the wire log, Initialize's id, the event model) once the bytes are on their way: nothing it
-        ' learns can change them, and the compiler's answer comes in a later event. A model that has stopped (or
+        ' the reader (the wire log, Initialize's id, the event model) once the bytes are on their way (on the language
+        ' channel, once LangPump has them): nothing it learns can change them, and the compiler's answer comes in a
+        ' later event. A model that has stopped (or
         ' stopped decoding this connection) is asked again, so that nothing is joined for it.
         If conns(k).Ev Then conns(k).Ev = RevWants(k)
         ReadClient k, Data, Length
@@ -402,7 +433,11 @@ Module Relay
         On Error GoTo Failed
         conns(k).UpLive = True
         If conns(k).Pn > 0 Then
-            TcpSend Id, conns(k).Pb, 0, conns(k).Pn
+            If conns(k).Channel = CH_LANGUAGE Then
+                LangFeed k, conns(k).Pb, 0, conns(k).Pn
+            Else
+                TcpSend Id, conns(k).Pb, 0, conns(k).Pn
+            End If
             conns(k).Pn = 0
             conns(k).PCap = 0
             Erase conns(k).Pb
@@ -433,8 +468,9 @@ Module Relay
         UnmapConn Id
         conns(k).PageGone = True
         If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the page's end failed (" & Why & ")"
-        ' what is held back goes before the close (TcpClose sends its queue first)
-        If conns(k).Dn > 0 Then SendHeld k
+        ' what is held back goes before the close (TcpClose sends its queue first); a folding request still held has
+        ' no one to answer, and is dropped
+        LangFlush k
         If Not conns(k).UpGone Then TcpClose conns(k).UpId
         Finish k
         Exit Sub
@@ -449,7 +485,10 @@ Module Relay
         UnmapConn Id
         conns(k).UpGone = True
         conns(k).UpLive = False
-        conns(k).Dn = 0
+        conns(k).Lqn = 0
+        conns(k).Rqn = 0
+        conns(k).LStream = 0
+        ForgetConn k
         If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the compiler's end failed (" & Why & ")"
         If Not conns(k).PageGone Then
             ' a frame the compiler left unfinished goes on as it is, and the page sees the close after it
@@ -499,87 +538,418 @@ Module Relay
             relays(conns(k).RelayIx).InitId = -1
         End If
         RevConnClosed k
+        ForgetConn k
         Dim blank As RlConn
         conns(k) = blank
     End Sub
 
-    ' The "relay-split" timer (HostForm.TimerFired): every connection's held-back bytes go to the compiler.
+    ' ================================================================================
+    ' Page to compiler on the language channel: the split and the fold hold (the header says why)
+    ' ================================================================================
+
+    ' Bytes from the page (or those that came before the compiler's end opened) on language connection K. The upgrade
+    ' request goes as it comes; the frames after it go into Lq, and LangPump sends them.
+    Private Sub LangFeed(ByVal k As Long, ByRef Data() As Byte, ByVal Offset As Long, ByVal Length As Long)
+        Dim p As Long = Offset
+        Dim e As Long = Offset + Length
+        If conns(k).LHttp < 4 Then
+            ' up to the request's end: its closing CRLF CRLF, which may come split across reads
+            Do While p < e And conns(k).LHttp < 4
+                Dim b As Byte = Data(p)
+                If b = 13 Then
+                    If conns(k).LHttp = 2 Then conns(k).LHttp = 3 Else conns(k).LHttp = 1
+                ElseIf b = 10 And (conns(k).LHttp = 1 Or conns(k).LHttp = 3) Then
+                    conns(k).LHttp += 1
+                Else
+                    conns(k).LHttp = 0
+                End If
+                p += 1
+            Loop
+            If p > Offset Then TcpSend conns(k).UpId, Data, Offset, p - Offset
+            If p >= e Then Exit Sub
+        End If
+        Append conns(k).Lq, conns(k).Lqn, conns(k).LqCap, Data, p, e - p
+        If Not conns(k).LGate Then LangPump k, True
+    End Sub
+
+    ' Sends what Lq and Rq hold, frame by frame: a folding request held (LangHold), any other frame sent, a long one as
+    ' its bytes come. With Gated, a frame's end that leaves bytes waiting stops it until the split tick (LangSent);
+    ' without, every whole frame goes now (the tick itself, and a fold hold that ended).
+    Private Sub LangPump(ByVal k As Long, ByVal Gated As Boolean)
+        Dim hlen As Long
+        Dim plen As LongLong
+        Dim op As Long
+        Dim masked As Boolean
+        Dim n As Long
+        Dim peek As Long
+        Dim folding As Boolean
+        Dim kv As LongLong
+        Dim keep As Boolean
+        If Not conns(k).UpLive Or conns(k).UpGone Then Exit Sub
+        Do
+            If conns(k).LStream > 0 Then
+                If conns(k).Lqn = 0 Then Exit Do
+                n = conns(k).Lqn
+                If CLngLng(n) > conns(k).LStream Then n = CLng(conns(k).LStream)
+                TcpSend conns(k).UpId, conns(k).Lq, 0, n
+                Consume conns(k).Lq, conns(k).Lqn, n
+                conns(k).LStream -= n
+                If conns(k).LStream = 0 Then
+                    LangSent k, Gated
+                    If conns(k).LGate Then Exit Do
+                End If
+            Else
+                ' at a frame's start
+                If conns(k).Rqn > 0 Then
+                    TcpSend conns(k).UpId, conns(k).Rq, 0, conns(k).Rqn
+                    conns(k).Rqn = 0
+                    If conns(k).RqCap > SHRINK_ABOVE Then
+                        Erase conns(k).Rq
+                        conns(k).RqCap = 0
+                    End If
+                    If Gated And conns(k).Lqn > 0 Then
+                        LangGate k
+                        Exit Do
+                    End If
+                End If
+                If conns(k).Lqn = 0 Then Exit Do
+                If Not LangHeader(k, hlen, plen, op, masked) Then Exit Do
+                conns(k).LUri = ""
+                conns(k).LNamed = False
+                conns(k).LMakes = False
+                keep = False
+                If op = 1 Then
+                    peek = FOLD_PEEK
+                    If plen < CLngLng(peek) Then peek = CLng(plen)
+                    If conns(k).Lqn < hlen + peek Then Exit Do
+                    LangRead k, hlen, peek, masked, folding
+                    If folding And conns(k).LNamed And plen <= FOLD_PEEK Then
+                        If KnownVer(k, conns(k).LUri, kv) Then
+                            If conns(k).LVer > kv Then keep = True
+                        End If
+                    End If
+                End If
+                If keep Then
+                    LangHold k, hlen + CLng(plen)
+                Else
+                    conns(k).LStream = hlen + plen
+                End If
+            End If
+        Loop
+    End Sub
+
+    ' The frame LangPump was sending has ended: its file's version is known, a change or close lets go the folding
+    ' requests that waited for it, and with Gated, bytes left waiting stop the pump until the split tick.
+    Private Sub LangSent(ByVal k As Long, ByVal Gated As Boolean)
+        If conns(k).LNamed Then
+            SetKnownVer k, conns(k).LUri, conns(k).LVer
+            If conns(k).LMakes Then LetGo k, conns(k).LUri, conns(k).LVer, "after its change"
+        End If
+        conns(k).LNamed = False
+        conns(k).LMakes = False
+        conns(k).LUri = ""
+        If Gated And (conns(k).Lqn > 0 Or conns(k).Rqn > 0) Then LangGate k
+    End Sub
+
+    Private Sub LangGate(ByVal k As Long)
+        conns(k).LGate = True
+        If Not splitPending Then
+            splitPending = True
+            HostFiles.After SPLIT_MS, "relay-split"
+        End If
+    End Sub
+
+    ' The header of the frame at Lq's start: False while it has not all come.
+    Private Function LangHeader(ByVal k As Long, ByRef HLen As Long, ByRef PLen As LongLong, ByRef Op As Long, ByRef Masked As Boolean) As Boolean
+        Dim i As Long
+        If conns(k).Lqn < 2 Then Return False
+        Op = conns(k).Lq(0) And 15
+        Masked = (conns(k).Lq(1) And 128) <> 0
+        PLen = conns(k).Lq(1) And 127
+        HLen = 2
+        If PLen = 126 Then
+            HLen = 4
+        ElseIf PLen = 127 Then
+            HLen = 10
+        End If
+        If Masked Then HLen += 4
+        If conns(k).Lqn < HLen Then Return False
+        If PLen = 126 Then
+            PLen = CLngLng(conns(k).Lq(2)) * 256 + conns(k).Lq(3)
+        ElseIf PLen = 127 Then
+            PLen = 0
+            For i = 2 To 9
+                PLen = PLen * 256 + conns(k).Lq(i)
+            Next
+        End If
+        Return True
+    End Function
+
+    ' Reads the first N payload bytes of the text frame at Lq's start (its header HLen bytes long) for the file it names
+    ' (LUri, its textDocument.uri without "twinbasic:"), the version it names (LVer: textDocument.version, else
+    ' docVersion), whether it makes that version (LMakes: didChangeV2, didClose) and whether it is a folding request. A
+    ' didChangeV2 is ":<length>,<json><text>", and only its JSON is read. Every byte becomes one character, so that
+    ' two names compare as their bytes do.
+    Private Sub LangRead(ByVal k As Long, ByVal HLen As Long, ByVal N As Long, ByVal Masked As Boolean, ByRef Folding As Boolean)
+        Dim m(0 To 3) As Byte
+        Dim w() As Byte
+        Dim i As Long
+        Dim s As String
+        Dim v As LongLong
+        Folding = False
+        If N <= 0 Then Exit Sub
+        If Masked Then
+            For i = 0 To 3
+                m(i) = conns(k).Lq(HLen - 4 + i)
+            Next
+        End If
+        ReDim w(0 To 2 * N - 1)
+        For i = 0 To N - 1
+            w(2 * i) = conns(k).Lq(HLen + i) Xor m(i And 3)
+        Next
+        s = w
+        If Left$(s, 1) = ":" Then
+            Dim comma As Long = InStr(s, ",")
+            If comma < 3 Then Exit Sub
+            Dim jlen As Long = CLng(Val(Mid$(s, 2, comma - 2)))
+            s = Mid$(s, comma + 1, jlen)
+        End If
+        Dim method As String = JsonText(s, """method"":""")
+        Dim uri As String = JsonText(s, """uri"":""")
+        If Left$(uri, 10) = "twinbasic:" Then uri = Mid$(uri, 11)
+        Folding = (method = "textDocument/foldingRange")
+        conns(k).LMakes = (method = "textDocument/didChangeV2" Or method = "textDocument/didClose")
+        If Len(uri) = 0 Then Exit Sub
+        If JsonWhole(s, """version"":", v) Or JsonWhole(s, """docVersion"":", v) Then
+            conns(k).LUri = uri
+            conns(k).LVer = v
+            conns(k).LNamed = True
+        End If
+    End Sub
+
+    ' The string after Key in S, up to its closing quote ("" when there is none in S).
+    Private Function JsonText(ByVal S As String, ByVal Key As String) As String
+        Dim p As Long = InStr(S, Key)
+        If p = 0 Then Return ""
+        p += Len(Key)
+        Dim q As Long = p
+        Do While q <= Len(S)
+            Dim c As String = Mid$(S, q, 1)
+            If c = "\" Then
+                q += 2
+            ElseIf c = """" Then
+                Return Mid$(S, p, q - p)
+            Else
+                q += 1
+            End If
+        Loop
+        Return ""
+    End Function
+
+    ' The whole number after Key in S: False when there is none.
+    Private Function JsonWhole(ByVal S As String, ByVal Key As String, ByRef V As LongLong) As Boolean
+        Dim p As Long = InStr(S, Key)
+        If p = 0 Then Return False
+        p += Len(Key)
+        Dim neg As Boolean
+        If Mid$(S, p, 1) = "-" Then
+            neg = True
+            p += 1
+        End If
+        Dim digits As Long
+        V = 0
+        Do While p <= Len(S)
+            Dim c As Long = AscW(Mid$(S, p, 1))
+            If c < 48 Or c > 57 Then Exit Do
+            V = V * 10 + (c - 48)
+            digits += 1
+            p += 1
+        Loop
+        If neg Then V = -V
+        Return digits > 0
+    End Function
+
+    ' The folding request at Lq's start, Total bytes, held back until its change (LetGo) or FOLD_WAIT_MS (RelayFoldTick).
+    Private Sub LangHold(ByVal k As Long, ByVal Total As Long)
+        If heldCount = 0 Then
+            ReDim held(0 To 7)
+        ElseIf heldCount > UBound(held) Then
+            ReDim Preserve held(0 To 2 * heldCount - 1)
+        End If
+        Dim i As Long = heldCount
+        heldCount += 1
+        held(i).Conn = k
+        held(i).Uri = conns(k).LUri
+        held(i).Ver = conns(k).LVer
+        held(i).At = Clock.NowTicks()
+        ReDim held(i).B(0 To Total - 1)
+        RtlMoveMemory VarPtr(held(i).B(0)), VarPtr(conns(k).Lq(0)), Total
+        Consume conns(k).Lq, conns(k).Lqn, Total
+        HostOpts.LogLine "  relay: language connection " & k & ": a folding request for version " & held(i).Ver & " held until that version's change"
+        conns(k).LUri = ""
+        conns(k).LNamed = False
+        If Not foldPending Then
+            foldPending = True
+            HostFiles.After FOLD_WAIT_MS, "relay-fold"
+        End If
+    End Sub
+
+    ' The folding requests of connection K for Uri at versions up to Ver go to Rq, in the order they came.
+    Private Sub LetGo(ByVal k As Long, ByVal Uri As String, ByVal Ver As LongLong, ByVal Why As String)
+        Dim i As Long
+        Dim j As Long
+        For i = 0 To heldCount - 1
+            If held(i).Conn = k And held(i).Uri = Uri And held(i).Ver <= Ver Then
+                Release i, Why
+            Else
+                If j <> i Then held(j) = held(i)
+                j += 1
+            End If
+        Next
+        ShrinkHeld j
+    End Sub
+
+    Private Sub Release(ByVal i As Long, ByVal Why As String)
+        Dim k As Long = held(i).Conn
+        Dim ms As LongLong = Clock.TicksToUs(Clock.NowTicks() - held(i).At) \ 1000
+        Append conns(k).Rq, conns(k).Rqn, conns(k).RqCap, held(i).B, 0, UBound(held(i).B) + 1
+        HostOpts.LogLine "  relay: language connection " & k & ": the folding request for version " & held(i).Ver & " sent " & Why & " (" & ms & " ms)"
+    End Sub
+
+    ' Entries J and after are gone: they are blanked, so that their bytes are freed.
+    Private Sub ShrinkHeld(ByVal j As Long)
+        Dim blank As RlHeld
+        Dim i As Long
+        For i = j To heldCount - 1
+            held(i) = blank
+        Next
+        heldCount = j
+    End Sub
+
+    ' The "relay-fold" timer (HostForm.TimerFired): a folding request held FOLD_WAIT_MS goes on, and the timer is set
+    ' again for the next one.
+    Public Sub RelayFoldTick()
+        foldPending = False
+        Dim now As LongLong = Clock.NowTicks()
+        Dim i As Long
+        Dim j As Long
+        Dim soonest As LongLong = -1
+        Dim gone() As Long
+        Dim goneCount As Long
+        ReDim gone(0 To heldCount)
+        For i = 0 To heldCount - 1
+            Dim age As LongLong = Clock.TicksToUs(now - held(i).At) \ 1000
+            If age >= FOLD_WAIT_MS Then
+                Release i, "with no change after " & FOLD_WAIT_MS & " ms"
+                gone(goneCount) = held(i).Conn
+                goneCount += 1
+            Else
+                If soonest < 0 Or FOLD_WAIT_MS - age < soonest Then soonest = FOLD_WAIT_MS - age
+                If j <> i Then held(j) = held(i)
+                j += 1
+            End If
+        Next
+        ShrinkHeld j
+        For i = 0 To goneCount - 1
+            Dim k As Long = gone(i)
+            If conns(k).InUse And conns(k).LStream = 0 And Not conns(k).LGate Then LangPump k, True
+        Next
+        If heldCount > 0 Then
+            foldPending = True
+            If soonest < SPLIT_MS Then soonest = SPLIT_MS
+            HostFiles.After CLng(soonest), "relay-fold"
+        End If
+    End Sub
+
+    ' The "relay-split" timer (HostForm.TimerFired): every gated connection's waiting frames go to the compiler.
     Public Sub RelaySplitTick()
         splitPending = False
         Dim k As Long
         For k = 0 To connCount - 1
-            If conns(k).InUse And conns(k).Dn > 0 Then SendHeld k
+            If conns(k).InUse And conns(k).LGate Then
+                conns(k).LGate = False
+                LangPump k, False
+            End If
         Next
     End Sub
 
-    ' Connection K's held-back bytes to the compiler, when its end is open (else they go nowhere), and the buffer emptied.
-    Private Sub SendHeld(ByVal k As Long)
+    ' The page's end of K closed: what Rq and Lq hold goes to the compiler before the close; held requests are dropped.
+    Private Sub LangFlush(ByVal k As Long)
         On Error GoTo Failed
-        If conns(k).UpLive And Not conns(k).UpGone Then TcpSend conns(k).UpId, conns(k).Db, 0, conns(k).Dn
-        conns(k).Dn = 0
-        If conns(k).DCap > SHRINK_ABOVE Then
-            Erase conns(k).Db
-            conns(k).DCap = 0
+        If conns(k).UpLive And Not conns(k).UpGone Then
+            If conns(k).Rqn > 0 Then TcpSend conns(k).UpId, conns(k).Rq, 0, conns(k).Rqn
+            If conns(k).Lqn > 0 Then TcpSend conns(k).UpId, conns(k).Lq, 0, conns(k).Lqn
         End If
+        conns(k).Rqn = 0
+        conns(k).Lqn = 0
+        conns(k).LStream = 0
+        ForgetConn k
         Exit Sub
     Failed:
         Abort k, "page to compiler, held bytes"
     End Sub
 
-    ' Where in Data the first of the page's frames that ends in it ends (the offset just past it), read from the state
-    ' the reader (ReadClient) is in before Data; -1 when none ends in it, or while the upgrade request is still coming.
-    ' It changes nothing: ReadClient reads the same bytes after.
-    Private Function FirstFrameEnd(ByVal k As Long, ByRef Data() As Byte, ByVal Length As Long) As Long
-        Dim hb(0 To 13) As Byte
-        Dim hn As Long
-        Dim hneed As Long
-        Dim inPay As Boolean
-        Dim togo As LongLong
-        Dim plen As LongLong
-        Dim p As Long
+    ' Connection K's held requests and known versions go.
+    Private Sub ForgetConn(ByVal k As Long)
         Dim i As Long
-        If conns(k).CHttp Then Return -1
-        hn = conns(k).Hn
-        For i = 0 To hn - 1
-            hb(i) = conns(k).Hb(i)
+        Dim j As Long
+        For i = 0 To heldCount - 1
+            If held(i).Conn <> k Then
+                If j <> i Then held(j) = held(i)
+                j += 1
+            End If
         Next
-        hneed = conns(k).HNeed
-        inPay = conns(k).InPayload
-        togo = conns(k).Togo
-        Do While p < Length
-            If inPay Then
-                If CLngLng(Length - p) < togo Then Return -1
-                Return p + CLng(togo)
+        ShrinkHeld j
+        j = 0
+        For i = 0 To knownCount - 1
+            If known(i).Conn <> k Then
+                If j <> i Then known(j) = known(i)
+                j += 1
             End If
-            hb(hn) = Data(p)
-            hn += 1
-            p += 1
-            If hn = 2 Then
-                hneed = 2
-                Select Case hb(1) And 127
-                    Case 126: hneed += 2
-                    Case 127: hneed += 8
-                End Select
-                If (hb(1) And 128) <> 0 Then hneed += 4
+        Next
+        knownCount = j
+    End Sub
+
+    ' The highest version connection K has named of Uri: False when it has named none.
+    Private Function KnownVer(ByVal k As Long, ByVal Uri As String, ByRef V As LongLong) As Boolean
+        Dim i As Long
+        For i = 0 To knownCount - 1
+            If known(i).Conn = k And known(i).Uri = Uri Then
+                V = known(i).Ver
+                Return True
             End If
-            If hn >= 2 And hn = hneed Then
-                plen = hb(1) And 127
-                If plen = 126 Then
-                    plen = CLngLng(hb(2)) * 256 + hb(3)
-                ElseIf plen = 127 Then
-                    plen = 0
-                    For i = 2 To 9
-                        plen = plen * 256 + hb(i)
-                    Next
-                End If
-                If plen = 0 Then Return p
-                hn = 0
-                inPay = True
-                togo = plen
-            End If
-        Loop
-        Return -1
+        Next
+        Return False
     End Function
+
+    Private Sub SetKnownVer(ByVal k As Long, ByVal Uri As String, ByVal V As LongLong)
+        Dim i As Long
+        For i = 0 To knownCount - 1
+            If known(i).Conn = k And known(i).Uri = Uri Then
+                If V > known(i).Ver Then known(i).Ver = V
+                Exit Sub
+            End If
+        Next
+        If knownCount = 0 Then
+            ReDim known(0 To 15)
+        ElseIf knownCount > UBound(known) Then
+            ReDim Preserve known(0 To 2 * knownCount - 1)
+        End If
+        known(knownCount).Conn = k
+        known(knownCount).Uri = Uri
+        known(knownCount).Ver = V
+        knownCount += 1
+    End Sub
+
+    ' Drops the first Count of a buffer's N bytes.
+    Private Sub Consume(ByRef Buf() As Byte, ByRef N As Long, ByVal Count As Long)
+        If Count >= N Then
+            N = 0
+            Exit Sub
+        End If
+        RtlMoveMemory VarPtr(Buf(0)), VarPtr(Buf(Count)), N - Count
+        N -= Count
+    End Sub
 
     ' An error Tcp caught in a handler (each handler here closes its connection on an error first) or in its dispatch.
     Private Sub RelayFault(ByVal Why As String)

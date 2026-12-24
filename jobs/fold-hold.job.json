@@ -1,0 +1,17 @@
+{
+  "project": "launcher-re",
+  "job": "fold-hold",
+  "version": "0.11",
+  "params": {"beta":"1064","suite":"ide","only":"^(folding-before-breakpoint|completion-before-edit)$","wire":"","docs":""},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WIRE":"{wire}","LR_DOCS":"{docs}"},
+  "logs": "../out/drover/fold-hold",
+  "needs": [{"tree":".."}],
+  "services": [
+    {"name":"tbbroker","cwd":"..","run":["python","modules/Warden/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-3","ready":{"line":"\"broker\":\"ready\""},"hold":60}
+  ],
+  "processes": [
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"lanes-32","plain":true,"cwd":"..","after":["build"],"run":["node","experiments/docs-lanes/control-lanes.mjs","{jobdir}\\build\\launcher\\tblaunch.exe","{suite}","{only}","{jobdir}\\l32"]},
+    {"name":"lanes-64","plain":true,"cwd":"..","after":["build"],"run":["node","experiments/docs-lanes/control-lanes.mjs","{jobdir}\\build\\launcher\\tblaunch64.exe","{suite}","{only}","{jobdir}\\l64"]}
+  ]
+}

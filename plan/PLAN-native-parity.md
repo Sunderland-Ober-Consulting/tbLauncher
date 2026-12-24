@@ -44,13 +44,13 @@ These cite each other by number (CONTRACT.md and the code cite 2, 4, 6 and 8).
 ## Facts the built steps rest on
 
 - **Both tools set both settings keys.** `tbrun --llvm/--compiler-options` and `tbbuild --llvm` set `compiler.debugOptions` **and**
-  `compiler.buildOptions` to the same string (`tbrun.mjs:413,426-428`; `tbbuild.mjs:289`); tblaunch does the same. `--llvm` is
+  `compiler.buildOptions` to the same string (`tbrun.mjs`, `compilerOptions` and the settings it stages; `tbbuild.mjs`, the settings it stages); tblaunch does the same. `--llvm` is
   `--compiler-options +llvm`, and the two together are exit 2. LLVM counts as on when the string has `+llvm` as a word, any case.
 - **tbrun's `--timeout` is not the compile wait.** The compile wait is the fixed 180 s of tbrun's `COMPILE_TIMEOUT`; `--timeout`
   (default 120) is the console wait, the exe's life and each test case's life. tblaunch's `--run-timeout` has that meaning, so the docs
   engine passes `--run-timeout <tbrun's --timeout>`.
 - **LLVM refusal on Community/Personal is wider in tbrun**: it refuses when *any* LLVM is in the run (the options, the project's own
-  settings, a `[CompilerOptions("...+llvm")]` attribute: `usesLlvm`, `tbrun.mjs:440-445`); tbbuild and tblaunch's `build`/`compile`
+  settings, a `[CompilerOptions("...+llvm")]` attribute: `usesLlvm` in `tbrun.mjs`); tbbuild and tblaunch's `build`/`compile`
   refuse only for the option given. tblaunch's `run` follows tbrun.
 - **The debugger channel carries timestamps** (`output {output, color, time, isExecutingHeader}`), so `--raw` has a meaning. The page's
   model (BETA 1010 `ide/main.js`): a new console item gets its stamp from the event's `time`, else the page's local arrival time

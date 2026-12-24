@@ -2530,3 +2530,84 @@ passed run again alone (J-5089), and nothing of the compile or build path uses `
 
 **The docs session** (`tbdocs-12`, the same day): its `launchIde` in `tb-ide-control.mjs` now says in its failure whether the launcher had
 ended and with what exit code (uncommitted there when told). It was also told of linked files (54.0) and of 56.1.
+
+## The pipe that was never open: the client stood still, no visitor (2026-12-24, BETA 1064, tblaunch 57.0)
+
+**What the real failures were.** tblaunch gives its client 20 s to connect, counted from its own start (`CLIENT_MS`). The docs tool's
+process stood still for longer than that, in a synchronous copy, between starting tblaunch and its first try at the pipe; tblaunch
+ended with "no client in 20000 ms" (exit 1), and the client's next try found no pipe and a program that had ended: "the program ended
+before the pipe ... was open". Contract 57's visitor was a way to get the same text, not the cause.
+
+**The measurement.** `experiments/control-pipe/timed-client.mjs`, a client module for the docs tools (`TB_PIPE_CLIENT`) that wraps
+`tools/tb-control.mjs`: a line for each start with the time from `controlName` to `connectControl`, the time in it, and every stretch of
+250 ms or more in which a 20 ms timer of the process came late; with `TIMED_CLIENT_PROFILE=1` the process's first start is profiled (the
+inspector's sampling profiler) and the stacks with the most time are printed. `setups-run.mjs --client <module>` names it, and
+`jobs/pipe-order.job.json` has `--param client=` and `--param profile=1`. Run on the job's ten pipe units (`--only build --only 'pipe*'`),
+each holding `system-load`:
+- `20261224-133819-48020-778d` (30 starts, none failed): the first IDE each shoot_docs started found its process standing still, from the
+  moment of the start, for 1.0, 2.6, 2.6, 3.1, 7.2, 8.2, 9.4 and 17.0 s in eight of the ten units; the two later starts of a unit had no
+  such wait of their own.
+- `20261224-134917-15068-b85c` (30 starts, profiled): **one failed**, `pipe32-r5`: the event loop stood still for 38,251 ms from 528 ms
+  after the name, and the docs message says "(the launcher had ended, exit code 1)". Its profile: 36,225 ms in `cpSync` <
+  `makeIdeCopy tb-ide-copy.mjs:59` < `copy tb-lane.mjs:180` < `open tb-lane.mjs:326` < `startCodeChapter shoot_docs.mjs:1887`. The same
+  stack is the wait of the starts that passed (11.1, 10.3, 7.9, 5.5, 2.8, 0.8 s). It is another setup's copy of the install, made while
+  the first `launchIde` awaits its launcher.
+- No start of the 60 printed `other program(s) opened the pipe`.
+
+**The old failures fit:** each failed setup took over 20 s to "done" (22.1, 36.4, 46.5 s), and in the two `pipe-order` ones it was the
+setup started first. The start probe never failed because it copies nothing.
+
+**The same wait costs other limits:** in the unit with 17.0 s the first IDE's compile missed the docs tool's 20 s limit ("the IDE was
+slow, not stuck"), every wait of that process standing still with it.
+
+**Told to `tbdocs-12`** the same day, with the stacks: the copy is its code. Nothing changed in tblaunch.
+
+**Its change, and the run on it** (the same day; uncommitted in the docs working tree then): `makeIdeCopyAsync` and `Lane.copyAsync`,
+awaited by `open()` and `openNoProject()`. `20261224-140208-13712-7def`, the same ten units on a busier machine (895 s wall against 359):
+no start of 30 failed, and `makeIdeCopy` is in no profile. What still holds the process after a start, by the first starts' profiles:
+node's own `spawn` in `startOnDesktop` (10.7, 3.3, 1.9 s: creating the launcher's Python), `stageProject` (`readFileSync` 5.6 s, `cpSync`
+2.5 s, `packTree`'s `writeFileSync` 2.5 s), `mkdirSync` in `launchIde` (0.9 s). The longest standstills after a tblaunch had started: 10.7,
+8.9, 5.6 and 3.7 s; one of 20.3 s came before its tblaunch was started and cost nothing. Under 20 s, with less margin than the load
+allows for. Sent to `tbdocs-12` with the stacks and one proposal: stage every setup's project before the first IDE starts.
+
+## The fold hold: a folding request waits in the relay for its change (2026-12-24, BETA 1064)
+
+**The fault** is the compiler's, and the docs repo's entry (*A folding request that arrives before the breakpoint change that makes its
+version is never answered*, lane `folding-before-breakpoint`, docs `6e3a3ce1`): a `textDocument/foldingRange` for a version waits for the change
+that makes it, and a change with only breakpoints (`contentChanges: null`, F9 in a file not edited since it opened) never lets it go. The next
+change with text answers it with `{code: 123, message: "stale request"}`. The page sends the two in that order when Monaco's folding timer
+runs between F9 and the `setTimeout(0)` that sends the change. shoot_docs's `Breakpoint_Glyphs` met it through the pipe (its
+`foldingShown` retries).
+
+**Through 57.0's relay it is the same:** `control-lanes --param only=^folding-before-breakpoint$` (BETA 1064), the request sent 20 ms before the
+change unanswered 8 of 8 on 32 and 64 bits, in every run.
+
+**The lane's own fault, found on the way:** its client wrote its first frame without waiting for the upgrade's `101`, and through the relay,
+which holds a page's bytes until its own connection to the compiler opens and then sends the request and the frame in one write, the
+compiler dropped that frame in 4 runs of 15 ("the compiler did not answer a change in 20 s": no `compilationStarted` for it, by the
+`--wire` captures in `out/folding-wire2/`). In both failing captures the frame came before the `101` went back; in 5 of the 6 passing ones
+after. RFC 6455 4.1: a client waits. The docs worktree `lane-upgrade-wait` gives both lanes one client that waits (`test/ide/compiler-client.mjs`);
+with it, 8 runs of 8 had no unanswered change. A run that waited 1.8 s for the relay to read the lane's bytes, with nothing else on any
+socket in the capture, was the machine's load (its brake was on), not a lost read: the lane's client and the relay are indistinguishable there.
+`control-lanes` takes `--param wire=<folder>` (each IDE's `--wire`) and `--param docs=<tree>` (another docs tree's lanes) for this.
+
+**The split shows in the completion lane:** through 57.0 every completion sent in one write with its edit had the right list (160 of 160 on 32
+and 64 bits), so that lane, which asserts the compiler's fault, fails on tblaunch, as it should.
+
+**The change** (`Relay.twin`, `LangFeed` and `LangPump`, replacing `FirstFrameEnd` and `SendHeld`): on the language channel the page's frames
+are read before they are sent. The upgrade request goes as it comes; after it, each frame's header and its first `FOLD_PEEK` (2048) payload
+bytes are read for the file (`uri`, without `twinbasic:`) and version (`textDocument.version`, else `docVersion`) it names, a didChangeV2's
+JSON only. A folding request naming a version above the highest this connection has named of that file is held; the frame after which it
+goes is the next didChangeV2 or didClose naming its version, at the split's next tick, or `FOLD_WAIT_MS` (250 ms) after it was held. A file
+the connection has named no version of is never held. Every other frame goes as it comes, a long one streamed. The split is the same rule
+as before (a frame's end with bytes waiting: the rest after `SPLIT_MS`), now frame by frame. Only `didChangeV2` and `didClose` make versions on
+this channel (`main.js`, BETA 1064: the designer's go over the debugger channel, and a save keeps the version). Each hold and its end is a
+log line.
+
+**Checked on the build** (`jobs/fold-hold.job.json`: `build`, then the two lanes on 32 and 64 bits): the request sent first answered with its
+ranges 8 of 8 on each, and the lane's run 7.7 s against 31 s; the completion lane as on 57.0. The webview-ide job's `pictures` set
+(`20261224-180900-56884-4d1a`, built from this checkout): 39 of 40, the one failure `Find_Project.light.png` 10 bytes off the docs file in
+`shots-port-tblaunch`, which passed twice more alone (240 of 240 each); `SignatureHelp` and `Breakpoint_Glyphs` unchanged on the port and the
+pipe. The landing job 28 of 28. Fifteen docs lanes that type, complete, hover, find, debug and set breakpoints (`fold-hold --param only=...`:
+typing-after-open, code-editor, console-completion, completion-row-zero, language, hover-values, hover-description, code-find,
+quick-find-keys, debugging, breakpoints, watches, restart-file-order, projects-linked, console-space): 15 of 15 on 32 and 64 bits.

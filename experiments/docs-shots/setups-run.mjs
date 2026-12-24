@@ -6,7 +6,8 @@
 //
 //   --copy <exe>   over the port: a copy of the install of BETA <n> whose twinBASIC.exe is <exe> (tblaunch's windowed
 //                  build), the whole install copied into the temp folder and removed after
-//   --pipe <exe>   through the control channel: shoot_docs --pipe-launcher <exe>, its client our tools/tb-control.mjs
+//   --pipe <exe>   through the control channel: shoot_docs --pipe-launcher <exe>, its client our tools/tb-control.mjs,
+//                  or the module --client names (experiments/control-pipe/timed-client.mjs times each start)
 //   --shipped      the install of BETA <n> as it ships (jobs/limits.job.json's load beside its compiles)
 //
 // The stage is emptied first. shoot_docs runs as a plain process: the job holds tbdocs-office-host and
@@ -40,6 +41,7 @@ const { values, positionals } = parseArgs({
     copy: { type: "string" },
     pipe: { type: "string" },
     shipped: { type: "boolean" },
+    client: { type: "string" },
   },
 });
 const ways = [values.copy, values.pipe, values.shipped].filter(Boolean).length;
@@ -86,7 +88,8 @@ if (values.shipped) {
   args.push("--ide", copy);
 } else {
   if (!existsSync(values.pipe)) die(2, `no launcher at ${values.pipe}`);
-  env.TB_PIPE_CLIENT = path.resolve(here, "../../tools/tb-control.mjs");
+  env.TB_PIPE_CLIENT = values.client ? path.resolve(values.client) : path.resolve(here, "../../tools/tb-control.mjs");
+  if (!existsSync(env.TB_PIPE_CLIENT)) die(2, `no client module at ${env.TB_PIPE_CLIENT}`);
   console.log(`setups-run: through the pipe, ${values.pipe}`);
   args.push("--pipe-launcher", path.resolve(values.pipe));
 }

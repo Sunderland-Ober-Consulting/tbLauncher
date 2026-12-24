@@ -413,6 +413,7 @@ Class HostForm
                 End If
             Case "control-lost": IdeControl.CtrLost
             Case "relay-split": Relay.RelaySplitTick
+            Case "relay-fold": Relay.RelayFoldTick
             Case "panel-shot-timeout": WebPanel.ShotTimedOut
             Case "shot-timeout"
                 HostOpts.LogLine "shot: no reply in 3 s"

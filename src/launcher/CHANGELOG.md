@@ -7,6 +7,17 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 57.1 (contract 57), 2026-12-24
+
+### Fixed
+
+- `ide`: the code editor no longer loses its folding arrows when a breakpoint is set soon after a file is opened. The
+  IDE could ask the compiler for the file's folding ranges just before telling it of the breakpoint, and the compiler
+  never answers such a request, so the arrows stayed away until the file was edited. tblaunch now passes the request on
+  after the change it waits for, or after 250 ms if none comes (not with `--no-relay`).
+- Internal: the relay reads the page's messages on the compiler's language connection frame by frame; the rule that keeps
+  a completion request from reaching the compiler in one read with its edit is unchanged.
+
 ## 57.0 (contract 57), 2026-12-23
 
 ### Changed

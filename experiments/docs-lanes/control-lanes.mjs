@@ -1,7 +1,7 @@
 // Phase 6's criterion (plan/PLAN-phase6-channel.md, step 3): the docs repo's lanes on `tblaunch ide --control`, with no
 // remote debugging port. jobs/control-lanes.job.json runs it.
 //
-//   TB_BETA=<n> node experiments/docs-lanes/control-lanes.mjs <tblaunch.exe> <ide|addin> <only> [<folder>]
+//   TB_BETA=<n> [LR_DOCS=<docs tree>] node experiments/docs-lanes/control-lanes.mjs <tblaunch.exe> <ide|addin> <only> [<folder>]
 //
 // Runs the docs repo's scripts/<suite>_test.mjs with control-hook.mjs preloaded, which gives its lanes a tblaunch on the
 // control channel. The tests and the lane class are the docs repo's files, unchanged. Passes when the runner passed and
@@ -13,7 +13,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const docs = path.resolve(here, "../../../..");
+// LR_DOCS: another docs tree (a worktree of the docs repo) whose lanes run; by default the main checkout.
+const docs = process.env.LR_DOCS || path.resolve(here, "../../../..");
 const [exe, suite, only, folder = process.env.TEMP] = process.argv.slice(2);
 const install = listIdes().find((i) => String(i.build) === process.env.TB_BETA);
 if (!only || !install || !["ide", "addin"].includes(suite)) {

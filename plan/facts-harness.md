@@ -84,7 +84,7 @@ Format: what is wrong, fault in, workaround, refs. Grouped A to G.
 - (c) `--buildAndExit32` sits on a "Please wait..." box at 100% for an error the build reaches (see W4).
 - (d) The page calls `alert()` at 37 sites (33 in `main.js`, 4 in `main2.js`), never `confirm()`/`prompt()`. An alert blocks the renderer. `attachIde` sends `Page.enable` and accepts every alert. **An alert open before the harness attached cannot be answered over CDP** (no dialog reported, `Page.handleJavaScriptDialog` says "No dialog is showing"); the harness marks `c.pageBlocked` and says so. Candidates: "IDE startup failure", "Bad command line syntax.". Refs: `tb-ide.mjs, attachIde`; `WIP.Harness.md at bef31dd3, "Operating the IDE and reading it"`; `WIP.HelpAddin.md` "Dialogs".
 - (e) After four compiler crashes in a minute the IDE switches itself to safe mode (`nocompile` target) with a message box; "Compiler crash loop detected. Restarting in SAFE mode." (`WIP.Harness.md at bef31dd3, "Building for win64"`; `bugs/filed/embed-package-without-packages-folder/REPORT.md`).
-- (f) A compiler that is handed wrong package bytes stops at a native run-time error box nobody sees, then dies; the page's `getTypeLibrariesInfo` is never answered ([P] `RESUME-tooling-review.md:225-231`).
+- (f) A compiler that is handed wrong package bytes stops at a native run-time error box nobody sees, then dies; the page's `getTypeLibrariesInfo` is never answered ([P] `RESUME-tooling-review.md` (gone; in no history)).
 
 **W4. `--buildAndExit32` / `--buildAndExit64` are unusable.**
 - Wrong: nothing is written to stdout or stderr; exit 0 with the exe written when the error is in code nothing calls; for an error the build reaches (unknown symbol, no `Sub Main`, bare `Dim`, `y = 1` under Option Explicit) it never exits. Measured BETA 983 and 995.
@@ -114,7 +114,7 @@ Format: what is wrong, fault in, workaround, refs. Grouped A to G.
 **W8. DevTools port collisions.**
 - Wrong: the harness attaches to whatever page answers on its port; Windows may reserve a port (bind gives EACCES with nothing listening); a lingering `msedgewebview2.exe` held a lane port and stopped `examples.bat` twice.
 - Workaround: bind the port for a moment first; wait 10 s; refuse naming the holder (`netstat` + `tasklist`).
-- Refs: `tb-ide.mjs, launchIde, waitForPort, portListeners, portTaken`; `WIP.Harness.md at 9f96da70, "One project per IDE, and that is the scaling unit"`; [P] `RESUME-tooling-review.md:185-186`.
+- Refs: `tb-ide.mjs, launchIde, waitForPort, portListeners, portTaken`; `WIP.Harness.md at 9f96da70, "One project per IDE, and that is the scaling unit"`; [P] `RESUME-tooling-review.md` (gone; in no history).
 
 **W9. COM servers a probe leaves behind.**
 - Wrong: `CreateObject("Excel.Application")` yields an `EXCEL.EXE` whose parent is `svchost.exe`; no tree kill or job reaches it; DCOM does not reclaim it on a timer (563 s later still running).
@@ -251,7 +251,7 @@ The unit is the whole `node scripts/tbbuild.mjs` process wall clock (Node start,
 | `--build`, 21 samples that build clean | median 8.8 s (7.8-10.9); old 12.8 (so the link adds about 0.6 s median here, though the sets differ); per project 12.5-15 s old vs 7.8-10.9 s new | `cmp-build.json`; `RESUME.md at 78538a2d, "Verified so far"` |
 | `--arch win64`, all 32 | median **13.6 s** (9.7-32.2); old 23.7; i.e. the switch adds about 5.4 s median | `cmp-arch.json` |
 | `--llvm`, 18 samples, 4 lanes | median 11.2 s (8.6-21.3); old 17.4 | `cmp-llvm.json` |
-| `tbrun` (compile, build, run, capture, tidy, snapshots), BETA 995 | **18.6-21.8 s** typical; 25.1, 30.5 and 32.0 s seen; `20-31 s` in another note | [P] `beta995-probes/llvmharness/run-995.log`, `run2-995.log`; `RESUME-tooling-review.md:524`; `WIP.Harness.md at c4c0595f, "Capturing what a probe prints, not just whether it compiles"` |
+| `tbrun` (compile, build, run, capture, tidy, snapshots), BETA 995 | **18.6-21.8 s** typical; 25.1, 30.5 and 32.0 s seen; `20-31 s` in another note | [P] `beta995-probes/llvmharness/run-995.log`, `run2-995.log`; `RESUME-tooling-review.md` (gone; in no history); `WIP.Harness.md at c4c0595f, "Capturing what a probe prints, not just whether it compiles"` |
 | `examples.bat` 1,144 samples | 127 s old, 76 s new, quiet machine; first run after a pause costs about 25 s more | [P] `RESUME.md at 78538a2d, "Verified 2026-10-03 (results in tbbuild-wire/, beside the earlier ones)"` |
 | `examples.bat` now (1,197 samples, 33 `check_run`) | about 110 s | `WIP.md` build section; `WIP.ExamplesBuild.md at 515dfe89, "State"` |
 | `examples.bat` first measurement, 1,082 fences, 16 projects, 4 lanes | 36.6 s wall incl. packing (about 9 s per build per lane) | `check_examples.mjs, header comment` |

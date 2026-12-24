@@ -23,6 +23,7 @@ except this one.
 | PC | `PROTOCOL-client.md` |
 | PV | `PROTOCOL-verified.md` |
 | RS | `RESUME.md` |
+| | R, PC, PV and RS are cited as of this repository's commit `3a0d40d7`, by heading: a numbered one as § and its number, another by its text, without a closing parenthesis or tag. A script is cited by the name that holds the lines. Only the captures, logs and dumps below are cited by line |
 | L10, L14, L42, L43 | `probe/run10.tbprobe.log`, `run14`, `run42`, `run43` (line numbers). Each line's `ms` is `GetTickCount` since *that process* started (15.6 ms granularity), so only same-pid lines compare |
 | A10, A14, A35, A37, A42, A43 | `probe/app-run10.txt` ... (decoded transcripts; times are ms on the socket clock, zero at the first HTTP packet) |
 | S10:n | `probe/run10.sock` line n (single lines, headers hex-decoded; the file was not read otherwise) |
@@ -33,23 +34,23 @@ except this one.
 | MJ@n | `<install>\ide\main.js`, JS string offset (same convention as PC) |
 | M2@n | `<install>\ide\main2.js` |
 | INST | a file or PE header of `%USERPROFILE%\Desktop\twinBASIC_IDE_BETA_995\` |
-| WH, TI, TP, TR | docs repo: `WIP.Harness.md`, `scripts/lib/tb-ide.mjs`, `tb-project.mjs`, `tb-registry.mjs` |
+| WH, TI, TP, TR | docs repo: `WIP.Harness.md`, `scripts/lib/tb-ide.mjs`, `tb-project.mjs`, `tb-registry.mjs`, as of its commit `8169dd30` |
 
 **Caveats that apply to everything below**
 
 1. BETA 995 only. Every capture is the **win32** target. No win64 compiler was ever probed (the probe replaced the four
-   `twinBASIC_win32*.exe` stubs only, RS:431 / `probe/session.mjs:71`).
+   `twinBASIC_win32*.exe` stubs only, RS "Tools" / `probe/session.mjs`, the loop that copies the four stubs).
 2. All captures ran through the probe: `probe_shell.exe` replaces `twinBASIC.exe`, four 133 KB stubs replace the compiler
-   stubs, and every child logs each call (R:48-50, 77-86). **Absolute times are inflated**, and the live-stream runs (run14 onwards)
+   stubs, and every child logs each call (R "Dynamic probe: processes and handshake", "Dynamic probe: socket capture"). **Absolute times are inflated**, and the live-stream runs (run14 onwards)
    look more so than run10 (a `settings` child finishes in 235 ms in run14 against 109 ms in run10: L14:229 vs L10:221). The only
-   un-probed anchor is tbbuild's own total, 6.1-6.3 s for a one-file project (RS:760-761).
+   un-probed anchor is tbbuild's own total, 6.1-6.3 s for a one-file project (RS "Verified 2026-10-03").
 3. The install copy lived at `%TEMP%\launcher-probe-9781\twinBASIC_IDE_BETA_995\` (no spaces in the path), under the
-   harness's private desktop and job (TI:176-204, WH:894-913).
-4. Three statements in the notes are superseded: **R:84** ("a 14978-byte project tree", "93-byte project path and 1804-byte
+   harness's private desktop and job (TI launchIde, WH "The IDE runs inside a job").
+4. Three statements in the notes are superseded: **R "Dynamic probe: socket capture"** ("a 14978-byte project tree", "93-byte project path and 1804-byte
    config JSON") describes frames that are really the `Initialize` request (17 + 967 + 13,994 = 14,978 B, A10:7), the
-   `LoadProject` request and push 243; **PC:148** says StartCompiler carries "install root" but the capture shows
-   `%APPDATA%\twinBASIC\` (A10:43, PV:39); **RS:818-820** lists "how the native host spawns the compiler and makes the
-   passkey" as open but R:46-66 answers it (the child makes the passkey).
+   `LoadProject` request and push 243; **PC §3.1** says StartCompiler carries "install root" but the capture shows
+   `%APPDATA%\twinBASIC\` (A10:43, PV §2); **RS "Next jobs"** lists "how the native host spawns the compiler and makes the
+   passkey" as open but R "Dynamic probe: processes and handshake" answers it (the child makes the passkey).
 
 ---
 
@@ -95,7 +96,7 @@ twinBASIC.exe  "<project.twinproj>"            GUI stub; LoadLibraryA("bin\twinB
 ```
 
 Under the harness the IDE counted 13 processes: shell, page server, compiler, native debugger, seven WebView2 processes and
-two console hosts (WH:911-913).
+two console hosts (WH "The IDE runs inside a job").
 
 ### 1.2 Spawn table (verbatim from the shell's `CreateProcessW` hook)
 
@@ -117,8 +118,8 @@ Notes on the rows:
 - **The page server and the compilers are the same executable family** (`twinBASIC_win32*.exe` = stub; options parsed by
   `twinBASIC_win32.dll` from `GetCommandLineW`: `--ide= --threads= --keepalive= --cache= --cef= --compiler= --nocompile --host=
   --hostPort= --rootPort= --fsPort= --debugPort= --lspPort= --cmdLine= --overwrite --pass= --migrate= --createFusion=
-  --rebuildTypelib=`) [DOCUMENTED R:25; CSTR:27039-27066]. The stub only does `LoadLibraryA("twinBASIC_win32.dll")` +
-  `TWINBASIC_INIT`, exit codes 0xEAEA1112 (DLL missing) / 0xEAEA1111 (entry missing) [DOCUMENTED R:22,
+  --rebuildTypelib=`) [DOCUMENTED R "Compiler / server DLL"; CSTR:27039-27066]. The stub only does `LoadLibraryA("twinBASIC_win32.dll")` +
+  `TWINBASIC_INIT`, exit codes 0xEAEA1112 (DLL missing) / 0xEAEA1111 (entry missing) [DOCUMENTED R "Stubs",
   `appendix/stubs_decompiled.md`].
 - The compiler's own command-line **verbs** (not `--` options) are `export`, `import`, `settings`, `licence`, `changelog`,
   `readme`; there is **no build verb** (usage text: `twinbasic_win32.exe export ... | import ...`) [DOCUMENTED
@@ -137,27 +138,27 @@ Notes on the rows:
 - **Row 7 timing** (CONFIRMED+): spawned by the compiler 3.8 ms after the first LLVM `doBuild` request (request at sock 3457.204 ms,
   `CreateProcessW` at 3460.98 ms, returning 34 ms later, from `run42.stream` against A42:66). It is not spawned at compiler start.
   Its registration pipe is machine-global: `\\.\pipe\twinBASIC.LLVMCache.Registration.v3` on BETA 995, `.v6` on 1055 (CSTR:25466), so concurrent compilers
-  share one cache process (RS:738-743 notes concurrent LLVM builds hang now and then).
+  share one cache process (RS "Verified 2026-10-03" notes concurrent LLVM builds hang now and then).
 
 ### 1.3 Environment, working directory, handles, creation flags
 
 - **Environment.** Every spawn passes `env = NULL`, so each child inherits the shell's environment unchanged (CONFIRMED
-  L10:71, 163, 988, 1099; R:57). The shell sets nothing for its children. What the harness puts in the shell's environment
+  L10:71, 163, 988, 1099; R "Dynamic probe: processes and handshake"). The shell sets nothing for its children. What the harness puts in the shell's environment
   (and so everyone's): `TEMP`/`TMP` (per-IDE folder), `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<p>
-  --remote-allow-origins=*`, `WEBVIEW2_USER_DATA_FOLDER`, `TB_ADDIN_TEST=1` (TI:153-161). **Concurrent compilers need distinct `TEMP`:**
+  --remote-allow-origins=*`, `WEBVIEW2_USER_DATA_FOLDER`, `TB_ADDIN_TEST=1` (TI launchIde). **Concurrent compilers need distinct `TEMP`:**
   type-library finalisation writes there and failed 8 times in 192 builds with one shared folder against 0 in 192 with one each
-  (TI:140-143).
-- **Environment the shell itself reads** (DOCUMENTED STR:6645-6649, R:34): `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`,
+  (TI launchIde).
+- **Environment the shell itself reads** (DOCUMENTED STR:6645-6649, R "Shell DLL"): `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`,
   `WEBVIEW2_USER_DATA_FOLDER`, `WEBVIEW2_RELEASE_CHANNEL_PREFERENCE` (the runtime itself reads `..._ADDITIONAL_BROWSER_ARGUMENTS`).
   Default WebView2 user-data folders: `%LOCALAPPDATA%\twinBASIC\v0\` (`twinBASIC_Admin\v0\` when elevated), and
   `twinBASIC_WebPanel\v0\` for the extra web-panel view (DOCUMENTED+ STR:5952-5955; the folders exist on disk).
 - **Working directory.** `NULL` for all spawns, so the children get the shell's. The real stub finds its DLL with a
   **relative** `LoadLibraryA("bin\twinBASIC_ide_win32.dll")`, so the shell is normally started with cwd = install root
-  [DOCUMENTED R:9, `appendix/stubs_decompiled.md`]. Nothing in a capture depends on the compilers' cwd.
+  [DOCUMENTED R "Process chain", `appendix/stubs_decompiled.md`]. Nothing in a capture depends on the compilers' cwd.
 - **Handles.** For rows 1-4 `bInheritHandles=1` and `hStdOutput` is the write end of a `CreatePipe` made just before; the
   child's own `GetStdHandle(STD_OUTPUT_HANDLE)` is the same numeric value (CONFIRMED: shell `write=00000724`, L10:984; compiler
   `WriteFile(std OUT 00000724` L10:1064). **UNKNOWN:** `STARTUPINFO.dwFlags`, `hStdInput`, `hStdError`, `wShowWindow` and the
-  pipe's `SECURITY_ATTRIBUTES` are not logged (`probe/probe.c:202-206` logs only app, command line, cwd, inherit, flags, env pointer,
+  pipe's `SECURITY_ATTRIBUTES` are not logged (`probe/probe.c, H_CreateProcessW` logs only app, command line, cwd, inherit, flags, env pointer,
   `hStdOutput` and whether `lpDesktop` is set).
   `bInheritHandles=1` also hands over any other inheritable handle of the shell.
 - **Console windows.** The children are console-subsystem exes (R `appendix/stubs_decompiled.md`) and no `CREATE_NO_WINDOW` flag
@@ -170,17 +171,17 @@ Notes on the rows:
 - **The shell creates none.** No `CreateJobObject*` import or string in `twinBASIC_ide_win32.dll` (CONFIRMED+ by grep of
   STR and `appendix/dump_twinBASIC_ide_win32.dll.txt`), and none among the shell's late-bound kernel32 lookups, which the probe logs
   by name: `RtlMoveMemory, GetModuleFileNameW, GetCurrentProcessId, CreatePipe, CloseHandle, ReadFile, GetExitCodeProcess,
-  ExpandEnvironmentStringsW, MultiByteToWideChar, TerminateProcess` (L10 `GetProcAddress` lines; `probe.c:614-632`).
+  ExpandEnvironmentStringsW, MultiByteToWideChar, TerminateProcess` (L10 `GetProcAddress` lines; `probe.c, H_GetProcAddress`).
 - The compiler/server DLL **imports** `CreateJobObjectA`, `SetInformationJobObject`, `AssignProcessToJobObject`,
   `SetHandleInformation`, `QueryFullProcessImageNameW` (`appendix/dump_twinBASIC_win32.dll.txt:454-456, 474, 494`). Whether any is
   called on the launch or compile path is **UNKNOWN** (the probe hooks none of them).
 - The **harness** puts the IDE in a `KILL_ON_JOB_CLOSE` job (suspended start, assign, resume) so that a compiler started during a
-  tree kill is not orphaned (WH:894-913). That job is the harness's, not the IDE's.
+  tree kill is not orphaned (WH "The IDE runs inside a job"). That job is the harness's, not the IDE's.
 
 ### 1.5 WebView2
 
 - In-process in the shell: `LoadLibraryExW(...\EdgeWebView\Application\154.0.4258.48\EBWebView\x86\EmbeddedBrowserWebView.dll)`
-  then `CreateWebViewEnvironmentWithOptionsInternal` (CONFIRMED L10:34, 38; DOCUMENTED R:34). The user agent is the fixed string
+  then `CreateWebViewEnvironmentWithOptionsInternal` (CONFIRMED L10:34, 38; DOCUMENTED R "Shell DLL"). The user agent is the fixed string
   `twinBASIC` (S10:3). The WebView2 browser/renderer processes are spawned by the runtime, not by the shell's `CreateProcessW`, so
   their command lines are **UNKNOWN** (not hooked).
 - Not on the critical path after ~0.5 s: the first HTTP request reaches the page server 1-4 ms after the server wrote its port
@@ -193,15 +194,15 @@ Notes on the rows:
 
 | process | at compiler restart | at IDE exit |
 |---|---|---|
-| compiler | page: `Shell("taskkill /PID <pid> /F",0)`, then WS close (DOCUMENTED+ MJ@1058055); host: `TerminateProcess(old,0)` then spawn (CONFIRMED L14:1119-1133, L10:1085-1100). The old compiler's sockets just close; no close frame appears (PV:101) | `WINDOW-CLOSE` -> `closeProjectSafely(() => hostAppObject.Exit("ignore"))` (DOCUMENTED+ MJ@1095997); `closeProjectNow` calls `forceTerminate` (MJ@1098133), so the same `taskkill` runs when a project is open. **The host's `Exit` was never captured: UNKNOWN** what it kills |
+| compiler | page: `Shell("taskkill /PID <pid> /F",0)`, then WS close (DOCUMENTED+ MJ@1058055); host: `TerminateProcess(old,0)` then spawn (CONFIRMED L14:1119-1133, L10:1085-1100). The old compiler's sockets just close; no close frame appears (PV §6) | `WINDOW-CLOSE` -> `closeProjectSafely(() => hostAppObject.Exit("ignore"))` (DOCUMENTED+ MJ@1095997); `closeProjectNow` calls `forceTerminate` (MJ@1098133), so the same `taskkill` runs when a project is open. **The host's `Exit` was never captured: UNKNOWN** what it kills |
 | `settings` | self: `ExitProcess(0)` once the JSON is written (CONFIRMED L14:311, 576, 875; L42:311) | n/a |
 | native debugger | not observed; it attaches with `DebugActiveProcess` / `WaitForDebugEvent` and the strings include `DebugSetProcessKillOnExit` (`twinBASIC_nativedbg_win32.exe.strings.txt:27-31`). **UNKNOWN** whether it exits with its compiler | not observed |
-| page server | n/a | **DOCUMENTED:** `--ide=<pid>` does `OpenProcess(SYNCHRONIZE)` + a watcher thread (CX:355-381; R:26); the thread body is a trampoline (`core_annot_all.txt:28773`, `1EACF526 call dword ptr [eax+4]`) whose target was not decompiled. Not captured |
-| LLVM cache server | `RequestTerminateLlvmCacheServer (44)` ends it cleanly, sent by "Restart compiler and flush LLVM cache" (DOCUMENTED PC:179; DOCUMENTED+ MJ@724684 `tbCompiler_RestartAndFlushLlvmCache`); an ordinary restart does not (`--keepalive=1`) | UNKNOWN |
-| everything, in a capture | the session ended each IDE with `taskkill /PID <shell> /T /F`; the page server and compiler #2 were still running at that moment (CONFIRMED R:58) | harness: tree kill or job close (TI:67, WH:420-423, 904-913) |
+| page server | n/a | **DOCUMENTED:** `--ide=<pid>` does `OpenProcess(SYNCHRONIZE)` + a watcher thread (CX:355-381; R "Compiler / server DLL"); the thread body is a trampoline (`core_annot_all.txt:28773`, `1EACF526 call dword ptr [eax+4]`) whose target was not decompiled. Not captured |
+| LLVM cache server | `RequestTerminateLlvmCacheServer (44)` ends it cleanly, sent by "Restart compiler and flush LLVM cache" (DOCUMENTED PC §3.1; DOCUMENTED+ MJ@724684 `tbCompiler_RestartAndFlushLlvmCache`); an ordinary restart does not (`--keepalive=1`) | UNKNOWN |
+| everything, in a capture | the session ended each IDE with `taskkill /PID <shell> /T /F`; the page server and compiler #2 were still running at that moment (CONFIRMED R "Dynamic probe: processes and handshake") | harness: tree kill or job close (TI killTree, WH "Compiling a twinBASIC project without the IDE in front of you", "The IDE runs inside a job") |
 
 An orphan hazard exists: a compiler started while a tree kill walks the tree outlives it, with its native debugger, still holding
-the install's files (CONFIRMED WH:896-902). So a host must end its own compilers; it cannot rely on a compiler-side watcher.
+the install's files (CONFIRMED WH "The IDE runs inside a job"). So a host must end its own compilers; it cannot rely on a compiler-side watcher.
 
 ---
 
@@ -216,45 +217,45 @@ the install's files (CONFIRMED WH:896-902). So a host must end its own compilers
     shell read at L10:141-150.
   - Compiler #1: bound 43265..43270 (L10:1046-1063), `01 a9 00 00` + `{8AC49D17-BCF9-4E55-8521-9CD24BFBF588}` (L10:1064-1083).
   - Compiler #2: bound 43274..43279 (L10:1157-1174), `0a a9 00 00` + `{B2270B45-5C01-497F-AEEB-F8F05F61BACA}` (L10:1175-1194).
-- The passkey is a random GUID per process; every compiler has its own (PV:49; five distinct keys seen in run10 and run14: A10:3, 16;
+- The passkey is a random GUID per process; every compiler has its own (PV "Additions to the spec"; five distinct keys seen in run10 and run14: A10:3, 16;
   A14:89, 99, and the page server's in run10). How the child generates it is not visible (no hook on `CoCreateGuid`/`UuidCreate`).
 - After the handshake the compiler writes its banner `\ntwinBASIC v0.15.995 by TWINBASIC LTD.\n\n` as three writes of 1, 37 and 1
   bytes (L10:1198-1208) to the same pipe; the shell **never reads past byte 42** of a compiler pipe (no further `ReadFile` on it).
 - **UNKNOWN:** whether the options `--pass=`, `--rootPort=`, `--fsPort=`, `--debugPort=`, `--lspPort=`, `--hostPort=` (CSTR:27047-27055,
-  R:25-28) let a client fix the passkey or the ports. None is used in any capture.
+  R "Compiler / server DLL") let a client fix the passkey or the ports. None is used in any capture.
 
 ### 2.2 Which port is root, how the others are found
 
 - **Root = the first of six consecutive ephemeral binds** (the OS hands out successive ports), and it is the port written to the
   pipe. The next five are, in order, `fs, debugger, lsp, formImage, liveBackup`, delivered in the `Initialize` reply
-  (CONFIRMED A10:8: 43266, 43267, 43268, 43269, 43270; A10:21: 43275..43279; R:62). All bind `127.0.0.1` only.
+  (CONFIRMED A10:8: 43266, 43267, 43268, 43269, 43270; A10:21: 43275..43279; R "Dynamic probe: processes and handshake"). All bind `127.0.0.1` only.
 - fs, lsp and debugger connections matched those ports (A10:110-112); formImage and liveBackup were allocated and never connected
-  (PV:49, 100).
+  (PV "Additions to the spec", §6).
 
 ### 2.3 How the page and host learn them
 
-- **Host to page** (DOCUMENTED+ MJ@1023036-1023551; PC:33-34): `hostAppObject.CreateCompilerInstance(isPrimary, "win32"|"win64", noCompile,
+- **Host to page** (DOCUMENTED+ MJ@1023036-1023551; PC §1): `hostAppObject.CreateCompilerInstance(isPrimary, "win32"|"win64", noCompile,
   liveDEP, liveLAA)` spawns the compiler, reads the 4 + 38 bytes and returns the **root port**; then
   `hostAppObject.GetCompilerPassKey("ignore")` returns the passkey. A returned `0` means failure; a returned `8075` is remapped to
   `9015` by the page (so a host must never return 8075). `isPrimary=false` is used for the "additional compiler" that
   `loadProjectForImport` starts, without killing the primary.
-- **URLs** (CONFIRMED A10:4, 17, 51, 61, 68; PC:25-30): `ws://localhost:<root>/<passkey>/root`, and `/fs`, `/language`, `/debugger` on the
+- **URLs** (CONFIRMED A10:4, 17, 51, 61, 68; PC §1): `ws://localhost:<root>/<passkey>/root`, and `/fs`, `/language`, `/debugger` on the
   ports from `Initialize`. On the wire the braces are percent-encoded: `GET /%7B8AC49D17-...%7D/root HTTP/1.1` with
   `Host: localhost:<port>`, `Origin: http://localhost:<http port>`, `User-Agent: twinBASIC`, standard RFC 6455 headers, and an offer
   of `permessage-deflate` that the server does **not** accept (the 101 has no `Sec-WebSocket-Extensions`, and carries
   `Set-Cookie: s=<32 hex>; HttpOnly`) (S10:55-56, hex-decoded). The formImage socket would use
-  `/<serverID>/` instead of the passkey (PC:29; never connected). Client frames are masked and server frames are not (R:83).
+  `/<serverID>/` instead of the passkey (PC §1; never connected). Client frames are masked and server frames are not (R "Dynamic probe: socket capture").
 - **UNKNOWN:** whether the compiler checks `Origin`, `Host` or `User-Agent` (every captured upgrade carried the page's values).
 
 ### 2.4 The page's HTTP server
 
-- **Process:** `bin\twinBASIC_win32.exe --ide=<shell pid>` (L10:69, R:12). **Port:** ephemeral (43243 in run10, 50716 in run14,
-  L14:137). **Key:** its own GUID, not shared with any compiler (PV:49). The server is spawned first, ~0.4-0.7 s after the shell
+- **Process:** `bin\twinBASIC_win32.exe --ide=<shell pid>` (L10:69, R "Process chain"). **Port:** ephemeral (43243 in run10, 50716 in run14,
+  L14:137). **Key:** its own GUID, not shared with any compiler (PV "Additions to the spec"). The server is spawned first, ~0.4-0.7 s after the shell
   starts (section 8.3), and writes its handshake 16-32 ms after its own process starts (L14:139, L10:135).
 - **What the WebView navigates to** (CONFIRMED S10:3; DOCUMENTED STR:6222-6224 `http://localhost:` + `/main.htm`):
   `http://localhost:<port>/<{GUID}>/main.htm`, sent as `GET /%7B978C18DF-...%7D/main.htm`, `Host: localhost:43243`.
 - **What it serves:** `<install>\ide\` as plain keep-alive HTTP (main.htm, `*.js`, `*.css`, codicon, monaco); no WebSocket, no API
-  (R:82). A path without the key gets `HTTP/1.1 404 bad passkey` (R:82, PV:49). Responses carry `Cache-Control: no-cache, no-store`,
+  (R "Dynamic probe: socket capture"). A path without the key gets `HTTP/1.1 404 bad passkey` (R "Dynamic probe: socket capture", PV "Additions to the spec"). Responses carry `Cache-Control: no-cache, no-store`,
   `Access-Control-Allow-Origin: *`, `Set-Cookie: s=<32 hex>; HttpOnly`, and the browser sends the cookie back on later requests
   (S10:4, S10:13); whether the server enforces it is **UNKNOWN**.
 - **Template quirk** (CONFIRMED+ S10:4 against the on-disk file): `ide\main.htm` line 3 is `<base href="/{PASSKEY}/">`; the server
@@ -278,9 +279,9 @@ the install's files (CONFIRMED WH:896-902). So a host must end its own compilers
 | messages | `22, 0, 1, 24`, then LoadProject -> **-5** | `22, 0, 1, 24, 4×4, 41, 3, 40, 31` and the compile |
 
 (CONFIRMED L10:984-991, 1095-1102; A10:3-47.) The HWND is the same for both and for every later restart (L14:1003, 1130;
-R:93); it is a decimal window handle the compiler resolves with `GetWindowThreadProcessId` to find the IDE's pid (DOCUMENTED CX:692-693;
-R:26). **UNKNOWN:** which window it is, and what happens with 0 or a stale handle (open probe 1, R:93). One hint: a compiler started
-after its IDE had died ran on as an orphan (WH:896-902), so a dead handle did not make it exit at once.
+R "Open probes"); it is a decimal window handle the compiler resolves with `GetWindowThreadProcessId` to find the IDE's pid (DOCUMENTED CX:692-693;
+R "Compiler / server DLL"). **UNKNOWN:** which window it is, and what happens with 0 or a stale handle (open probe 1, R "Open probes"). One hint: a compiler started
+after its IDE had died ran on as an orphan (WH "The IDE runs inside a job"), so a dead handle did not make it exit at once.
 
 ### 3.2 What the stubs are
 
@@ -318,7 +319,7 @@ the `_noDEP` stub first time (`LoadProject` accepted at once). The win64 compile
 - The page's first guess is fixed: `liveDEPOption=false`, `liveLAAOption=true` -> `noDEP_LAA` (DOCUMENTED+ MJ@989288).
 - The probe project's Settings JSON has neither key (CONFIRMED+ decode of S10:62), i.e. both default to false; `noDEP_LAA` therefore
   mismatches on LAA and the compiler answers **code -5, empty payload**, 4.7-13.8 ms after the request (A10:13; A14:13; median 6.2 ms
-  over 34 runs). Error codes: -4 wrong DEP, -5 wrong LAA, -6 both (PC:75).
+  over 34 runs). Error codes: -4 wrong DEP, -5 wrong LAA, -6 both (PC §2.1).
 - The compiler decides **after** the settings round trip: the `LoadProject` request, push 243, the client's 24, and only then the -5
   (0.19 ms after the 24 reply, A10:11-13). The IDE's new-project dialog may change settings there, which is why.
 - IDE-created projects set `project.largeAddressAware=true` (DOCUMENTED+ MJ@1042880), so for them the first guess is right and
@@ -359,19 +360,19 @@ and kill with `TerminateProcess` at once instead of the ~300 ms wait.
 
 ## 4. The root handshake, message by message
 
-### 4.1 Framing (CONFIRMED PV:17-24; DOCUMENTED PC:43-77)
+### 4.1 Framing (CONFIRMED PV §1; DOCUMENTED PC §2.1)
 
 - WebSocket binary frames, little-endian. **Client frame payload:** `u8 opcode, i32 requestId, body`. `requestId` starts at 0 per
   socket and rises by 1 (A10: ids 0..11). **Server reply:** `i32 requestId, i32 code, payload`. **Push:** `requestId = -1`, `code` =
-  push type. Code 0 is success; negatives are errors; every request gets a reply (PV:22), not necessarily in request order (the
-  LoadProject reply arrived after replies 3..7, PV:24).
+  push type. Code 0 is success; negatives are errors; every request gets a reply (PV §1), not necessarily in request order (the
+  LoadProject reply arrived after replies 3..7, PV §1).
 - Body helpers: `request1(op, a)` = raw `a`; `request1a(op, i, a)` = `i32 i`, raw `a`; `request2(op, a, b)` = `i32 len(a)`, `a`, raw `b`;
   `request2a(op, i, j, a, b)` = `i32 i`, `i32 j`, `i32 len(a)`, `a`, raw `b`. Strings are UTF-8, never terminated; the last field runs to
-  end of frame (PC:53-64).
-- Client WS frames are masked, server frames unmasked (R:83). A large client message is fragmented by the browser: the 3.78 MB
-  package message went out as 58 frames (about 64 KB each), 11 and 4 for the smaller ones (PV:21). Server frames are unfragmented
-  (PV:21). Whether the server accepts one 3.8 MB frame is **UNKNOWN**.
-- There is no ping/pong/close frame in any capture (PV:101).
+  end of frame (PC §2.1).
+- Client WS frames are masked, server frames unmasked (R "Dynamic probe: socket capture"). A large client message is fragmented by the browser: the 3.78 MB
+  package message went out as 58 frames (about 64 KB each), 11 and 4 for the smaller ones (PV §1). Server frames are unfragmented
+  (PV §1). Whether the server accepts one 3.8 MB frame is **UNKNOWN**.
+- There is no ping/pong/close frame in any capture (PV §6).
 
 ### 4.2 The sequence on the working compiler (CONFIRMED A10:16-47, run10, sock ms)
 
@@ -399,10 +400,10 @@ Client opcode order `22,0,1,24,4,4,4,4,41,3,40,31`, ids 0..11 contiguous (A10:10
 
 | op | request body (after `opcode, id`) | reply (`code 0` unless noted) | observed |
 |---|---|---|---|
-| **22 PreInitialize** (must be first) | `i32 dpi*96`; ASCII `"<trace 0/1>,<llvmThreads>,<llvmSlowThresholdMs>,<llvmKeepCacheAlive 0/1>,<licenceKey>"` | `i32 compilerPid` (12-byte frame) | `144` (1.5 dpi); `0,1,10000,1,<88-char key>`; pid equals the socket's owner (A10:5-6, 18-19; PC:141; MJ@1034351) |
-| **0 Initialize** | `i32 flags`; `i32 0`; `i32 len(a)`; `a` = packages string UTF-8; `b` = language JSON UTF-8 | five `i32` ports `fs, debugger, lsp, formImage, liveBackup` + 38-char `{GUID}` serverID (66 bytes) | flags `0x10`; `a` 967 B; `b` 13,994 B (268 keys); frame 14,978 B (A10:7-8, 20-21). Flag bits: 0 showAdvancedHoverInfo, 1 showHiddenMembers, 2 useHandlesImplementsSyntax, 3 showDebuggerMemUsage, 4 refreshExplorerIconCache (PC:142). `b` is `JSON.stringify(activeLanguageData)`: the parsed `locale\en-gb.lang` plus any user `.lang` (DOCUMENTED+ MJ@969345, @1034081) |
+| **22 PreInitialize** (must be first) | `i32 dpi*96`; ASCII `"<trace 0/1>,<llvmThreads>,<llvmSlowThresholdMs>,<llvmKeepCacheAlive 0/1>,<licenceKey>"` | `i32 compilerPid` (12-byte frame) | `144` (1.5 dpi); `0,1,10000,1,<88-char key>`; pid equals the socket's owner (A10:5-6, 18-19; PC §3.1; MJ@1034351) |
+| **0 Initialize** | `i32 flags`; `i32 0`; `i32 len(a)`; `a` = packages string UTF-8; `b` = language JSON UTF-8 | five `i32` ports `fs, debugger, lsp, formImage, liveBackup` + 38-char `{GUID}` serverID (66 bytes) | flags `0x10`; `a` 967 B; `b` 13,994 B (268 keys); frame 14,978 B (A10:7-8, 20-21). Flag bits: 0 showAdvancedHoverInfo, 1 showHiddenMembers, 2 useHandlesImplementsSyntax, 3 showDebuggerMemUsage, 4 refreshExplorerIconCache (PC §3.1). `b` is `JSON.stringify(activeLanguageData)`: the parsed `locale\en-gb.lang` plus any user `.lang` (DOCUMENTED+ MJ@969345, @1034081) |
 | **1 LoadProject** | UTF-8 **absolute path of the `.twinproj`** | text of 9 fields joined by `\|\|\|`: `verMajor, verMinor, verRevision, verBuild, isPackage(0/1), name, description, licence, visibility` (A10:38: `1,0,0,0,0,BuildAndExitSilent,Reproduces…,"",PRIVATE`); on error `-4/-5/-6` and an empty payload (only -5 was ever seen, A10:13) | reply is held until every pushed package has been supplied (A10:26-38) |
-| **2 LoadProjectFromMemory** | `i32 len(a)`; `a` = **base64 text of the project container**; `b` = project file path UTF-8 | same as 1 | CONFIRMED+ A37:96 (`a` = `HKUL6g…` i.e. `1c a5 0b ea…`, `b` = a 73-byte path); used when a restart has unsaved changes (PV:203) |
+| **2 LoadProjectFromMemory** | `i32 len(a)`; `a` = **base64 text of the project container**; `b` = project file path UTF-8 | same as 1 | CONFIRMED+ A37:96 (`a` = `HKUL6g…` i.e. `1c a5 0b ea…`, `b` = a 73-byte path); used when a restart has unsaved changes (PV "Breakpoints") |
 | **24 ProvideMassagedSettingsResult** | `i32 flags` (visual-styles 0/1); UTF-8 settings JSON, or empty | code 0, empty | `flags 0`, empty (A10:11-12). Answer to push 243. Empty = keep the project's settings; non-empty replaces them (the page sends a modified copy only after its New Project dialog, DOCUMENTED+ MJ@1042880) |
 | **4 ProvidePackageFileData** | `i32 len(a)`; `a` = the pushed id echoed verbatim; `b` = the package file | code 0, empty | `b` is **base64 text** on the WebView2 host (A10:27-36); 0.7-47.8 ms to reply |
 | **41 InMemoryFileSystemBase64** | none (5-byte frame) | UTF-8 base64 of the compiler's in-memory project | 3,132 chars = 2,349 B (A10:40); in run14 2,745 B (A14:36) = exactly the size of `diag-load.twinproj` on disk (CONFIRMED+ `projects/diag-load/diag-load.twinproj`); the page caches it for restarts |
@@ -417,7 +418,7 @@ Pushes seen: 243 `[i32 flags][settings JSON]` (A10:23, 1,792 B; sent 1.4 ms afte
 
 **Does LoadProject carry a path or the project's bytes?** A **path** (op 1: A10:9). Bytes go in op 2 as base64 with the path
 beside them (A37:96). The `.twinproj` the compiler reads is on disk; the container header is `1c a5 0b ea 01 00 <i32 nameLen> <name>`
-(PV:48).
+(PV "Additions to the spec").
 
 **Where do the package bytes come from?** CONFIRMED+ (capture against the install): the whole file
 `<install>\packages\<id>\package.twinproj` base64-encoded. Evidence: the captured sizes 572,573 / 128,696 / 2,836,413 / 19,023 B
@@ -440,11 +441,11 @@ lookup in the code is by bare `{GUID}`.
   `{697A…}_CustomControlsPackage`, `{9847…}_TwinBasicAssertions`, `{99DE…}_tbIDE`, `{AD2C…0049}_cefPackage49`, `…0109`, `…0145`,
   `{C192…}_AppGlobalClassObject`, `{C1C6…}_WinNamedPipesLib`, `{D63C…}_WinNativeCommonCtls`, `{EA18…}_CustomControls`, `{F50B…}_VB`) then
   three `!{GUID}?`. This matches A10:7 name for name and in order. It also settles PC's "GetPackagesList entry format" question
-  (PC:290). **Inferred, not tested:** the list tells the compiler the full id (prefix and suffix) of each available package, which it
+  (PC §4). **Inferred, not tested:** the list tells the compiler the full id (prefix and suffix) of each available package, which it
   needs to push `255` for a referenced GUID.
 - **Which packages the compiler asks for:** VBA and VBRUN in every capture (A10:26-37, A14:22-33), then the project's compiler-package
   references in order (here VB and AppGlobalClassObject, the ones in the push-243 JSON). One at a time, each push 0.06-0.37 ms after the
-  previous reply (PV:47).
+  previous reply (PV "Additions to the spec").
 
 **What do 24, 41 and 31 do?**
 - **24** answers push 243. The compiler sends the project's Settings JSON (`i32 flags` + JSON) at the start of LoadProject so the IDE
@@ -464,7 +465,7 @@ lookup in the code is by bare `{GUID}`.
   the compiler needs 41 before 3 is **UNKNOWN**.
 - **31** asks the compiler to load add-ins from `<install>\addins\<arch>\` and `%APPDATA%\twinBASIC\addins\<arch>\` (DOCUMENTED+
   MJ@1054068; the install ships `addins\win32\tbGlobalSearchAddIn1.dll`). Add-ins call back to the page through push 242 and expect
-  modal-result replies (ops 26-29) (PC:199, 167). **UNKNOWN:** whether omitting 31 changes diagnostics; whether an add-in blocks
+  modal-result replies (ops 26-29) (PC §3.2, §3.1). **UNKNOWN:** whether omitting 31 changes diagnostics; whether an add-in blocks
   the compiler when no client answers. Safest assumption: send 31 only if add-ins are wanted and a client can answer 242.
 
 ### 4.5 Order constraints that matter to a client
@@ -481,46 +482,46 @@ lookup in the code is by bare `{GUID}`.
 
 ## 5. fs, language and debugger channels; the compile-done rule
 
-### 5.1 fs (path `/<passkey>/fs`, binary, same envelope as root) (CONFIRMED PV:74-79)
+### 5.1 fs (path `/<passkey>/fs`, binary, same envelope as root) (CONFIRMED PV §3)
 
 - On connect the page sends op 0 DownloadFolderStructure (no body): reply `i64 FSVersion` + UTF-8 JSON
   `{"name":"","entries":[{"name":"<Project>","entries":[...]}]}`; an entry with `entries` is a folder; fields `readOnly`, `hidden`,
   `specialItemId` (1 References, 2 Resources, 3 Sources, 4 Settings, 5 ImportedTypeLibraries, 6 Miscellaneous, 7 Packages) (A10:52-53;
-  PV:78). run10: 73 folders, 485 files.
-- `ReadFileContent` (op 1) takes `/<Project>/Settings`-style paths with a leading `/` (PV:77); the page reads Settings twice at load
-  (A10:54-57). Pushes on fs (255 file created, 254 folder created, 253 deleted) start with an `i64 FSVersion` (PC:222-228).
+  PV §3). run10: 73 folders, 485 files.
+- `ReadFileContent` (op 1) takes `/<Project>/Settings`-style paths with a leading `/` (PV §3); the page reads Settings twice at load
+  (A10:54-57). Pushes on fs (255 file created, 254 folder created, 253 deleted) start with an `i64 FSVersion` (PC §3.3).
 - **What a compile needs from fs:** nothing is *requested* before the compile in any capture except op 0, which the page sends at
   once. The compile starts at StartCompiler (A10:43, 70), not at fs connect. Op 0 is what tells a client **which files to expect**
   diagnostics for. Whether fs must be connected, or op 0 sent, for the compiler to publish is **UNKNOWN** (never omitted).
 
-### 5.2 language (path `/<passkey>/language`) (CONFIRMED PV:81-85)
+### 5.2 language (path `/<passkey>/language`) (CONFIRMED PV §4)
 
 - **A client sends nothing before diagnostics arrive.** run10's language socket carries exactly two messages, both server to client
   (A10:62-64): a server *request* `custom/provideCustomControls` with `id:1` (39,647 B, 25 VB controls; the page never replies,
-  PV:84) and the `textDocument/publishDiagnostics` notification.
-- Server JSON carries `"jsonrpc":"2.0"`; the client's never does (PV:83). Server frames are **binary** holding UTF-8 JSON: one object, or
-  a batch `i32 0xFFEAEAEA` then repeated `{i32 len, json}` (PC:83-87; PV:89-90). Client frames are WebSocket **text**: CONFIRMED on the
-  debugger channel (PV:89), DOCUMENTED for language (PC:90; seen in the edit session, RS:383). A `textDocument/didChangeV2` is sent as
-  `":<len>,<json><raw text>"` (PC:90-96). No client language frame is needed for a compile.
+  PV §4) and the `textDocument/publishDiagnostics` notification.
+- Server JSON carries `"jsonrpc":"2.0"`; the client's never does (PV §4). Server frames are **binary** holding UTF-8 JSON: one object, or
+  a batch `i32 0xFFEAEAEA` then repeated `{i32 len, json}` (PC §2.3; PV §5). Client frames are WebSocket **text**: CONFIRMED on the
+  debugger channel (PV §5), DOCUMENTED for language (PC §2.3; seen in the edit session, RS "The format in brief"). A `textDocument/didChangeV2` is sent as
+  `":<len>,<json><raw text>"` (PC §2.3). No client language frame is needed for a compile.
 - `publishDiagnostics` params: `{uri:"twinbasic:/<Project>/Sources/<File>.twin", diagnostics:[{range:{start:{line,character},end},
   code, message, severity}], errorCount, warningCount, hintCount, infoCount, docVersion}`; lines and characters 0-based; severity 1
   error, 2 warning, 3 info, 4 hint; counts per file, `docVersion` 0 for a project compile; **one publish per source file, clean files
-  included** (empty `diagnostics`), the `Settings` file excluded (PV:85, 107-109).
+  included** (empty `diagnostics`), the `Settings` file excluded (PV §4, §7).
 - **UNKNOWN:** whether diagnostics are dropped when no `language` client is connected at publish time (the page always is).
 
-### 5.3 debugger (path `/<passkey>/debugger`) (CONFIRMED PV:87-93)
+### 5.3 debugger (path `/<passkey>/debugger`) (CONFIRMED PV §5)
 
 - Client frames are JSON **text** `{"seq":n,"type":"request","command":...,"arguments":{}}`; server frames are binary JSON, single or
   batch. Events have no `seq`; responses carry `seq, request_seq, success, command, body|message`.
 - Before the first compile the page sends only `threads`, `getFontsList`, `stackTrace` ×2 (A10:72-78); none is a prerequisite: the
   compile began at StartCompiler (2380.055 ms) before the first of them (2380.058 ms) and the diagnostics followed at 2383.868 ms.
 - This channel carries `compilationStarted {compileId:"00000000"}` (8-digit zero-padded string), `output`, `setBuildProgress`, run
-  control events (PC:259; PV:187-247).
+  control events (PC §3.5; PV §10 to "Build").
 
 ### 5.4 The compile-done rule and its pitfalls
 
-**There is no compile-finished signal** (PV:110). The rule that found every end exactly (43 full compiles in run10-run15, resolved on
-the last publish; PV:158) is implemented in `probe/live.mjs:27-30, 103-141, 236-254`:
+**There is no compile-finished signal** (PV §7). The rule that found every end exactly (43 full compiles in run10-run15, resolved on
+the last publish; PV §9) is implemented in `probe/live.mjs, NOT_SOURCES, uriOf, #track to #checkDone, treeSources`:
 
 - *sources* = every file named `*.twin` in the fs tree (op 0 reply), skipping any folder whose `specialItemId` is 1 (References) or 7
   (Packages); URI = `twinbasic:/<path>`; kept current from fs pushes 255 (create) and 253 (delete);
@@ -529,27 +530,27 @@ the last publish; PV:158) is implemented in `probe/live.mjs:27-30, 103-141, 236-
 Pitfalls (all CONFIRMED unless marked):
 
 1. **Count from the latest `compilationStarted`.** `00000000` fires at debugger connect and is overtaken at once; 9 overtaken compiles
-   never resolve (PV:110, 158). A compile overtaken by a newer one stops publishing partway (`0F` published nothing, `10` only one file;
-   PV:124).
+   never resolve (PV §7, §9). A compile overtaken by a newer one stops publishing partway (`0F` published nothing, `10` only one file;
+   PV "Recompiles and diagnostics").
 2. **Connect the debugger socket before StartCompiler**, or the event is missed (4 ms compile).
 3. **A compile can end with no publish at all**, with `compilationStarted` `00000000`/`00000001` and no diagnostics for any file
-   (`bugs/filed/interface-extends-itself`; PV:180). The rule never resolves there; the client needs a timeout. Likewise a project
-   with **no `.twin` source** never completes (`live.mjs:136`).
+   (`bugs/filed/interface-extends-itself`; PV §9). The rule never resolves there; the client needs a timeout. Likewise a project
+   with **no `.twin` source** never completes (`live.mjs, #checkDone`).
 4. **Each text change is a compile** (didChangeV2, WriteFileContent, fs create/move/delete; not hover, completion or SaveProject); changes
-   arriving together start one (PV:121-122). After an *edit*, wait for the compile to settle: done, then 300 ms with no newer
-   `compilationStarted` (PV:162).
-5. **Old URIs are never cleared** after a rename, move or delete (PV:125).
+   arriving together start one (PV "Recompiles and diagnostics"). After an *edit*, wait for the compile to settle: done, then 300 ms with no newer
+   `compilationStarted` (PV §9).
+5. **Old URIs are never cleared** after a rename, move or delete (PV "Recompiles and diagnostics").
 6. **A compiler crash** (the compiler runs in the same process as user code): sockets close; the console shows `NATIVE EXCEPTION` and
    `restarting from MEMORY`, up to three times, and after the third the status reads OPERATIONAL with zero counts, byte-identical to a
-   clean build (DOCUMENTED WH:398-409). A client must watch `output` events and the sockets, not only the counts.
-7. `publishDiagnostics` carries no compile id, and `docVersion` is 0 (PV:110).
-8. The first publish comes 3-7 ms after StartCompiler (section 8.3); in run12 the three files' publishes were 0.2 ms apart (PV:107).
+   clean build (DOCUMENTED WH "Compiling a twinBASIC project without the IDE in front of you"). A client must watch `output` events and the sockets, not only the counts.
+7. `publishDiagnostics` carries no compile id, and `docVersion` is 0 (PV §7).
+8. The first publish comes 3-7 ms after StartCompiler (section 8.3); in run12 the three files' publishes were 0.2 ms apart (PV §7).
 
 ---
 
 ## 6. Build
 
-### 6.1 How a build is requested (CONFIRMED PV:244-247, A35:592-618, A42:66-77, A43:75-98; DOCUMENTED+ MJ@177021)
+### 6.1 How a build is requested (CONFIRMED PV "Build", A35:592-618, A42:66-77, A43:75-98; DOCUMENTED+ MJ@177021)
 
 - On the **debugger** socket: `{"seq":n,"type":"request","command":"doBuild","arguments":{"projectFullPath":"<the path given to LoadProject>",
   "cleanOnly":false,"ignoreOldBuild":false}}`; `cleanOnly:true` is the Clean command; `ignoreOldBuild:true` only comes from the
@@ -572,8 +573,8 @@ ms after the reply), `stopped_execution`, `thread`. Clean: `output "[BUILD-CLEAN
 
 - **Output file path:** the `'<path>'` in the `[LINKER] SUCCESS created output file` line; it is also in the earlier `AllProjectsLoaded`
   reply (`projectBuildPath`, A10:42).
-- **Package builds:** `[BUILD] Creating TWINPACK file '<path>'` then `[BUILD] successful.` (TI:978-980).
-- **Failure lines** (TI:973-996, strings of BETA 983/995): `[LINKER] FAILED …`, `[BUILD] FAILED …`, `[BUILD] ERROR …`, `[BUILD] failed`,
+- **Package builds:** `[BUILD] Creating TWINPACK file '<path>'` then `[BUILD] successful.` (TI PACKAGE_FILE, PACKAGE_OK).
+- **Failure lines** (TI BUILD_START to BUILD_CRASHED, strings of BETA 983/995): `[LINKER] FAILED …`, `[BUILD] FAILED …`, `[BUILD] ERROR …`, `[BUILD] failed`,
   `[LINKER] compilation (codegen) error …`, `LLVM compilation error in '<proc>'`; a crash prints `NATIVE EXCEPTION:` and restarts the compiler
   with no further report. tbbuild treats a failure line as final only after 2 s with no success line, because
   `[BUILD] failed to use project.iconForm setting` is not fatal.
@@ -585,7 +586,7 @@ ms after the reply), `stopped_execution`, `thread`. Clean: `output "[BUILD-CLEAN
 - **A successful build's timing** (BETA 997, Sample 1, win32): `doBuild` to the success line takes 14-24 ms. The licence result, root push
   250, arrives about 1 s after StartCompiler, later than the compile's end, so a build that waits for it spends about 1 s waiting.
 
-### 6.3 LLVM build progress (CONFIRMED PV:280-286; A42:66-77; A43:75-98)
+### 6.3 LLVM build progress (CONFIRMED PV "setBuildProgress"; A42:66-77; A43:75-98)
 
 - `setBuildProgress {text:"Compiling with LLVM...", percent10:n}` on the debugger channel, **only** for a build whose
   `compiler.buildOptions` contains `+llvm` and whose licence allows it. First event `percent10:0` 2.6-3.3 ms after the request; `percent10:-10`
@@ -595,7 +596,7 @@ ms after the reply), `stopped_execution`, `thread`. Clean: `output "[BUILD-CLEAN
 - The **first** LLVM build in a compiler's life also spawns the cache server (section 1.2 row 7) and takes ~450 ms for a trivial
   project (A42:71-76: 0 at +3.3 ms, 0 again at +346 ms, -10 at +455 ms, reply +473 ms). A rebuild or a build after Clean sends 0 and -10
   within 6 ms (cache hit), reply 14-32 ms (A42:96-106, 138-147).
-- `setStatusProgress` has **no sender** in BETA 995 (PV:288-290). `procMonInfo` needs Initialize flag bit 3 (PV:275).
+- `setStatusProgress` has **no sender** in BETA 995 (PV "setStatusProgress has no sender"). `procMonInfo` needs Initialize flag bit 3 (PV "procMonInfo").
 
 ### 6.4 Where the `${SourcePath}` Save dialog comes from
 
@@ -606,7 +607,7 @@ ms after the reply), `stopped_execution`, `thread`. Clean: `output "[BUILD-CLEAN
 - **What triggers it is UNKNOWN.** Candidates read in main.js: the page's `saveProjectAs()` when `projectFilePath` is empty (reached from
   `build()` through an HTML confirm, and from `tbProject_SaveAllChanges`), and compiler push 254 `SaveInMemoryProject`, which shows an HTML
   "This project has not yet been saved. Save now?" box (DOCUMENTED+ MJ@177021, @1037249). The harness records that the **default
-  `${SourcePath}\Build\…` template** "makes the IDE open a native Save dialog on the build" (TP:7-11; TI:1112-1113), with no capture of it.
+  `${SourcePath}\Build\…` template** "makes the IDE open a native Save dialog on the build" (TP header comment; TI buildProject), with no capture of it.
 - **Counter-evidence for file-based projects:** loading `build-and-exit-silent.twinproj` from a path resolved the template to
   `…\proj\Build\BuildAndExitSilent_win32.exe` in the `AllProjectsLoaded` reply (A10:42). So the trigger is probably an unsaved/in-memory or
   template-created project. A headless client should load by path (op 1) and, to be safe, set an explicit `project.buildPath`.
@@ -616,12 +617,12 @@ ms after the reply), `stopped_execution`, `thread`. Clean: `output "[BUILD-CLEAN
 ## 7. Shutdown
 
 - **No clean-shutdown message is in use.** `RequestShutdown (9)`, `RequestWaitForSaveProjectCompletion (10)` and `RequestTerminate (16)`
-  have no call site in main.js (PC:159-163, 292); opcode 21 has no constant (PC:180).
+  have no call site in main.js (PC §3.1, §4); opcode 21 has no constant (PC §3.1).
 - The compiler is ended by force: page `forceTerminate()` = host `Shell("taskkill /PID <pid> /F",0)` + `webSocket.close()` (DOCUMENTED+ MJ@1058055),
   and the host's `TerminateProcess(old,0)` at the next create (CONFIRMED L14:1126-1133). `closeProjectNow`, "Restart compiler"
   (`restartCompilerSafely`), a build-target change and a window close all use it (MJ@1098056, @1098133, M2@changedActiveBuildConfig,
   MJ@1095997).
-- Ends cleanly only: the LLVM cache process, via `RequestTerminateLlvmCacheServer (44)` (PC:179).
+- Ends cleanly only: the LLVM cache process, via `RequestTerminateLlvmCacheServer (44)` (PC §3.1).
 - A headless client should therefore `TerminateProcess` its compiler (and its native debugger if it lingers, and the cache server if it
   started one), preferably under a kill-on-close job; section 1.6 explains the orphan hazard.
 - **UNKNOWN:** what happens to the compiler when its root socket closes with no kill; what the compiler does when the HWND's owner dies.
@@ -713,9 +714,9 @@ then took 290.6 ms to reply. In run14 the supply was 657.8 ms of 1,103.5 ms (A14
 
 ### 8.4 Where tbbuild's 6-8 s goes
 
-Anchors: tbbuild, one-file project, one run: **6.1-6.3 s** now, 10.9-11.1 s before the wire-based early end (RS:697-699, 760-761);
-with tbbuild `Network.enable` came at **2.6 s**, before the first compiler's root socket (RS:708-710); the early end adds a 300 ms quiet
-period (RS:666-667); the old DOM rule alone needed 5 s of identical samples (PV:161).
+Anchors: tbbuild, one-file project, one run: **6.1-6.3 s** now, 10.9-11.1 s before the wire-based early end (RS "Verified so far", "Verified 2026-10-03");
+with tbbuild `Network.enable` came at **2.6 s**, before the first compiler's root socket (RS "Verified so far"); the early end adds a 300 ms quiet
+period (RS "What is written"); the old DOM rule alone needed 5 s of identical samples (PV §9).
 
 The IDE-internal part, from the captures (probe-inflated; a lean run10-style session is ~2.9 s, the 19-run median 3.3 s):
 
@@ -742,8 +743,8 @@ loading ~0.9 s, and the rest is process starts and page initialisation.
 
 - **Storage (host).** The key is an IDE setting read and written by the host: `hostAppObject.GetIDESetting("LicenceKey")` at page start and
   `SaveIDESetting("LicenceKey", key)` (DOCUMENTED+ MJ@593907, @1038291). IDE settings live under
-  `HKCU\Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings` (DOCUMENTED TR:61, 477-481; STR:5994 `IDESettings`, STR:6001
-  `twinBASIC_IDE`), and WH:626 says "the licence key is in HKCU, so a lane IDE sees the user's". That the value is named `LicenceKey`
+  `HKCU\Software\VB and VBA Program Settings\twinBASIC_IDE\IDESettings` (DOCUMENTED TR IDE_SETTINGS_KEY, readArchitectureMemory; STR:5994 `IDESettings`, STR:6001
+  `twinBASIC_IDE`), and WH "Measuring LLVM" says "the licence key is in HKCU, so a lane IDE sees the user's". That the value is named `LicenceKey`
   under that key is inferred from the two facts.
 - **The compiler DLLs hold the same strings** `LicenceKey`, `IDESettings`, `twinBASIC_IDE` (CONFIRMED+ CSTR:27060-27062; the win64 DLL too, INST),
   so a compiler can read the stored key itself (probably for its `export`/`import`/`settings`/`licence` verbs). Whether it does so in `--compiler`
@@ -753,13 +754,13 @@ loading ~0.9 s, and the rest is process starts and page initialisation.
   value the compiler returns is the stored token.
 - **Compiler to page.** Push 250 `[i32 result][UTF-8 key]` arrives **0.98-1.03 s after StartCompiler** (median 0.994 s, n=35), in every run:
   `4` PROFESSIONAL, `2` ULTIMATE, `1` PERSONAL, `-1` expired or revoked, anything else COMMUNITY (CONFIRMED A10:47, `result=2 (ultimate)`;
-  DOCUMENTED PC:191; MJ@1038205). If the returned key differs from the stored one the page saves it. The fixed ~1 s suggests a timer or
+  DOCUMENTED PC §3.2; MJ@1038205). If the returned key differs from the stored one the page saves it. The fixed ~1 s suggests a timer or
   a slow check; whether it is online is **UNKNOWN** (the probe hooks `connect` but only ws2_32; WinHTTP/WinInet would be invisible).
 - **Page-local fallback.** On debugger connect, if there is no key or it is shorter than 84 characters, the page declares COMMUNITY itself and
   sets `licenceIsSet` (DOCUMENTED+ MJ@170450-170900); with a key it waits for push 250.
 - **What the tier gates.**
   - **LLVM** (compiler-side): Community ignores `compiler.buildOptions`/`debugOptions`; Personal applies them only to built-in packages;
-    Professional and Ultimate to everything (DOCUMENTED+ MJ@86263, @87895 header text; TI:998-1035; WH:624-628). The page only displays this.
+    Professional and Ultimate to everything (DOCUMENTED+ MJ@86263, @87895 header text; TI llvmLicence; WH "Measuring LLVM"). The page only displays this.
     A headless client therefore gets a silent non-LLVM build on Community/Personal and must read the tier (push 250) to know.
   - **Command-line builds** (page-side): `--buildAndExit` shows "Personal Edition does not support command line builds" when
     `g_LicenceKeyResult==1` (DOCUMENTED+ MJ@1055330). Whether the compiler enforces anything for a direct `doBuild` is **UNKNOWN**.
@@ -773,17 +774,17 @@ loading ~0.9 s, and the rest is process starts and page initialisation.
 
 ### 10.1 Listed in the notes
 
-- R:93-95: which window `--compiler=<HWND>` is (class); what `QueryFullProcessImageNameW` and `NtQuery*` are used for; a frame-rewriting man in the middle.
-- PC:288-296: (1) native host side, now answered by R:46-66; (2) server handling of text frames, settled for debugger only at the time; (3)
+- R "Open probes"-95: which window `--compiler=<HWND>` is (class); what `QueryFullProcessImageNameW` and `NtQuery*` are used for; a frame-rewriting man in the middle.
+- PC §4-296: (1) native host side, now answered by R "Dynamic probe: processes and handshake"; (2) server handling of text frames, settled for debugger only at the time; (3)
   `GetPackagesList` entry format, answered in 4.4; (4) payload type of op 4, base64 on WebView2; (5) the `i32` in push 254 and push 253's
   meaning, and opcodes 9, 10, 16, 21 with no call site; (6) LoadProjectFromMemory layout, now confirmed (A37:96); (7) liveBackup protocol
   (the IDE never connects; `liveBackupWorker.js` is 0 bytes); (8) `websocketWorker.js` is unreferenced; (9) flow control, keep-alive, maximum
   frame sizes.
-- PV:15, 267 listed what run10 never exercised. **Across every transcript `app-run10..44`** (CONFIRMED+, union of the opcode and push
+- PV "PROTOCOL-client.md checked against the run10 capture", "Still not seen" listed what run10 never exercised. **Across every transcript `app-run10..44`** (CONFIRMED+, union of the opcode and push
   lines): root opcodes seen `0 1 2 3 4 22 24 31 33 36 37 40 41`; **never seen** 5-21 (all of them), 23, 25-30, 32, 34, 35, 38, 39, 42-44;
   root pushes seen `236 243 250 255` (never 235, 237-242, 244-249, 251-254); fs opcodes seen 0-6 and 8 (never 7), fs pushes 253-255; error
-  codes in replies: only -5; the formImage and liveBackup sockets never connected; no reply to `setDebugExecutionLine` (PV:267).
-- RS:810-822: the designer socket; liveBackup; the repeated `didChangeV2` after a `.` keystroke; rename-symbol; whether the server accepts
+  codes in replies: only -5; the formImage and liveBackup sockets never connected; no reply to `setDebugExecutionLine` (PV "Still not seen").
+- RS "Next jobs"-822: the designer socket; liveBackup; the repeated `didChangeV2` after a `.` keystroke; rename-symbol; whether the server accepts
   *binary* frames on language/debugger.
 
 ### 10.2 What would block or bite a headless client
@@ -815,7 +816,7 @@ matches tbbuild on all 32 install projects and on win64. The answers are marked 
 8. **A crash**: sockets close; auto-restart is the IDE's job (`compiler.autoRestart` is a project setting, DOCUMENTED+ MJ@54834). A headless
    client must detect it and decide itself.
 9. **Orphans**: the compiler may outlive its parent; kill it, and its native debugger, and the LLVM cache server if one was started. Use a
-   kill-on-close job (WH:894-913). **Concurrent compilers** need separate `TEMP` folders, and share one global LLVM-cache pipe (CSTR:25466).
+   kill-on-close job (WH "The IDE runs inside a job"). **Concurrent compilers** need separate `TEMP` folders, and share one global LLVM-cache pipe (CSTR:25466).
    **Spike:** closing the sockets does not end a compiler. Root request 9 (Shutdown) or 16 (Terminate), with no body, does: exit 0 in about
    10 ms, the native debugger with it. A kill (the page's `taskkill /PID <pid> /F`) closes the root socket 2-3 ms later. A hard-killed
    client leaves nothing behind when the compiler runs in its job.
