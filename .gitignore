@@ -5,6 +5,9 @@ CLAUDE.md
 out/
 out-*/
 
+# Lanes' services for the job files: a link to Lanes at its pin (topics/Lanes.md)
+modules/
+
 # Claude Code agent worktrees and settings
 .claude/
 

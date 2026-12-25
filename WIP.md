@@ -31,8 +31,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 - **tblaunch 57.1, contract 57.** Checked against twinBASIC BETAs up to 1064; 1010 is the oldest it accepts.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
-  with a commit before 1.0 and one after 57.1. The private repository also holds most of the test suite, the protocol
-  probe and its captures, and is to be archived; what is left to bring across is under [Next](#next).
+  with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
+  were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
+  captures and the runs' results, and is to be archived.
+- **The jobs run in a checkout inside the documentation repository's `.claude/`, with Lanes linked at `modules/Warden`**
+  ([topics/Lanes.md](topics/Lanes.md)). On the transfer: `serve` passed 44 of 44 and `landing` 26 of 28, the two being
+  `handshake` (its stand-in not yet built) and `3-run` (47 findings, every one on a VBCCR18 or VBFLXGRD18 page, both
+  packages updated in the documentation repository after 57.1).
 - **tblaunch does not build from this repository alone yet:** `src/launcher/tBLaunch.json` takes the sources of `impexp`
   and `broker` from the twinBASIC documentation repository by relative paths ([topics/Docs-Repo.md](topics/Docs-Repo.md)).
 
@@ -43,7 +48,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 | `src/launcher/` | tblaunch: `Sources/`, `Settings`, `tBLaunch.json`, the embedded `Packages/`, `Resources/`, and `CONTRACT.md`, `CHANGELOG.md`, `NOTES.md`, `LICENCE.md` |
 | `src/shared/` | sources tblaunch shares with other twinBASIC projects (`Win32.twin`, `DllVersion.twin`) |
 | `build.mjs` | builds tblaunch with tblaunch itself ([topics/Building.md](topics/Building.md)) |
-| `jobs/` | the job files every check, probe and install runs from ([topics/Lanes.md](topics/Lanes.md)); most run scripts not here yet ([Next](#next)) |
+| `jobs/` | the job files every check, probe and install runs from ([topics/Lanes.md](topics/Lanes.md)) |
+| `experiments/`, `phase2/`, `phase3/`, `probe/`, `lanes-scratch/`, `linux/`, `spike/` | the scripts the job files run, and their fixtures, at the paths the private repository gave them |
 | `tools/` | the Node tools of the build, the install and the release: `pack-stripped.mjs`, `install-check.mjs`, `tb-control.mjs` (a client of the control channel), `check-jobs.mjs`, and their tests |
 | `tests/` | `codec` (tblaunch's JSON codec, run through twinBASIC), `rules`, `serve` (the checks of `tblaunch serve`) |
 | `projects/` | small twinBASIC projects the checks build |
@@ -92,10 +98,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-1. **Bring the test suite across from the private repository.** Of the job files in `jobs/`, only `install`,
-   `release-check` and `serve` run on what is here. The rest, `landing` (what every change must pass) among them, run
-   scripts that are still in the private repository (`experiments/`, `phase2/`, `phase3/`, `probe/`). Which of them come,
-   and in what form, is the owner's to say.
+1. **`landing` to pass whole:** `handshake` to have its stand-in built within `landing`; `3-run`'s findings on the
+   VBCCR18 and VBFLXGRD18 pages to be settled with the docs session (a run of the private repository's `landing` against
+   the same documentation checkout tells whether the transfer has any part in them).
 2. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
    ([topics/Docs-Repo.md](topics/Docs-Repo.md)), and `Resources/RUNNER`'s shared screenshot modules.
 3. **The IDE automation API** being designed in the documentation repository: its WebView backend is to live in tblaunch,

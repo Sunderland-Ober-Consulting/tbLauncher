@@ -13,6 +13,8 @@ side tells the other before changing what the other uses.
   `shot-caption`) into `src/launcher/Resources/RUNNER/`, and its script runner's `tb-std.js` carries them built in. **The
   documentation repository is canonical for them**: a change there reaches tblaunch at its next install. The four may import
   only one another. A change to `tb-std.js`'s own surface is a contract change.
+- **The test scripts** under `experiments/`, `phase2/`, `phase3/`, `tests/` and `tools/` load its `scripts/lib/` modules
+  and read its `test/` and `bugs/filed/` folders, from the same place: two levels above the checkout.
 - **The screenshot rules are the documentation repository's** (the owner: "the rules must be the same for tbdocs'
   shooter"): its noise rule and its capture loop.
 

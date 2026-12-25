@@ -5,8 +5,17 @@ shares the processors among every project's builds and tests, and **Drover**, th
 is closed source and is reached only on the owner's machine. Its specification is in its own repository (`spec/running.md`:
 the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shared-services.md`).
 
-> Most job files in `jobs/` run scripts that are not in this repository yet ([WIP.md](../WIP.md), Next); `install`,
-> `release-check` and `serve` run on what is here.
+## What a checkout needs to run its jobs
+
+- **It sits in the documentation repository's `.claude/`** (a clone or a worktree, e.g. `<docs>/.claude/tbLauncher`): the
+  scripts, like `build.mjs` and `tBLaunch.json`, take the documentation repository's `scripts/`, `test/` and `bugs/` as
+  the folder two levels above the checkout ([Docs-Repo.md](Docs-Repo.md)).
+- **`modules/Warden` is Lanes at its pin**, a link that is not committed (`modules/` is ignored): every job starts its
+  services from `modules/Warden/services/`. On Windows, a junction to a Lanes checkout at the pin. To take the checkout
+  away, delete the junction first (`rmdir` with no `/s`): a forced `git worktree remove` may follow it into Lanes.
+- **A tblaunch to build with** in `out/launcher/` ([Building.md](Building.md)).
+- **`handshake`** (in `landing`) uses the stand-in `out/fakestub/fakestub.exe`, which only `beta-recheck`'s `b2-fakestub`
+  builds: `drover run jobs/beta-recheck.job.json --param beta=<n> --only b2-handshake` builds it and checks it.
 
 ## Rules
 
