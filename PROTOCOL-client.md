@@ -60,8 +60,8 @@ Five body helpers (`request0/1/1a/2/2a`); `len` is the byte length of the *encod
 | `request2(op, a, b)` | `i32 len(a)`, `a`, then `b` raw (b runs to end of frame) |
 | `request2a(op, i, j, a, b)` | `i32 i`, `i32 j`, `i32 len(a)`, `a`, then `b` raw; `undefined` i/j become 0 |
 
-From BETA 1045 three more helpers carry the queued jobs of add-ins (3.1, requests 30, 45 and 46; read from the code, not
-captured). Each starts with `i32 seq`, a per-add-in counter from 1 (`g_sequentialAddinIds[addin]++`):
+From BETA 1045 three more helpers carry the queued jobs of add-ins (3.1, requests 30, 45 and 46; read from the code, and
+captured on BETA 1064: PROTOCOL-verified.md 13). Each starts with `i32 seq`, a per-add-in counter from 1 (`g_sequentialAddinIds[addin]++`):
 
 | helper | body after `opcode, requestId` |
 |---|---|
@@ -174,7 +174,7 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 19 | RequestSaveFailedResponse | `request1a(i32 1=cancel / 2=retry, UTF-8 new path or "")` | none; unprompted, it does nothing (PROTOCOL-verified 13) |
 | 20 | RequestProgressLogSynchronousResponse | none | none (PROTOCOL-verified 13) |
 | 26-29 | RequestNotifyModalResult / ...String / ...Variant / ...Failed | `request1a(i32 result, UTF-8 jobId)`; String: `request2(a=value, b=jobId)`; Variant: `request2(a=JSON, b=jobId)`; Failed: `request1a(0, jobId)` | - |
-| 30 | RequestQueueJob | `request2a(i, j, a, b)`; **from BETA 1045** `request2aX(seq, i, j, k, a, b)` (2.1), a different layout under the same opcode | - |
+| 30 | RequestQueueJob | `request2a(i, j, a, b)`; **from BETA 1045** `request2aX(seq, i, j, k, a, b)` (2.1), a different layout under the same opcode | none (PROTOCOL-verified 13) |
 | 31 | RequestLoadAddins | UTF-8 `commonFolderRootPath` | - |
 | 32 | RequestAddinsStateList | none | UTF-8 JSON array |
 | 33 | RequestNotifyChangedActiveEditor | `request2a(i, j, a, b)` | - |
@@ -186,8 +186,8 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 42 | RequestCreateProcessAndWait | UTF-8 command (no caller in main.js from 1055) | UTF-8 `<stdout>\|\|\|<stderr>`, no exit code |
 | 43 | RequestCreateFusionExe | none | UTF-8 text |
 | 44 | RequestTerminateLlvmCacheServer | none | - |
-| 45 | RequestQueueJob2 (BETA 1045) | `request2bX(seq, i, s, k, a, b)` (2.1), from `_RootConnection.sendJobInfo2` | - |
-| 46 | RequestQueueJob3 (BETA 1045) | `request2cX(seq, i, j, k, c, a, b)` (2.1), from `_RootConnection.sendJobInfo3` | - |
+| 45 | RequestQueueJob2 (BETA 1045) | `request2bX(seq, i, s, k, a, b)` (2.1), from `_RootConnection.sendJobInfo2` | none (PROTOCOL-verified 13) |
+| 46 | RequestQueueJob3 (BETA 1045) | `request2cX(seq, i, j, k, c, a, b)` (2.1), from `_RootConnection.sendJobInfo3` | none (PROTOCOL-verified 13) |
 | 21 | (no constant) | - | none (PROTOCOL-verified 13) |
 
 ### 3.2 Root channel (server -> client notifications; `requestId = -1`, `code` below; handler `_RootConnection.onNotification`, main.js@1035193)

@@ -2611,3 +2611,31 @@ ranges 8 of 8 on each, and the lane's run 7.7 s against 31 s; the completion lan
 pipe. The landing job 28 of 28. Fifteen docs lanes that type, complete, hover, find, debug and set breakpoints (`fold-hold --param only=...`:
 typing-after-open, code-editor, console-completion, completion-row-zero, language, hover-values, hover-description, code-find,
 quick-find-keys, debugging, breakpoints, watches, restart-file-order, projects-linked, console-space): 15 of 15 on 32 and 64 bits.
+
+## Root requests 30, 45 and 46 (2026-12-25, BETA 1064, tblaunch 57.1)
+
+At the owner's word. tblaunch is unchanged. The findings are in PROTOCOL-verified.md 13, "30 QueueJob, 45 QueueJob2 and 46 QueueJob3".
+
+**No add-in of our own.** The page sends the three only for an add-in, and the docs repo's add-in lanes already make every kind: a
+toolbar button and keyboard shortcuts (`sample10`, `keys`), menus with a before-show event (`menus`), tool-window events with and without
+their arguments (`datasheet`), the custom-designer API (`designers`), source commands, hovers, CodeLens and AI conversations against a fake
+service on 127.0.0.1 (`integration`). Their runner builds each probe add-in and loads it from a copy of the install with an `APPDATA` of
+its own, under the docs repo's rules, so `control-lanes` with a wire folder captures them:
+
+    python -m drover run ../../../jobs/control-lanes.job.json --param suite=addin
+      --param "only=^(sample10|keys|menus|designers|integration|datasheet)$" --param "wire=<absolute folder>"
+
+The folder must be absolute: the lanes run in the docs checkout. None of these lanes clears an add-in's saved settings, so the job needs
+no `tb-addin-settings`; a lane with `settings` in the docs repo's `test/addin/lanes.mjs` would. Run `20261225-005505-12676-bd26` (J-6257,
+6.2 minutes): 20 captures in `out/addin-jobs/run1/`, decoded into its `dec/` with `node probe/decode-app.mjs <capture> --beta 1064
+--channel root --full`.
+
+**`decode-app.mjs --beta <n>`** (new): from 1045 request 30 is read as `request2aX`; 45 and 46 are read in their layouts whatever the
+beta, since no build before 1045 has them (`probe/applayer.mjs`, `ROOT_OPS_1045`, shapes `job1`, `job2`, `job3`). Without `--beta`, 30
+is read in the older layout, as before: the transcripts of `exportv32` and `desclose32` are byte for byte the same with the old decoder
+and the new. `tblaunch decode` still has no beta (CONTRACT.md 2.9), so it reads a 1064 capture's 30 wrongly.
+
+**Two of the six lanes failed, and neither is tblaunch's: both still expect BETA 1063.** `integration` asserts `loaded 0.15.1063` and the
+add-in says `0.15.1064`. In `designers`, a `.prb` file's context menu on 1064 has **File storage** where the lane expects **Add**; the
+four failures after it come from that menu (no "Probe Other" in it, and the open menu's overlay covering the next button). Both lanes are
+the docs session's (`tbdocs-12`). The cases that passed before them sent 45 with each of its eight events.

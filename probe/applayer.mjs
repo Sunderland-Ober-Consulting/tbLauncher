@@ -142,7 +142,10 @@ export const ROOT_OPS = {
   34: ["NotifyChangedTheme", "raw"], 35: ["InitializeTBA", "raw"], 36: ["AllowFocusOnIDE", "none"], 37: ["LiveUpdateLanguage", "raw"],
   38: ["LoadProjectForImport", "raw"], 39: ["ReadFileDirect", "raw"], 40: ["StartCompiler", "raw"], 41: ["InMemoryFileSystemBase64", "none"],
   42: ["CreateProcessAndWait", "raw"], 43: ["CreateFusionExe", "none"], 44: ["TerminateLlvmCacheServer", "none"],
+  45: ["QueueJob2", "job2"], 46: ["QueueJob3", "job3"],
 };
+// From BETA 1045 request 30 keeps its opcode in another layout (PROTOCOL-client.md 2.1): AppDecoder's `beta`.
+export const ROOT_OPS_1045 = { ...ROOT_OPS, 30: ["QueueJob", "job1"] };
 export const ROOT_PUSH = {
   255: "GetPackageFileData", 254: "SaveInMemoryProject", 253: "ProjectIsDirtyState", 252: "SettingsFileChanged", 251: "IPC",
   250: "KeyValidationResult", 249: "ProcessStarted", 248: "ProcessEnded", 247: "MsgBox", 246: "SaveFailed", 245: "ProgressLogSynchronous",
@@ -173,6 +176,35 @@ export function readShape(r, shape) {
     f.j = r.i32();
     f.a = r.take(r.i32());
     f.b = r.rest();
+  } else if (shape === "job1") {
+    // request2aX: seq, i, j, k, len(a), a (the add-in's jobs), b (the job) to the end
+    f.seq = r.i32();
+    f.i = r.i32();
+    f.j = r.i32();
+    f.k = r.i32();
+    f.a = r.take(r.i32());
+    f.b = r.rest();
+  } else if (shape === "job2") {
+    // request2bX: seq, i, k, len(s), len(a), s, a, b to the end
+    f.seq = r.i32();
+    f.i = r.i32();
+    f.k = r.i32();
+    const ls = r.i32();
+    const la = r.i32();
+    f.s = r.take(ls);
+    f.a = r.take(la);
+    f.b = r.rest();
+  } else if (shape === "job3") {
+    // request2cX: seq, i, j, k, len(a), len(b), a, b, c to the end
+    f.seq = r.i32();
+    f.i = r.i32();
+    f.j = r.i32();
+    f.k = r.i32();
+    const la = r.i32();
+    const lb = r.i32();
+    f.a = r.take(la);
+    f.b = r.take(lb);
+    f.c = r.rest();
   }
   return f;
 }
@@ -200,6 +232,12 @@ export function renderBody(chan, op, f) {
       case 24:
         return `flags=${f.i} settings=${f.b.length ? fmtBlob(f.b) : "empty"}`;
       default:
+    }
+    if (f.seq !== undefined) {
+      const head = `seq=${f.seq} jobs=${t(f.a)} job=${t(f.b)} i=${f.i}`;
+      if (f.s !== undefined) return `${head} k=${f.k} s=${t(f.s)}`;
+      if (f.c !== undefined) return `${head} j=${f.j} k=${f.k} c=${f.c.length ? t(f.c) : "empty"}`;
+      return `${head} j=${f.j} k=${f.k}`;
     }
   }
   if (chan === "fs" && (op === 2 || op === 3 || op === 7)) return `i=${f.i} j=${f.j} path=${t(f.a)} content=${fmtBlob(f.b)}`;
@@ -544,7 +582,7 @@ export function inferClobberQueue(messages) {
 // is a push (request id -1) and is otherwise reported UNPARSED. `full` disables the
 // shortening of long text.
 export class AppDecoder {
-  constructor(conn, { full = false, inferredQueue = null } = {}) {
+  constructor(conn, { full = false, inferredQueue = null, beta = 0 } = {}) {
     this.conn = conn;
     this.full = full;
     const { path, chan, passkey } = chanOf(conn);
@@ -554,7 +592,7 @@ export class AppDecoder {
     this.st = { conn: conn.id, chan, pid: conn.pid, lport: conn.lport, passkey, ok: 0, repaired: 0, unparsed: 0, unspec: 0, trailing: 0, ctl: 0, msgs: conn.messages.length, jsonObjs: 0 };
     this.ctx = { pending: new Map(), pendingC: new Map(), pendingS: new Map(), opSeq: [], pushSeq: [], reqIds: [], compilerPid: null, ports: null, serverID: null };
     this.binary = chan === "root" || chan === "fs";
-    this.ops = chan === "root" ? ROOT_OPS : FS_OPS;
+    this.ops = chan === "root" ? (beta >= 1045 ? ROOT_OPS_1045 : ROOT_OPS) : FS_OPS;
     this.pushNames = chan === "root" ? ROOT_PUSH : FS_PUSH;
     const inf = Array.isArray(inferredQueue) ? { queue: inferredQueue } : inferredQueue;
     this.inferred = inf?.queue ? [...inf.queue] : null;

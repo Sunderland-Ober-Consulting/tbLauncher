@@ -380,8 +380,40 @@ accepted, and the compiler sends nothing of its own. Its frames are the root cha
   same way, with the 32 behind each answered and the compiler running on (scenario `silent`, BETA 1063, 2026-12-19, with 19,
   20, 21, 25, 26, 29 and 34). So the wire does not show whether the compiler acts on 34 or drops it. The page passes an
   empty callback for 20, 26, 29 and 34, and none for 19: it expects no answer to any of them.
-- Not sent: 30, 45 and 46, which need an add-in job, and 35, which needs the TBA host. 11, 12, 17, 18, 19, 25, 37 and
-  44 are below, and why 35 is not sent.
+- Not sent: 35, which needs the TBA host. 11, 12, 17, 18, 19, 25, 30, 37, 44, 45 and 46 are below, and why 35 is not sent.
+
+### 30 QueueJob, 45 QueueJob2 and 46 QueueJob3: an add-in's jobs (2026-12-25, BETA 1064)
+
+The docs repo's add-in lanes `sample10`, `keys`, `menus`, `datasheet`, `designers` and `integration` on `tblaunch ide --control`
+(57.1), 32 and 64 bits, each IDE with `--wire` (`jobs/control-lanes.job.json`; NOTES.md, "Root requests 30, 45 and 46"). 20
+captures, decoded with `probe/decode-app.mjs --beta 1064`: 444 requests 30, 76 of 45 and 164 of 46, every part read, none
+unparsed or with bytes left over. **This checks request 30's 1045 layout on the wire.**
+
+- **None of the three is answered.** The page passes an empty callback to each. The compiler acts on them: the add-in's next push
+  follows (a toolbar click's 30, then `createToolWindow` 0.14 ms later).
+- **`a` is the add-in's `threadJobs` and `b` the `threadJob`,** both as decimal text, from the 242 push that registered the button,
+  shortcut, menu, listener, designer or provider. **`seq` counts from 1 for each add-in, across all three requests**: one add-in's
+  30s and 46s take turns in one series.
+
+| request | sent when | `i` | `j` | `k` | `s` or `c` |
+|---|---|---|---|---|---|
+| 30 | a toolbar button, a keyboard shortcut, a menu item clicked | 0 | 0 | 0 | |
+| 30 | a menu with `requiresBeforeShowEvent` about to show | 1 | the pending menu's id | 0 | |
+| 30 | a tool window's event (`click`; an `onAsync...` event) | the tool window's id (900) | the event's id in its cache | 0 | |
+| 30 | an AI conversation started / cancelled | the conversation's id | 0 / 4 | 0 | |
+| 45 | a custom designer's event | 0 | | the instance | `s` = `<event>:<instance>[:<argument>]` (below) |
+| 46 | a tool window's event whose arguments come with it (`argsIpcCached`) | the tool window's id | the event's id in its cache | 0 | `c` = the event as JSON, `{"argsIpcCached":true}` and its data (`{"start":0,"end":128,...}`) |
+| 46 | a source command run | 0 | 0 | 0 | `c` = its arguments as JSON (`["lens",7,{"a":true}]`, `["hover",3]`, `[]`) |
+| 46 | a hover, once for each provider | the hover's id, the same for every provider | the line | the column; bit 31 set while debugging | `c` = `twinbasic:/<project>/Sources/<file>` |
+| 46 | a CodeLens request | the request's id | 0 | 0 | `c` = `/<project>/Sources/<file>`, no `twinbasic:` |
+| 46 | an AI conversation's chunk 1, completion 2, failure 3, tool call 5, thinking 6 | the conversation's id | that number | 0; for a tool call, its number (1, 2) | `c` = the text so far, the failure's reason (`Unknown conversation: 11`), or the tool call as JSON (`{"name":"get_number","arguments":...}`) |
+
+**45's events** are the page's `fileHandler_CustomDesigner` calls: 0 opened (`0:1:/DesignersHost/Sources/Sample.prb`, the path), 1
+activated, 2 deactivated, 3 closed, 4 the file's bytes (`4:1:QUJDREU=`, base64), 5 asked to close (the page waits for the add-in
+before closing), 6 saved, 7 a TOOLBOX button (`7:2:1`, its id). `k` repeats the instance.
+
+Not captured: 30 from a tool window's close (`closeEventJob`), 45 from `openEditor` with a job, and 46 with 7, a tool's progress,
+which the page sends with `k` 0 (`_AIConversationAsk`).
 
 ### 14 ExportProject (2026-12-19, BETA 1063)
 
