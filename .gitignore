@@ -1,0 +1,11 @@
+# the local forwarder to WIP.md, for Claude Code
+CLAUDE.md
+
+# build output of build.mjs, also a private build's --out folder, and the jobs' logs
+out/
+out-*/
+
+# Claude Code agent worktrees and settings
+.claude/
+
+node_modules/

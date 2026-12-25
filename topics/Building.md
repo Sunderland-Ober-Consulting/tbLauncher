@@ -1,0 +1,37 @@
+# Building, installing and releasing tblaunch
+
+## Building
+
+- `node build.mjs [launcher] [probe] [--out <dir>]` builds with tblaunch itself: the installed one in `out/launcher/`, else
+  the bootstrap build. With no `--out`, `launcher` is an install. It compiles with the newest twinBASIC install on the
+  Desktop (`twinBASIC_IDE_BETA_<n>`).
+- tblaunch compiles some sources from outside `src/launcher/`, listed in `src/launcher/tBLaunch.json`: `src/shared/`, and
+  the documentation repository's `impexp` and `broker` modules ([Docs-Repo.md](Docs-Repo.md)). A module renamed there must
+  arrive together with the include lines here.
+- **A public name of a twinBASIC module is global to the project**: two modules' `State` clash (TB5134).
+- The bootstrap build (a tblaunch to build the first install with) is not in this repository: it is a binary.
+
+## Versions
+
+- Each install with changed sources bumps the version, `<contract>.<n>`, in three places in one commit: `TBLAUNCH_VERSION`
+  in `src/launcher/Sources/Harness.twin`, the project's `Settings`, and a new top section of `src/launcher/CHANGELOG.md`.
+  `build.mjs --check-install` refuses an install that breaks the rule.
+- A change to the command line, the JSON, an exit code or a phase is a new contract: `CONTRACT_VERSION`, a section in
+  CONTRACT.md's `## Versions`, and the owner's word first. CONTRACT.md section 9 has the editing and version rules.
+
+## Installing
+
+- An install is the owner's word: `build.mjs --check-install`, then `build.mjs launcher`, run from the checkout being
+  installed. It writes `out/launcher/` (`tblaunch.exe`, `tblaunch64.exe`, the windowed `twinBASIC.exe`, and
+  `installed.json`, which names the commit).
+- After an install, the windowed `twinBASIC.exe` is copied into the owner's IDE copies (an install's files with that exe in
+  place of the shipped one), not while a program runs from one.
+
+## Releasing
+
+- A release goes into `out/release-v<N>/`: the install's project under the names `tblaunch-<version>.twinproj` and
+  `tblaunch64-<version>.twinproj`, stripped by `tools/pack-stripped.mjs` (no `.md` but the changelog, the licences and the
+  usage text), each source file starting with the notice in `tools/release-banner.txt` (not the embedded packages' files,
+  others' work). It is checked to compile on win32 and win64 before the owner publishes it.
+- A pack made by `pack-stripped.mjs` from `src/launcher` lacks the build's PE settings in `Settings`: take the install's own.
+- Beside the release goes the uncut project, for the owner alone, never published.
