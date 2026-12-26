@@ -29,7 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 58.1, contract 58**, installed in `out/launcher/` from `37406b9` (2026-12-26), its windowed `twinBASIC.exe`
+- **tblaunch 58.3, contract 58**, installed in `out/launcher/` from `9819b5f` (2026-12-26; tagged `58.3`, as every version
+  from 57.1 is), with tbIDEAutomation 0.6.0 (`ddd2dc8`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -42,7 +43,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`, 13 of 13 on 32 and 64 bits), and `landing` passed apart from
   `handshake`. The relay's `MayHold` is to be answered by `IaCompilerLink.MayHold(conn)` (tbIDEAutomation 0.5.0, tagged and
   pushed): true while a HoldNext or HoldMethod is pending on that connection's channel, safe to ask from inside the relay's handlers.
-- **58.3, not installed: tbIDEAutomation 0.6.0 compiled in** from the submodule `modules/tbIDEAutomation` (58.2 had
+- **58.3: tbIDEAutomation 0.6.0 compiled in** from the submodule `modules/tbIDEAutomation` (58.2 had
   0.5.0, `c53770f`; WIP Next 2; NOTES.md, "The IDE automation library compiled in"). Nothing calls it yet.
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
@@ -111,7 +112,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - A change to the command line, the JSON, an exit code or a phase is put to the owner first, and gets its contract number
   when it lands ([topics/Building.md](topics/Building.md) has the version rules).
 - `CONTRACT.md` and `CHANGELOG.md` are edited only by the tblaunch session; others propose changes by message.
-- An install, a release and a change of a baseline are the owner's word each time.
+- An install, a release and a change of a baseline are the owner's word each time. **Every installed version is tagged**
+  `<contract>.<n>` on its commit, by the session that installs it ([topics/Building.md](topics/Building.md), "Versions").
 
 **Commits and files**
 - Commit at the owner's word: a one-line message, no `Co-Authored-By` or other trailer, one step each, explicit paths only.

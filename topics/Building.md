@@ -32,7 +32,11 @@
   CONTRACT.md's `## Versions`, and the owner's word first. CONTRACT.md section 9 has the editing and version rules.
 - **Tags:** `<contract>.<n>` tags the commit of that version (`57.1`). `<contract>.<n>.<k>` (`57.1.1`) tags a later state of
   the repository whose tblaunch is still `<contract>.<n>`: nothing it is built from changed (tests, tools, job files,
-  notes, the bootstrap pair), so it has no CHANGELOG.md section and builds report `<contract>.<n>`. Tags are the owner's.
+  notes, the bootstrap pair), so it has no CHANGELOG.md section and builds report `<contract>.<n>`.
+- **Every version is tagged** (the owner, 2026-12-26; the owner tagged 57.1 to 58.3). When a version is installed, the
+  session that installs it tags the installed commit, `installed.json`'s `commit`, `<contract>.<n>`: a lightweight tag,
+  as the owner's are, and only once the install has passed. A `<contract>.<n>.<k>` tag is still the owner's to ask for.
+  Tags are pushed only at the owner's word, as branches are.
 
 ## Installing
 
