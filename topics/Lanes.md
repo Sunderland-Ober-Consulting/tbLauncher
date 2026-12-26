@@ -2,18 +2,18 @@
 
 Every test, probe, check and install runs as a job file under **Lanes**: **Warden**, a server on the owner's machine that
 shares the processors among every project's builds and tests, and **Drover**, the runner that runs a job file under it. Lanes
-is closed source and is reached only on the owner's machine. Its specification is in its own repository (`spec/running.md`:
-the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shared-services.md`).
+is public, as **PicoLanes** (https://github.com/Sunderland-Ober-Consulting/PicoLanes), and this repository has it as a
+submodule. Its specification is in its own repository (`spec/running.md`: the commands, exit codes, logs and
+`result.json`; `spec/job-file.md`; `spec/shared-services.md`).
 
 ## What a checkout needs to run its jobs
 
 - **It knows where the documentation repository is:** `docs.path` in its root (or `TB_DOCS`) names the checkout, or the
   checkout sits in the documentation repository's `.claude/` and needs nothing ([Docs-Repo.md](Docs-Repo.md)). Set it
   in the file rather than the environment: a Warden started before the variable was set does not pass it on.
-- **`modules/Warden` is Lanes at its pin**, a checkout that is not committed (`modules/` is ignored): every job starts its
-  services from `modules/Warden/services/`. It is a clone of Lanes of this checkout's own, at the pin ("The pin"
-  below). Where it is a junction to a Lanes checkout elsewhere instead, delete the junction first to take it away
-  (`rmdir` with no `/s`): a forced `git worktree remove` may follow it into Lanes.
+- **`modules/PicoLanes` is Lanes at its pin**, a git submodule (`.gitmodules`): a fresh checkout runs
+  `git submodule update --init` once. Every job starts its services from `modules/PicoLanes/services/`, and Drover runs
+  from `modules/PicoLanes/python` (`python -m drover`, with that folder as the current one or on `PYTHONPATH`).
 - **A tblaunch to build with** in `out/launcher/` ([Building.md](Building.md)).
 - **`handshake`** (in `landing`) uses the stand-in `out/fakestub/fakestub.exe`, which only `beta-recheck`'s `b2-fakestub`
   builds: `drover run jobs/beta-recheck.job.json --param beta=<n> --only b2-handshake` builds it and checks it. The build
@@ -36,11 +36,9 @@ the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shar
 ## The pin
 
 The Lanes release the job files are written for is a pin, `spec-0.29.0` now (commit `0a2024e`, the owner, 2026-12-26);
-moving it is the owner's word. `modules/Warden` is this checkout's own clone of Lanes (remote
-`https://github.com/Sunderland-Ober-Consulting/Warden.git`), at the pin's tag; Lanes' history was rewritten with every
-tag replaced under the same name, so a move fetches with `git fetch --force --tags origin`. The remote asks for a
-GitHub sign-in, which is the owner's; without one, fetch from the Lanes checkout on this machine (`D:\wc\test-resources`
-when the pin moved to 0.29.0) and check the tag's commit against the one the Lanes session names. Its services are
+moving it is the owner's word. The submodule `modules/PicoLanes` is at the pin's tag. To move it: in the submodule,
+`git fetch --tags origin` and `git checkout <tag>`, check the tag's commit against the one the Lanes session names, then
+commit the gitlink in this repository. Its services are
 at `broker-hold-4` (the broker that hands out private desktops) and `lease-v6-t2-2` (twinBASIC's LLVM cache server, two
 threads and two lanes: the hold's argument "2", its version and `"lanes": 2` go together). A job at another version of a
 service shares no server with ours: each waits for the other's jobs to end. After a move: set the services' versions the

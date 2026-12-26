@@ -14,7 +14,7 @@ import { DOCS } from "./docs-root.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const JOBS = path.join(ROOT, "jobs");
-const PYTHON = path.join(ROOT, "modules", "Warden", "python");
+const PYTHON = path.join(ROOT, "modules", "PicoLanes", "python");
 
 // stand-ins for the parameters a job needs given; only expansion depends on them
 const NEEDED = {

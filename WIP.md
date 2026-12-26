@@ -37,7 +37,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
   captures and the runs' results, and is to be archived.
 - **The jobs run in any checkout that knows where the documentation repository is** (`docs.path`, or a checkout in its
-  `.claude/`), with Lanes linked at `modules/Warden` ([topics/Lanes.md](topics/Lanes.md)). With the documentation
+  `.claude/`), with Lanes (PicoLanes) as the submodule `modules/PicoLanes` ([topics/Lanes.md](topics/Lanes.md)). With the documentation
   repository found through `tools/docs-root.mjs`: in its `.claude/`, `landing` passed 28 of 28; outside it, `serve` passed
   44 of 44 and `landing` 27 of 28, `handshake` wanting its stand-in, which that checkout had not built.
 - **tblaunch does not build from this repository alone yet:** `src/launcher/tBLaunch.json` takes the sources of `impexp`
@@ -53,6 +53,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 | `build.mjs` | builds tblaunch with tblaunch itself ([topics/Building.md](topics/Building.md)) |
 | `bootstrap/` | the tblaunch pair a fresh checkout builds its first install with, and its `MANIFEST.md` |
 | `jobs/` | the job files every check, probe and install runs from ([topics/Lanes.md](topics/Lanes.md)) |
+| `modules/PicoLanes` | Lanes (Drover, Warden and the shared services) at its pin, a submodule ([topics/Lanes.md](topics/Lanes.md)) |
 | `experiments/`, `phase2/`, `phase3/`, `probe/`, `lanes-scratch/`, `linux/`, `spike/` | the scripts the job files run, and their fixtures, at the paths the private repository gave them |
 | `tools/` | the Node tools of the build, the install and the release: `install-check.mjs`, `tb-control.mjs` (a client of the control channel), `check-jobs.mjs`, and their tests |
 | `tests/` | `codec` (tblaunch's JSON codec, run through twinBASIC), `rules`, `serve` (the checks of `tblaunch serve`) |

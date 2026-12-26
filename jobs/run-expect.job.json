@@ -25,7 +25,7 @@
       "cwd": "..",
       "run": [
         "python",
-        "modules/Warden/services/tbbroker/hold.py"
+        "modules/PicoLanes/services/tbbroker/hold.py"
       ],
       "scope": "machine",
       "version": "broker-hold-4",
@@ -39,7 +39,7 @@
       "cwd": "..",
       "run": [
         "python",
-        "modules/Warden/services/llvm-cache/hold.py",
+        "modules/PicoLanes/services/llvm-cache/hold.py",
         "2"
       ],
       "scope": "machine",

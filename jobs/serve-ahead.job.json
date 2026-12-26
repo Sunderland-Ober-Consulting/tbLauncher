@@ -20,7 +20,7 @@
     {
       "name": "tbbroker",
       "cwd": "..",
-      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
       "scope": "machine",
       "version": "broker-hold-4",
       "ready": {
