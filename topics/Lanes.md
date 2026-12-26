@@ -10,9 +10,10 @@ the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shar
 - **It knows where the documentation repository is:** `docs.path` in its root (or `TB_DOCS`) names the checkout, or the
   checkout sits in the documentation repository's `.claude/` and needs nothing ([Docs-Repo.md](Docs-Repo.md)). Set it
   in the file rather than the environment: a Warden started before the variable was set does not pass it on.
-- **`modules/Warden` is Lanes at its pin**, a link that is not committed (`modules/` is ignored): every job starts its
-  services from `modules/Warden/services/`. On Windows, a junction to a Lanes checkout at the pin. To take the checkout
-  away, delete the junction first (`rmdir` with no `/s`): a forced `git worktree remove` may follow it into Lanes.
+- **`modules/Warden` is Lanes at its pin**, a checkout that is not committed (`modules/` is ignored): every job starts its
+  services from `modules/Warden/services/`. It is a clone of Lanes of this checkout's own, at the pin ("The pin"
+  below). Where it is a junction to a Lanes checkout elsewhere instead, delete the junction first to take it away
+  (`rmdir` with no `/s`): a forced `git worktree remove` may follow it into Lanes.
 - **A tblaunch to build with** in `out/launcher/` ([Building.md](Building.md)).
 - **`handshake`** (in `landing`) uses the stand-in `out/fakestub/fakestub.exe`, which only `beta-recheck`'s `b2-fakestub`
   builds: `drover run jobs/beta-recheck.job.json --param beta=<n> --only b2-handshake` builds it and checks it. The build
@@ -34,8 +35,11 @@ the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shar
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.27.1` now; moving it is the owner's word. Its services are
-at `broker-hold-3` (the broker that hands out private desktops) and `lease-v6-t2-1` (twinBASIC's LLVM cache server, two
+The Lanes release the job files are written for is a pin, `spec-0.29.0` now (commit `0a2024e`, the owner, 2026-12-26);
+moving it is the owner's word. `modules/Warden` is this checkout's own clone of Lanes (remote
+`https://github.com/Sunderland-Ober-Consulting/Warden.git`), at the pin's tag; Lanes' history was rewritten with every
+tag replaced under the same name, so a move fetches with `git fetch --force --tags origin`. Its services are
+at `broker-hold-4` (the broker that hands out private desktops) and `lease-v6-t2-2` (twinBASIC's LLVM cache server, two
 threads and two lanes: the hold's argument "2", its version and `"lanes": 2` go together). A job at another version of a
 service shares no server with ours: each waits for the other's jobs to end. After a move: set the services' versions the
 release names, check every job file, and run the landing job.

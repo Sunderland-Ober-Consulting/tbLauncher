@@ -13,7 +13,7 @@
   "services": [
     { "name": "tbbroker", "cwd": "..",
       "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
-      "scope": "machine", "version": "broker-hold-3",
+      "scope": "machine", "version": "broker-hold-4",
       "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
   ],
   "processes": [

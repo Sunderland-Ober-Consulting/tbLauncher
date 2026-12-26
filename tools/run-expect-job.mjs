@@ -115,10 +115,10 @@ const job = {
   logs: "../out/drover/run-expect",
   needs: [{ tree: ".." }],
   services: [
-    { name: "tbbroker", cwd: "..", run: ["python", "modules/Warden/services/tbbroker/hold.py"], scope: "machine", version: "broker-hold-3",
+    { name: "tbbroker", cwd: "..", run: ["python", "modules/Warden/services/tbbroker/hold.py"], scope: "machine", version: "broker-hold-4",
       ready: { line: "\"broker\":\"ready\"" }, hold: 60 },
     { name: "llvm-cache", cwd: "..", run: ["python", "modules/Warden/services/llvm-cache/hold.py", "2"], scope: "machine",
-      version: "lease-v6-t2-1", ready: { line: "\"serverPid\"" }, hold: 15, lanes: 2, busy: "start" },
+      version: "lease-v6-t2-2", ready: { line: "\"serverPid\"" }, hold: 15, lanes: 2, busy: "start" },
   ],
   processes,
   // each set runs prepare and one mode's units
