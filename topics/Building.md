@@ -21,6 +21,9 @@
   `build.mjs --check-install` refuses an install that breaks the rule.
 - A change to the command line, the JSON, an exit code or a phase is a new contract: `CONTRACT_VERSION`, a section in
   CONTRACT.md's `## Versions`, and the owner's word first. CONTRACT.md section 9 has the editing and version rules.
+- **Tags:** `<contract>.<n>` tags the commit of that version (`57.1`). `<contract>.<n>.<k>` (`57.1.1`) tags a later state of
+  the repository whose tblaunch is still `<contract>.<n>`: nothing it is built from changed (tests, tools, job files,
+  notes, the bootstrap pair), so it has no CHANGELOG.md section and builds report `<contract>.<n>`. Tags are the owner's.
 
 ## Installing
 
