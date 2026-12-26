@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 58.0, contract 58, in the sources; the install in `out/launcher/` is 57.1** until the owner installs 58.0.
-  Checked against twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. Contract 58 is `ide <folder>`
+- **tblaunch 58.0, contract 58**, installed in `out/launcher/` from `74a4529` (2026-12-26). Checked against twinBASIC
+  BETAs up to 1064; 1010 is the oldest it accepts. Contract 58 is `ide <folder>`
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md)).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
