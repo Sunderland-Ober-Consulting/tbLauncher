@@ -44,6 +44,10 @@
 ' --control (contract 47) lets a tool operate the IDE over the pipe \\.\pipe\<name> (IdeControl.twin). Not with --script,
 ' --shot or --buildAndExit32/64.
 '
+' A <project> that is a folder (contract 58) is a tree, an exported project folder: IdeTree.twin packs it into a project
+' file of its own and writes each save back into the folder. Not with --no-relay or --buildAndExit32/64. With --script
+' or --control the folder is written only with --export, which needs a folder.
+'
 ' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
 ' start (no install, the page server, the WebView2); 2 a mistake in the command line; with --buildAndExit32/64 and no
 ' --script (contract 41), 5 the build failed, 8 the compiler crashed repeatedly and the page went to Safe Mode (the
@@ -51,6 +55,7 @@
 ' script passes to tb.exit (0 when it returns without calling it), 1 when it throws or the runner fails, 3 when
 ' --exit-after comes first, 4 when the page ends the IDE first (its Exit). With --control: quit's code, 0 when the page
 ' called Exit, 1 when it could not start or the client went, 2 also for a name in use, 3 when --exit-after comes first.
+' With a project folder (contract 58), 9 in place of 0 when the folder was not written back (IdeTree).
 Module HostOpts
 
     Public Project As String
@@ -75,6 +80,7 @@ Module HostOpts
     Public OutDir As String
     Public ReadDirs As New Collection
     Public ControlName As String      ' --control's pipe, without \\.\pipe\
+    Public ExportGiven As Boolean     ' --export: a tree is written back under --script or --control too (IdeTree)
 
     Private parsed As Boolean
     Private parseResult As String
@@ -180,6 +186,9 @@ Module HostOpts
                 Case "--answer-dialogs"
                     AnswerDialogs = True
                     i += 1
+                Case "--export"
+                    ExportGiven = True
+                    i += 1
                 Case "--no-save-ide-settings", "--no-update-recent-files"
                     ' the page knows them in lower case only
                     PassOn = PassOn & " " & LCase$(a(i))
@@ -215,6 +224,12 @@ Module HostOpts
             If Len(OutDir) = 0 Then OutDir = Left$(ScriptFile, InStrRev(ScriptFile, "\")) & "out"
         End If
         If Len(Project) > 0 Then Project = Install.FullPath(Project)
+        If IdeTree.TreeIs(Project) Then
+            If NoRelay Then Return "a project folder needs the relay, which sees each save: not with --no-relay"
+            If BuildAndExit Then Return "a project folder is not used with --buildAndExit32 or --buildAndExit64: tblaunch build <folder> builds it"
+        ElseIf ExportGiven Then
+            Return "--export needs a project folder"
+        End If
         Return ""
     End Function
 

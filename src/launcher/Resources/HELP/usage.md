@@ -35,7 +35,7 @@ Compiling and running:
   compiles the project and prints its diagnostics
 - build <project>
   compiles the project, then builds it as the IDE's Build button does
-- run <tree|project>
+- run <project>
   builds the project, then prints what its [RunAfterBuild] procedure wrote; with --tests, runs the project's own
   test cases instead
 - ide [<project>]
@@ -43,8 +43,9 @@ Compiling and running:
 - serve
   keeps a project open for a tool, which sends edits, builds and runs on standard input
 
-<project> is a packed .twinproj file or an exported project folder, the folder that holds Settings. A folder is
-packed in memory as impexp import packs it, and is never written to.
+<project> is a packed .twinproj file or an exported project folder (a tree), the folder that holds Settings:
+compile, build, run and ide all take either. compile, build and run pack a folder in memory as impexp import packs
+it, and never write to it; ide writes each save back into the folder (tblaunch help ide).
 
 Project files, impexp's commands (each has impexp's own --help):
 
@@ -247,7 +248,7 @@ Exit codes: compile's, and
 ## run
 
 ```
-usage: tblaunch run <tree|project> [<options>]
+usage: tblaunch run <project> [<options>]
 ```
 
 Builds the project as build does, then waits for its [RunAfterBuild] procedure and prints what the procedure wrote
@@ -365,6 +366,12 @@ on. <project> opens at the start. The page reaches each compiler through tblaunc
 
 A .twinproj, .vbp or .twinpack file dropped on the window opens as File > Open Project opens it.
 
+A <project> that is a folder (a tree, the folder that holds Settings) is packed into a project file of tblaunch's own,
+under %LOCALAPPDATA%\tblaunch\trees, which the IDE opens. Each save is written back into the folder: only the files
+that changed, with the line endings each had, and a file deleted only when it came from the folder. Files that
+tBLaunch.json includes are not written. If something else changed the folder meanwhile, nothing is written and the
+IDE's project is kept beside the copy (exit 9). With --script or --control the folder is written only with --export.
+
 The IDE's state (its options, layouts, window, project states and recent files) is the installed IDE's, unless
 --settings, --no-save or --default-settings says otherwise.
 
@@ -415,6 +422,8 @@ Options:
   with --script: one more folder the script may read under; may be given more than once
 - --control <name>
   a tool operates the IDE over this pipe (above); not with --script, --shot or --buildAndExit32/64
+- --export
+  with a folder, under --script or --control: writes each save back into the folder too
 - --buildAndExit32
   the page's own option: builds the project for win32 and exits; so is --buildAndExit64, for win64
 - --no-save-ide-settings
@@ -434,6 +443,9 @@ Exit codes:
   with --buildAndExit32 or --buildAndExit64: the build failed
 - 8
   with --buildAndExit32 or --buildAndExit64: the compiler crashed repeatedly and the IDE went to Safe Mode
+- 9
+  with a folder: the folder was not written back (changed by something else, an include changed, an export
+  failed), in place of 0; standard error says why
 - with --script
   the script's code
 - with --control

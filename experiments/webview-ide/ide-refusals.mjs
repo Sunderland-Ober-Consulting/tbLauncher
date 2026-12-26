@@ -57,6 +57,11 @@ const cases = [
   [["ide", "--control", "lr-refused", "--script", path.join(here, "s5", "probe-runner.js"), "--no-save"], /--control is not used with --script/],
   [["ide", "--control", "lr-refused", "--exit-after", "5", "--shot", "x.png", "--no-save"], /--shot is not used with --control/],
   [["ide", "--control", "lr-refused", "--buildAndExit32", "--no-save"], /--control is not used with --buildAndExit32/],
+  // a project folder's (contract 58); the folder's own refusals (a second ide, a run left over) are tree.mjs's
+  [["ide", path.join(here, "..", "..", "projects", "serve1", "src"), "--no-relay", "--no-save"], /a project folder needs the relay/],
+  [["ide", path.join(here, "..", "..", "projects", "serve1", "src"), "--buildAndExit32", "--no-save"], /a project folder is not used with --buildAndExit32/],
+  [["ide", path.join(here, "s5", "probe-runner.js"), "--export", "--no-save"], /--export needs a project folder/],
+  [["ide", "--export", "--no-save"], /--export needs a project folder/],
 ];
 // --help and -h print ide's section of the usage text on standard output, exit 0, and start nothing (CONTRACT 2.8),
 // even from a tool that passes neither --no-save nor --settings: the version line, then ide's usage line

@@ -169,6 +169,19 @@ Module Pack
         Return False
     End Function
 
+    ' The paths within the project of the files the last PackFolder's tBLaunch.json included, with backslashes, in
+    ' Dests; their count (IdeTree: an include is not written back into the folder).
+    Public Function IncludedDests(ByRef Dests() As String) As Long
+        Erase Dests
+        If incCount = 0 Then Return 0
+        ReDim Dests(0 To incCount - 1)
+        Dim i As Long
+        For i = 0 To incCount - 1
+            Dests(i) = incDst(i)
+        Next
+        Return incCount
+    End Function
+
     ' Writes Data to a file that must not exist yet. False, with Why, when it exists or cannot be written.
     Public Function WriteNewFile(ByVal Path As String, ByRef Data() As Byte, ByRef Why As String) As Boolean
         Dim h As LongPtr = CreateFileW(StrPtr(Wide(Path)), GENERIC_WRITE, 0, 0, PK_CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0)

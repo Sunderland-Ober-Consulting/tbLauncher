@@ -103,6 +103,8 @@ Rules for every verb:
   is exit 2 before a compiler starts. A `.links` in the folder, the list `tblaunch export` writes of a
   project's linked files (2.7), is not packed either, and it is not read: the folder's own copies of
   those files are packed as ordinary files, also in what `--import` writes (from version 54).
+  `compile`, `build`, `run` and `ide` all take a folder (a tree); `ide` writes each save back into it (2.8, from
+  version 58), the others never write to it.
 
 ### 2.1 `compile <project>`
 
@@ -213,7 +215,7 @@ Any other failure line is one that starts `[LINKER] ` or `[BUILD] ` and then a w
 (`ConsoleText.IsFailureLine`). A build that has written its file is exit 0 even when such a line is in its log
 (for `run`, `run.buildLogFailure` and `run.compilerRun`, section 3.4).
 
-### 2.3 `run <tree|project>`
+### 2.3 `run <project>`
 
 Builds as `build` does, then waits for the project's `[RunAfterBuild]` procedure and reports what
 it wrote to the DEBUG CONSOLE (`Debug.Cls` empties the capture). Source: `LaunchCmd.twin`,
@@ -605,6 +607,46 @@ shows it.
 - `<project>` is passed to the page as `twinBASIC.exe` passes its argument (`GetCmdLine`), so it opens at the start.
   So are `--buildAndExit32` and `--buildAndExit64`, the page's own options, and from version 42
   `--no-save-ide-settings` and `--no-update-recent-files`. `--reset-ide-settings`, the page's too, is refused.
+- **A `<project>` that is a folder** (version 58) is a tree: an exported project folder, the one that holds `Settings`, as
+  `compile` takes one (section 2). It is opened as a project of tblaunch's own, and each save is written back into the
+  folder. Source: `Sources/Ide/IdeTree.twin`; the plan and its measurements: `plan/PLAN-ide-tree.md`.
+  - **The work folder** is `%LOCALAPPDATA%\tblaunch\trees\<key>`, `<key>` the first 16 hex digits of the SHA-1 of the
+    folder's full path in lower case. It holds `<folder name>.twinproj`, which the page opens (the compiler's variant,
+    the log and every other use of `<project>` follow it), `state.json`, and `lock`, held open without sharing for the
+    run. The folder is removed at the end when every save was written back; else it is kept, and named on standard
+    error.
+  - **Packed** as `compile` packs the folder (`tBLaunch.json`'s includes at their paths), and then the folder's
+    `.links` applied as `tblaunch import` applies it: each file it names is a link again, to the file it names, by its
+    full path (a path with a leading backslash is against the folder's parent, where its project file would lie). A
+    link whose file cannot be read, or differs from the folder's copy, is refused. `--no-update-recent-files` is given
+    to the page, so no recent entry names the work folder.
+  - **Written back** after each save (fs `SaveProject` answered with code 1: the file is whole then) and once more at the
+    end: the project is exported as `tblaunch export` exports it into `<work>\staged`, and
+    - a file is written only when its bytes differ from the folder's, the folder's taken through CRLF in `.twin`,
+      `.bas` and `.cls` files as import takes them; with LF endings when the folder's file had only those; a new file
+      as exported;
+    - a file is deleted only when it was packed from the folder and the project no longer has it;
+    - `.links` is rewritten only when the set of linked files changed, each line that stays kept as it was;
+    - an included file, `tBLaunch.json`, and anything never packed are never written. An included file the IDE changed
+      is named on standard error with the path of its changed copy, and the run ends with 9 in place of 0.
+    - A linked file's text is written to the file it links to by the compiler (the IDE's own save), and its copy in
+      the folder from the export.
+  - **Something else changed the folder**: before anything is written, every file to be written or deleted is checked
+    against what tblaunch last read or wrote there. If one differs, nothing is written, the export is kept in
+    `<work>\conflict`, no later save of the run is written, standard error says which files, and the run ends with 9 in
+    place of 0. A failed export is the same, without the conflict folder.
+  - **Refused**, exit 2 with the reason on standard error and no usage line, before any window: a folder another
+    `tblaunch ide` has open (`another tblaunch ide has the project folder ... open`); a work folder that holds a
+    `conflict`, or whose `state.json` says the last save was not written back (a run that ended between the two), naming
+    the work folder; a folder that cannot be packed (no `Settings`, an include or a link refused), with the reason. With
+    the usage line, as a mistake in the command line: a folder with `--no-relay` (the relay sees each save) or with
+    `--buildAndExit32/64` (`build <folder>` builds it), and `--export` with no folder.
+  - **With `--script` or `--control`** the folder is written only with `--export`: without it, each save is exported
+    into `<work>\staged` only, so that a test does not write into a checkout.
+  - A Save As (root `SaveProjectAs`) ends the following: the saves made until then are written back, the later ones are
+    not. A save of another project that the IDE opened changes nothing.
+  - Checked by `experiments/ide-tree/tree.mjs` (`jobs/ide-tree.job.json`): a save with nothing changed, an edit (CRLF,
+    LF, under load, 32 and 64 bits), a link, an include, a change from outside, a second IDE, and a run left over.
 - **`--buildAndExit32/64` without `--script` ends when the build cannot succeed** (version 41). The page calls `Exit`
   only after a build that worked, and otherwise waits for ever. tblaunch ends the run then, with one line on standard
   error that starts `tblaunch ide: `:
@@ -622,7 +664,7 @@ shows it.
 - **Any other argument that starts with `-` is refused**: exit 2, the message and `usage: tblaunch ide [<project>]
   [<options>]; tblaunch ide --help lists them` on standard error, nothing on standard output. The command line is
   checked before any window, page server or WebView2 exists (`IdeCmd.Start`), so a refusal shows nothing.
-  `experiments/webview-ide/ide-refusals.mjs` checks 29 cases (from version 47; 20 from version 42, 18 from version 13, 13 in version 11, eight in version 9) and three
+  `experiments/webview-ide/ide-refusals.mjs` checks 33 cases (from version 58; 29 from version 47, 20 from version 42, 18 from version 13, 13 in version 11, eight in version 9) and three
   `--help` lines, which must print `ide`'s section.
 
 **The IDE state.**
@@ -826,6 +868,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 | `--out <dir>` | With `--script`: the folder the script writes to (default: the script's folder's `out`). Refused without `--script` |
 | `--read <dir>` | With `--script`, may be given more than once: a folder the script may read besides its own and `--out`. Refused without `--script` |
 | `--control <name>` | (version 47) A tool operates the IDE over the pipe `\\.\pipe\<name>` (above). `<name>` is 1 to 200 letters, digits, `-`, `_` and `.`, not starting with `-`; the tool should put a random part in it. Anything else, and a name in use, is refused (exit 2) |
+| `--export` | (version 58) With a project folder: each save is written back into the folder under `--script` or `--control` too (without either it always is). Refused without a folder (exit 2) |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
@@ -857,7 +900,8 @@ server, the WebView2; from version 44 the message is on standard error too, and 
 41, with `--buildAndExit32/64` and no `--script`, 5 the build failed and 8 the IDE went to Safe Mode (above). With
 `--script` (version 13) the code is the script's (above): its `tb.exit` code, 0 when it returns, 1 when it throws or
 the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first. With `--control` (version 47) the control
-channel's table above holds.
+channel's table above holds. With a project folder (version 58), 9 in place of 0 when the folder was not written back
+(above), whichever of these gave the 0.
 
 **Needs** the WebView2 runtime (Evergreen), which the IDE itself needs.
 
@@ -1389,7 +1433,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 57.
+A build that reports none is version 1. The newest is 58.
+
+### Version 58 (2026-12-26)
+
+`ide <folder>`, the IDE on an exported project folder, written back after each save. Asked for by the owner on
+2026-12-26, who took the five decisions of `plan/PLAN-ide-tree.md` the same day; the facts it rests on were measured
+first (`jobs/ide-tree-facts.job.json`, the plan's "Measured"). Changes from version 57:
+
+- **Added** (section 2.8): a `<project>` that is a folder is packed into a work folder's project file, which the IDE
+  opens, and each save is written back into the folder, as section 2.8 says. A folder was handed to the page before, and
+  opened nothing.
+- **Added**: `--export`, which writes a folder back under `--script` or `--control` too; without either it always is.
+- **Added**: exit 9 from `ide`, in place of 0, when a folder was not written back. Refused (exit 2): a folder another
+  `ide` has open, a work folder left with a conflict or an unexported save, a folder that cannot be packed, a folder
+  with `--no-relay` or `--buildAndExit32/64`, and `--export` with no folder.
+- **Changed** (sections 2 and 2.3, the usage text): `run <tree|project>` is `run <project>`, and section 2 says that
+  `compile`, `build`, `run` and `ide` all take a folder. Nothing `run` does changes.
+- `compile`, `build`, `run`, `serve` and every other verb are unchanged. **tblaunch is 58.0**, and `contractVersion` is 58.
 
 ### Version 57 (2026-12-23)
 

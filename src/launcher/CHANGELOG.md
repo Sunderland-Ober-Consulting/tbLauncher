@@ -7,6 +7,26 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 58.0 (contract 58), 2026-12-26
+
+### Added
+
+- `ide <folder>`: the IDE on an exported project folder (the folder that holds `Settings`), as `compile`, `build` and
+  `run` already take one. tblaunch packs the folder into a project file of its own, under
+  `%LOCALAPPDATA%\tblaunch\trees`, opens it, and writes each save back into the folder: only the files that changed,
+  each with the line endings it had, and a file deleted only when it came from the folder. Linked files (`.links`) stay
+  links, and files that `tBLaunch.json` includes are never written.
+- If something else changes the folder while the IDE has it open, nothing is written: the IDE's project is kept in the
+  work folder, and the run ends with exit 9, saying which files. A second `ide` on the same folder is refused, and so is
+  one after a run that ended before it could write a save back, so that no saved work is lost.
+- `--export`: with `--script` or `--control` a folder is written back only when it is given, so that a test does not
+  write into a checkout.
+
+### Changed
+
+- The usage text says `run <project>`, as the other verbs do, and that `compile`, `build`, `run` and `ide` all take a
+  project folder; it said `run <tree|project>`, which read as if only `run` did.
+
 ## 57.1 (contract 57), 2026-12-24
 
 ### Fixed

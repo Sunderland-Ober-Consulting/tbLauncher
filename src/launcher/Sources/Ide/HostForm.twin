@@ -444,6 +444,8 @@ Class HostForm
         HostOpts.LogLine "exit " & CStr(Code)
         SaveWindow
         HostState.EndAll
+        ' a tree gets its last export, and 9 when it was not written back (contract 58)
+        Code = IdeTree.TreeEnd(Code)
         IdeControl.CtrLast Code
         ExitProcess Code
     End Sub

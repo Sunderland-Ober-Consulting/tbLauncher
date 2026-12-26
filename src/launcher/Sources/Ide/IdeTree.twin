@@ -1,0 +1,582 @@
+' tblaunch ide <folder>: the IDE on an exported project folder, a tree (plan/PLAN-ide-tree.md, contract 58).
+'
+' TreeBegin, before any window exists, packs the tree into a project file of its own work folder,
+' %LOCALAPPDATA%\tblaunch\trees\<key> (<key> the SHA-1 of the tree's full path in lower case, its first 16 digits), and
+' the IDE opens that file: HostOpts.Project names it from then on, so the page's command line, the compiler's variant
+' and the save's ev line all follow it. The packing is compile's (Pack.PackFolder: tBLaunch.json's includes packed at
+' their paths), and then the tree's .links is applied as impexp's import applies it (Impexp.ApplyLinks, which is
+' private there): each file it names becomes a link again, to the same file, by its full path (a path with a leading
+' backslash is against the tree's parent, where the tree's project file would lie). A link whose file cannot be read,
+' or differs from the tree's copy, is refused, as impexp refuses it.
+'
+' After every save (TreeSaved: the relay's fs SaveProject reply with code 1, which comes once the file is whole, plan
+' "Measured") and once more at the end (TreeEnd, from HostForm.Quit), the project file is exported with impexp into
+' <work>\staged, and the tree gets what changed:
+'   * a file written only when its bytes differ from the tree's (the tree's taken through CRLF in code files first, as
+'     import takes them), with the tree's line endings when that file was all LF; a new file as exported;
+'   * a file deleted only when it was packed from the tree and the project no longer has it;
+'   * .links rewritten only when the set of linked files changed, each line that stays kept as it was;
+'   * an include, tBLaunch.json, and anything never packed, never touched. An include the IDE changed is reported.
+' Before anything is written every file to be written or deleted is checked against what TreeBegin read or the last
+' export wrote (the SHA-1 of its bytes): if one differs, something else changed the tree, and nothing is written. The
+' export is kept in <work>\conflict, and no later save is written into the tree. Either ends the run with exit 9.
+'
+' The work folder holds the project file, a lock (lock, held open with no sharing and deleted on close: a second ide
+' on the tree is refused) and state.json, which says whether the last save was exported. A run that ended between a
+' save and its export leaves "exported": false, and the next ide on the tree is refused, naming the folder, so that the
+' saved work is not lost to a fresh import. The folder is removed at the end when every export went into the tree.
+'
+' Without --export the tree is written only for a person: with --script or --control the exports stay in <work>\staged.
+'
+' Every public name starts with Tree (TB5134).
+Module IdeTree
+
+    Private Const CODE_EXTENSIONS As String = "|.twin|.bas|.cls|"
+    Private Const LINKS_NAME As String = ".links"
+    Private Const OPEN_ALWAYS As Long = 4
+    Private Const FILE_FLAG_DELETE_ON_CLOSE As Long = &H4000000
+    Public Const TREE_NOT_WRITTEN As Long = 9
+
+    Private active As Boolean
+    Private writeBack As Boolean
+    Private stopped As Boolean           ' an outside change, a failed export: no more writes into the tree
+    Private notWritten As New Collection ' why the tree was not written back, each a line for standard error
+    Private treeDir As String
+    Private workDir As String
+    Private projFile As String
+    Private lockHandle As LongPtr = -1
+    Private known As Object              ' lower-case rel -> Array(rel, sha1 of the tree's file as last read or written)
+    Private included As Object           ' lower-case rel -> sha1 of the packed include
+    Private linksBytes() As Byte         ' the tree's .links as read; linksLen -1 when there is none
+    Private linksLen As Long = -1
+    Private linkLines As Object          ' lower-case rel -> the tree's .links line for it
+    Private lastProject As String        ' sha1 of the project file at the last export
+
+    ' True when Path is a folder: ide's project is then a tree.
+    Public Function TreeIs(ByVal Path As String) As Boolean
+        Return Len(Path) > 0 And FileSys.KindOf(Path) = FileSys.KIND_FOLDER
+    End Function
+
+    Public Function TreeActive() As Boolean
+        Return active
+    End Function
+
+    ' Packs the tree HostOpts.Project names into the work folder's project file, which HostOpts.Project names after
+    ' it. "" when done, else why not (exit 2, before any window).
+    Public Function TreeBegin() As String
+        treeDir = FileSys.FullPath(HostOpts.Project)
+        Do While Len(treeDir) > 3 And Right$(treeDir, 1) = "\"
+            treeDir = Left$(treeDir, Len(treeDir) - 1)
+        Loop
+        writeBack = HostOpts.ExportGiven Or (Len(HostOpts.ScriptFile) = 0 And Len(HostOpts.ControlName) = 0)
+        workDir = Environ$("LOCALAPPDATA") & "\tblaunch\trees\" & Left$(Sha1Text(LCase$(treeDir)), 16)
+        projFile = workDir & "\" & FileSys.BaseName(treeDir) & ".twinproj"
+        Dim why As String
+        On Error GoTo Failed
+        FileSys.MakeDirs workDir
+        Dim lockPath As String = workDir & "\lock"
+        lockHandle = CreateFileW(StrPtr(lockPath), GENERIC_WRITE, 0, 0, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, 0)
+        If lockHandle = INVALID_HANDLE_VALUE Then Return "another tblaunch ide has the project folder " & treeDir & " open (its work folder is " & workDir & ")"
+        why = LeftOver()
+        If Len(why) > 0 Then Return why
+
+        Dim packed() As Byte
+        If Not Pack.PackFolder(treeDir, FileSys.BaseName(treeDir), packed, why) Then Return why
+        Set included = CreateObject("Scripting.Dictionary")
+        Dim dests() As String
+        Dim i As Long
+        For i = 0 To Pack.IncludedDests(dests) - 1
+            included.Add LCase$(Replace(dests(i), "\", "/")), ""
+        Next
+        FileSys.WriteAllBytes projFile, packed, UBound(packed) + 1
+        Dim root As Entry
+        Set root = Impexp.ReadProject(projFile)
+        why = ApplyLinks(root)
+        If Len(why) > 0 Then Return why
+        Dim b() As Byte
+        Dim n As Long = ProjectFormat.Serialize(root, b)
+        FileSys.WriteAllBytes projFile, b, n
+        Set known = CreateObject("Scripting.Dictionary")
+        Remember root, ""
+        lastProject = FileSha1(projFile)
+        WriteState True
+        active = True
+        HostOpts.Project = projFile
+        ' no recent entry names the work folder (contract 58)
+        If InStr(HostOpts.PassOn, "--no-update-recent-files") = 0 Then HostOpts.PassOn = HostOpts.PassOn & " --no-update-recent-files"
+        HostOpts.LogLine "tree " & treeDir & ": " & CStr(known.Count) & " file(s) packed into " & projFile & _
+            IIf(included.Count > 0, ", " & CStr(included.Count) & " include(s)", "") & IIf(writeBack, "", "; the tree is not written (no --export)")
+        Return ""
+    Failed:
+        why = Err.Description
+        If Err.Number = Impexp.REFUSED Then why = Impexp.LastMessage
+        Return "the project folder " & treeDir & " could not be packed: " & why
+    End Function
+
+    ' A work folder that a run left with a save it did not export, or a conflict kept: refused, so that nothing is lost.
+    Private Function LeftOver() As String
+        Dim statePath As String = workDir & "\state.json"
+        If FileSys.KindOf(workDir & "\conflict") = FileSys.KIND_FOLDER Then
+            Return "the project folder " & treeDir & " was not written back by an earlier run, and its export is kept in " & workDir & "\conflict: take what you need from it, then remove " & workDir
+        End If
+        If FileSys.KindOf(statePath) <> FileSys.KIND_FILE Then Return ""
+        Dim b() As Byte
+        Dim n As Long = FileSys.ReadAllBytes(statePath, b)
+        Dim v As JsonValue
+        Dim why As String
+        If n > 0 Then
+            If Json.TryParse(TextKit.Utf8Decode(b, 0, n), v, why) Then
+                Dim e As JsonValue = v.Find("exported")
+                If Not e Is Nothing Then
+                    If e.Kind = jkBool Then
+                        If Not e.BoolValue Then Return "an earlier run on the project folder " & treeDir & " ended after a save it did not write back: the saved project is " & projFile & "; export it, or remove " & workDir
+                    End If
+                End If
+            End If
+        End If
+        Return ""
+    End Function
+
+    Private Sub WriteState(ByVal Exported As Boolean)
+        Dim b() As Byte
+        Dim n As Long = TextKit.Utf8Encode("{""tree"":" & Json.Quote(treeDir) & ",""exported"":" & IIf(Exported, "true", "false") & "}" & vbCrLf, b)
+        FileSys.WriteAllBytes workDir & "\state.json", b, n
+    End Sub
+
+    ' The tree's .links applied to the packed project. "" when done, else why not.
+    Private Function ApplyLinks(ByVal Root As Entry) As String
+        Set linkLines = CreateObject("Scripting.Dictionary")
+        Dim path As String = treeDir & "\" & LINKS_NAME
+        If FileSys.KindOf(path) <> FileSys.KIND_FILE Then Return ""
+        linksLen = FileSys.ReadAllBytes(path, linksBytes)
+        Dim text As String
+        If linksLen > 0 Then text = TextKit.Utf8Decode(linksBytes, 0, linksLen)
+        Dim lines() As String
+        lines = Split(Replace(text, vbCrLf, vbLf), vbLf)
+        Dim k As Long
+        For k = 0 To UBound(lines)
+            Dim line As String = lines(k)
+            If Len(Trim$(line)) = 0 Then GoTo NextLine
+            Dim tab As Long = InStr(line, vbTab)
+            If tab < 2 Or tab = Len(line) Then Return LINKS_NAME & " line " & CStr(k + 1) & " is not a path in the project, a tab and the path it links to"
+            Dim rel As String = Replace(Left$(line, tab - 1), "\", "/")
+            Dim link As String = Mid$(line, tab + 1)
+            Dim e As Entry
+            Set e = FindFile(Root, rel)
+            If e Is Nothing Then Return LINKS_NAME & " names " & rel & ", which the project folder does not hold"
+            Dim target As String = LinkTarget(link)
+            If FileSys.KindOf(target) <> FileSys.KIND_FILE Then Return "the linked file " & rel & " links to " & target & ", which cannot be read"
+            Dim tb() As Byte
+            Dim tn As Long = FileSys.ReadAllBytes(target, tb)
+            Dim cb() As Byte
+            Dim cn As Long = ToCrlf(rel, tb, tn, cb)
+            Dim have() As Byte
+            Dim hn As Long = e.GetContent(have)
+            If Not SameBytes(cb, cn, have, hn) Then Return "the project folder's copy of the linked file " & rel & " differs from " & target & ", which is the text the project reads: make the change in the linked file, or take its line out of " & LINKS_NAME
+            e.Flags = e.Flags Or ProjectFormat.FLAG_LINKED
+            Dim lb() As Byte
+            Dim ln As Long = TextKit.Utf8Encode(target, lb)
+            e.SetContent lb, 0, ln
+            linkLines(LCase$(rel)) = line
+    NextLine:
+        Next
+        Return ""
+    End Function
+
+    ' The file a .links path names, as impexp and LinkedText resolve it, against the tree's parent.
+    Private Function LinkTarget(ByVal Link As String) As String
+        Dim base As String = FileSys.ParentOf(treeDir)
+        Dim first As String = Left$(Link, 1)
+        Dim second As String = Mid$(Link, 2, 1)
+        If (first = "\" Or first = "/") And second <> "\" And second <> "/" Then Return FileSys.JoinPath(base, Mid$(Link, 2))
+        If second = ":" Or first = "\" Or first = "/" Then Return FileSys.FullPath(Link)
+        Return FileSys.FullPath(FileSys.JoinPath(base, Link))
+    End Function
+
+    Private Function FindFile(ByVal Dir As Entry, ByVal Rel As String) As Entry
+        Dim slash As Long = InStr(Rel, "/")
+        Dim head As String = Rel
+        If slash > 0 Then head = Left$(Rel, slash - 1)
+        Dim c As Entry
+        For Each c In Dir.Children
+            If LCase$(c.Name) = LCase$(head) Then
+                If slash = 0 Then
+                    If c.IsFile Then Return c
+                ElseIf Not c.IsFile Then
+                    Return FindFile(c, Mid$(Rel, slash + 1))
+                End If
+            End If
+        Next
+        Return Nothing
+    End Function
+
+    ' Every file packed from the tree, as it is on disk: what a write-back may change. Includes are the packed bytes.
+    Private Sub Remember(ByVal Dir As Entry, ByVal Rel As String)
+        Dim c As Entry
+        Dim r As String
+        For Each c In Dir.Children
+            r = IIf(Len(Rel) > 0, Rel & "/" & c.Name, c.Name)
+            If Not c.IsFile Then
+                Remember c, r
+            ElseIf included.Exists(LCase$(r)) Then
+                Dim b() As Byte
+                Dim n As Long = c.GetContent(b)
+                included(LCase$(r)) = Sha1Of(b, n)
+            ElseIf FileSys.KindOf(OnDisk(r)) = FileSys.KIND_FILE Then
+                known(LCase$(r)) = Array(r, FileSha1(OnDisk(r)))
+            End If
+        Next
+    End Sub
+
+    Private Function OnDisk(ByVal Rel As String) As String
+        Return treeDir & "\" & Replace(Rel, "/", "\")
+    End Function
+
+    ' The page asked for Save As: its saves go elsewhere from now on, and the tree gets what was saved until then.
+    Public Sub TreeSaveAs()
+        If Not active Or stopped Then Exit Sub
+        HostOpts.LogLine "tree: the page asked for Save As; later saves are not written into " & treeDir
+        ExportNow
+        active = False
+    End Sub
+
+    ' The compiler wrote the project (fs SaveProject, code 1).
+    Public Sub TreeSaved()
+        If Not active Then Exit Sub
+        On Error GoTo Failed
+        If FileSha1(projFile) = lastProject Then Exit Sub   ' another project's save, or nothing new
+        WriteState False
+        ExportNow
+        Exit Sub
+    Failed:
+        StopWriting "the tree's export failed: " & Err.Description
+    End Sub
+
+    ' The run ends with Code: the last export, then the work folder. The code, or 9 for a tree not written back.
+    Public Function TreeEnd(ByVal Code As Long) As Long
+        If Len(treeDir) = 0 Then Return Code
+        On Error GoTo Failed
+        If active And FileSys.KindOf(projFile) = FileSys.KIND_FILE Then
+            If FileSha1(projFile) <> lastProject Then ExportNow
+        End If
+        GoTo Done
+    Failed:
+        StopWriting "the tree's last export failed: " & Err.Description
+        Resume Done
+    Done:
+        On Error Resume Next
+        If lockHandle <> INVALID_HANDLE_VALUE Then CloseHandle lockHandle
+        lockHandle = INVALID_HANDLE_VALUE
+        If active And notWritten.Count = 0 And writeBack Then FileSys.RemovePath workDir
+        On Error GoTo 0
+        Dim line As Variant
+        For Each line In notWritten
+            ErrOut "tblaunch ide: " & line
+        Next
+        If notWritten.Count > 0 And Code = 0 Then Return TREE_NOT_WRITTEN
+        Return Code
+    End Function
+
+    Private Sub StopWriting(ByVal Why As String)
+        stopped = True
+        notWritten.Add Why
+        HostOpts.LogLine "tree: " & Why
+    End Sub
+
+    ' The saved project exported into <work>\staged, and what changed written into the tree.
+    Private Sub ExportNow()
+        Dim staged As String = workDir & "\staged"
+        FileSys.RemovePath staged
+        On Error GoTo Refused
+        Impexp.ExportProject projFile, staged, True
+        On Error GoTo 0
+        lastProject = FileSha1(projFile)
+        If stopped Then
+            KeepConflict staged
+            Exit Sub
+        End If
+        If Not writeBack Then
+            HostOpts.LogLine "tree: exported into " & staged & " (not written into the tree: no --export)"
+            WriteState True
+            Exit Sub
+        End If
+
+        Dim got As Object
+        Set got = CreateObject("Scripting.Dictionary")
+        ListFiles staged, "", got
+        Dim writes As New Collection      ' Array(rel, bytes, length)
+        Dim deletes As New Collection     ' rel
+        Dim outside As New Collection     ' rel: changed by something else
+        Dim includes As New Collection    ' rel: an include the IDE changed
+        Dim k As Variant
+        Dim rel As String
+        Dim b() As Byte
+        Dim n As Long
+        For Each k In got.Keys
+            rel = got(k)
+            If k = LINKS_NAME Then GoTo NextFile
+            n = FileSys.ReadAllBytes(staged & "\" & Replace(rel, "/", "\"), b)
+            If included.Exists(k) Then
+                If Sha1Of(b, n) <> included(k) Then includes.Add rel
+                GoTo NextFile
+            End If
+            Dim disk As String = OnDisk(rel)
+            If known.Exists(k) Then
+                If FileSys.KindOf(disk) <> FileSys.KIND_FILE Then
+                    outside.Add rel
+                    GoTo NextFile
+                End If
+                Dim db() As Byte
+                Dim dn As Long = FileSys.ReadAllBytes(disk, db)
+                If Sha1Of(db, dn) <> known(k)(1) Then
+                    outside.Add rel
+                    GoTo NextFile
+                End If
+                Dim cb() As Byte
+                Dim cn As Long = ToCrlf(rel, db, dn, cb)
+                If SameBytes(cb, cn, b, n) Then GoTo NextFile
+                If AllLf(db, dn) And IsCode(rel) Then n = ToLf(b, n)
+                writes.Add Array(rel, b, n)
+            ElseIf FileSys.KindOf(disk) <> FileSys.KIND_NONE Then
+                outside.Add rel                        ' there now, and not packed: made by something else
+            Else
+                writes.Add Array(rel, b, n)
+            End If
+    NextFile:
+        Next
+        For Each k In known.Keys
+            If Not got.Exists(k) Then
+                rel = known(k)(0)
+                If FileSys.KindOf(OnDisk(rel)) = FileSys.KIND_FILE Then
+                    If FileSha1(OnDisk(rel)) <> known(k)(1) Then outside.Add rel Else deletes.Add rel
+                End If
+            End If
+        Next
+        Dim linksNew As String
+        Dim linksChanged As Boolean = LinksFor(staged, got, linksNew)
+        If linksChanged Then
+            If linksLen >= 0 Then
+                If FileSys.KindOf(OnDisk(LINKS_NAME)) <> FileSys.KIND_FILE Then
+                    outside.Add LINKS_NAME
+                Else
+                    Dim lb() As Byte
+                    Dim ln As Long = FileSys.ReadAllBytes(OnDisk(LINKS_NAME), lb)
+                    If Not SameBytes(lb, ln, linksBytes, linksLen) Then outside.Add LINKS_NAME
+                End If
+            ElseIf FileSys.KindOf(OnDisk(LINKS_NAME)) <> FileSys.KIND_NONE Then
+                outside.Add LINKS_NAME
+            End If
+        End If
+
+        If includes.Count > 0 Then
+            Dim inc As Variant
+            For Each inc In includes
+                notWritten.Add "the IDE changed " & inc & ", a file tBLaunch.json includes: it is not written to its input; the changed file is " & staged & "\" & Replace(inc, "/", "\")
+                HostOpts.LogLine "tree: " & inc & " (an include) changed in the IDE; not written"
+            Next
+        End If
+        If outside.Count > 0 Then
+            Dim names As String
+            Dim o As Variant
+            For Each o In outside
+                names = names & IIf(Len(names) > 0, ", ", "") & o
+            Next
+            StopWriting "the project folder " & treeDir & " was changed by something else since tblaunch last read or wrote it (" & names & "), so nothing was written into it; the IDE's project is kept in " & workDir & "\conflict"
+            KeepConflict staged
+            Exit Sub
+        End If
+
+        Dim w As Variant
+        For Each w In writes
+            Dim wb() As Byte
+            wb = w(1)
+            Dim path As String = OnDisk(w(0))
+            FileSys.MakeDirs FileSys.ParentOf(path)
+            FileSys.WriteAllBytes path, wb, w(2)
+            known(LCase$(w(0))) = Array(w(0), Sha1Of(wb, w(2)))
+        Next
+        Dim d As Variant
+        For Each d In deletes
+            FileSys.RemovePath OnDisk(d)
+            known.Remove LCase$(d)
+        Next
+        If linksChanged Then
+            If Len(linksNew) = 0 Then
+                FileSys.RemovePath OnDisk(LINKS_NAME)
+                linksLen = -1
+            Else
+                linksLen = TextKit.Utf8Encode(linksNew, linksBytes)
+                FileSys.WriteAllBytes OnDisk(LINKS_NAME), linksBytes, linksLen
+            End If
+        End If
+        WriteState True
+        HostOpts.LogLine "tree: written back: " & CStr(writes.Count) & " written, " & CStr(deletes.Count) & " deleted" & IIf(linksChanged, ", " & LINKS_NAME & " rewritten", "")
+        Exit Sub
+    Refused:
+        Dim why As String = Err.Description
+        If Err.Number = Impexp.REFUSED Then why = Impexp.LastMessage
+        On Error GoTo 0
+        StopWriting "the saved project could not be exported (" & why & "), so nothing was written into " & treeDir & "; it is " & projFile
+    End Sub
+
+    ' The export kept where a later run asks about it, in place of the last.
+    Private Sub KeepConflict(ByVal Staged As String)
+        Dim keep As String = workDir & "\conflict"
+        FileSys.RemovePath keep
+        FileSys.MoveReplacing Staged, keep
+        WriteState True
+    End Sub
+
+    ' The .links the export means: "" with no link, else its text. True when its set of files differs from the tree's;
+    ' a line for a file that stays linked is the tree's own.
+    Private Function LinksFor(ByVal Staged As String, ByVal Got As Object, ByRef Text As String) As Boolean
+        Dim lines As Object
+        Set lines = CreateObject("Scripting.Dictionary")
+        If Got.Exists(LINKS_NAME) Then
+            Dim b() As Byte
+            Dim n As Long = FileSys.ReadAllBytes(Staged & "\" & LINKS_NAME, b)
+            Dim all() As String
+            all = Split(Replace(TextKit.Utf8Decode(b, 0, n), vbCrLf, vbLf), vbLf)
+            Dim i As Long
+            For i = 0 To UBound(all)
+                Dim tab As Long = InStr(all(i), vbTab)
+                If tab > 1 Then lines(LCase$(Replace(Left$(all(i), tab - 1), "\", "/"))) = all(i)
+            Next
+        End If
+        Dim changed As Boolean = (lines.Count <> linkLines.Count)
+        Dim k As Variant
+        For Each k In lines.Keys
+            If Not linkLines.Exists(k) Then changed = True
+        Next
+        If Not changed Then Return False
+        For Each k In lines.Keys
+            If linkLines.Exists(k) Then Text = Text & linkLines(k) & vbCrLf Else Text = Text & lines(k) & vbCrLf
+        Next
+        Set linkLines = lines
+        Return True
+    End Function
+
+    ' Every file under Folder, lower-case rel -> rel with "/".
+    Private Sub ListFiles(ByVal Folder As String, ByVal Rel As String, ByVal Into As Object)
+        Dim names() As String
+        Dim n As Long = FileSys.ListNames(IIf(Len(Rel) > 0, Folder & "\" & Replace(Rel, "/", "\"), Folder), names)
+        Dim i As Long
+        For i = 0 To n - 1
+            Dim r As String = IIf(Len(Rel) > 0, Rel & "/" & names(i), names(i))
+            If FileSys.KindOf(Folder & "\" & Replace(r, "/", "\")) = FileSys.KIND_FOLDER Then
+                ListFiles Folder, r, Into
+            Else
+                Into(LCase$(r)) = r
+            End If
+        Next
+    End Sub
+
+    Private Function IsCode(ByVal Rel As String) As Boolean
+        Dim ext As String = LCase$(FileSys.ExtName(Mid$(Rel, InStrRev(Rel, "/") + 1)))
+        Return Len(ext) > 0 And InStr(CODE_EXTENSIONS, "|" & ext & "|") > 0
+    End Function
+
+    ' LF made CRLF in a code file, as impexp's import does; any other file as it is.
+    Private Function ToCrlf(ByVal Rel As String, ByRef B() As Byte, ByVal N As Long, ByRef Out() As Byte) As Long
+        Erase Out
+        If N = 0 Then Return 0
+        If Not IsCode(Rel) Then
+            Out = B
+            Return N
+        End If
+        Dim adds As Long
+        Dim i As Long
+        For i = 0 To N - 1
+            If B(i) = 10 Then
+                If i = 0 Then
+                    adds += 1
+                ElseIf B(i - 1) <> 13 Then
+                    adds += 1
+                End If
+            End If
+        Next
+        ReDim Out(0 To N + adds - 1)
+        Dim w As Long
+        For i = 0 To N - 1
+            If B(i) = 10 Then
+                Dim bare As Boolean = (i = 0)
+                If Not bare Then bare = (B(i - 1) <> 13)
+                If bare Then
+                    Out(w) = 13
+                    w += 1
+                End If
+            End If
+            Out(w) = B(i)
+            w += 1
+        Next
+        Return N + adds
+    End Function
+
+    ' CRLF made LF in place; the new length.
+    Private Function ToLf(ByRef B() As Byte, ByVal N As Long) As Long
+        Dim w As Long
+        Dim i As Long
+        For i = 0 To N - 1
+            If B(i) = 13 And i + 1 < N Then
+                If B(i + 1) = 10 Then GoTo NextByte
+            End If
+            B(w) = B(i)
+            w += 1
+    NextByte:
+        Next
+        Return w
+    End Function
+
+    ' A file with line feeds and no carriage return.
+    Private Function AllLf(ByRef B() As Byte, ByVal N As Long) As Boolean
+        Dim lf As Boolean
+        Dim i As Long
+        For i = 0 To N - 1
+            If B(i) = 13 Then Return False
+            If B(i) = 10 Then lf = True
+        Next
+        Return lf
+    End Function
+
+    Private Function SameBytes(ByRef A() As Byte, ByVal An As Long, ByRef B() As Byte, ByVal Bn As Long) As Boolean
+        If An <> Bn Then Return False
+        Dim i As Long
+        For i = 0 To An - 1
+            If A(i) <> B(i) Then Return False
+        Next
+        Return True
+    End Function
+
+    Private Function FileSha1(ByVal Path As String) As String
+        Dim b() As Byte
+        Dim n As Long = FileSys.ReadAllBytes(Path, b)
+        Return Sha1Of(b, n)
+    End Function
+
+    Private Function Sha1Text(ByVal S As String) As String
+        Dim b() As Byte
+        Dim n As Long = TextKit.Utf8Encode(S, b)
+        Return Sha1Of(b, n)
+    End Function
+
+    ' The SHA-1 of the first N bytes, 40 hex digits (bcrypt, as WebSocket's accept key).
+    Private Function Sha1Of(ByRef B() As Byte, ByVal N As Long) As String
+        Dim digest(0 To 19) As Byte
+        Dim alg As LongPtr
+        Dim algName As String = "SHA1"
+        If BCryptOpenAlgorithmProvider(alg, StrPtr(algName), 0, 0) <> 0 Then Err.Raise 5, , "SHA-1 is not available"
+        Dim one(0 To 0) As Byte
+        Dim p As LongPtr = VarPtr(one(0))
+        If N > 0 Then p = VarPtr(B(0))
+        Dim st As Long = BCryptHash(alg, 0, 0, p, N, VarPtr(digest(0)), 20)
+        BCryptCloseAlgorithmProvider alg, 0
+        If st <> 0 Then Err.Raise 5, , "SHA-1 failed"
+        Dim s As String
+        Dim i As Long
+        For i = 0 To 19
+            s = s & Right$("0" & LCase$(Hex$(digest(i))), 2)
+        Next
+        Return s
+    End Function
+
+End Module

@@ -23,6 +23,15 @@ Module IdeCmd
             ErrOut IDE_USAGE
             ExitProcess 2
         End If
+        ' a folder is a tree (contract 58): packed into a project file of its own before any window exists. Its refusals
+        ' are about the folder, not the command line, so no usage line follows them.
+        If IdeTree.TreeIs(HostOpts.Project) Then
+            why = IdeTree.TreeBegin()
+            If Len(why) > 0 Then
+                ErrOut "tblaunch ide: " & why
+                ExitProcess 2
+            End If
+        End If
         If IdeControl.CtrActive() Then
             Dim code As Long = IdeControl.CtrBegin(why)
             If code <> 0 Then
