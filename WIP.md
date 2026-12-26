@@ -29,7 +29,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 58.3, contract 58**, installed in `out/launcher/` from `9819b5f` (2026-12-26; tagged `58.3`, as every version
+- **tblaunch 58.4, contract 58**, installed in `out/launcher/` from `8fc1ab2` (2026-12-27; tagged `58.4`, as every version
   from 57.1 is), with tbIDEAutomation 0.6.0 (`ddd2dc8`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
@@ -45,9 +45,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   pushed): true while a HoldNext or HoldMethod is pending on that connection's channel, safe to ask from inside the relay's handlers.
 - **58.3: tbIDEAutomation 0.6.0 compiled in** from the submodule `modules/tbIDEAutomation` (58.2 had
   0.5.0, `c53770f`; WIP Next 2; NOTES.md, "The IDE automation library compiled in"). Nothing calls it yet.
-- **58.4, built and checked, not installed:** a `build` whose compiler goes away after the exe was written is still exit 0,
+- **58.4:** a `build` whose compiler goes away after the exe was written is still exit 0,
   with a note that names the lost compiler's exit code (NOTES.md, "A compiler lost after the exe";
-  `jobs/lost-after-exe.job.json`, 2 of 2 on 32 and 64 bits). Its install is the owner's word.
+  `jobs/lost-after-exe.job.json`, 2 of 2 on 32 and 64 bits).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.1`** (`b6ecaa7`, the owner, 2026-12-27; 0.29.0 was
