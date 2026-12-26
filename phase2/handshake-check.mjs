@@ -1,5 +1,5 @@
 // The paths of `tblaunch spawn` that a real compiler does not take, tried with a stand-in for the stub
-// (out/fakestub/fakestub.exe, built by build-fakestub.mjs) put over bin\twinBASIC_win32_noDEP.exe in a
+// (out/fakestub/fakestub.exe, or LR_FAKESTUB; built by build-fakestub.mjs) put over bin\twinBASIC_win32_noDEP.exe in a
 // private copy of the install, and the ways of naming the install.
 //
 //   handshake   good, split (4 bytes then 38), banner (42 bytes and more after them): exit 0
@@ -28,9 +28,10 @@ const { values } = parseArgs({ options: { ide: { type: "string" } } });
 const ide = installExe(values.ide);
 const copyExe = makeCopy(ide, "lr-p2-handshake");
 const root = path.dirname(copyExe);
-const fake = path.join(LR, "out", "fakestub", "fakestub.exe");
+// LR_FAKESTUB names the stand-in another run built (landing builds its own into its job folder)
+const fake = process.env.LR_FAKESTUB ? path.resolve(process.env.LR_FAKESTUB) : path.join(LR, "out", "fakestub", "fakestub.exe");
 if (!existsSync(fake)) {
-  console.error("build the stand-in first: node phase2/build-fakestub.mjs");
+  console.error(`build the stand-in first: node phase2/build-fakestub.mjs (no ${fake})`);
   process.exit(2);
 }
 const project = path.join(LR, "projects", "diag-load", "diag-load.twinproj"); // noDEP, no LAA

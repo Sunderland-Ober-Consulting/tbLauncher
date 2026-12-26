@@ -57,8 +57,10 @@
     { "name": "harness-defaults", "plain": true, "after": ["build"], "cwd": "..",
       "run": ["node", "phase2/harness-defaults-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
 
-    { "name": "handshake", "plain": true, "after": ["build"], "cwd": "..",
-      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe" },
+    { "name": "fakestub", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "phase2/build-fakestub.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--out", "{jobdir}\\fakestub"] },
+    { "name": "handshake", "plain": true, "after": ["build", "fakestub"], "cwd": "..",
+      "env": { "LR_TBLAUNCH": "{jobdir}\\build\\launcher\\tblaunch.exe", "LR_FAKESTUB": "{jobdir}\\fakestub\\fakestub.exe" },
       "run": ["node", "phase2/handshake-check.mjs"] },
     { "name": "compile-check", "plain": true, "after": ["build"], "cwd": "..",
       "run": ["node", "phase2/compile-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
@@ -85,6 +87,6 @@
       "run": ["node", "phase3/3-run-check.mjs", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
   ],
   "sets": {
-    "quick": { "exclude": ["3-run", "json-same", "compile-check", "exit-check", "handshake"] }
+    "quick": { "exclude": ["3-run", "json-same", "compile-check", "exit-check", "fakestub", "handshake"] }
   }
 }

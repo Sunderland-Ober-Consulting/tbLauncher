@@ -48,8 +48,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.0`** (`6015c69`); the job files declare its
-  services at `broker-hold-4` and `lease-v6-t2-2`. On it, `landing` passed 27 of 28 (2026-12-26), `handshake` wanting
-  its stand-in (Next, 3).
+  services at `broker-hold-4` and `lease-v6-t2-2`. On it, `landing` passed 29 of 29 (2026-12-26): it builds `handshake`'s
+  stand-in itself, with the tblaunch it built ([topics/Lanes.md](topics/Lanes.md)).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
@@ -57,7 +57,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **The jobs run in any checkout that knows where the documentation repository is** (`docs.path`, or a checkout in its
   `.claude/`), with Lanes (PicoLanes) as the submodule `modules/PicoLanes` ([topics/Lanes.md](topics/Lanes.md)). With the documentation
   repository found through `tools/docs-root.mjs`: in its `.claude/`, `landing` passed 28 of 28; outside it, `serve` passed
-  44 of 44 and `landing` 27 of 28, `handshake` wanting its stand-in, which that checkout had not built.
+  44 of 44 and `landing` 29 of 29, now that it builds `handshake`'s stand-in itself.
 - **tblaunch does not build from this repository alone yet:** `src/launcher/tBLaunch.json` takes the sources of `impexp`
   and `broker` from the twinBASIC documentation repository, found as every script here finds it
   ([topics/Docs-Repo.md](topics/Docs-Repo.md), "Where it is").
@@ -149,11 +149,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
      `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
      and probes drive the IDE over the protocol or are retired. Until then every other `ide --control` job and probe
      stays, and so does `tools/tb-control.mjs`'s `--control` client.
-3. **`handshake` to have its stand-in built within `landing`**, not by `beta-recheck` (its build runs `tbbuild`, so it
-   needs the owner's yes, or another way to build it).
-4. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
+3. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
    ([topics/Docs-Repo.md](topics/Docs-Repo.md)), and `Resources/RUNNER`'s shared screenshot modules.
-5. Open from the private repository's notes, each in its topic: the compiler lost during a `build` after the exe was
+4. Open from the private repository's notes, each in its topic: the compiler lost during a `build` after the exe was
    written, reported as exit 0 ([topics/Liveness.md](topics/Liveness.md)); the pipe's cost to the page and the relay's
    forwarding thread, deferred to 2027 ([topics/Protocol.md](topics/Protocol.md)); `tblaunch decode` reading a capture's
    request 30 in its pre-1045 layout, a contract change ([topics/Protocol.md](topics/Protocol.md)).

@@ -15,9 +15,10 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
   `git submodule update --init` once. Every job starts its services from `modules/PicoLanes/services/`, and Drover runs
   from `modules/PicoLanes/python` (`python -m drover`, with that folder as the current one or on `PYTHONPATH`).
 - **A tblaunch to build with** in `out/launcher/` ([Building.md](Building.md)).
-- **`handshake`** (in `landing`) uses the stand-in `out/fakestub/fakestub.exe`, which only `beta-recheck`'s `b2-fakestub`
-  builds: `drover run jobs/beta-recheck.job.json --param beta=<n> --only b2-handshake` builds it and checks it. The build
-  runs the documentation repository's `tbbuild`, so it needs the owner's yes.
+- **`handshake`** (in `landing`) uses a stand-in for the compiler's stub, `phase2/fakestub`. `landing`'s `fakestub` unit
+  builds it into the job's folder with the tblaunch it just built (`phase2/build-fakestub.mjs --tblaunch --out`), and
+  hands it to `handshake` as `LR_FAKESTUB`. `beta-recheck`'s `b2-fakestub` builds it into `out/fakestub/` with the
+  installed tblaunch. Since 2026-12-26 neither runs `tbbuild`.
 
 ## Rules
 
