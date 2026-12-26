@@ -29,9 +29,19 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 58.0, contract 58**, installed in `out/launcher/` from `74a4529` (2026-12-26). Checked against twinBASIC
-  BETAs up to 1064; 1010 is the oldest it accepts. Contract 58 is `ide <folder>`
-  ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md)).
+- **tblaunch 58.0, contract 58**, installed in `out/launcher/` from `74a4529` (2026-12-26), its windowed `twinBASIC.exe`
+  copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
+  twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
+  unknown origin, left alone.
+- **Contract 58 is `ide <folder>`**, the IDE on an exported project folder, each save written back
+  ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
+  `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` passed 13 of 13 on 58.0; `jobs/ide-tree-facts.job.json` holds
+  the measurements it rests on.
+- **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
+  "Releasing").
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.0`** (`6015c69`); the job files declare its
+  services at `broker-hold-4` and `lease-v6-t2-2`. On it, `landing` passed 27 of 28 (2026-12-26), `handshake` wanting
+  its stand-in (Next, 3).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
@@ -104,14 +114,32 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-1. **`handshake` to have its stand-in built within `landing`**, not by `beta-recheck` (its build runs `tbbuild`, so it
+1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
+   - a file added or deleted from inside the IDE (the rules are in `IdeTree.ExportNow`; no case of `ide-tree` makes one);
+   - a Save As (`IdeTree.TreeSaveAs`, untested);
+   - a box for a person when the folder is not written back: today standard error only, which a person who started
+     `twinBASIC.exe` does not see;
+   - the owner's own tree: `git status` empty after a save with nothing changed.
+2. **The IDE automation API (tbIDEAutomation).** The library is the repository `tbIDEAutomation` (on this machine beside
+   this one; spec/SPEC.md, spec/DESIGN.md section 12, decision 20 of 2026-12-26). tbLauncher is to carry its front end and
+   every backend: the WebView backend (tblaunch's IDE mode), a scripted backend, and maybe a twinBASIC.exe one, picked by
+   `--backend <name>`, with the library compiled in from a path given at build time as `impexp` and `broker` are. Its
+   session (tbIDEAutomation) has this session's answers: the layout (`Sources/Automation/` for the front end and the
+   feeds, `Sources/Backends/WebView/` and `Sources/Backends/Scripted/`), what the relay can give its `IaCompilerFeed`, and
+   a review of the feed and threading contract, all taken into its `IaCompiler.twin` header (uncommitted there when
+   last seen). **No change to tblaunch for it until the owner says to start.** Then: the library's version constant and
+   path checked by `build.mjs`; `--control`'s hello, ready, exiting and quit first; a `ScriptedFeed` that replays `--wire`
+   captures. The command line it takes is a contract change.
+   - **The control pipe's retirement**, in three steps the owner agreed to: (1) tbLauncher gave up the jobs that ran
+     `shoot_docs --pipe-launcher` (`5779c10`); (2) the documentation repository's tools drop `--pipe-launcher`,
+     `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
+     and probes drive the IDE over the protocol or are retired. Until then every other `ide --control` job and probe
+     stays, and so does `tools/tb-control.mjs`'s `--control` client.
+3. **`handshake` to have its stand-in built within `landing`**, not by `beta-recheck` (its build runs `tbbuild`, so it
    needs the owner's yes, or another way to build it).
-2. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
+4. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
    ([topics/Docs-Repo.md](topics/Docs-Repo.md)), and `Resources/RUNNER`'s shared screenshot modules.
-3. **The IDE automation API** being designed in the documentation repository: its WebView backend is to live in tblaunch,
-   on the control channel (CONTRACT.md section 2.8), its library compiled in as `impexp` and `broker` are. It comes with a
-   draft spec.
-4. Open from the private repository's notes, each in its topic: the compiler lost during a `build` after the exe was
+5. Open from the private repository's notes, each in its topic: the compiler lost during a `build` after the exe was
    written, reported as exit 0 ([topics/Liveness.md](topics/Liveness.md)); the pipe's cost to the page and the relay's
    forwarding thread, deferred to 2027 ([topics/Protocol.md](topics/Protocol.md)); `tblaunch decode` reading a capture's
    request 30 in its pre-1045 layout, a contract change ([topics/Protocol.md](topics/Protocol.md)).

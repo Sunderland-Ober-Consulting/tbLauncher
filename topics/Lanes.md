@@ -21,7 +21,10 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## Rules
 
-- Jobs run as `python -m drover run <job file>` from Lanes' `python/` folder, with no `--alone` and no `--width`. Logs go to
+- Jobs run as `python -m drover run <job file>` with Lanes' `python/` folder on `PYTHONPATH`, from the checkout's root
+  and with the job file's full path: `PYTHONPATH=modules/PicoLanes/python python -m drover run D:/.../jobs/<name>.job.json`.
+  A shell left inside `modules/PicoLanes` holds the folder open, and a relative job path resolves against where Drover
+  runs. No `--alone` and no `--width`. Logs go to
   `out/drover/<job>/`. A job's working folder (`{jobdir}`) is gone when it ends: read its results from the logs.
 - `python -m drover check <job file>` checks one and starts nothing; `tools/check-jobs.mjs` checks every job file, giving a
   parameter with no default a stand-in.
