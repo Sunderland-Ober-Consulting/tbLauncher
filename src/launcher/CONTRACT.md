@@ -1080,7 +1080,7 @@ prints the `--exe` note there.
 | `language` | object | `{keys, chars, bytes, fnv1a}` of the language JSON sent |
 | `licenceResult` | number | when known: the result of root push 250, or 0 decided locally. 4 Professional, 2 Ultimate, 1 Personal, any other value Community |
 | `licenceLocal` | true | when no push 250 was waited for (empty or short key, or `--community`) |
-| `notes` | string[] | observations that are not failures (unchecked beta, `--community`, no key, no broker desktop, a project not wrapped, ...) |
+| `notes` | string[] | observations that are not failures (unchecked beta, `--community`, no key, no broker desktop, a project not wrapped, a compiler lost after the file was written (from 58.4), ...) |
 | `dialogs` | array | always `[]` (there is no IDE page to open a box) |
 | `leftover` | string[] | text received after the last expected message: zero or one string |
 | `crashFiles` | string[] | always present, after `leftover` (version 17); `[]` when none. The files of the `>>>` (crashing thread) lines of the dump that the compiler writes after a `NATIVE EXCEPTION` line in the compile phase, in trace mode: unique, in order of first appearance, e.g. `["/GenericArrayTypeArgumentCrash/Sources/Startup.twin"]`. A crash in the build phase gives none, and so does `--no-compiler-trace` |

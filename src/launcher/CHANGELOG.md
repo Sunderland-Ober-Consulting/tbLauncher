@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 58.4 (contract 58), 2026-12-26
+
+### Fixed
+
+- A `build` whose compiler went away after the exe was written, for example while the project's `[RunAfterBuild]`
+  procedure ran, ended with exit 0 and said nothing. The exit is still 0, since the file was written, and a note now
+  says so: "the build wrote <file>, then the debugger connection closed (code ...; the compiler exited with code N; ...)
+  during the build: the compiler went away".
+
 ## 58.3 (contract 58), 2026-12-26
 
 ### Changed

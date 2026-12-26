@@ -15,10 +15,9 @@ its time and its baseline.
 Left for later (NOTES.md, "Contract 56"): measuring the returned pid when it is in tblaunch's job, another quiet time than
 150 ms, R5 on debugger frames alone, a desktop option for the compiler.
 
-**Open: a compiler lost during a `build` after the exe was written is reported as exit 0**, with no message and no note
-(seen on an earlier contract under `--stub`, where the host process died with code 6 while the project's `[RunAfterBuild]`
-ran). The wish is a note, or the lost compiler's exit code in the message. A change to the result is a contract change, the
-owner's to say.
+**A compiler lost during a `build` after the exe was written** is still exit 0, and from 58.4 a note says so, with the
+lost compiler's exit code (NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`). Making it a failure
+would be a contract change, the owner's to say.
 
 ## Safe Mode
 

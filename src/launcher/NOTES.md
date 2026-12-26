@@ -2718,3 +2718,28 @@ is `[MustBeQualified]`, and its constants are `[MustBeQualified]` `Property Get`
 library holds this with `tools/check-names.mjs` and a `test/clash` project. `PageInputs`' parameter keeps the name `Bytes`. Checked:
 `relay-hold` (`20261226-230021-13264-1034`), the build on 32 and 64 bits and 13 of 13 steps on each; `landing`
 (`20261226-230037-25444-7c5d`), 27 of 28, `handshake` wanting its stand-in as before.
+
+## A compiler lost after the exe (2026-12-26, tblaunch 58.4, BETA 1064)
+
+**The fault** (topics/Liveness.md, an open item since an earlier contract under `--stub`, where the host died with code 6 while the
+project's `[RunAfterBuild]` procedure ran): a `build` whose compiler goes away after the linker's success line ended with exit 0, no message
+and no note. `Session.SClose`, in the build phase, keeps the connection's text in `bCloseText` (it names the compiler's exit code and the last
+line of its standard error, `CompilerEnding`) and calls `FinishBuild`; `FinishBuild` found the built file (`rBuilt`) and returned before it
+looked at `bCloseText`. A build with a `[RunAfterBuild]` procedure is the likely case: it waits while the procedure runs (push 236 and the
+reply come only when it ends), so a procedure that ends the compiler's process meets this path.
+
+**The fix** (the owner's word): the exit stays 0, since the file was written, and `FinishBuild` adds the note "the build wrote <file>, then
+<bCloseText>". Additive, as contract 4's note on the exe's cut output was: no contract change.
+
+**The test hook** `TBLAUNCH_TEST_END_COMPILER=lost-after-exe` ends the compiler (`Proc.TestTerminate`) in `BuildOutput` at the build's
+Executing line, so the file is written and the procedure has started. `experiments/lost-after-exe/lost-check.mjs`
+(`jobs/lost-after-exe.job.json`, on 32 and 64 bits) checks that case and a healthy build: exit 0 both, `built` exists, the one note on
+the lost compiler and none on the healthy build. It is in `landing` too.
+
+**Checked:** `lost-after-exe` (`20261226-233545-88120-5624`): 2 of 2 on each of 32 and 64 bits. The note read "the build wrote
+<out>\LlvmUnhandledErrorCrash_win32.exe, then the debugger connection closed (code 1006; the compiler exited with code 1; nothing on its
+standard error) during the build: the compiler went away"; the hook's TerminateProcess gives code 1. In the next `landing` the root
+connection closed first and was named, so the check takes whichever connection is. That `landing` also had `json-same` differ on
+`run.stoppedExecution` (58.3 counted 1, 58.4 2: the compiler's events, which this change does not touch) and `3-run` stall on a combination of 75
+VBCCR18 samples, each clean alone, while Warden was replaced. On Lanes 0.29.1, `landing` (`20261227-000601-31032-c923`) passed 31 of 31, the
+two lost-check units and `json-same` (24 of 24) among them.

@@ -3410,6 +3410,12 @@ Oops:
             End If
             If ConsoleText.StartsWith(ln, ConsoleStore.EXECUTING_PREFIX) Then
                 bExecTicks = Proc.NowTicks()
+                If Environ$("TBLAUNCH_TEST_END_COMPILER") = "lost-after-exe" And Not running Then
+                    ' test aid (NOTES.md, "A compiler lost after the exe"): the compiler ended as a crash would end it,
+                    ' once the file is written and its [RunAfterBuild] procedure has started
+                    If Trace.IsOn() Then Trace.Log "test hook: TerminateProcess on the compiler at the Executing line"
+                    Proc.TestTerminate cp
+                End If
                 ' end the wait for this line at once: under a flood the 100 ms slice's timer message never comes
                 ' (a run's build wait ends here too: push 236 and the doBuild reply come only after the procedure
                 ' has ended, so a procedure that never ends would otherwise keep the wait for BUILD_WAIT_MS and
@@ -3472,7 +3478,13 @@ Oops:
             rMessage = refused
             Exit Sub
         End If
-        If Len(rBuilt) > 0 Then Exit Sub
+        If Len(rBuilt) > 0 Then
+            ' The file was written, so the build succeeded; a compiler lost after that (a [RunAfterBuild] procedure that
+            ' ends its process, as a --stub host once did with code 6) is a note, with the connection's text, which names the
+            ' compiler's exit code (58.4, Liveness.md). Before, it was dropped, and the result was a bare 0.
+            If Len(bCloseText) > 0 Then sNote "the build wrote " & rBuilt & ", then " & bCloseText
+            Exit Sub
+        End If
         rExit = 5
         ' a crash line before "[BUILD] Starting..." (tbbuild would wait for the start) is the failure all the same
         Dim failing As String = BuildLogRule.LogFailure()
