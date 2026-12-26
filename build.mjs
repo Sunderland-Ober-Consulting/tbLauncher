@@ -51,16 +51,16 @@
 // (out/launcher/installed.json), CHANGELOG.md's newest section and Settings' version naming it. A refusal is
 // exit 3 before anything starts or is written. An install builds from this checkout's src/ only (--src
 // needs --out), writes out/launcher/ only when both variants built, and only when the sources are still the
-// ones it checked; it packs the stripped projects itself (tools/pack-stripped.mjs --drop-md, the standing
-// rule, and --banner tools/release-banner.txt, the copyright notice at the start of each of its source files but
-// the embedded package's and those from another repository), writes tblaunch's stripped project a second time as tblaunch-<version>.twinproj (tblaunch-9.1.twinproj;
-// the owner, 2026-10-18; an older version's file stays), and then writes installed.json: the version, the commits, the IDE, the sha1 of each installed file
+// ones it checked; it writes tblaunch's project a second time as tblaunch-<version>.twinproj (tblaunch-9.1.twinproj;
+// the owner, 2026-10-18; an older version's file stays), the project as it was built, comments and notes included
+// (the owner, 2026-12-26: the repository is public, so the release is no longer a comment-stripped pack), and then
+// writes installed.json: the version, the commits, the IDE, the sha1 of each installed file
 // and of each source. A build with --out is private and is not checked. --check-install runs the check
 // alone, prints what it would decide, and writes nothing (exit 0 would install, 3 refused).
 //
 // Exit codes: 0 every variant built and matched, 1 a build failed or a
-// variant's flags differ from the shipped file's (or, for an install, the
-// stripped packs failed or the sources changed during the build), 2 a refused
+// variant's flags differ from the shipped file's (or, for an install, a file
+// could not be written or the sources changed during the build), 2 a refused
 // command line or no install or no tblaunch (--tblaunch, out/launcher/,
 // bootstrap/), or a tBLaunch.json that is refused (an include that is wrong,
 // or whose destination is in the target's tree already), found before any
@@ -259,9 +259,9 @@ const work = mkdtempSync(path.join(tmpdir(), "tblaunch-build-"));
 const installing = [];
 
 // Writes an install into out/launcher/ from the builds of the launcher target: only when every variant built,
-// and only when the sources are still the ones the check read; the stripped projects are packed first (in the
-// work folder), then the exes, the projects and the stripped projects are copied, then installed.json is
-// written. Returns the number of failures to add (0 or 1); a build that failed is counted already.
+// and only when the sources are still the ones the check read; the exes and the projects are copied (tblaunch's
+// twice, the second under its version's name), then installed.json is written. Returns the number of failures to
+// add (0 or 1); a build that failed is counted already.
 async function writeInstall(built) {
   if (failed || built.length !== TARGETS.launcher.length) {
     console.log("install: not written, a build failed: out/launcher/ is as it was");
@@ -274,19 +274,10 @@ async function writeInstall(built) {
   }
   const files = {};
   const copies = [];
-  // the files taken from another repository (the docs repo's impexp and broker) keep the notice they have there: none
-  const others = includes.launcher.filter((i) => path.relative(here, i.input).startsWith("..")).flatMap((i) => ["--no-banner", i.dest]);
   for (const { name, project } of installing) {
-    const stripped = path.join(work, `${name}.stripped.twinproj`);
-    const r = await run(process.execPath, [path.join(here, "tools", "pack-stripped.mjs"), project, stripped, "--drop-md", "--banner", path.join(here, "tools", "release-banner.txt"), ...others], here);
-    if (r.code !== 0) {
-      console.log(`install: not written: pack-stripped of ${name} exited ${r.code}: ${(r.stderr || r.stdout).trim().slice(0, 1500)}`);
-      return 1;
-    }
-    console.log(`${name}.stripped.twinproj: ${r.stdout.trim().replace(/^pack-stripped: /, "").replace(/; packed .*$/, "")}`);
-    copies.push([project, `${name}.twinproj`], [stripped, `${name}.stripped.twinproj`]);
-    // the stripped project again under its version's name (tblaunch-9.1.twinproj), to hand on as it is
-    if (name === "tblaunch") copies.push([stripped, `tblaunch-${now.version}.twinproj`]);
+    copies.push([project, `${name}.twinproj`]);
+    // the project again under its version's name (tblaunch-9.1.twinproj), to hand on as it is
+    if (name === "tblaunch") copies.push([project, `tblaunch-${now.version}.twinproj`]);
   }
   for (const r of built) copies.push([r.staged, path.basename(r.dest)]);
   mkdirSync(installDir, { recursive: true });

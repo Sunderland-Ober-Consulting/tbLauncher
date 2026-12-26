@@ -35,9 +35,7 @@
 
 ## Releasing
 
-- A release goes into `out/release-v<N>/`: the install's project under the names `tblaunch-<version>.twinproj` and
-  `tblaunch64-<version>.twinproj`, stripped by `tools/pack-stripped.mjs` (no `.md` but the changelog, the licences and the
-  usage text), each source file starting with the notice in `tools/release-banner.txt` (not the embedded packages' files,
-  others' work). It is checked to compile on win32 and win64 before the owner publishes it.
-- A pack made by `pack-stripped.mjs` from `src/launcher` lacks the build's PE settings in `Settings`: take the install's own.
-- Beside the release goes the uncut project, for the owner alone, never published.
+- A release goes into `out/release-v<N>/`: the install's own project, as it was built, under the names
+  `tblaunch-<version>.twinproj` and `tblaunch64-<version>.twinproj`. It is not stripped: the repository is public, so
+  the release carries the sources' comments and notes as they are (the owner, 2026-12-26; before, a comment-stripped
+  pack with a banner). It is checked to compile on win32 and win64 before the owner publishes it.

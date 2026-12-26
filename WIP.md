@@ -52,7 +52,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 | `bootstrap/` | the tblaunch pair a fresh checkout builds its first install with, and its `MANIFEST.md` |
 | `jobs/` | the job files every check, probe and install runs from ([topics/Lanes.md](topics/Lanes.md)) |
 | `experiments/`, `phase2/`, `phase3/`, `probe/`, `lanes-scratch/`, `linux/`, `spike/` | the scripts the job files run, and their fixtures, at the paths the private repository gave them |
-| `tools/` | the Node tools of the build, the install and the release: `pack-stripped.mjs`, `install-check.mjs`, `tb-control.mjs` (a client of the control channel), `check-jobs.mjs`, and their tests |
+| `tools/` | the Node tools of the build, the install and the release: `install-check.mjs`, `tb-control.mjs` (a client of the control channel), `check-jobs.mjs`, and their tests |
 | `tests/` | `codec` (tblaunch's JSON codec, run through twinBASIC), `rules`, `serve` (the checks of `tblaunch serve`) |
 | `projects/` | small twinBASIC projects the checks build |
 | `PROTOCOL-client.md`, `PROTOCOL-verified.md`, `REPORT.md` | the protocol as the IDE's code sends it, as captures confirmed it, and the transport ([topics/Protocol.md](topics/Protocol.md)) |
