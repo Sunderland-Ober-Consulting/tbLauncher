@@ -376,6 +376,8 @@ Module RelayEvents
                 If It.FromClient Then Exit Sub
                 If It.Kind = ckReply And It.Op = 0 Then
                     FsTree pid, tracked, It
+                ElseIf It.Kind = ckReply And It.Op = 8 Then
+                    SaveAnswered pid, It
                 ElseIf It.Kind = ckPush Then
                     RevLog pid, "fs push " & PushText(It)
                 End If
@@ -714,6 +716,29 @@ Module RelayEvents
             BuildLogRule.FeedLine Text
             If BuildLogRule.IsCrashLine(Text) Then RevLog Pid, "the compiler wrote a crash line"
         End If
+    End Sub
+
+    ' fs SaveProject's reply: code 1 when the compiler wrote the project, 2 with the Windows error when it could not
+    ' (PROTOCOL-verified.md, the fs section's Save line and "Scenario `savefail`"). With code 1 the command line's
+    ' project file is read at once, as it is on disk when the reply comes (plan/PLAN-ide-tree.md, "The work, in steps", 1).
+    Private Sub SaveAnswered(ByVal Pid As Long, ByVal It As CodecItem)
+        Dim file As String = HostOpts.Project
+        If It.Code <> 1 Or Len(file) = 0 Then
+            RevLog Pid, "fs SaveProject answered code " & CStr(It.Code)
+            Exit Sub
+        End If
+        Dim data() As Byte
+        Dim size As Long
+        Dim why As String
+        If Not PageInputs.ReadFileBytes(file, data, size, why) Then
+            RevLog Pid, "fs SaveProject answered code 1; the project file was not read (" & why & ")"
+            Exit Sub
+        End If
+        Dim json As String
+        Dim readable As String = "yes"
+        If Not Container.ReadSettings(file, json, why) Then readable = "no (" & why & ")"
+        RevLog Pid, "fs SaveProject answered code 1; the project file has " & CStr(size) & " bytes, fnv " & _
+            IIf(size > 0, PageInputs.Fnv1a(data), "none") & ", settings readable " & readable
     End Sub
 
     Private Sub BuildRequested(ByVal Pid As Long, ByVal Tracked As Boolean, ByVal It As CodecItem)

@@ -38,6 +38,26 @@ temporary file, the IDE opens that, and the tree gets the project back when the 
   of two at once writes one (PROTOCOL-verified.md, "14 ExportProject"). It is not used here.
 - `--no-update-recent-files` (version 42) is the page's own: it adds no project to the recent list.
 
+## Measured (2026-12-26, BETA 1064, `jobs/ide-tree-facts.job.json`)
+
+The job's run `20261226-202700-89724-31c1`, 7 of 7: five units (32 and 64 bits, idle and under `system-load`, one with a
+linked file), each six saves of `projects/serve1/src`, the first with nothing changed and each after it with an edit
+typed into `Sources/Helper.twin`. The probe is an `ev` line of the relay for fs `SaveProject`'s reply
+(`RelayEvents.SaveAnswered`), which reads the project file as the reply comes.
+- **The file is whole when code 1 comes**: 30 of 30 saves, idle and under load, had the same size and FNV-1a at the
+  reply as 1 s later, and their settings were readable each time. The script saw the reply 1 to 180 ms after it gave
+  Ctrl+S's command. So the export can run on the reply, with no wait and no watch on the file.
+- **A save with nothing changed changes nothing**: `tblaunch export` of round 0's save gave the tree back byte for byte
+  in all four plain units (`Settings` included), and so did the import's own file before any IDE. A tree kept with CRLF
+  round-trips exactly. (An LF tree is not measured: the decision on line endings, Decided 3, covers it.)
+- **A linked file is written to its target, and stays a link**: after the edits the target held the last one, and the
+  last save still had the link (its export wrote `.links`). So the IDE writes a linked file where it links to, outside
+  the tree. The write-back still writes the tree's copy from the export (export reads it from the target), since import
+  refuses a tree whose copy differs from the target (Impexp.ApplyLinks); that copy is a file the tree had, so it falls
+  under the rule for changed files. Not measured: whether the target too is whole at the
+  reply. (The linked unit's round-0 export differs in `Sources/Helper.twin` only because it was exported after the
+  edits, and export reads a link's text from its target as it is then.)
+
 ## Proposed
 
 **`tblaunch ide <folder>`** where `<folder>` holds `Settings`, as `compile` takes one.
@@ -101,10 +121,8 @@ changed), with the reason on standard error. It is given only when the run would
 
 ## The work, in steps
 
-1. **Measure first** (a job, `ide-tree-facts`): that the project file is whole on disk when `SaveProject`'s code 1 comes,
-   on a busy machine, `system-load` held; that a save with no change leaves every file of an impexp export unchanged
-   (the `Settings` file above all: the IDE may write it in another form); and what a save does to a linked file (written
-   to its target, or held in the project).
+1. **Measure first** (a job, `ide-tree-facts`): done, "Measured" above. Its probe, the `ev` line for `SaveProject`'s
+   reply, stays as the hook step 3 builds on.
 2. **`Sources/Ide/IdeTree.twin`**: the work folder, the lock, the import, the staged export and the write-back, on
    impexp's `ImportProject` and `ExportProject` unchanged (they are the documentation repository's code).
 3. **The hook in the relay's events** for `SaveProject` and `SaveProjectAs`, and the end in `IdeCmd`.
