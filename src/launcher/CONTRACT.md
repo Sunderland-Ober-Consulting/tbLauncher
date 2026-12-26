@@ -427,6 +427,7 @@ Named only; their output is not a contract.
 | `wsexit <project> ...` | starts the compiler, sends request 9 (Shutdown), prints the times; exit 0 if the compiler exited with 0 |
 | `errtest <main\|raise\|wndproc\|timer\|timer-bare\|compile>` | exercises the handling of an unhandled error in the named place |
 | `versiontest <thread name>...` | exercises the reading of a version from a compiler thread name |
+| `relayholdtest` | 58.1: checks the relay's reply hold (`Sources/Ide/Relay.twin`'s header) between a stand-in compiler and a stand-in page; prints `{"relayholdtest":"pass"\|"fail","steps","why"}` last. Starts no compiler. Exit 0 every step passed, 1 one did not, 2 an argument was given |
 | `rowordertest <file>` | version 20: the file is a JSON array of cases, each an array of rows; prints one line per case, `{"files","rows"}`: the file each row names (null for a row of another shape) and the rows in the order section 2.1 gives them. Starts no compiler. `phase2/row-order-check.mjs` compares it with the docs repo's own functions |
 
 ### 2.6 Shared harness settings and per-phase options

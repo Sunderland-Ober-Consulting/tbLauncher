@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 58.1 (contract 58), 2026-12-26
+
+### Added
+
+- The relay of `tblaunch ide` can hold a whole compiler message back from the page until it is released, while what
+  the compiler sends after it goes on; what it holds is dropped when the connection closes. Nothing asks it to yet:
+  it is there for the IDE automation library's compiler feed, and with nothing asking, every byte goes as in 58.0.
+- `relayholdtest`, a test aid that checks the hold with stand-ins for the page and the compiler.
+
 ## 58.0 (contract 58), 2026-12-26
 
 ### Added

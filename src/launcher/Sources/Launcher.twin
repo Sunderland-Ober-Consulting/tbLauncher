@@ -68,6 +68,8 @@ Module Launcher
                 code = WsCheck.CmdVersionTest(args)
             Case "rowordertest"
                 code = WsCheck.CmdRowOrderTest(args)
+            Case "relayholdtest"
+                code = RelayHoldCheck.CmdRelayHoldTest(args)
             Case "compile"
                 code = LaunchCmd.Run(args, VERB_COMPILE)
             Case "build"

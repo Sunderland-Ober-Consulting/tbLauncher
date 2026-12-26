@@ -28,6 +28,20 @@
 ' sent on, so that a frame can be changed: the ports now, later a script's reply taken out. A frame longer than HOLD_MAX
 ' streams through unheld.
 '
+' The reply hold (tblaunch 58.1; tbIDEAutomation's IaCompilerFeed: CanHold, FromCompiler's handle, Release). A client
+' set by RelaySetHold can keep a whole compiler message back from the page until it calls RelayRelease with the handle
+' its Hold function gave; only that message waits, and what the compiler sends after it goes on. With no client set,
+' every byte goes as before. MayHold(K, Channel) is asked at each data message's first frame; when it says no, the
+' message goes as it comes and Hold is not asked. A message in one frame is then given to Hold whole. A fragmented one
+' is collected, its frames kept from the page and its payload joined, and given to Hold at its last frame; control
+' frames (ping, pong, close) pass meanwhile; one Hold declines goes on at once, as the compiler sent it. A message
+' longer than HOLD_MAX, a masked frame and anything before the upgrade's end are never held: a collection that grows
+' past HOLD_MAX goes on as it is. Hold sees the bytes the page would get (the Initialize reply with the relay's ports).
+' A release goes at once, or, while the page is inside another message (between its fragments, or in a long frame
+' streaming through), as soon as that message's last frame has gone. When either end of a connection closes, what it
+' holds is dropped and the page never sees it; a collection not yet given to Hold goes on before the compiler's close,
+' as every byte did before. The --wire log writes every message when it came, held or not.
+'
 ' The compiler takes more than one client on a channel, but then sends root, fs and debugger pushes to the newest
 ' connection only, and each language push once per connection (section 17). So the relay opens no connection of
 ' its own.
@@ -153,6 +167,26 @@ Module Relay
         KOn As Boolean
         KOver As Boolean
         KLen As LongLong
+        ' compiler to page: the reply hold (the header says how)
+        COn As Boolean              ' a fragmented message is being collected for Hold
+        COp As Long                 ' its first frame's opcode
+        Cb() As Byte                ' its frames, as the compiler sent them
+        Cn As Long
+        CCap As Long
+        Cj() As Byte                ' its payload, joined
+        Cjn As Long
+        CjCap As Long
+        MidMsg As Boolean           ' the page has had a fragmented message's first frame and not its last
+        ReleasesDue As Long         ' releases of this connection's held messages waiting for MidMsg and SRem to clear
+    End Type
+
+    ' A compiler message the reply hold keeps from the page (RelaySetHold).
+    Private Type RlPark
+        Conn As Long
+        Handle As Long
+        Due As Long                 ' 0 held; else RelayRelease was called, the Due-th release: they go in that order
+        B() As Byte                 ' its frames, as the page will get them
+        N As Long
     End Type
 
     ' A folding request the fold hold keeps back (LangPump), and the highest version each connection has named of a file.
@@ -210,10 +244,57 @@ Module Relay
     Private evDepth As Long           ' EventsAfterSend running (more than 1: entered again from inside, a probe)
     Private evNested As Long
     Private evOuter As Long
+    ' the reply hold's client (RelaySetHold) and the messages held
+    Private holdSet As Boolean
+    Private mayHoldProc As RelayMayHoldProc
+    Private holdProc As RelayHoldProc
+    Private parks() As RlPark
+    Private parkCount As Long
+    Private releaseSeq As Long
+    Private inForward As Long         ' ForwardServer's sending is running (a release then waits for SendDue)
 
     ' ================================================================================
     ' The public surface
     ' ================================================================================
+
+    ' The reply hold's client (the header says how). K is the connection, Channel its channel (0 root, then the
+    ' Initialize reply's order). MayHold: whether Hold may keep a data message of this connection back, asked at the
+    ' message's first frame. Hold: the message's payload, whole and unmasked, at Payload(Offset) for Length bytes, valid
+    ' only during the call; it answers 0 to let the message go on, or a handle of its own (not 0, not one it holds
+    ' already) to keep it until RelayRelease. Neither may raise; one that does is taken as a no, and logged.
+    Public Delegate Function RelayMayHoldProc(ByVal K As Long, ByVal Channel As Long) As Boolean
+    Public Delegate Function RelayHoldProc(ByVal K As Long, ByVal Channel As Long, ByVal Opcode As Long, ByRef Payload() As Byte, ByVal Offset As Long, ByVal Length As Long) As Long
+
+    ' Sets the reply hold's client, before any connection opens, for the rest of the run.
+    Public Sub RelaySetHold(ByVal MayHold As RelayMayHoldProc, ByVal Hold As RelayHoldProc)
+        mayHoldProc = MayHold
+        holdProc = Hold
+        holdSet = True
+    End Sub
+
+    ' Lets the message held under Handle go to the page: True when it went, or goes once the message the page is inside
+    ' of has ended; False when no message is held under Handle (its connection closed, and it was dropped).
+    Public Function RelayRelease(ByVal Handle As Long) As Boolean
+        Dim i As Long
+        For i = 0 To parkCount - 1
+            If parks(i).Handle = Handle And parks(i).Due = 0 Then
+                Dim k As Long = parks(i).Conn
+                releaseSeq += 1
+                parks(i).Due = releaseSeq
+                conns(k).ReleasesDue += 1
+                ' a release asked from inside Hold, or while the page is inside another message, goes when SendDue
+                ' runs next: at the end of ForwardServer, or after that message's last frame
+                If inForward = 0 Then SendDue k, False
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    ' How many messages the reply hold keeps, on every connection.
+    Public Function RelayHeldCount() As Long
+        Return parkCount
+    End Function
 
     ' A relay in front of a compiler the page asked for: the port to hand the page, or 0 when the relay could not
     ' listen (the caller then hands the compiler's own port, and the page talks to the compiler directly). IsMain is
@@ -469,8 +550,9 @@ Module Relay
         conns(k).PageGone = True
         If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the page's end failed (" & Why & ")"
         ' what is held back goes before the close (TcpClose sends its queue first); a folding request still held has
-        ' no one to answer, and is dropped
+        ' no one to answer, and is dropped, as is what the reply hold keeps from the page
         LangFlush k
+        DropParks k, "the page's end closed"
         If Not conns(k).UpGone Then TcpClose conns(k).UpId
         Finish k
         Exit Sub
@@ -490,7 +572,10 @@ Module Relay
         conns(k).LStream = 0
         ForgetConn k
         If Len(Why) > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the compiler's end failed (" & Why & ")"
+        ' what the reply hold keeps never reaches the page; a message it was collecting goes on as it came
+        DropParks k, "the compiler's end closed"
         If Not conns(k).PageGone Then
+            If conns(k).COn Then SendCollected k, False
             ' a frame the compiler left unfinished goes on as it is, and the page sees the close after it
             If conns(k).Sn > 0 Then
                 TcpSend conns(k).PageId, conns(k).Sb, 0, conns(k).Sn
@@ -539,6 +624,7 @@ Module Relay
         End If
         RevConnClosed k
         ForgetConn k
+        DropParks k, "the connection ended"
         Dim blank As RlConn
         conns(k) = blank
     End Sub
@@ -1296,6 +1382,12 @@ Module Relay
         Dim copy() As Byte
         Dim r As Long
         Dim x As Long
+        ' with the reply hold: the batch's frames (where each starts, its header's length, its payload's; -1 a frame
+        ' too long to hold, streaming from there)
+        Dim frAt() As Long
+        Dim frHdr() As Long
+        Dim frLen() As Long
+        Dim frCount As Long
         n = conns(k).Sn
         If evDepth > 0 Then
             evNested += 1
@@ -1360,6 +1452,7 @@ Module Relay
             If plen > HOLD_MAX Then
                 ' too long to hold: it streams through from here, unread
                 If conns(k).Ev Then QueueEvent 2, conns(k).Sb(p), 0, plen
+                If holdSet Then NoteFrame frAt, frHdr, frLen, frCount, p, h, -1
                 take = n - p
                 If take > h + plen Then take = h + plen
                 conns(k).SRem = h + plen - take
@@ -1368,6 +1461,7 @@ Module Relay
                 If n - p < h + plen Then Exit Do
                 If Not masked Then InspectServer k, conns(k).Sb(p) And 15, p + h, CLng(plen)
                 If conns(k).Ev And Not masked Then QueueEvent 1, conns(k).Sb(p), p + h, plen
+                If holdSet Then NoteFrame frAt, frHdr, frLen, frCount, p, h, CLng(plen)
                 conns(k).Frames += 1
                 p += h + CLng(plen)
             End If
@@ -1387,8 +1481,12 @@ Module Relay
             WireData k, "S", conns(k).Sb, 0, p
         End If
         If patchCount > 0 Then ApplyPatches k
-        TcpSend conns(k).PageId, conns(k).Sb, 0, p
-        conns(k).BytesOut += p
+        If holdSet Then
+            SendHolding k, p, frAt, frHdr, frLen, frCount
+        Else
+            TcpSend conns(k).PageId, conns(k).Sb, 0, p
+            conns(k).BytesOut += p
+        End If
         ' the event model reads the frames where they are held, so before they are moved
         If evqCount > 0 Then EventsAfterSend k
         If p < n Then RtlMoveMemory VarPtr(conns(k).Sb(0)), VarPtr(conns(k).Sb(p)), n - p
@@ -1398,6 +1496,264 @@ Module Relay
             Erase conns(k).Sb
             conns(k).SCap = 0
         End If
+    End Sub
+
+    ' ================================================================================
+    ' Compiler to page: the reply hold (the header says how)
+    ' ================================================================================
+
+    ' One frame of the batch, for SendHolding: where it starts, its header's length, its payload's (-1 too long to hold).
+    Private Sub NoteFrame(ByRef FrAt() As Long, ByRef FrHdr() As Long, ByRef FrLen() As Long, ByRef FrCount As Long, ByVal At As Long, ByVal HLen As Long, ByVal PLen As Long)
+        If FrCount = 0 Then
+            ReDim FrAt(0 To 15)
+            ReDim FrHdr(0 To 15)
+            ReDim FrLen(0 To 15)
+        ElseIf FrCount > UBound(FrAt) Then
+            ReDim Preserve FrAt(0 To FrCount * 2 - 1)
+            ReDim Preserve FrHdr(0 To FrCount * 2 - 1)
+            ReDim Preserve FrLen(0 To FrCount * 2 - 1)
+        End If
+        FrAt(FrCount) = At
+        FrHdr(FrCount) = HLen
+        FrLen(FrCount) = PLen
+        FrCount += 1
+    End Sub
+
+    ' Sends the batch's first P bytes of connection K to the page, but for what the reply hold keeps: the frames that
+    ' NoteFrame listed are the places where a message may be held, collected or let go. Done: the batch's bytes up to
+    ' here have gone to the page, or are kept.
+    Private Sub SendHolding(ByVal k As Long, ByVal P As Long, ByRef FrAt() As Long, ByRef FrHdr() As Long, ByRef FrLen() As Long, ByVal FrCount As Long)
+        Dim f As Long
+        Dim at As Long
+        Dim h As Long
+        Dim L As Long
+        Dim op As Long
+        Dim fin As Boolean
+        Dim masked As Boolean
+        Dim hd As Long
+        Dim done As Long
+        inForward += 1
+        On Error GoTo Failed
+        For f = 0 To FrCount - 1
+            at = FrAt(f)
+            h = FrHdr(f)
+            L = FrLen(f)
+            op = conns(k).Sb(at) And 15
+            fin = (conns(k).Sb(at) And 128) <> 0
+            masked = (conns(k).Sb(at + 1) And 128) <> 0
+            If op >= 8 Then
+                ' a control frame passes, a collection or not
+            ElseIf L < 0 Then
+                ' too long to hold: a collection goes on before it, and it streams through
+                If conns(k).COn Then
+                    SendRange k, done, at
+                    SendCollected k, False
+                End If
+                NoteSent k, op, fin
+            ElseIf conns(k).COn And op = 0 And Not masked Then
+                ' the next frame of the message being collected
+                SendRange k, done, at
+                Append conns(k).Cb, conns(k).Cn, conns(k).CCap, conns(k).Sb, at, h + L
+                Append conns(k).Cj, conns(k).Cjn, conns(k).CjCap, conns(k).Sb, at + h, L
+                done = at + h + L
+                If conns(k).Cjn > HOLD_MAX Then
+                    ' too long to hold: what came goes on as it came, and the rest as it comes
+                    SendCollected k, fin
+                ElseIf fin Then
+                    hd = AskHold(k, conns(k).COp, conns(k).Cj, 0, conns(k).Cjn)
+                    If hd <> 0 Then
+                        Park k, hd, conns(k).Cb, 0, conns(k).Cn
+                        ClearCollected k
+                    Else
+                        SendCollected k, True
+                    End If
+                End If
+            Else
+                If conns(k).COn Then
+                    ' a frame that does not go on the message being collected: what was collected goes on first
+                    SendRange k, done, at
+                    SendCollected k, False
+                End If
+                If (op = 1 Or op = 2) And Not masked Then
+                    If AskMayHold(k) Then
+                        SendRange k, done, at
+                        If fin Then
+                            hd = AskHold(k, op, conns(k).Sb, at + h, L)
+                            If hd <> 0 Then
+                                Park k, hd, conns(k).Sb, at, h + L
+                                done = at + h + L
+                            End If
+                        Else
+                            conns(k).COn = True
+                            conns(k).COp = op
+                            Append conns(k).Cb, conns(k).Cn, conns(k).CCap, conns(k).Sb, at, h + L
+                            Append conns(k).Cj, conns(k).Cjn, conns(k).CjCap, conns(k).Sb, at + h, L
+                            done = at + h + L
+                        End If
+                    End If
+                End If
+                ' a frame not kept stays in the range that goes next
+                If done <= at Then NoteSent k, op, fin
+            End If
+            ' between two messages the page gets, a release that waited goes
+            If L >= 0 And conns(k).ReleasesDue > 0 And Not conns(k).MidMsg Then
+                SendRange k, done, at + h + L
+                SendDue k, True
+            End If
+        Next
+        SendRange k, done, P
+        inForward -= 1
+        SendDueAll
+        Exit Sub
+    Failed:
+        inForward -= 1
+        Err.Raise Err.Number, "Relay.SendHolding", Err.Description
+    End Sub
+
+    ' The batch's bytes of K from Done to UpTo go to the page.
+    Private Sub SendRange(ByVal k As Long, ByRef Done As Long, ByVal UpTo As Long)
+        If UpTo <= Done Then Exit Sub
+        TcpSend conns(k).PageId, conns(k).Sb, Done, UpTo - Done
+        conns(k).BytesOut += UpTo - Done
+        Done = UpTo
+    End Sub
+
+    ' A data frame goes to the page: whether the page is now inside a fragmented message.
+    Private Sub NoteSent(ByVal k As Long, ByVal Op As Long, ByVal Fin As Boolean)
+        If Op >= 8 Then Exit Sub
+        conns(k).MidMsg = Not Fin
+    End Sub
+
+    ' The message K was collecting goes to the page as the compiler sent it; Ended when its last frame is in it.
+    Private Sub SendCollected(ByVal k As Long, ByVal Ended As Boolean)
+        If conns(k).Cn > 0 And Not conns(k).PageGone Then
+            TcpSend conns(k).PageId, conns(k).Cb, 0, conns(k).Cn
+            conns(k).BytesOut += conns(k).Cn
+        End If
+        conns(k).MidMsg = Not Ended
+        ClearCollected k
+    End Sub
+
+    Private Sub ClearCollected(ByVal k As Long)
+        conns(k).COn = False
+        conns(k).COp = 0
+        conns(k).Cn = 0
+        conns(k).Cjn = 0
+        If conns(k).CCap > SHRINK_ABOVE Then
+            Erase conns(k).Cb
+            conns(k).CCap = 0
+        End If
+        If conns(k).CjCap > SHRINK_ABOVE Then
+            Erase conns(k).Cj
+            conns(k).CjCap = 0
+        End If
+    End Sub
+
+    Private Function AskMayHold(ByVal k As Long) As Boolean
+        On Error GoTo Failed
+        Dim h As RelayMayHoldProc = mayHoldProc
+        Return h(k, conns(k).Channel)
+    Failed:
+        HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the reply hold's MayHold failed (" & Err.Description & "): taken as no"
+        Return False
+    End Function
+
+    Private Function AskHold(ByVal k As Long, ByVal Op As Long, ByRef B() As Byte, ByVal Offset As Long, ByVal Length As Long) As Long
+        Dim hd As Long
+        Dim i As Long
+        On Error GoTo Failed
+        Dim h As RelayHoldProc = holdProc
+        hd = h(k, conns(k).Channel, Op, B, Offset, Length)
+        If hd = 0 Then Return 0
+        For i = 0 To parkCount - 1
+            If parks(i).Handle = hd Then
+                HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the reply hold answered handle " & hd & ", which it holds already: the message goes on"
+                Return 0
+            End If
+        Next
+        Return hd
+    Failed:
+        HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": the reply hold's Hold failed (" & Err.Description & "): the message goes on"
+        Return 0
+    End Function
+
+    ' Keeps Length bytes of B from At, a whole message of K, under handle Hd.
+    Private Sub Park(ByVal k As Long, ByVal Hd As Long, ByRef B() As Byte, ByVal At As Long, ByVal Length As Long)
+        If parkCount = 0 Then
+            ReDim parks(0 To 7)
+        ElseIf parkCount > UBound(parks) Then
+            ReDim Preserve parks(0 To parkCount * 2 - 1)
+        End If
+        parks(parkCount).Conn = k
+        parks(parkCount).Handle = Hd
+        parks(parkCount).Due = 0
+        parks(parkCount).N = Length
+        ReDim parks(parkCount).B(0 To Length - 1)
+        RtlMoveMemory VarPtr(parks(parkCount).B(0)), VarPtr(B(At)), Length
+        parkCount += 1
+        HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": a message held (handle " & Hd & ", " & Length & " bytes)"
+    End Sub
+
+    Private Sub RemovePark(ByVal i As Long)
+        Dim j As Long
+        For j = i To parkCount - 2
+            parks(j) = parks(j + 1)
+        Next
+        parkCount -= 1
+        Dim blank As RlPark
+        parks(parkCount) = blank
+    End Sub
+
+    ' The releases of K that wait go to the page, in the order RelayRelease was called, unless the page is inside another
+    ' message: between its fragments, or (unless InBatch, at a frame's end within a batch) in a long frame streaming.
+    Private Sub SendDue(ByVal k As Long, ByVal InBatch As Boolean)
+        Dim i As Long
+        Dim best As Long
+        If conns(k).ReleasesDue <= 0 Then Exit Sub
+        If conns(k).PageGone Or conns(k).MidMsg Then Exit Sub
+        If conns(k).SRem > 0 And Not InBatch Then Exit Sub
+        Do
+            best = -1
+            For i = 0 To parkCount - 1
+                If parks(i).Conn = k And parks(i).Due > 0 Then
+                    If best < 0 Then
+                        best = i
+                    ElseIf parks(i).Due < parks(best).Due Then
+                        best = i
+                    End If
+                End If
+            Next
+            If best < 0 Then Exit Do
+            TcpSend conns(k).PageId, parks(best).B, 0, parks(best).N
+            conns(k).BytesOut += parks(best).N
+            HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": a held message let go (handle " & parks(best).Handle & ", " & parks(best).N & " bytes)"
+            RemovePark best
+        Loop
+        conns(k).ReleasesDue = 0
+    End Sub
+
+    Private Sub SendDueAll()
+        Dim k As Long
+        For k = 0 To connCount - 1
+            If conns(k).InUse And conns(k).ReleasesDue > 0 Then SendDue k, False
+        Next
+    End Sub
+
+    ' What K holds is dropped: the page never gets it.
+    Private Sub DropParks(ByVal k As Long, ByVal Why As String)
+        Dim i As Long
+        Dim n As Long
+        i = 0
+        Do While i < parkCount
+            If parks(i).Conn = k Then
+                RemovePark i
+                n += 1
+            Else
+                i += 1
+            End If
+        Loop
+        conns(k).ReleasesDue = 0
+        If n > 0 Then HostOpts.LogLine "  relay: " & ChanName(conns(k).Channel) & " connection " & k & ": " & n & " held message(s) dropped (" & Why & ")"
     End Sub
 
     Private Sub QueueEvent(ByVal Kind As Long, ByVal B0 As Long, ByVal At As Long, ByVal Length As LongLong)

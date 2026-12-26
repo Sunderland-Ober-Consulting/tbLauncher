@@ -2639,3 +2639,48 @@ and the new. `tblaunch decode` still has no beta (CONTRACT.md 2.9), so it reads 
 add-in says `0.15.1064`. In `designers`, a `.prb` file's context menu on 1064 has **File storage** where the lane expects **Add**; the
 four failures after it come from that menu (no "Probe Other" in it, and the open menu's overlay covering the next button). Both lanes are
 the docs session's (`tbdocs-12`). The cases that passed before them sent 45 with each of its eight events.
+
+## The reply hold: a compiler message kept from the page until it is released (2026-12-26, tblaunch 58.1)
+
+At the owner's word ("start the relay's per-connection hold queue"). It is what tbIDEAutomation's `IaCompilerFeed` (0.4.0, `IaCompiler.twin`'s
+header) needs from the relay: `CanHold`, `FromCompiler`'s handle, `Release`. Until 58.0 the relay held a compiler frame only until it was whole,
+and sent each connection's frames in order. The two decisions were the owner's: it is driven and checked by a test verb, not a `--control` op, so
+there is no contract change; and a fragmented message is collected only while a hold may take it. **Nothing in tblaunch sets a client yet**, so
+`tblaunch ide` sends every byte as 58.0 did: `ForwardServer`'s one `TcpSend` of the batch is unchanged when `holdSet` is false.
+
+**The design** (`Relay.twin`, the header's "The reply hold"; `RelaySetHold`, `RelayRelease`, `RelayHeldCount`; `SendHolding` and the procedures
+after it):
+- The client is two functions. `MayHold(K, Channel)` is asked at each data message's first frame, so that a fragmented message is collected only
+  when it may be held. `Hold(K, Channel, Opcode, Payload, Offset, Length)` gets the message whole and unmasked, and answers 0 or a handle of its
+  own. The library's link has no `MayHold` yet: its feed asks the transport `CanHold(channel)`, and the transport has no way to ask the link
+  whether a hold is armed. That was put to the tbIDEAutomation session.
+- `ForwardServer` notes each frame of a batch as it scans it (`NoteFrame`), and with a client set, `SendHolding` walks those frames after the
+  wire log and the Initialize patch, so Hold sees what the page would get. A frame that is not kept stays in the range that goes next. A kept one
+  splits the batch around it, and its bytes go into the hold list (`RlPark`).
+- A fragmented message is collected frame by frame: its frames as they came in `Cb`, its payload joined in `Cj`, across batches. Control frames
+  pass meanwhile. At its last frame Hold is asked. A message Hold declines goes on as it came. So does a collection that passes `HOLD_MAX`, meets
+  a frame too long to hold or a frame that is not its continuation, or is open when the compiler's end closes.
+- **A release never splits another message.** A release that comes while the page is between a fragmented message's frames (`MidMsg`), or inside
+  a long frame streaming through (`SRem`), waits, and goes at that message's end. So does a release asked from inside `Hold`, which goes once the
+  batch has been sent (`inForward`). Releases that wait go in the order `RelayRelease` was called.
+- When either end closes, what the connection holds is dropped (`DropParks`): from `PageClose`, `UpClose` and `Finish`, and each drop is a log
+  line. `RelayRelease` then answers false.
+- Not counted by `RelayUnread`: the bytes of a collection have reached the relay whole. The event model gets every message when it comes, held or
+  not, as the library's header says.
+
+**Checked** (`jobs/relay-hold.job.json`: `build`, then `tblaunch relayholdtest` on 32 and 64 bits, `20261226-221903-63604-e20b`): 13 of 13
+steps on each. The verb (`Sources/Ide/RelayHoldCheck.twin`) runs the relay itself between a stand-in compiler and a stand-in page on one root
+connection, and its header lists the steps: messages pass with nothing armed; the middle of three messages in one write is held and comes on
+release; a fragmented message is held whole across two writes while a ping passes; a declined one comes as it was sent; a release while the page
+is inside another fragmented message waits for its last frame; and a close drops what is held, after which `RelayRelease` answers false. Each
+step goes on only when the page has exactly the bytes it should have. The order is checked, and no "nothing came for N ms" wait is used.
+
+**The relay with no client is unchanged:** the fold-hold lanes on the same build (`20261226-221934-36076-ef78`, BETA 1064) gave what 58.0 gave.
+The request sent first was answered with its ranges 8 of 8, and every completion sent with its edit got the new text's list, 20 of 20, on 32
+and 64 bits. Both lanes assert the compiler's fault, so through tblaunch they fail, as they should (the fold hold's section above).
+
+**The landing job** (`20261226-222341-11724-97e8`): 23 of 28. Two failures were the verb's: `usage-check` wants `relayholdtest --help` to
+print its usage, as every verb's does, and it refused the argument; it prints it now. `handshake` wanted its stand-in, as before. `r5-check`'s
+`freeze-compile` had the right exit and rule (3, R5) but a compile phase of 3142 ms against its 2500 ms limit, where the day's earlier runs took
+1006 to 1258 ms. `compile` never goes through the relay. Rerun on a build with the `--help` fix (`20261226-222739-47572-c779`): `usage-check`
+and `r5-check`, 32 and 64 bits, 4 of 4. `relay-hold` on that build (`20261226-222840-76672-1209`): 13 of 13 steps on each.

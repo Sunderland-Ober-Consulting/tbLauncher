@@ -1,0 +1,383 @@
+' tblaunch relayholdtest: checks the relay's reply hold (Relay.twin's header, "The reply hold") with no IDE and no
+' compiler. A test aid, named only (CONTRACT.md section 2.5).
+'
+' It runs the relay itself between a stand-in compiler (a listener of its own, which answers the upgrade and then
+' sends frames the steps below script) and a stand-in page (a connection to the relay's root port), on one root
+' connection, and sets the relay's reply hold to its own MayHold and Hold: MayHold answers what the step says, and
+' Hold keeps a message whose id (its first four bytes) a step has armed. Each step sends what it sends and adds to
+' what the page should have got, in order; the next step starts when the page has that many bytes, and the page must
+' then have exactly them. The page's whole stream is compared at the end, when the compiler's close has reached it.
+'
+'   1  nothing may be held: two messages pass as they came
+'   2  the middle one of three messages, sent in one write, is held; the other two pass
+'   3  its release: it comes now
+'   4  a fragmented message whose id is armed, its first frame and a ping in one write: the ping passes
+'   5  its last frame and a message: the message passes, the fragmented one is held whole
+'   6  its release: both its frames come, as the compiler sent them
+'   7  a fragmented message nothing has armed, its first frame and a ping: the ping passes, the frame is collected
+'   8  its last frame and a message: Hold declines it, and its frames come before the message
+'   9  a message held, a message after it passes
+'  10  MayHold says no: a fragmented message's first frame passes as it comes
+'  11  the held message is released while the page is inside that message: it waits, and comes after its last frame
+'  12  a message held, a message after it passes
+'  13  the compiler closes: the page sees the close and never the held message, which RelayRelease no longer knows
+'
+' Exit 0 when every step passed, 1 when one did not, or when the check did not end within LIMIT_MS. The last line of
+' standard output is {"relayholdtest":"pass"|"fail","steps":<n passed>,"why":...}; the relay's log lines come before it.
+Module RelayHoldCheck
+
+    Private Const LIMIT_MS As Long = 10000
+    Private Const LAST_STEP As Long = 13
+
+    Private compLis As Long
+    Private compId As Long
+    Private pageId As Long
+    Private relayPort As Long
+    Private compHead() As Byte          ' the upgrade request the compiler got, until its end
+    Private compHeadN As Long
+    Private compHeadCap As Long
+    Private compUpgraded As Boolean
+    Private pageBuf() As Byte           ' what the page got, the 101 reply included
+    Private pageN As Long
+    Private pageCap As Long
+    Private pageHead As Long            ' where the 101 reply ends in pageBuf, -1 until it has
+    Private pageClosed As Boolean
+    Private expect() As Byte            ' the frames the page should have got, in order
+    Private expN As Long
+    Private expCap As Long
+    Private stepNo As Long              ' the step whose bytes the page waits for
+    Private passed As Long
+    Private failure As String
+    Private finished As Boolean
+    ' the stand-in hold
+    Private collect As Boolean          ' MayHold's answer
+    Private armed(0 To 63) As Boolean   ' by message id: Hold keeps the next message with it
+    Private handleOf(0 To 63) As Long   ' by message id: the handle Hold gave it
+    Private nextHandle As Long
+
+    Public Function CmdRelayHoldTest(ByRef Args() As String) As Long
+        Dim why As String
+        If UBound(Args) >= 2 Then
+            If Args(2) = "--help" Or Args(2) = "-h" Then
+                Out Launcher.Usage(Args(1))
+                Return 0
+            End If
+        End If
+        If UBound(Args) > 1 Then
+            ErrOut "tblaunch: relayholdtest takes no arguments"
+            Return 2
+        End If
+        pageHead = -1
+        nextHandle = 100
+        Relay.RelaySetHold AddressOf TMayHold, AddressOf THold
+        Dim compPort As Long
+        compLis = TcpListen(0, AddressOf CompAccept, AddressOf CompData, AddressOf CompClose, compPort, why)
+        If compLis = 0 Then Return Report("the stand-in compiler could not listen (" & why & ")")
+        relayPort = Relay.RelayStart(compPort, GetCurrentProcessId(), "{00000000-0000-0000-0000-000000000000}", False)
+        If relayPort = 0 Then Return Report("the relay did not start")
+        pageId = TcpConnect("127.0.0.1", relayPort, AddressOf PageOpen, AddressOf PageData, AddressOf PageClose, why)
+        If pageId = 0 Then Return Report("the stand-in page could not connect (" & why & ")")
+        If Not WebSocket.Run(LIMIT_MS) Then
+            If Len(failure) = 0 Then failure = "the check did not end within " & LIMIT_MS & " ms, at step " & stepNo
+        End If
+        Relay.RelayEnd GetCurrentProcessId()
+        Return Report(failure)
+    End Function
+
+    Private Function Report(ByVal Why As String) As Long
+        If Len(Why) = 0 And passed = LAST_STEP Then
+            Out "{""relayholdtest"":""pass"",""steps"":" & passed & "}"
+            Return 0
+        End If
+        If Len(Why) = 0 Then Why = "it ended after step " & passed
+        Out "{""relayholdtest"":""fail"",""steps"":" & passed & ",""why"":" & Fmt.JsonQuote(Why) & "}"
+        Return 1
+    End Function
+
+    Private Sub Fail(ByVal Why As String)
+        If Len(failure) = 0 Then failure = "step " & stepNo & ": " & Why
+        Finish
+    End Sub
+
+    Private Sub Finish()
+        If finished Then Exit Sub
+        finished = True
+        If compId <> 0 Then TcpClose compId
+        If pageId <> 0 Then TcpClose pageId
+        WebSocket.StopLoop
+    End Sub
+
+    ' ---- the frames --------------------------------------------------------------------
+
+    ' A message's payload: its id (i32), a code of 0 (i32), and Text.
+    Private Function Payload(ByVal Id As Long, ByVal Text As String) As Byte()
+        Dim t() As Byte = StrConv(Text, vbFromUnicode)
+        Dim n As Long = 8 + Len(Text)
+        Dim b() As Byte
+        ReDim b(0 To n - 1)
+        b(0) = Id And 255
+        b(1) = (Id \ 256) And 255
+        If Len(Text) > 0 Then RtlMoveMemory VarPtr(b(8)), VarPtr(t(0)), Len(Text)
+        Return b
+    End Function
+
+    ' An unmasked frame, as a compiler sends it (a payload under 126 bytes).
+    Private Function Frame(ByVal Op As Long, ByVal Fin As Boolean, ByRef P() As Byte) As Byte()
+        Dim n As Long = UBound(P) - LBound(P) + 1
+        Dim b() As Byte
+        ReDim b(0 To n + 1)
+        b(0) = Op Or IIf(Fin, 128, 0)
+        b(1) = n
+        If n > 0 Then RtlMoveMemory VarPtr(b(2)), VarPtr(P(LBound(P))), n
+        Return b
+    End Function
+
+    Private Function Whole(ByVal Id As Long) As Byte()
+        Return Frame(2, True, Payload(Id, "whole " & Id))
+    End Function
+
+    Private Function First(ByVal Id As Long) As Byte()
+        Return Frame(2, False, Payload(Id, "first part of " & Id))
+    End Function
+
+    Private Function Last(ByVal Id As Long) As Byte()
+        Dim t() As Byte = StrConv("last part of " & Id, vbFromUnicode)
+        Return Frame(0, True, t)
+    End Function
+
+    Private Function Ping() As Byte()
+        Dim t() As Byte = StrConv("ping", vbFromUnicode)
+        Return Frame(9, True, t)
+    End Function
+
+    Private Sub AddTo(ByRef Buf() As Byte, ByRef N As Long, ByRef Cap As Long, ByRef B() As Byte)
+        Dim L As Long = UBound(B) - LBound(B) + 1
+        If L <= 0 Then Exit Sub
+        If N + L > Cap Then
+            Cap = (N + L) * 2
+            If Cap < 4096 Then Cap = 4096
+            ReDim Preserve Buf(0 To Cap - 1)
+        End If
+        RtlMoveMemory VarPtr(Buf(N)), VarPtr(B(LBound(B))), L
+        N += L
+    End Sub
+
+    ' ---- the steps ---------------------------------------------------------------------
+
+    Private sendBuf() As Byte
+    Private sendN As Long
+    Private sendCap As Long
+
+    ' The compiler sends B, in the step's one write.
+    Private Sub Sends(ByRef B() As Byte)
+        AddTo sendBuf, sendN, sendCap, B
+    End Sub
+
+    ' The page should get B, after what it should have got already.
+    Private Sub Gets(ByRef B() As Byte)
+        AddTo expect, expN, expCap, B
+    End Sub
+
+    Private Sub Released(ByVal Id As Long, ByVal Want As Boolean)
+        Dim got As Boolean = Relay.RelayRelease(handleOf(Id))
+        If got <> Want Then Fail "RelayRelease of message " & Id & " answered " & got & ", not " & Want
+    End Sub
+
+    Private Sub Arm(ByVal Id As Long)
+        armed(Id) = True
+    End Sub
+
+    ' Starts step N: what the compiler sends goes in one write, after what the step itself does.
+    Private Sub StartStep(ByVal N As Long)
+        stepNo = N
+        sendN = 0
+        Select Case N
+            Case 1
+                collect = False
+                Sends Whole(1): Sends Whole(2)
+                Gets Whole(1): Gets Whole(2)
+            Case 2
+                collect = True
+                Arm 4
+                Sends Whole(3): Sends Whole(4): Sends Whole(5)
+                Gets Whole(3): Gets Whole(5)
+            Case 3
+                If Relay.RelayHeldCount() <> 1 Then Fail "the relay holds " & Relay.RelayHeldCount() & " messages, not 1"
+                Gets Whole(4)
+                Released 4, True
+            Case 4
+                Arm 6
+                Sends First(6): Sends Ping()
+                Gets Ping()
+            Case 5
+                Sends Last(6): Sends Whole(7)
+                Gets Whole(7)
+            Case 6
+                Gets First(6): Gets Last(6)
+                Released 6, True
+            Case 7
+                Sends First(8): Sends Ping()
+                Gets Ping()
+            Case 8
+                Sends Last(8): Sends Whole(9)
+                Gets First(8): Gets Last(8): Gets Whole(9)
+            Case 9
+                Arm 10
+                Sends Whole(10): Sends Whole(12)
+                Gets Whole(12)
+            Case 10
+                collect = False
+                Sends First(11)
+                Gets First(11)
+            Case 11
+                ' the page is inside message 11: the release waits for its last frame
+                Released 10, True
+                If Relay.RelayHeldCount() <> 1 Then Fail "a release inside another message went at once (the relay holds " & Relay.RelayHeldCount() & ")"
+                Sends Last(11)
+                Gets Last(11): Gets Whole(10)
+            Case 12
+                collect = True
+                Arm 13
+                Sends Whole(13): Sends Whole(14)
+                Gets Whole(14)
+            Case 13
+                ' the compiler closes: the page gets nothing more, and the close
+                If Relay.RelayHeldCount() <> 1 Then Fail "the relay holds " & Relay.RelayHeldCount() & " messages, not 1"
+                TcpClose compId
+                compId = 0
+        End Select
+        If finished Then Exit Sub
+        If sendN > 0 Then TcpSend compId, sendBuf, 0, sendN
+        CheckPage
+    End Sub
+
+    ' The page's bytes: once it has every byte the step waits for, and no more, the next step starts.
+    Private Sub CheckPage()
+        If finished Or pageHead < 0 Or stepNo = 0 Then Exit Sub
+        Dim got As Long = pageN - pageHead
+        If stepNo = LAST_STEP Then
+            If Not pageClosed Then Exit Sub
+            If Not SameAsExpected(got) Then Exit Sub
+            If Relay.RelayHeldCount() <> 0 Then
+                Fail "after the close the relay still holds " & Relay.RelayHeldCount() & " messages"
+                Exit Sub
+            End If
+            Released 13, False
+            If finished Then Exit Sub
+            passed = LAST_STEP
+            Finish
+            Exit Sub
+        End If
+        If pageClosed Then
+            Fail "the page's end closed"
+            Exit Sub
+        End If
+        If got < expN Then Exit Sub
+        If Not SameAsExpected(got) Then Exit Sub
+        passed = stepNo
+        StartStep stepNo + 1
+    End Sub
+
+    Private Function SameAsExpected(ByVal Got As Long) As Boolean
+        Dim i As Long
+        If Got <> expN Then
+            Fail "the page got " & Got & " bytes, not " & expN
+            Return False
+        End If
+        For i = 0 To expN - 1
+            If pageBuf(pageHead + i) <> expect(i) Then
+                Fail "the page's byte " & i & " is " & pageBuf(pageHead + i) & ", not " & expect(i)
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' ---- the stand-in hold -------------------------------------------------------------
+
+    Private Function TMayHold(ByVal K As Long, ByVal Channel As Long) As Boolean
+        Return collect
+    End Function
+
+    Private Function THold(ByVal K As Long, ByVal Channel As Long, ByVal Opcode As Long, ByRef P() As Byte, ByVal Offset As Long, ByVal Length As Long) As Long
+        If Length < 4 Then Return 0
+        Dim id As Long = P(Offset) + 256& * P(Offset + 1)
+        If id < 0 Or id > 63 Then Return 0
+        If Not armed(id) Then Return 0
+        armed(id) = False
+        nextHandle += 1
+        handleOf(id) = nextHandle
+        Return nextHandle
+    End Function
+
+    ' ---- the stand-in compiler ---------------------------------------------------------
+
+    Private Sub CompAccept(ByVal ListenerId As Long, ByVal Id As Long)
+        If compId <> 0 Then
+            TcpClose Id
+            Exit Sub
+        End If
+        compId = Id
+    End Sub
+
+    Private Sub CompData(ByVal Id As Long, ByRef Data() As Byte, ByVal Length As Long)
+        If Id <> compId Or compUpgraded Then Exit Sub
+        Dim d() As Byte
+        ReDim d(0 To Length - 1)
+        RtlMoveMemory VarPtr(d(0)), VarPtr(Data(0)), Length
+        AddTo compHead, compHeadN, compHeadCap, d
+        If Not EndsHead(compHead, compHeadN) Then Exit Sub
+        compUpgraded = True
+        Dim reply() As Byte = StrConv("HTTP/1.1 101 Switching Protocols" & vbCrLf & "Upgrade: websocket" & vbCrLf & "Connection: Upgrade" & vbCrLf & vbCrLf, vbFromUnicode)
+        TcpSend compId, reply, 0, UBound(reply) + 1
+    End Sub
+
+    Private Sub CompClose(ByVal Id As Long, ByVal Why As String)
+        If Id = compId Then compId = 0
+    End Sub
+
+    ' Whether the first N bytes of B hold an HTTP head's end (CR LF CR LF).
+    Private Function EndsHead(ByRef B() As Byte, ByVal N As Long) As Boolean
+        Return HeadEnd(B, N) >= 0
+    End Function
+
+    Private Function HeadEnd(ByRef B() As Byte, ByVal N As Long) As Long
+        Dim i As Long
+        For i = 3 To N - 1
+            If B(i) = 10 And B(i - 1) = 13 And B(i - 2) = 10 And B(i - 3) = 13 Then Return i + 1
+        Next
+        Return -1
+    End Function
+
+    ' ---- the stand-in page -------------------------------------------------------------
+
+    Private Sub PageOpen(ByVal Id As Long)
+        Dim req() As Byte = StrConv("GET / HTTP/1.1" & vbCrLf & "Host: 127.0.0.1:" & relayPort & vbCrLf & "Upgrade: websocket" & vbCrLf & "Connection: Upgrade" & vbCrLf & "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" & vbCrLf & "Sec-WebSocket-Version: 13" & vbCrLf & vbCrLf, vbFromUnicode)
+        TcpSend Id, req, 0, UBound(req) + 1
+    End Sub
+
+    Private Sub PageData(ByVal Id As Long, ByRef Data() As Byte, ByVal Length As Long)
+        If Id <> pageId Then Exit Sub
+        Dim d() As Byte
+        ReDim d(0 To Length - 1)
+        RtlMoveMemory VarPtr(d(0)), VarPtr(Data(0)), Length
+        AddTo pageBuf, pageN, pageCap, d
+        If pageHead < 0 Then
+            pageHead = HeadEnd(pageBuf, pageN)
+            If pageHead < 0 Then Exit Sub
+            ' the upgrade is through: the steps start
+            StartStep 1
+            Exit Sub
+        End If
+        CheckPage
+    End Sub
+
+    Private Sub PageClose(ByVal Id As Long, ByVal Why As String)
+        If Id <> pageId Then Exit Sub
+        pageId = 0
+        pageClosed = True
+        If finished Then Exit Sub
+        CheckPage
+        If Not finished Then Fail "the page's end closed before the last step (" & Why & ")"
+    End Sub
+End Module

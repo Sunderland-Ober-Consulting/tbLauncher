@@ -37,6 +37,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
   `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` passed 13 of 13 on 58.0; `jobs/ide-tree-facts.job.json` holds
   the measurements it rests on.
+- **58.1, not installed or committed: the relay's reply hold** (`Relay.twin`'s header, "The reply hold"; NOTES.md, "The reply hold").
+  It keeps a whole compiler message from the page until it is released. Nothing sets a client yet, so `ide` sends every byte as in 58.0.
+  `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`, 13 of 13 on 32 and 64 bits), and `landing` passed apart from
+  `handshake`. The tbIDEAutomation session was asked for a link-side `MayHold(conn)`, so that the relay collects a fragmented message
+  only while a hold is armed.
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.0`** (`6015c69`); the job files declare its

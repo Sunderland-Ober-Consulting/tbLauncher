@@ -88,6 +88,8 @@ Test and diagnostic aids:
   checks the reading of a version from a compiler thread's name
 - rowordertest <file>
   checks the order of the rows of files that share a base name
+- relayholdtest
+  checks the relay's hold of a compiler message, with stand-ins for the page and the compiler
 
 An error nothing handles ends the run with exit 2 and its message on standard error, never in a box. CONTRACT.md,
 beside tblaunch's sources, describes every verb, option, exit code and --json field.
@@ -666,6 +668,18 @@ usage: tblaunch rowordertest <file>
 A test aid: the file is a JSON array of cases, each an array of diagnostic rows. Prints one line per case,
 {"files":[...],"rows":[...]}: the file each row names (null for a row of another shape) and the rows as compile
 lists them, files of one base name in the order of their full names (contract version 20).
+
+## relayholdtest
+
+```
+usage: tblaunch relayholdtest
+```
+
+A test aid (58.1): runs the relay that tblaunch ide puts between the IDE page and its compilers, between a stand-in
+compiler and a stand-in page of its own, and checks that it holds a compiler message whole until it is released,
+lets the rest go on meanwhile, and drops what it holds when the compiler's end closes. Starts no compiler and opens no
+window. The last line is {"relayholdtest":"pass"|"fail","steps":<n>,"why":...}; exit 0 when every step passed, 1
+when one did not.
 
 ## --version
 
