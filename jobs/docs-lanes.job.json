@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "docs-lanes",
   "version": "0.10",
   "params": { "beta": "1064", "ide": ".", "addin": ".", "times": "1", "exe": "" },

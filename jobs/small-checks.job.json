@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "small-checks",
   "version": "0.10",
   "params": { "beta": "1064", "tblaunch": "out\\launcher\\tblaunch.exe", "only": "Reference/Data-Types/", "ids": "(?<!Single\\.md#1)$", "rounds": "9" },

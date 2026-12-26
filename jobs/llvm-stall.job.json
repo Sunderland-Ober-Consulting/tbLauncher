@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "llvm-stall",
   "version": "0.11",
   "params": { "beta": "1064", "rounds": "2", "first": "4", "project": "", "arch": "win32", "out": "out\\llvm-stall" },

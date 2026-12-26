@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "compile-spin",
   "version": "0.10",
   "params": { "beta": "1064", "runs": "8", "timeout": "8", "out": "out\\r61a\\spin" },

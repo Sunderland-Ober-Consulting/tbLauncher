@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "settle-probe",
   "version": "0.10",
   "params": { "beta": "1064", "runs": "40", "out": "out\\r58a\\full" },

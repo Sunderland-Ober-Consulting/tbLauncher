@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "llvm-progress",
   "version": "0.11",
   "params": { "beta": "1064", "runs": "20", "out": "out\\r7" },

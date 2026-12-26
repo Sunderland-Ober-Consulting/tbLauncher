@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "control-pipe",
   "version": "0.10",
   "params": {"beta":"1064","tblaunch":"out\\launcher\\tblaunch.exe"},

@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "fold-hold",
   "version": "0.11",
   "params": {"beta":"1064","suite":"ide","only":"^(folding-before-breakpoint|completion-before-edit)$","wire":"","docs":""},

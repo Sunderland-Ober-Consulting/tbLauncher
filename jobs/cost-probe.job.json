@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "cost-probe",
   "version": "0.11",
   "params": { "beta": "1064", "out": "out/cost-probe", "rounds": "200", "events": "docs" },

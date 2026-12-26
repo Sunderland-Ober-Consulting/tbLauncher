@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "control-lanes",
   "version": "0.10",
   "params": {"beta":"1064","dir":"out\\launcher","suite":"ide","only":"^watches$","wire":"","docs":""},

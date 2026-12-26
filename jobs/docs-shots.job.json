@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "docs-shots",
   "version": "0.19",
   "params": { "only": ".", "stage": null, "docs": null, "nodeopts": "", "timeout": "" },

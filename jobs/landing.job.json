@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "tblaunch-landing",
   "version": "0.10",
   "params": { "beta": "1064" },

@@ -102,7 +102,7 @@ for (const m of MODES) {
 }
 const all = processes.map((p) => p.name);
 const job = {
-  project: "launcher-re",
+  project: "tbLauncher",
   job: "run-expect",
   version: "0.10",
   // llvmBatch: the LLVM loops' batch size. Each iteration of a loop finds the first death of each batch, so a batch with

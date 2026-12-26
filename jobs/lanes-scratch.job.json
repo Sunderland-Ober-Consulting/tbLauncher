@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "lanes-scratch",
   "version": "0.10",
   "params": { "beta": "1064", "suite": "typing" },

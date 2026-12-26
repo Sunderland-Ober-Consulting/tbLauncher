@@ -1,5 +1,5 @@
 {
-  "project": "launcher-re",
+  "project": "tbLauncher",
   "job": "icon-raster",
   "version": "0.25",
   "params": {"beta":"1064","out":"out/icon-raster","tblaunch":"{root}\\..\\out\\launcher\\tblaunch.exe"},
