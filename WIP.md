@@ -49,6 +49,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 | `src/launcher/` | tblaunch: `Sources/`, `Settings`, `tBLaunch.json`, the embedded `Packages/`, `Resources/`, and `CONTRACT.md`, `CHANGELOG.md`, `NOTES.md`, `LICENCE.md` |
 | `src/shared/` | sources tblaunch shares with other twinBASIC projects (`Win32.twin`, `DllVersion.twin`) |
 | `build.mjs` | builds tblaunch with tblaunch itself ([topics/Building.md](topics/Building.md)) |
+| `bootstrap/` | the tblaunch pair a fresh checkout builds its first install with, and its `MANIFEST.md` |
 | `jobs/` | the job files every check, probe and install runs from ([topics/Lanes.md](topics/Lanes.md)) |
 | `experiments/`, `phase2/`, `phase3/`, `probe/`, `lanes-scratch/`, `linux/`, `spike/` | the scripts the job files run, and their fixtures, at the paths the private repository gave them |
 | `tools/` | the Node tools of the build, the install and the release: `pack-stripped.mjs`, `install-check.mjs`, `tb-control.mjs` (a client of the control channel), `check-jobs.mjs`, and their tests |
@@ -65,7 +66,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **Never print, write or commit a twinBASIC licence key.** A capture of the IDE's traffic holds one, so no capture is
   committed here; tblaunch's own `--wire` capture masks it, and still stays out.
 - No twinBASIC binary (the IDE's, the compiler's, their DLLs) and nothing decompiled from one. The twinBASIC packages
-  embedded in `src/launcher/Packages/` are those tblaunch's published releases carry.
+  embedded in `src/launcher/Packages/` are those tblaunch's published releases carry. The one program committed is
+  tblaunch's own bootstrap pair (`bootstrap/`, [topics/Building.md](topics/Building.md)).
 
 **The machine and time**
 - **"This machine won't ever be quiet. We have to make our code work on a busy machine."** (the owner). No check is judged

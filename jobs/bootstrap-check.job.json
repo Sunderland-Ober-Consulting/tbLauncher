@@ -1,0 +1,35 @@
+{
+  "project": "tbLauncher",
+  "job": "bootstrap-check",
+  "version": "0.10",
+  "params": { "beta": "1064" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/bootstrap-check",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/Warden/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-3",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--tblaunch", "bootstrap\\tblaunch.exe", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+
+    { "name": "self-test-32", "plain": true, "after": ["build"],
+      "run": ["cmd", "/c", "{jobdir}\\build\\launcher\\tblaunch.exe", "--self-test"] },
+    { "name": "self-test-64", "plain": true, "after": ["build"],
+      "run": ["cmd", "/c", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--self-test"] },
+    { "name": "usage-check-32", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "tools/usage-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "usage-check-64", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "tools/usage-check.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+
+    { "name": "rebuild", "plain": true, "cwd": "..", "width": [1, 2], "after": ["build"],
+      "run": ["node", "build.mjs", "launcher", "--tblaunch", "{jobdir}\\build\\launcher\\tblaunch.exe", "--out", "{jobdir}\\rebuild", "--jobs", "{n}"] },
+    { "name": "rebuild-self-test-32", "plain": true, "after": ["rebuild"],
+      "run": ["cmd", "/c", "{jobdir}\\rebuild\\launcher\\tblaunch.exe", "--self-test"] },
+    { "name": "rebuild-self-test-64", "plain": true, "after": ["rebuild"],
+      "run": ["cmd", "/c", "{jobdir}\\rebuild\\launcher\\tblaunch64.exe", "--self-test"] }
+  ]
+}

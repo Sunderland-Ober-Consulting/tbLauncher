@@ -9,9 +9,10 @@
   the documentation repository's `impexp` and `broker` modules ([Docs-Repo.md](Docs-Repo.md)). A module renamed there must
   arrive together with the include lines here.
 - **A public name of a twinBASIC module is global to the project**: two modules' `State` clash (TB5134).
-- The bootstrap build (a tblaunch to build the first install with) is not in this repository: it is a binary. A new
-  checkout builds with a copy of an installed `tblaunch.exe` and `tblaunch64.exe` put in its `out/launcher/`, or with
-  `--tblaunch <exe>`.
+- **The bootstrap pair** (`bootstrap/tblaunch.exe`, `tblaunch64.exe`: what a fresh checkout builds its first install
+  with) is committed, with `bootstrap/MANIFEST.md` saying what it is: built before tblaunch 1.0, it runs only a compiler of
+  BETA 1010 or later. `jobs/bootstrap-check.job.json` builds today's sources with it, and builds them again with what it
+  built. A new pair replaces it only at the owner's word, scanned as the manifest says before it is committed.
 
 ## Versions
 
