@@ -45,11 +45,16 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   pushed): true while a HoldNext or HoldMethod is pending on that connection's channel, safe to ask from inside the relay's handlers.
 - **58.3: tbIDEAutomation 0.6.0 compiled in** from the submodule `modules/tbIDEAutomation` (58.2 had
   0.5.0, `c53770f`; WIP Next 2; NOTES.md, "The IDE automation library compiled in"). Nothing calls it yet.
+- **58.4, built and checked, not installed:** a `build` whose compiler goes away after the exe was written is still exit 0,
+  with a note that names the lost compiler's exit code (NOTES.md, "A compiler lost after the exe";
+  `jobs/lost-after-exe.job.json`, 2 of 2 on 32 and 64 bits). Its install is the owner's word.
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.0`** (`6015c69`); the job files declare its
-  services at `broker-hold-4` and `lease-v6-t2-2`. On it, `landing` passed 29 of 29 (2026-12-26): it builds `handshake`'s
-  stand-in itself, with the tblaunch it built ([topics/Lanes.md](topics/Lanes.md)).
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.1`** (`b6ecaa7`, the owner, 2026-12-27; 0.29.0 was
+  `6015c69`), which changes no job file; the job files declare its
+  services at `broker-hold-4` and `lease-v6-t2-2`. On it, with 58.4's sources, `landing` passed 31 of 31
+  (`20261227-000601-31032-c923`): it builds `handshake`'s stand-in itself, with the tblaunch it built
+  ([topics/Lanes.md](topics/Lanes.md)).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
@@ -151,7 +156,6 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
      stays, and so does `tools/tb-control.mjs`'s `--control` client.
 3. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
    ([topics/Docs-Repo.md](topics/Docs-Repo.md)), and `Resources/RUNNER`'s shared screenshot modules.
-4. Open from the private repository's notes, each in its topic: the compiler lost during a `build` after the exe was
-   written, reported as exit 0 ([topics/Liveness.md](topics/Liveness.md)); the pipe's cost to the page and the relay's
+4. Open from the private repository's notes, each in its topic: the pipe's cost to the page and the relay's
    forwarding thread, deferred to 2027 ([topics/Protocol.md](topics/Protocol.md)); `tblaunch decode` reading a capture's
    request 30 in its pre-1045 layout, a contract change ([topics/Protocol.md](topics/Protocol.md)).
