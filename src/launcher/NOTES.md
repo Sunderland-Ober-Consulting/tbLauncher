@@ -2684,3 +2684,30 @@ print its usage, as every verb's does, and it refused the argument; it prints it
 `freeze-compile` had the right exit and rule (3, R5) but a compile phase of 3142 ms against its 2500 ms limit, where the day's earlier runs took
 1006 to 1258 ms. `compile` never goes through the relay. Rerun on a build with the `--help` fix (`20261226-222739-47572-c779`): `usage-check`
 and `r5-check`, 32 and 64 bits, 4 of 4. `relay-hold` on that build (`20261226-222840-76672-1209`): 13 of 13 steps on each.
+
+## The IDE automation library compiled in (2026-12-26, tblaunch 58.2, tbIDEAutomation 0.5.0)
+
+At the owner's word, who chose these three things: the library as a submodule (`modules/tbIDEAutomation`, as PicoLanes is, over a path given at
+build time); the tag only once it was pushed (the owner pushed 0.5.0, `5f317ba`, first); and the step limited to compiling the library in, with
+no command line and nothing wired, so there is no contract change. The design's "consumed by a path tblaunch is given" holds: the submodule is a
+path in this repository.
+
+**What is there.** `tBLaunch.json` includes the library's 13 sources as `Sources/tbIDEAutomation/`. They are the same list as the library's own
+unit project, `test/unit/tBLaunch.json`. `Sources/Automation/AutomationLib.twin` names the version tblaunch is written against
+(`IA_LIBRARY_WANTED`), and `build.mjs` refuses a build (exit 2) whose included `IaLibrary.twin` says another `IaLibraryVersion`, or whose library
+is missing (`tools/ia-library.mjs`, tested in `offline`'s `ia-library`). The install check (rule a) looks at a submodule an include comes from
+by the submodule's own path: `git status -- <file inside a submodule>` says nothing, while the submodule's path shows changes in it and a commit
+other than the gitlink. `installed.json` records `moduleCommits`. The library's own submodules (`ext/PicoLanes`, and `ext/tbLauncher`, this
+repository) are not fetched: Building.md says `--init`, not `--recursive`.
+
+**The clash.** The first build failed with TB5134 on `PageInputs.BuildLanguage`'s parameter `ByteCount`: the library's `IaCodec`, ported from
+tblaunch's `Codec`, keeps its public members' names. A public member of a module is global, and the names both define are reported only where a
+local or a parameter has one of them. Two modules of tblaunch already define `Parse` and compile. The library's modules and tblaunch's share 45
+such names: `IaCodec` with `Codec` (`ByteCount`, `Fail`, `Slice`, `OpName`...), `IaJson` with `Json` (`Parse`, `Quote`, `NewObject`...),
+`IaUtf8` and `IaBase64` with `Base64` (`Encode`, `Decode`), and `IaCompilerIdle` with `CompilerIdle` (`IdleState`, `IdleText`). The parameter is
+`Bytes` now, and nothing else met one. The library's session was told the names, so that the next local named after one does not break
+tblaunch's build.
+
+**Checked:** `relay-hold` on the build with the library (`20261226-224149-93960-6174`): the build on 32 and 64 bits and the windowed exe, and
+13 of 13 steps on each. `landing` (`20261226-224221-71456-b84e`): 27 of 28, `handshake` wanting its stand-in as before. `offline`'s
+`ia-library`, `install-check` and `tblaunch-json` (`20261226-224041-80964-e7ac`): 3 of 3.

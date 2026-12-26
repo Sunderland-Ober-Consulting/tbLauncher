@@ -63,8 +63,9 @@
 // could not be written or the sources changed during the build), 2 a refused
 // command line or no install or no tblaunch (--tblaunch, out/launcher/,
 // bootstrap/), or a tBLaunch.json that is refused (an include that is wrong,
-// or whose destination is in the target's tree already), found before any
-// build starts, 3 the install check refused the install.
+// or whose destination is in the target's tree already), or the IDE automation
+// library missing or at another version than tblaunch wants (tools/ia-library.mjs),
+// found before any build starts, 3 the install check refused the install.
 
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -76,6 +77,7 @@ import { peFields, setDllCharacteristics } from "./pe-flags.mjs";
 import { checkInstall, readState, sameSources, writeInstalled } from "./tools/install-check.mjs";
 import { DOCS as docs, docsImport } from "./tools/docs-root.mjs";
 import { applyIncludes, readIncludes } from "./tools/tblaunch-json.mjs";
+import { checkIaLibrary } from "./tools/ia-library.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -193,6 +195,8 @@ for (const n of names) {
   }
   try {
     includes[n] = readIncludes(path.join(srcRoot, n));
+    // the IDE automation library a target includes is the version it is written against (tools/ia-library.mjs)
+    checkIaLibrary(includes[n], path.join(srcRoot, n));
   } catch (e) {
     console.error(`build.mjs: ${e.message}`);
     process.exit(2);

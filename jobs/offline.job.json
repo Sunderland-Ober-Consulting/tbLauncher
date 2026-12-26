@@ -13,6 +13,8 @@
       "run": ["node", "--test", "phase3/recheck.test.mjs"] },
     { "name": "install-check", "plain": true, "cwd": "..",
       "run": ["node", "--test", "tools/install-check.test.mjs"] },
+    { "name": "ia-library", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "tools/ia-library.test.mjs"] },
     { "name": "tblaunch-json", "plain": true, "cwd": "..",
       "run": ["node", "--test", "tools/tblaunch-json.test.mjs"] },
     { "name": "tb-std-source", "plain": true, "cwd": "..",

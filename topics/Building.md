@@ -8,6 +8,15 @@
 - tblaunch compiles some sources from outside `src/launcher/`, listed in `src/launcher/tBLaunch.json`: `src/shared/`, and
   the documentation repository's `impexp` and `broker` modules ([Docs-Repo.md](Docs-Repo.md)). A module renamed there must
   arrive together with the include lines here.
+- **The IDE automation library** (tbIDEAutomation, from 58.2) is the submodule `modules/tbIDEAutomation`, at a tag of
+  the library's. `tBLaunch.json` includes its 13 sources as `Sources/tbIDEAutomation/`. A fresh checkout runs
+  `git submodule update --init` once (not `--recursive`: the library's own submodules, `ext/PicoLanes` and
+  `ext/tbLauncher`, are not needed). `build.mjs` refuses to build (exit 2) when the library is missing, or when its
+  `IaLibraryVersion` is not the version tblaunch is written against (`Sources/Automation/AutomationLib.twin`'s
+  `IA_LIBRARY_WANTED`; `tools/ia-library.mjs`). To move the pin: in the submodule, `git fetch --tags origin` and
+  `git checkout <tag>`. Then set `IA_LIBRARY_WANTED`, add any new source to `tBLaunch.json`, and commit them with the
+  gitlink. A tag is moved to only once it has been pushed, and the install check refuses a submodule that has changes
+  or is not at the commit recorded here (`installed.json`'s `moduleCommits`).
 - **A public name of a twinBASIC module is global to the project**: two modules' `State` clash (TB5134).
 - **The bootstrap pair** (`bootstrap/tblaunch.exe`, `tblaunch64.exe`: what a fresh checkout builds its first install
   with) is committed, with `bootstrap/MANIFEST.md` saying what it is: built before tblaunch 1.0, it runs only a compiler of

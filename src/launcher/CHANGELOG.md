@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 58.2 (contract 58), 2026-12-26
+
+### Added
+
+- The IDE automation library, tbIDEAutomation 0.5.0, is compiled into tblaunch from the submodule
+  `modules/tbIDEAutomation`. Nothing uses it yet, and tblaunch does what 58.1 did. A checkout fetches the library with
+  `git submodule update --init modules/tbIDEAutomation`, and `build.mjs` refuses to build when it is missing or at
+  another version than tblaunch is written against.
+
 ## 58.1 (contract 58), 2026-12-26
 
 ### Added

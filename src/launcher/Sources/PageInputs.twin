@@ -79,7 +79,7 @@ Module PageInputs
     ' .lang text to one JSON object of keys and values, UTF-8 in LangBytes, with its member count,
     ' length in characters, byte count and FNV-1a for the --json. An empty one opens a modal
     ' box in the compiler that nobody can answer.
-    Public Function BuildLanguage(ByVal LangPath As String, ByRef LangBytes() As Byte, ByRef Keys As Long, ByRef Chars As Long, ByRef ByteCount As Long, ByRef Fnv As String, ByRef Why As String) As Boolean
+    Public Function BuildLanguage(ByVal LangPath As String, ByRef LangBytes() As Byte, ByRef Keys As Long, ByRef Chars As Long, ByRef Bytes As Long, ByRef Fnv As String, ByRef Why As String) As Boolean
         Dim raw() As Byte
         Dim size As Long
         If Not ReadFileBytes(LangPath, raw, size, Why) Then Return False
@@ -108,7 +108,7 @@ Module PageInputs
         LangBytes = Codec.StringToUtf8(langText)
         Keys = obj.Count
         Chars = Len(langText)
-        ByteCount = Codec.ByteCount(LangBytes)
+        Bytes = Codec.ByteCount(LangBytes)
         Fnv = Fnv1a(LangBytes)
         Return True
     End Function

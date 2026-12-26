@@ -3,7 +3,9 @@
 // tblaunch's version when the sources changed and adds a CHANGELOG.md section. An install is refused unless
 //
 //   a. src/launcher/, and the files of this repository its tBLaunch.json includes (src/shared/...), have no
-//      uncommitted changes, tracked or untracked, so that the installed build always matches a commit;
+//      uncommitted changes, tracked or untracked, so that the installed build always matches a commit. A file from a
+//      submodule (modules/tbIDEAutomation/...) is checked by its submodule's path: no changes in it, and at the commit
+//      this repository records. installed.json records each such submodule's commit (moduleCommits);
 //   b. the version differs from the last install's when the sources differ from that install's. The sources are
 //      every file of src/launcher/ but the .md files (notes and the changelog, which no exe is built from; an .md file in
 //      a Resources folder, the project's or an embedded package's, is a source: the usage text is one) and every
@@ -95,9 +97,14 @@ export function readState(root) {
       .map((k) => `${k}\0${sources[k]}\n`)
       .join(""),
   );
-  // a: this repository's uncommitted changes in src/launcher and the files it includes from this repository.
-  const ownPaths = ["src/launcher", ...ownIncludes.map((i) => i.from)];
+  // a: this repository's uncommitted changes in src/launcher and the files it includes from this repository. A file
+  // from a submodule (modules/<name>/..., the IDE automation library) is checked by its submodule's own path: git
+  // says nothing about a path inside a submodule, and the submodule's path shows both changes in it and a commit
+  // other than the one this repository records.
+  const modules = [...new Set(ownIncludes.map((i) => /^modules\/[^/]+(?=\/)/.exec(i.from)?.[0]).filter(Boolean))].sort();
+  const ownPaths = ["src/launcher", ...ownIncludes.filter((i) => !/^modules\//.test(i.from)).map((i) => i.from), ...modules];
   const status = git(root, ["status", "--porcelain", "--untracked-files=all", "--", ...ownPaths]);
+  const moduleCommits = Object.fromEntries(modules.map((m) => [m, git(path.join(root, m), ["rev-parse", "HEAD"])]));
   const docsRoot = DOCS;
   const docsCommit = git(docsRoot, ["rev-parse", "HEAD"]);
   let docsDirty = [];
@@ -118,6 +125,7 @@ export function readState(root) {
     heading,
     commit: git(root, ["rev-parse", "HEAD"]),
     dirty: status === null ? null : status.split(/\r?\n/).filter(Boolean),
+    moduleCommits,
     docsCommit,
     docsDirty,
     includes: [...ownIncludes, ...docsIncludes].map(({ from, dest }) => ({ from, dest, sha1: sources[`include:${dest}`] })),
@@ -215,6 +223,7 @@ export function writeInstalled(installDir, state, files, ide) {
     contract: state.contract,
     date: new Date().toISOString().slice(0, 10),
     commit: state.commit,
+    moduleCommits: state.moduleCommits,
     docsCommit: state.docsCommit,
     docsDirty: state.docsDirty,
     ide,
