@@ -295,7 +295,7 @@ async function writeInstall(built) {
   const hashes = Object.entries(record.files)
     .map(([n, h]) => `${n} ${h.slice(0, 8)}`)
     .join(", ");
-  console.log(`install: tblaunch ${record.version} (contract ${record.contract}) from launcher-re ${record.commit.slice(0, 8)} in out/launcher/: ${hashes}; installed.json written`);
+  console.log(`install: tblaunch ${record.version} (contract ${record.contract}) from tbLauncher ${record.commit.slice(0, 8)} in out/launcher/: ${hashes}; installed.json written`);
   return 0;
 }
 const laneId = process.pid;

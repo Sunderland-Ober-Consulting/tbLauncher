@@ -64,7 +64,7 @@ function constOf(text, name) {
 }
 
 /**
- * Reads everything the check decides on. `root` is the launcher-re checkout (build.mjs's folder).
+ * Reads everything the check decides on. `root` is the tbLauncher checkout (build.mjs's folder).
  *
  * @param {string} root
  */
@@ -149,7 +149,7 @@ export function decide(state, record) {
     lines.push(`  ${rule}. REFUSED: ${why}`);
   };
   const v = state.version;
-  lines.push(`install check: tblaunch ${v ?? "?"} (contract ${state.contract ?? "?"}), launcher-re ${state.commit?.slice(0, 8) ?? "?"}, sources ${state.sourcesHash.slice(0, 8)}`);
+  lines.push(`install check: tblaunch ${v ?? "?"} (contract ${state.contract ?? "?"}), tbLauncher ${state.commit?.slice(0, 8) ?? "?"}, sources ${state.sourcesHash.slice(0, 8)}`);
   // a
   if (state.dirty === null) refuse("a", "git cannot read this checkout's status");
   else if (state.dirty.length) {
@@ -165,10 +165,10 @@ export function decide(state, record) {
       .filter((k) => record.sources?.[k] !== state.sources[k])
       .sort();
     if (record.sourcesHash === state.sourcesHash) {
-      lines.push(`  b. ok: the sources are the last install's (${record.version}, launcher-re ${record.commit?.slice(0, 8)})`);
+      lines.push(`  b. ok: the sources are the last install's (${record.version}, tbLauncher ${record.commit?.slice(0, 8)})`);
     } else if (record.version === v) {
       const shown = changed.slice(0, 10).join(", ") + (changed.length > 10 ? `, ... ${changed.length - 10} more` : "");
-      refuse("b", `the sources differ from the last install's (${record.version}, launcher-re ${record.commit?.slice(0, 8)}) in ${changed.length} file(s) (${shown}), and the version is still ${v}. Bump TBLAUNCH_VERSION, Settings' version and add a CHANGELOG.md section.`);
+      refuse("b", `the sources differ from the last install's (${record.version}, tbLauncher ${record.commit?.slice(0, 8)}) in ${changed.length} file(s) (${shown}), and the version is still ${v}. Bump TBLAUNCH_VERSION, Settings' version and add a CHANGELOG.md section.`);
     } else {
       lines.push(`  b. ok: the sources differ from the last install's in ${changed.length} file(s), and the version moves from ${record.version} to ${v}`);
     }
