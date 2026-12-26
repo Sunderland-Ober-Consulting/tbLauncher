@@ -29,7 +29,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 58.0, contract 58**, installed in `out/launcher/` from `74a4529` (2026-12-26), its windowed `twinBASIC.exe`
+- **tblaunch 58.1, contract 58**, installed in `out/launcher/` from `37406b9` (2026-12-26), its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -37,11 +37,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
   `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` passed 13 of 13 on 58.0; `jobs/ide-tree-facts.job.json` holds
   the measurements it rests on.
-- **58.1, not installed or committed: the relay's reply hold** (`Relay.twin`'s header, "The reply hold"; NOTES.md, "The reply hold").
+- **58.1 is the relay's reply hold** (`Relay.twin`'s header, "The reply hold"; NOTES.md, "The reply hold").
   It keeps a whole compiler message from the page until it is released. Nothing sets a client yet, so `ide` sends every byte as in 58.0.
   `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`, 13 of 13 on 32 and 64 bits), and `landing` passed apart from
-  `handshake`. The tbIDEAutomation session was asked for a link-side `MayHold(conn)`, so that the relay collects a fragmented message
-  only while a hold is armed.
+  `handshake`. The relay's `MayHold` is to be answered by `IaCompilerLink.MayHold(conn)` (tbIDEAutomation 0.5.0, not committed
+  there yet): true while a HoldNext or HoldMethod is pending on that connection's channel, safe to ask from inside the relay's handlers.
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.0`** (`6015c69`); the job files declare its
@@ -134,7 +134,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    a review of the feed and threading contract, all taken into its `IaCompiler.twin` header (uncommitted there when
    last seen). **No change to tblaunch for it until the owner says to start.** Then: the library's version constant and
    path checked by `build.mjs`; `--control`'s hello, ready, exiting and quit first; a `ScriptedFeed` that replays `--wire`
-   captures. The command line it takes is a contract change.
+   captures. The command line it takes is a contract change. From 0.5.0 tblaunch's backend also implements
+   `IaIdeBackend.IdleSince(condition)` and `Frame()`, and its RelayFeed answers the relay's `MayHold` and `Hold` with the link's
+   `MayHold(conn)` and `FromCompiler`.
    - **The control pipe's retirement**, in three steps the owner agreed to: (1) tbLauncher gave up the jobs that ran
      `shoot_docs --pipe-launcher` (`5779c10`); (2) the documentation repository's tools drop `--pipe-launcher`,
      `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
