@@ -2711,3 +2711,10 @@ tblaunch's build.
 **Checked:** `relay-hold` on the build with the library (`20261226-224149-93960-6174`): the build on 32 and 64 bits and the windowed exe, and
 13 of 13 steps on each. `landing` (`20261226-224221-71456-b84e`): 27 of 28, `handshake` wanting its stand-in as before. `offline`'s
 `ia-library`, `install-check` and `tblaunch-json` (`20261226-224041-80964-e7ac`): 3 of 3.
+
+**58.3: the pin at 0.6.0** (`ddd2dc8`, the owner's word, once the owner had pushed it). It is the same 13 sources, so `tBLaunch.json` is
+unchanged, and its `Settings` differ only in the version. 0.6.0 closes the clash: each of the library's 95 module members without the Ia prefix
+is `[MustBeQualified]`, and its constants are `[MustBeQualified]` `Property Get` members, since the attribute does not apply to a Const. The
+library holds this with `tools/check-names.mjs` and a `test/clash` project. `PageInputs`' parameter keeps the name `Bytes`. Checked:
+`relay-hold` (`20261226-230021-13264-1034`), the build on 32 and 64 bits and 13 of 13 steps on each; `landing`
+(`20261226-230037-25444-7c5d`), 27 of 28, `handshake` wanting its stand-in as before.

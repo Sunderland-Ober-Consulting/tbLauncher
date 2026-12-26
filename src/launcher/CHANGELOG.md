@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 58.3 (contract 58), 2026-12-26
+
+### Changed
+
+- The IDE automation library compiled in is tbIDEAutomation 0.6.0, where 58.2 had 0.5.0. Its module members are now
+  reached only by their module's name, so none of them can clash with a name of tblaunch's. Nothing in tblaunch calls
+  it yet, and tblaunch does what 58.2 did.
+
 ## 58.2 (contract 58), 2026-12-26
 
 ### Added

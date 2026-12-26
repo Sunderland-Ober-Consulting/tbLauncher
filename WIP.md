@@ -42,8 +42,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`, 13 of 13 on 32 and 64 bits), and `landing` passed apart from
   `handshake`. The relay's `MayHold` is to be answered by `IaCompilerLink.MayHold(conn)` (tbIDEAutomation 0.5.0, tagged and
   pushed): true while a HoldNext or HoldMethod is pending on that connection's channel, safe to ask from inside the relay's handlers.
-- **58.2, not committed or installed: tbIDEAutomation 0.5.0 compiled in** from the submodule `modules/tbIDEAutomation`
-  (WIP Next 2; NOTES.md, "The IDE automation library compiled in"). Nothing calls it yet.
+- **58.3, not installed: tbIDEAutomation 0.6.0 compiled in** from the submodule `modules/tbIDEAutomation` (58.2 had
+  0.5.0, `c53770f`; WIP Next 2; NOTES.md, "The IDE automation library compiled in"). Nothing calls it yet.
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.0`** (`6015c69`); the job files declare its
@@ -134,12 +134,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `--backend <name>`. Its session (tbIDEAutomation) has this session's answers: the layout (`Sources/Automation/` for
    the front end and the feeds, `Sources/Backends/WebView/` and `Sources/Backends/Scripted/`), what the relay can give
    its `IaCompilerFeed`, and a review of the feed and threading contract, all taken into its `IaCompiler.twin` header.
-   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` at tag 0.5.0, its
+   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` (at tag 0.6.0 from
+   58.3), its
    version checked by `build.mjs` ([topics/Building.md](topics/Building.md)); nothing calls it yet. **Each next step at the
    owner's word:** `--control`'s hello, ready, exiting and quit first; a `ScriptedFeed` that replays `--wire` captures;
    the `--backend` form, which is a contract change. From 0.5.0 tblaunch's backend also implements
    `IaIdeBackend.IdleSince(condition)` and `Frame()`, and its RelayFeed answers the relay's `MayHold` and `Hold` with the link's
-   `MayHold(conn)` and `FromCompiler`.
+   `MayHold(conn)` and `FromCompiler`. From 0.6.0 the library's members without the Ia prefix are `[MustBeQualified]`
+   (`IaCodec.ByteCount`), `IaServer.WaitingIdle` is `Waiting`, and `IaServer.CompilerLink` is set before `Start`.
    - **The control pipe's retirement**, in three steps the owner agreed to: (1) tbLauncher gave up the jobs that ran
      `shoot_docs --pipe-launcher` (`5779c10`); (2) the documentation repository's tools drop `--pipe-launcher`,
      `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
