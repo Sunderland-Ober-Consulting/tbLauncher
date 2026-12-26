@@ -38,7 +38,9 @@ the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shar
 The Lanes release the job files are written for is a pin, `spec-0.29.0` now (commit `0a2024e`, the owner, 2026-12-26);
 moving it is the owner's word. `modules/Warden` is this checkout's own clone of Lanes (remote
 `https://github.com/Sunderland-Ober-Consulting/Warden.git`), at the pin's tag; Lanes' history was rewritten with every
-tag replaced under the same name, so a move fetches with `git fetch --force --tags origin`. Its services are
+tag replaced under the same name, so a move fetches with `git fetch --force --tags origin`. The remote asks for a
+GitHub sign-in, which is the owner's; without one, fetch from the Lanes checkout on this machine (`D:\wc\test-resources`
+when the pin moved to 0.29.0) and check the tag's commit against the one the Lanes session names. Its services are
 at `broker-hold-4` (the broker that hands out private desktops) and `lease-v6-t2-2` (twinBASIC's LLVM cache server, two
 threads and two lanes: the hold's argument "2", its version and `"lanes": 2` go together). A job at another version of a
 service shares no server with ours: each waits for the other's jobs to end. After a move: set the services' versions the
