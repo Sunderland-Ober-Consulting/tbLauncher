@@ -25,13 +25,14 @@ Other users of the ported setups: `jobs/limits.job.json` (the `ck-*` units besid
 
 1. **The oracle becomes the docs files**, judged by `shoot_docs`'s own verdicts (`<stage>/verdicts/*.json`: `unchanged`,
    `noise`, `dark`, `restored` pass), not by a shipped-IDE run of our copy. The `ck-*-real` units go.
-2. **New picture units in `webview-ide`**, both with `--stage` under the job's folder, holding `tbdocs-office-host` and
+2. **A new picture unit in `webview-ide`**, with `--stage` under the job's folder, holding `tbdocs-office-host` and
    `tb-addin-settings`:
    - `shots-port`: `shoot_docs --ide <a copy of the install whose twinBASIC.exe is the job's build>` (the docs repo's
      `makeIdeCopy`, removed after).
-   - `shots-pipe`: `shoot_docs --pipe-launcher <the job's tblaunch64.exe>`, with `TB_PIPE_CLIENT` our `tools/tb-control.mjs`.
    - `--only` picks the pictures of the setups the ported scripts covered, so the job's time stays near what it is;
-     a periodic whole run (every setup but the Office four and `web`) is `docs-shots`/`docs-shots-pipe` with `--only .`.
+     a periodic whole run (every setup but the Office four and `web`) is `docs-shots` with `--only .`.
+   - There is no unit through the control pipe: the docs tools leave `--pipe-launcher` for the IDE automation protocol
+     (tbIDEAutomation's design, decision 20), so `docs-shots-pipe`, `pipe-order` and `setups-run.mjs --pipe` went.
 3. **The runner checks keep their scripts** but judge their pictures against the docs files under the noise rule
    (`wv-job.mjs same <name> <run>-out/<part> @DOCS`), instead of `-vs-fresh`/`-vs-real`. `shoot-lib.js` stays whole:
    a trace of what the remaining scripts call reaches nearly all of it, and it shrinks as page code moves into the docs
