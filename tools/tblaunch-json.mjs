@@ -15,9 +15,15 @@
 // includes) copies the files into a staged copy of the folder (checking that none lands on something there) and
 // removes the staged tBLaunch.json. tblaunch's Pack.twin applies the same rules to a folder input; nothing else in
 // Node reads the file.
+//
+// An input that a relative name takes through the folder two levels above this checkout (src/launcher's
+// "../../../../scripts/impexp/...", written for a checkout in the documentation repository's .claude/) is read from the
+// documentation repository that tools/docs-root.mjs names (reroot), so that a checkout elsewhere builds too. tblaunch
+// itself reads the names as they are written.
 
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { reroot } from "./docs-root.mjs";
 
 export const FILE_NAME = "tBLaunch.json";
 
@@ -57,7 +63,7 @@ export function readIncludes(root) {
       throw refuse(file, n, entry, "must be a pair of two non-empty strings, [input path, path within the project]");
     }
     const [from, to] = entry;
-    const input = /^([A-Za-z]:|[\\/])/.test(from) ? path.resolve(from) : path.resolve(root, from);
+    const input = /^([A-Za-z]:|[\\/])/.test(from) ? path.resolve(from) : reroot(path.resolve(root, from));
     if (!existsSync(input)) throw refuse(file, n, entry, `the input ${input} does not exist`);
     if (!statSync(input).isFile()) throw refuse(file, n, entry, `the input ${input} is not a file (a folder is not accepted)`);
     const segments = to.split(/[\\/]/);

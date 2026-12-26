@@ -23,9 +23,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { AppDecoder, CHANNELS, chanOf } from "../../probe/applayer.mjs";
 import { loadCapture } from "../../probe/census.mjs";
-import { findIde } from "../../../../scripts/lib/tb-install.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
 import { canonItem } from "./canon.mjs";
 
+const { findIde } = await docsImport("scripts/lib/tb-install.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({ options: { work: { type: "string", default: path.join(here, "work") } } });
 const work = path.resolve(values.work);

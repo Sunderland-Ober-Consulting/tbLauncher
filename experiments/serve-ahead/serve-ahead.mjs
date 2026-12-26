@@ -19,10 +19,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { launchOnDesktop } from "../../../../scripts/lib/tb-ide.mjs";
-import { unpackProject } from "../../../../scripts/lib/tb-project.mjs";
 import { LR, installExe, killPids, laneFolders, makeLanes, median, processesUnder, ps } from "../../phase2/lib.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
 import { startServe } from "../../tools/tb-control.mjs";
+
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
+const { unpackProject } = await docsImport("scripts/lib/tb-project.mjs");
 
 const SELF = fileURLToPath(import.meta.url);
 

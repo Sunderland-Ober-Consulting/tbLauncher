@@ -11,8 +11,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { requireDocs } from "../../tools/docs-root.mjs";
 
-const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
+const REPO = requireDocs();
 const { afterReveal, openFile, pressKey, setCursor, typeText, waitFor } = await import(
   `file:///${REPO}/scripts/lib/tb-operate.mjs`
 );

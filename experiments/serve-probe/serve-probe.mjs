@@ -23,8 +23,10 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { unpackProject } from "../../../../scripts/lib/tb-project.mjs";
 import { LR, installExe, killPids, laneFolders, makeLanes, median, processesUnder, runTblaunch, startTblaunch, useTblaunch } from "../../phase2/lib.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
+
+const { unpackProject } = await docsImport("scripts/lib/tb-project.mjs");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const crlf = (s) => s.replace(/\r?\n/g, "\r\n");

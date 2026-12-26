@@ -13,13 +13,15 @@
 // When that wait meets its limit, waitForCompile's record (the wait's end and up to 10 s more, so that a compile that was
 // slow can be told from one that was stuck) goes to _unsettled-open.json in --out with the page's boxes, sockets and
 // console after it, and a picture to _unsettled-open.png; wv-job.mjs keeps both. The wait has failed all the same.
-import { launchIde, attachIde, shutdownIde, waitForCompile, compileOutcome } from "../../../../../scripts/lib/tb-ide.mjs";
-import { findIde } from "../../../../../scripts/lib/tb-install.mjs";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { docsImport } from "../../../tools/docs-root.mjs";
 import { TB_STD, tbStdSource } from "../../../tools/tb-std-source.mjs";
+
+const { launchIde, attachIde, shutdownIde, waitForCompile, compileOutcome } = await docsImport("scripts/lib/tb-ide.mjs");
+const { findIde } = await docsImport("scripts/lib/tb-install.mjs");
 
 const argv = process.argv.slice(2);
 const script = path.resolve(argv[0]);

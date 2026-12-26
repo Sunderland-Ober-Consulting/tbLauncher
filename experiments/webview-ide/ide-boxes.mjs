@@ -7,9 +7,11 @@
 // Exit 0 every case as it should be, 1 not, 2 a mistake in the command line.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
-import { makeIdeCopy } from "../../../../scripts/lib/tb-ide-copy.mjs";
-import {
+import { docsImport } from "../../tools/docs-root.mjs";
+
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
+const { makeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
+const {
   attachIde,
   desktopWindows,
   IDE_FLAGS,
@@ -19,7 +21,7 @@ import {
   postWindowMessage,
   shutdownIdeAsync,
   sleep,
-} from "../../../../scripts/lib/tb-ide.mjs";
+} = await docsImport("scripts/lib/tb-ide.mjs");
 
 const BM_CLICK = 0xf5;
 const LIMIT = 30000;

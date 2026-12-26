@@ -3,18 +3,34 @@
 The twinBASIC documentation repository (public) and tblaunch share code both ways. Its session is the docs session; each
 side tells the other before changing what the other uses.
 
+## Where it is
+
+**`tools/docs-root.mjs` says where the documentation repository is**, for every script here: `TB_DOCS`, else the first
+line of `docs.path` in the checkout's root (not committed: a path, absolute or relative to the checkout), else the folder
+two levels above the checkout (a checkout in the documentation repository's `.claude/` needs nothing set). A script loads
+the repository's modules with `docsImport("scripts/lib/<name>.mjs")` and names its files with `docsPath(...)`; nothing
+counts `..` out of the checkout. `requireDocs()` refuses a place that is not the repository, naming where it came from.
+
+- **`src/launcher/tBLaunch.json` keeps its relative names** (`../../../../scripts/impexp/...`): tblaunch reads the file
+  itself (CONTRACT.md), and a name in another form would be a contract change. `tools/tblaunch-json.mjs`, which `build.mjs`
+  and the checks read it with, moves a name that goes through the folder two levels above the checkout to the
+  documentation repository (`reroot`), so a checkout elsewhere builds too. `tblaunch build src/launcher` by hand works only
+  in a checkout inside the documentation repository.
+- **The documentation repository finds the installed tblaunch** by looking in each folder directly under its own
+  `.claude/` (its `scripts/lib/tblaunch-install.mjs`): an install made in a checkout elsewhere is not found by its tools.
+
 ## What tblaunch takes from it
 
 - **`impexp` and `broker`:** tblaunch compiles the documentation repository's `scripts/impexp` and `scripts/broker` modules,
-  listed in `src/launcher/tBLaunch.json` by relative paths that assume this checkout sits inside the documentation
-  repository's `.claude/`. A module renamed or added there, a public name tblaunch also has, or a change to the members of
-  `ImpexpSource` or `BrokerHost`, is done with the tblaunch session.
+  listed in `src/launcher/tBLaunch.json`. A module renamed or added there, a public name tblaunch also has, or a change to
+  the members of `ImpexpSource` or `BrokerHost`, is done with the tblaunch session.
 - **The screenshot modules:** tblaunch copies four shared modules (`shot-change`, `shot-settle`, `png-decode`,
   `shot-caption`) into `src/launcher/Resources/RUNNER/`, and its script runner's `tb-std.js` carries them built in. **The
   documentation repository is canonical for them**: a change there reaches tblaunch at its next install. The four may import
   only one another. A change to `tb-std.js`'s own surface is a contract change.
-- **The test scripts** under `experiments/`, `phase2/`, `phase3/`, `tests/` and `tools/` load its `scripts/lib/` modules
-  and read its `test/` and `bugs/filed/` folders, from the same place: two levels above the checkout.
+- **The test scripts** under `experiments/`, `phase2/`, `phase3/`, `tests/`, `tools/` and `lanes-scratch/` load its
+  `scripts/lib/` modules (and its `node_modules/ws`), read its `test/`, `bugs/filed/` and `docs/` folders, and run its
+  `tbbuild` and `tbrun` where a check compares with them; `3-run` (in `landing`) checks its pages' samples.
 - **The screenshot rules are the documentation repository's** (the owner: "the rules must be the same for tbdocs'
   shooter"): its noise rule and its capture loop.
 

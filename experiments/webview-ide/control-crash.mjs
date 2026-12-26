@@ -9,9 +9,10 @@
 // every run has its answers: they are in the log.
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
 import { renderers, startControl } from "../../tools/tb-control.mjs";
 
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const [name, exe, when, times] = process.argv.slice(2);
 const install = listIdes().find((i) => String(i.build) === process.env.TB_BETA);
 if (!install || !["loading", "open"].includes(when) || !(Number(times) > 0)) {

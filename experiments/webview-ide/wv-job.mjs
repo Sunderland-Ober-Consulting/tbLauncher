@@ -68,9 +68,7 @@
 //                                   make: passes when it is the same, character for character
 //
 // Exit codes: 0 passed, 1 failed, 2 a mistake in the command line or the setup.
-import { decodePng, encodePng } from "../../../../scripts/lib/png.mjs";
-import { NOISE_FLOOR, NOISE_LEVELS, NOISE_RIM, NOISE_RIM_LEVELS, NOISE_SHARE, withinNoise } from "../../../../scripts/lib/shot-change.mjs";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { docsImport, docsPath, DOCS as DOCS_ROOT } from "../../tools/docs-root.mjs";
 import { acquireLlvmCache } from "../../tools/llvm-cache/llvm-cache.mjs";
 import { runnerText, withShared } from "../../tools/tb-std-source.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -78,9 +76,13 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readF
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const { decodePng, encodePng } = await docsImport("scripts/lib/png.mjs");
+const { NOISE_FLOOR, NOISE_LEVELS, NOISE_RIM, NOISE_RIM_LEVELS, NOISE_SHARE, withinNoise } = await docsImport("scripts/lib/shot-change.mjs");
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const E = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(E, "../..");
-const DOCS = path.resolve(ROOT, "../../docs");
+// the documentation repository's docs/ folder, its pages
+const DOCS = docsPath("docs");
 // the docs repo's library modules, for a script that loads them (s5/module-load.js)
 const SCRIPTS = path.resolve(ROOT, "../../scripts");
 const LIB = path.join(SCRIPTS, "lib");
@@ -253,7 +255,7 @@ const steps = {
     mkdirSync(OUT, { recursive: true });
     console.log(`emptied ${OUT}`);
     // the docs repo's modules are read from its checkout as it stands
-    const git = (...a) => spawnSync("git", ["-C", path.resolve(ROOT, "../.."), ...a], { encoding: "utf8", windowsHide: true }).stdout.trim();
+    const git = (...a) => spawnSync("git", ["-C", DOCS_ROOT, ...a], { encoding: "utf8", windowsHide: true }).stdout.trim();
     console.log(`the docs repo is at ${git("rev-parse", "HEAD")} (${git("branch", "--show-current") || "no branch"}); changed in scripts: ${git("status", "--short", "--", "scripts") || "nothing"}`);
   },
 

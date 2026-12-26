@@ -16,7 +16,7 @@ const opt = (name, def) => {
   return i >= 0 ? process.argv[i + 1] : def;
 };
 const procs = Number(opt("--procs", 4000));
-const tblaunch = opt("--tblaunch", path.resolve(here, "../../../../launcher-re/out/launcher/tblaunch.exe"));
+const tblaunch = opt("--tblaunch", path.resolve(here, "../../../out/launcher/tblaunch.exe"));
 const src = path.join(dir, "src");
 rmSync(dir, { recursive: true, force: true });
 mkdirSync(path.join(src, "Sources"), { recursive: true });

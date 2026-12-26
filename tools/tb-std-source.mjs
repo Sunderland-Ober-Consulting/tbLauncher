@@ -5,13 +5,15 @@
 // character: each file read as RunnerResource reads a resource, each string quoted as Fmt.JsonQuote quotes it, every
 // "<" then written \u003c. The modules' names are read from Runner.twin's SHARED_MODULES, so the list is kept once.
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsPath } from "./docs-root.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 export const TB_STD = fileURLToPath(new URL("src/launcher/Resources/RUNNER/tb-std.js", ROOT));
 const RUNNER_TWIN = fileURLToPath(new URL("src/launcher/Sources/Ide/Runner.twin", ROOT));
-// the docs checkout this one sits in, as tBLaunch.json's includes find it (src/launcher/../../../../scripts/lib)
-export const DOCS_LIB = fileURLToPath(new URL("../../scripts/lib/", ROOT));
+// the documentation repository's scripts/lib (tools/docs-root.mjs), where tBLaunch.json's includes take the modules from
+export const DOCS_LIB = docsPath("scripts", "lib") + path.sep;
 
 /** A file's text as RunnerResource gives it: CRLF made LF, no byte order mark, no line end at its end. */
 export function runnerText(text) {

@@ -8,11 +8,12 @@
 // out/<run>/shot.png at the end (not with --script, which captures what it needs). --keep-appdata uses the real %APPDATA% (the user packages there) instead.
 // --packages <dir> copies the folder's .twinpack files into the private APPDATA, as the user packages the IDE finds.
 // Never on the user's desktop.
-import { launchOnDesktop, desktopWindows, captureWindow, postWindowMessage, attachIde } from "../../../../scripts/lib/tb-ide.mjs";
 import { copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsImport } from "../../tools/docs-root.mjs";
 
+const { launchOnDesktop, desktopWindows, captureWindow, postWindowMessage, attachIde } = await docsImport("scripts/lib/tb-ide.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const argv = process.argv.slice(2);

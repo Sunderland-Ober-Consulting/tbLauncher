@@ -17,8 +17,10 @@
 //   node phase2/kill-check.mjs [--ide <twinBASIC.exe>] [--wait 3000]
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { LR, installExe, killPids, makeCopy, processesUnder, startTblaunch, waitEnded } from "./lib.mjs";
+
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
 
 const { values } = parseArgs({ options: { ide: { type: "string" }, wait: { type: "string", default: "3000" } } });
 const copyExe = makeCopy(installExe(values.ide), "lr-p2-kill");

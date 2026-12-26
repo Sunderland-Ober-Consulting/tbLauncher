@@ -29,12 +29,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { importProject } from "../../../../scripts/impexp.mjs";
-import { unpackProject } from "../../../../scripts/lib/tb-project.mjs";
-import { launchOnDesktop } from "../../../../scripts/lib/tb-ide.mjs";
 import { DOCS, LR, installExe, killPids, laneFolders, makeLanes, median, processesUnder } from "../../phase2/lib.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
 import { startServe } from "../../tools/tb-control.mjs";
 import { applyIncludes, readIncludes } from "../../tools/tblaunch-json.mjs";
+
+const { importProject } = await docsImport("scripts/impexp.mjs");
+const { unpackProject } = await docsImport("scripts/lib/tb-project.mjs");
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
 
 const SELF = fileURLToPath(import.meta.url);
 const GROUPS = ["ops", "ends", "edits", "runs", "big", "corpus", "broken", "llvm", "refused", "long", "links"];

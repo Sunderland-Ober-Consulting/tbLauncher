@@ -8,8 +8,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { stageProject } from "../../../scripts/lib/tb-project.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { DOCS, LR, installExe } from "./lib.mjs";
+
+const { stageProject } = await docsImport("scripts/lib/tb-project.mjs");
 
 const { values } = parseArgs({ options: { port: { type: "string" }, ide: { type: "string" } } });
 const ide = installExe(values.ide);

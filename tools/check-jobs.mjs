@@ -10,6 +10,7 @@ import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:f
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DOCS } from "./docs-root.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const JOBS = path.join(ROOT, "jobs");
@@ -18,7 +19,7 @@ const PYTHON = path.join(ROOT, "modules", "Warden", "python");
 // stand-ins for the parameters a job needs given; only expansion depends on them
 const NEEDED = {
   beta: "1064",
-  docs: path.resolve(ROOT, "..", ".."),
+  docs: DOCS,
   stage: path.join(os.tmpdir(), "check-jobs-stage"),
   out: "run0",
   scenario: "scenarios/none.mjs",

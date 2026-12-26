@@ -14,12 +14,13 @@
 // Runs only from a job file (jobs/landing.job.json, units default-state-32 and -64). Writes under
 // out/default-state/<date-time>-<pid>/. Exit codes: 0 every check passed, 1 a check failed, 2 a mistake in the command
 // line or a run that did not finish.
-import { launchOnDesktop } from "../../../../scripts/lib/tb-ide.mjs";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsImport } from "../../tools/docs-root.mjs";
 
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const exe = process.argv[2];

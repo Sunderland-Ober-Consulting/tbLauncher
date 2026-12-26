@@ -29,9 +29,12 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
-import { WebSocketServer } from "../../../node_modules/ws/wrapper.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { CHECKED_BETAS, LR, installExe, killPids, makeCopy, median, processesUnder, runTblaunch } from "./lib.mjs";
+
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
+// the documentation repository's own copy of ws
+const { WebSocketServer } = await docsImport("node_modules/ws/wrapper.mjs");
 
 const { values } = parseArgs({
   options: {

@@ -8,9 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
+import { DOCS } from "./docs-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const docsRoot = path.resolve(process.env.PACK_STRIPPED_DOCS ?? path.join(here, "../../.."));
+const docsRoot = path.resolve(process.env.PACK_STRIPPED_DOCS ?? DOCS);
 const docs = (name) => import(pathToFileURL(path.join(docsRoot, "scripts", "lib", name)).href);
 const { stripComments, logicalLines } = await docs("twin-api.mjs");
 const { unpackProject, packTree } = await docs("tb-project.mjs");

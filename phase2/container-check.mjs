@@ -18,9 +18,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { exportProject } from "../../../scripts/impexp.mjs";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { LR, installExe, makeCopy, processesUnder, runTblaunch } from "./lib.mjs";
+
+const { exportProject } = await docsImport("scripts/impexp.mjs");
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
 
 const { values } = parseArgs({ options: { ide: { type: "string" } } });
 const ide = installExe(values.ide);

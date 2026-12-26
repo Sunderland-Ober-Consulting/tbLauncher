@@ -14,13 +14,15 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { launchOnDesktop } from "../../../scripts/lib/tb-ide.mjs";
-import { makeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
-import { buildNumber, findIde, listIdes } from "../../../scripts/lib/tb-install.mjs";
+import { DOCS, docsImport } from "../tools/docs-root.mjs";
+
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
+const { makeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
+const { buildNumber, findIde, listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 
 export const here = path.dirname(fileURLToPath(import.meta.url));
 export const LR = path.resolve(here, "..");
-export const DOCS = path.resolve(LR, "../..");
+export { DOCS };
 // LR_PREFIX renames the temp folders and desktops the checks make from "lr-p2" (2026-10-14).
 const PFX = process.env.LR_PREFIX ?? "lr-p2";
 // LR_TBLAUNCH names another build for the checks that take no --tblaunch option (tblaunch64.exe, 2026-10-14).

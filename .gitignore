@@ -8,6 +8,9 @@ out-*/
 # Lanes' services for the job files: a link to Lanes at its pin (topics/Lanes.md)
 modules/
 
+# this checkout's documentation repository, when it is not two levels above (tools/docs-root.mjs, topics/Docs-Repo.md)
+docs.path
+
 # Claude Code agent worktrees and settings
 .claude/
 

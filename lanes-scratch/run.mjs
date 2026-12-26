@@ -9,8 +9,9 @@
 // afterwards. Keep port 9700: other sessions use the defaults (9660, 9560, 9440).
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireDocs } from "../tools/docs-root.mjs";
 
-const REPO = fileURLToPath(new URL("../../../", import.meta.url));
+const REPO = requireDocs();
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { runLanes } = await import(pathToFileURL(`${REPO}/scripts/lib/lane-runner.mjs`).href);
 

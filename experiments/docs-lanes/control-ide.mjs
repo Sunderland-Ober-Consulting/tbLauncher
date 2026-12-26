@@ -9,12 +9,14 @@
 // Each connection adds a line to LR_CONTROL_PROOF, so that a run can show that its lanes used the channel.
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { hookSource, fixesWithout } from "../../../../scripts/lib/tb-defaults.mjs";
-import { ADDIN_TEST_ENV, IDE_FLAGS, leaseSlot } from "../../../../scripts/lib/tb-ide.mjs";
-import { watchCompiles } from "../../../../scripts/lib/tb-wire.mjs";
+// "docs:" names a module of the documentation repository (tools/docs-root.mjs): control-hook.mjs, which loads this
+// file, resolves it.
+import { hookSource, fixesWithout } from "docs:scripts/lib/tb-defaults.mjs";
+import { ADDIN_TEST_ENV, IDE_FLAGS, leaseSlot } from "docs:scripts/lib/tb-ide.mjs";
+import { watchCompiles } from "docs:scripts/lib/tb-wire.mjs";
 import { startControl } from "../../tools/tb-control.mjs";
 
-export * from "../../../../scripts/lib/tb-ide.mjs";
+export * from "docs:scripts/lib/tb-ide.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const open = new Map(); // the pipe's name, which the lane takes for the port: { c, fixes, userSettings }

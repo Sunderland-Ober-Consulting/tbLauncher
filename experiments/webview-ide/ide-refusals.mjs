@@ -7,12 +7,13 @@
 //   node experiments/webview-ide/ide-refusals.mjs <tblaunch.exe>
 //
 // Exit 0 every case refused as it should, 1 not.
-import { launchOnDesktop } from "../../../../scripts/lib/tb-ide.mjs";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsImport } from "../../tools/docs-root.mjs";
 
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const exe = path.resolve(process.argv[2] ?? path.join(here, "../../out/launcher/tblaunch.exe"));
 // the cases' output files, in a temp folder of this run's own: two runs at once (tblaunch.exe and tblaunch64.exe, as

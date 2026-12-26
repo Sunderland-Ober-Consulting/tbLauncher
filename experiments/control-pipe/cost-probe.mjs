@@ -27,13 +27,13 @@ import { fileURLToPath } from "node:url";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { attach } from "../../../../scripts/lib/tb-cdp.mjs";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
-import { packTree } from "../../../../scripts/lib/tb-project.mjs";
-import { waitFor } from "../../../../scripts/lib/tb-input.mjs";
+import { DOCS, docsImport } from "../../tools/docs-root.mjs";
 import { controlTb, startControl } from "../../tools/tb-control.mjs";
 
-const DOCS = fileURLToPath(new URL("../../../../", import.meta.url));
+const { attach } = await docsImport("scripts/lib/tb-cdp.mjs");
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
+const { packTree } = await docsImport("scripts/lib/tb-project.mjs");
+const { waitFor } = await docsImport("scripts/lib/tb-input.mjs");
 const SHELL_BROWSER_ARGS = "--disable-features=msEnhancedTrackingPreventionEnabled --disable-web-security"; // HostForm.twin's
 const { values, positionals } = parseArgs({
   allowPositionals: true,

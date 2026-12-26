@@ -34,12 +34,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
   captures and the runs' results, and is to be archived.
-- **The jobs run in a checkout inside the documentation repository's `.claude/`, with Lanes linked at `modules/Warden`**
-  ([topics/Lanes.md](topics/Lanes.md)). On the transfer: `serve` passed 44 of 44 and `landing` 26 of 28, the two being
-  `handshake` (its stand-in not yet built) and `3-run` (47 findings, every one on a VBCCR18 or VBFLXGRD18 page, both
-  packages updated in the documentation repository after 57.1).
+- **The jobs run in any checkout that knows where the documentation repository is** (`docs.path`, or a checkout in its
+  `.claude/`), with Lanes linked at `modules/Warden` ([topics/Lanes.md](topics/Lanes.md)). With the documentation
+  repository found through `tools/docs-root.mjs`: in its `.claude/`, `landing` passed 28 of 28; outside it, `serve` passed
+  44 of 44 and `landing` 27 of 28, `handshake` wanting its stand-in, which that checkout had not built.
 - **tblaunch does not build from this repository alone yet:** `src/launcher/tBLaunch.json` takes the sources of `impexp`
-  and `broker` from the twinBASIC documentation repository by relative paths ([topics/Docs-Repo.md](topics/Docs-Repo.md)).
+  and `broker` from the twinBASIC documentation repository, found as every script here finds it
+  ([topics/Docs-Repo.md](topics/Docs-Repo.md), "Where it is").
 
 ## Where things live
 
@@ -98,9 +99,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-1. **`landing` to pass whole:** `handshake` to have its stand-in built within `landing`; `3-run`'s findings on the
-   VBCCR18 and VBFLXGRD18 pages to be settled with the docs session (a run of the private repository's `landing` against
-   the same documentation checkout tells whether the transfer has any part in them).
+1. **`handshake` to have its stand-in built within `landing`**, not by `beta-recheck` (its build runs `tbbuild`, so it
+   needs the owner's yes, or another way to build it).
 2. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
    ([topics/Docs-Repo.md](topics/Docs-Repo.md)), and `Resources/RUNNER`'s shared screenshot modules.
 3. **The IDE automation API** being designed in the documentation repository: its WebView backend is to live in tblaunch,

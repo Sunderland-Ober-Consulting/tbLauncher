@@ -15,7 +15,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { desktopWindows, launchOnDesktop, leaseSlot, postWindowMessage } from "../../../../scripts/lib/tb-ide.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
+
+const { desktopWindows, launchOnDesktop, leaseSlot, postWindowMessage } = await docsImport("scripts/lib/tb-ide.mjs");
 
 const [how, exe, dir] = process.argv.slice(2);
 if (!["exit", "close", "kill"].includes(how) || !exe || !dir) {

@@ -5,10 +5,10 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsImport } from "../../tools/docs-root.mjs";
 
-const DOCS = new URL("../../../../scripts/lib/", import.meta.url).href;
-const { launchOnDesktop } = await import(`${DOCS}tb-ide.mjs`);
-const { listIdes } = await import(`${DOCS}tb-install.mjs`);
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const [exe, folder] = process.argv.slice(2);
 const ide = listIdes().find((i) => String(i.build) === process.env.TB_BETA);

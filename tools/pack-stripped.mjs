@@ -69,10 +69,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { DOCS } from "./docs-root.mjs";
 import { applyIncludes, readIncludes } from "./tblaunch-json.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const docsRoot = path.resolve(process.env.PACK_STRIPPED_DOCS ?? path.join(here, "../../.."));
+const docsRoot = path.resolve(process.env.PACK_STRIPPED_DOCS ?? DOCS);
 const docsLib = (name) => import(pathToFileURL(path.join(docsRoot, "scripts", "lib", name)).href);
 const { stripComments, logicalLinesRaw } = await docsLib("twin-api.mjs").catch((e) => fail2(`the docs repo's scripts/lib/twin-api.mjs does not load from ${docsRoot}: ${e.message}`));
 if (typeof stripComments !== "function") fail2(`${docsRoot} has no stripComments in scripts/lib/twin-api.mjs: it needs the docs repo's staging with that change`);

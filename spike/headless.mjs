@@ -124,12 +124,14 @@ import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { launchOnDesktop, summaryLine } from "../../../scripts/lib/tb-ide.mjs";
-import { makeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
-import { buildNumber, findIde } from "../../../scripts/lib/tb-install.mjs";
-import { laneProjectId, stageProject, unpackProject } from "../../../scripts/lib/tb-project.mjs";
 import { AppDecoder, ERR, Reader, ROOT_OPS, ROOT_PUSH, parseServerJson } from "../probe/applayer.mjs";
 import { Conn } from "../probe/census.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
+
+const { launchOnDesktop, summaryLine } = await docsImport("scripts/lib/tb-ide.mjs");
+const { makeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
+const { buildNumber, findIde } = await docsImport("scripts/lib/tb-install.mjs");
+const { laneProjectId, stageProject, unpackProject } = await docsImport("scripts/lib/tb-project.mjs");
 
 const isMain = !!process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 

@@ -7,15 +7,16 @@ the commands, exit codes, logs and `result.json`; `spec/job-file.md`; `spec/shar
 
 ## What a checkout needs to run its jobs
 
-- **It sits in the documentation repository's `.claude/`** (a clone or a worktree, e.g. `<docs>/.claude/tbLauncher`): the
-  scripts, like `build.mjs` and `tBLaunch.json`, take the documentation repository's `scripts/`, `test/` and `bugs/` as
-  the folder two levels above the checkout ([Docs-Repo.md](Docs-Repo.md)).
+- **It knows where the documentation repository is:** `docs.path` in its root (or `TB_DOCS`) names the checkout, or the
+  checkout sits in the documentation repository's `.claude/` and needs nothing ([Docs-Repo.md](Docs-Repo.md)). Set it
+  in the file rather than the environment: a Warden started before the variable was set does not pass it on.
 - **`modules/Warden` is Lanes at its pin**, a link that is not committed (`modules/` is ignored): every job starts its
   services from `modules/Warden/services/`. On Windows, a junction to a Lanes checkout at the pin. To take the checkout
   away, delete the junction first (`rmdir` with no `/s`): a forced `git worktree remove` may follow it into Lanes.
 - **A tblaunch to build with** in `out/launcher/` ([Building.md](Building.md)).
 - **`handshake`** (in `landing`) uses the stand-in `out/fakestub/fakestub.exe`, which only `beta-recheck`'s `b2-fakestub`
-  builds: `drover run jobs/beta-recheck.job.json --param beta=<n> --only b2-handshake` builds it and checks it.
+  builds: `drover run jobs/beta-recheck.job.json --param beta=<n> --only b2-handshake` builds it and checks it. The build
+  runs the documentation repository's `tbbuild`, so it needs the owner's yes.
 
 ## Rules
 

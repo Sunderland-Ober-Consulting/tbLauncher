@@ -37,10 +37,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
 import { DOCS, LR, installExe, makeCopy, runTblaunch, useTblaunch } from "../phase2/lib.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { takeCacheLease } from "./r20a-lease.mjs";
 import { rebaselineFile } from "./rebaseline-lib.mjs";
+
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
 import { recheckVerdict, secondEntry } from "./recheck-lib.mjs";
 
 const { values } = parseArgs({

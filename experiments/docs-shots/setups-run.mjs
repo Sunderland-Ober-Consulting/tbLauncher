@@ -19,9 +19,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { DOCS, requireDocs } from "../../tools/docs-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const DOCS = path.resolve(here, "../../../..");
+requireDocs();
 const lib = (name) => pathToFileURL(path.join(DOCS, "scripts", "lib", name)).href;
 const { listIdes } = await import(lib("tb-install.mjs"));
 const { removeTree } = await import(lib("tb-ide-copy.mjs"));

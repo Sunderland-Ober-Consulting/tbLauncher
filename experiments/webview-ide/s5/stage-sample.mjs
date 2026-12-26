@@ -13,21 +13,22 @@
 //   node experiments/webview-ide/s5/stage-sample.mjs <work folder> [--setup sample|sample<n>|helpdemo|code-chapter|debugging]
 //        [--tblaunch <exe>] [--ide <twinBASIC.exe>]
 // The work folder is made afresh. Prints the project's path.
-import { findIde } from "../../../../../scripts/lib/tb-install.mjs";
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHECKOUT, docsImport, docsPath } from "../../../tools/docs-root.mjs";
 
+const { findIde } = await docsImport("scripts/lib/tb-install.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const opt = (n) => (argv.indexOf(n) >= 0 ? argv[argv.indexOf(n) + 1] : null);
 if (!argv[0] || argv[0].startsWith("--")) throw new Error("usage: stage-sample.mjs <work folder> [--setup sample|sample<n>|helpdemo|code-chapter|debugging] [--tblaunch <exe>] [--ide <twinBASIC.exe>]");
 const work = path.resolve(argv[0]);
 const setup = opt("--setup") ?? "sample";
-const tblaunch = path.resolve(opt("--tblaunch") ?? path.join(here, "../../../../launcher-re/out/launcher/tblaunch.exe"));
+const tblaunch = path.resolve(opt("--tblaunch") ?? path.join(CHECKOUT, "out", "launcher", "tblaunch.exe"));
 const ide = findIde(opt("--ide"));
-const SHOTS = fileURLToPath(new URL("../../../../../test/shots", import.meta.url));
+const SHOTS = docsPath("test", "shots");
 // shoot_docs's laneProjectId(2, 0): the harness's id for a lane's project
 const PROJECT_ID = "{7B247200-0000-4000-9000-7B2472000000}";
 const CODE_CHAPTER_WARNINGS = { errors: [], hints: ["TB0016"], ignored: [], info: ["TB0012"], warnings: [] };

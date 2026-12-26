@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DOCS } from "./docs-root.mjs";
 import { readIncludes } from "./tblaunch-json.mjs";
 
 export const RECORD = "installed.json";
@@ -97,7 +98,7 @@ export function readState(root) {
   // a: this repository's uncommitted changes in src/launcher and the files it includes from this repository.
   const ownPaths = ["src/launcher", ...ownIncludes.map((i) => i.from)];
   const status = git(root, ["status", "--porcelain", "--untracked-files=all", "--", ...ownPaths]);
-  const docsRoot = path.resolve(root, "..", "..");
+  const docsRoot = DOCS;
   const docsCommit = git(docsRoot, ["rev-parse", "HEAD"]);
   let docsDirty = [];
   if (docsCommit && docsIncludes.length) {

@@ -15,9 +15,11 @@
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { docsUrl, requireDocs } from "../../tools/docs-root.mjs";
 
 const [step] = process.argv.slice(2);
-const docs = new URL("../../../../scripts/lib/", import.meta.url).href;
+requireDocs();
+const docs = docsUrl("scripts", "lib/");
 const { listIdes } = await import(`${docs}tb-install.mjs`);
 const { makeIdeCopy } = await import(`${docs}tb-ide-copy.mjs`);
 const { attach } = await import(`${docs}tb-cdp.mjs`);

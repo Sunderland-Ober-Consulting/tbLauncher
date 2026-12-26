@@ -23,9 +23,11 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { ADDIN_TEST_ENV, IDE_FLAGS, launchOnDesktop, leaseSlot } from "../../../../scripts/lib/tb-ide.mjs";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
 import { connectControl, controlName } from "../../tools/tb-control.mjs";
+
+const { ADDIN_TEST_ENV, IDE_FLAGS, launchOnDesktop, leaseSlot } = await docsImport("scripts/lib/tb-ide.mjs");
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,

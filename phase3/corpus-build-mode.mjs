@@ -49,12 +49,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchOnDesktop } from "../../../scripts/lib/tb-ide.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { DOCS, LR, TBLAUNCH, cpuTimes, killPids, loadBetween, makeCopy, makeLanes, median, processesUnder, ps, runLanes, runTblaunch, waitEnded } from "../phase2/lib.mjs";
 import { writeJsonAtomic } from "./2d-lib.mjs";
 import { cacheServers, guardCache, isMine } from "./2a-lib.mjs";
 import { takeCacheLease } from "./r20a-lease.mjs";
 import { REG_KEYS, builtFacts, compareFacts, diffSets, dropSet, exportSet, keepFile, makeClassifier, maskedLog, packTree, pairDir, progIdsOf, unpackProject } from "./build-lib.mjs";
+
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
 
 // Differences that are understood, in build mode. An entry explains a pair only when the key matches AND when(o, t) holds, that is,
 // when the pair came out the way the explanation says. o is the tbbuild record, t the tblaunch one.

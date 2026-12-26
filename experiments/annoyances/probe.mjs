@@ -13,9 +13,11 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { docsUrl, requireDocs } from "../../tools/docs-root.mjs";
 
 const [step, shard = "1", shards = "1"] = process.argv.slice(2);
-const docs = new URL("../../../../scripts/lib/", import.meta.url).href;
+requireDocs();
+const docs = docsUrl("scripts", "lib/");
 const { listIdes } = await import(`${docs}tb-install.mjs`);
 const { makeIdeCopy } = await import(`${docs}tb-ide-copy.mjs`);
 const { packTree } = await import(`${docs}tb-project.mjs`);

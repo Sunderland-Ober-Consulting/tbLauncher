@@ -17,15 +17,15 @@ import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
-import { packTree } from "../../../../scripts/lib/tb-project.mjs";
-import { openFile, setCursor, waitForEditAnswer } from "../../../../scripts/lib/tb-editor.mjs";
-import { pressKey, waitFor } from "../../../../scripts/lib/tb-input.mjs";
-import { codePlace } from "../../../../scripts/lib/shot-code.mjs";
-import { frames } from "../../../../scripts/lib/shot-page.mjs";
+import { DOCS, docsImport } from "../../tools/docs-root.mjs";
 import { controlTb, startControl } from "../../tools/tb-control.mjs";
 
-const DOCS = fileURLToPath(new URL("../../../../", import.meta.url));
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
+const { packTree } = await docsImport("scripts/lib/tb-project.mjs");
+const { openFile, setCursor, waitForEditAnswer } = await docsImport("scripts/lib/tb-editor.mjs");
+const { pressKey, waitFor } = await docsImport("scripts/lib/tb-input.mjs");
+const { codePlace } = await docsImport("scripts/lib/shot-code.mjs");
+const { frames } = await docsImport("scripts/lib/shot-page.mjs");
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { tries: { type: "string", default: "20" }, events: { type: "string", default: "docs" } },

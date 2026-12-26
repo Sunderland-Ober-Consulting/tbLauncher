@@ -12,9 +12,11 @@ import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsUrl, requireDocs } from "../../tools/docs-root.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DOCS = new URL("../../../../scripts/lib/", import.meta.url).href;
+requireDocs();
+const DOCS = docsUrl("scripts", "lib/");
 const [verb, ...argv] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MB = 1024 * 1024;

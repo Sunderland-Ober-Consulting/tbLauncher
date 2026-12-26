@@ -22,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { docsPath, requireDocs } from "../../tools/docs-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({
@@ -45,7 +46,8 @@ const ideBeta = /twinBASIC_IDE_BETA_(\w+)/i.exec(process.env.TB_IDE)?.[1] ?? "un
 console.log(`twinBASIC IDE: BETA ${ideBeta}`);
 const work = path.join(here, "work");
 const stage = path.join(work, "stage");
-const tbrun = path.resolve(here, "../../../../scripts/tbrun.mjs");
+requireDocs();
+const tbrun = docsPath("scripts", "tbrun.mjs");
 
 const node = (args, opts = {}) => spawnSync(process.execPath, args, { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true, ...opts });
 

@@ -22,10 +22,11 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { launchOnDesktop } from "../../../../scripts/lib/tb-ide.mjs";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { docsImport } from "../../tools/docs-root.mjs";
 import { connectControl, controlName, controlTb, renderers, startControl } from "../../tools/tb-control.mjs";
 
+const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const E = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(E, "../..");
 const [name, given, ...wanted] = process.argv.slice(2);

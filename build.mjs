@@ -74,10 +74,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { peFields, setDllCharacteristics } from "./pe-flags.mjs";
 import { checkInstall, readState, sameSources, writeInstalled } from "./tools/install-check.mjs";
+import { DOCS as docs, docsImport } from "./tools/docs-root.mjs";
 import { applyIncludes, readIncludes } from "./tools/tblaunch-json.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const docs = path.resolve(here, "../..");
 
 // Every shipped executable is DYNAMIC_BASE and TERMINAL_SERVER_AWARE. A tB
 // build is neither by default: an EXE's relocations are stripped, and ASLR
@@ -223,8 +223,8 @@ if (opts.values["check-install"] || isInstall) {
   }
   installState = r.state;
 }
-const { findIde } = await import("../../scripts/lib/tb-install.mjs");
-const { stageProject } = await import("../../scripts/lib/tb-project.mjs");
+const { findIde } = await docsImport("scripts/lib/tb-install.mjs");
+const { stageProject } = await docsImport("scripts/lib/tb-project.mjs");
 const ide = findIde(opts.values.ide);
 if (!ide || !existsSync(ide)) {
   console.error("no twinBASIC install: give --ide or set TB_IDE");

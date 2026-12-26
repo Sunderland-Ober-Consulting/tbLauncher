@@ -10,11 +10,12 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { DOCS, docsImport } from "../../tools/docs-root.mjs";
 
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
-// LR_DOCS: another docs tree (a worktree of the docs repo) whose lanes run; by default the main checkout.
-const docs = process.env.LR_DOCS || path.resolve(here, "../../../..");
+// LR_DOCS: another docs tree (a worktree of the docs repo) whose lanes run; by default the one tools/docs-root.mjs names.
+const docs = process.env.LR_DOCS || DOCS;
 const [exe, suite, only, folder = process.env.TEMP] = process.argv.slice(2);
 const install = listIdes().find((i) => String(i.build) === process.env.TB_BETA);
 if (!only || !install || !["ide", "addin"].includes(suite)) {

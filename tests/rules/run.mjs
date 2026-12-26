@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { requireDocs } from "../../tools/docs-root.mjs";
 import { applyIncludes, readIncludes } from "../../tools/tblaunch-json.mjs";
 
 let values;
@@ -27,7 +28,7 @@ try {
   process.exit(2);
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
-const docs = path.resolve(here, "..", "..", "..", "..");
+const docs = requireDocs();
 const stage = mkdtempSync(path.join(os.tmpdir(), `lr-rules-${process.pid}-`));
 let code = 2;
 try {

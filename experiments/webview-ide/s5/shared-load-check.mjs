@@ -2,16 +2,16 @@
 // them gives, and prints how each scheme did. The wanted schemes of a host follow its folder:
 //   node experiments/webview-ide/s5/shared-load-check.mjs <run's folder>=blob,data ...
 // Exit 0 when every wanted scheme of every host loaded and answered as Node does, else 1.
-import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { decodePng } from "../../../../../scripts/lib/png.mjs";
-import * as change from "../../../../../scripts/lib/shot-change.mjs";
-import * as caption from "../../../../../scripts/lib/shot-caption.mjs";
+import { docsImport, docsPath } from "../../../tools/docs-root.mjs";
 import { answers } from "./shared-load-ops.mjs";
 
-const IMAGES = fileURLToPath(new URL("../../../../../docs/IDE/Code/Images", import.meta.url));
+const { decodePng } = await docsImport("scripts/lib/png.mjs");
+const change = await docsImport("scripts/lib/shot-change.mjs");
+const caption = await docsImport("scripts/lib/shot-caption.mjs");
+const IMAGES = docsPath("docs", "IDE", "Code", "Images");
 const [A, B] = ["Bookmarks.png", "Bookmarks.light.png"].map((n) => decodePng(readFileSync(path.join(IMAGES, n))));
 const t = performance.now();
 const want = JSON.parse(JSON.stringify(answers({ change, caption, A, B })));

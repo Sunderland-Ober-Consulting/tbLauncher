@@ -27,10 +27,11 @@ import { copyFileSync, cpSync, createWriteStream, mkdirSync, rmSync } from "node
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
+import { DOCS, docsImport } from "../../tools/docs-root.mjs";
 
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
-const docs = path.resolve(here, "../../../..");
+const docs = DOCS;
 const OUT = path.resolve(process.env.LR_LANES_OUT);
 const beta = process.env.TB_BETA;
 const install = listIdes().find((i) => String(i.build) === beta);

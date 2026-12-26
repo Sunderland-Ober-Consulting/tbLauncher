@@ -4,8 +4,10 @@
 //   node phase2/smoke.mjs [project] [--ide <twinBASIC.exe>]
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { LR, installExe, makeCopy, processesUnder, runTblaunch } from "./lib.mjs";
+
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { ide: { type: "string" } } });
 const project = positionals[0] ?? path.join(LR, "projects", "diag-load", "diag-load.twinproj");

@@ -26,7 +26,9 @@ if (step === "child") {
   process.exit(0);
 }
 
-const lib = new URL("../../../../scripts/lib/", import.meta.url).href;
+import { docsUrl, requireDocs } from "../../tools/docs-root.mjs";
+requireDocs();
+const lib = docsUrl("scripts", "lib/");
 const { listIdes } = await import(`${lib}tb-install.mjs`);
 const { makeIdeCopy } = await import(`${lib}tb-ide-copy.mjs`);
 const { attachIde, captureWindow, desktopWindows, launchIde, postWindowMessage, shutdownIdeAsync, sleep } = await import(

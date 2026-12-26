@@ -19,13 +19,13 @@ import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { listIdes } from "../../../../scripts/lib/tb-install.mjs";
-import { packTree } from "../../../../scripts/lib/tb-project.mjs";
-import { openFile } from "../../../../scripts/lib/tb-editor.mjs";
-import { waitFor } from "../../../../scripts/lib/tb-input.mjs";
+import { DOCS, docsImport } from "../../tools/docs-root.mjs";
 import { startControl } from "../../tools/tb-control.mjs";
 
-const DOCS = fileURLToPath(new URL("../../../../", import.meta.url));
+const { listIdes } = await docsImport("scripts/lib/tb-install.mjs");
+const { packTree } = await docsImport("scripts/lib/tb-project.mjs");
+const { openFile } = await docsImport("scripts/lib/tb-editor.mjs");
+const { waitFor } = await docsImport("scripts/lib/tb-input.mjs");
 const FILE = "/FeatureTour/Sources/Inventory.twin";
 const { values, positionals } = parseArgs({
   allowPositionals: true,

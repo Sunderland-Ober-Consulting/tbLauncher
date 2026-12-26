@@ -36,11 +36,12 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { exportProject, importProject } from "../../../scripts/impexp.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { CHECKED_BETAS, DOCS, LR, TBLAUNCH, cpuTimes, installExe, killPids, laneFolders, loadBetween, makeCopy, makeLanes, median, processesUnder, runLanes, runTblaunch, useTblaunch } from "./lib.mjs";
 import { EXPLAINED_BUILD } from "../phase3/corpus-build-mode.mjs";
 import { REG_KEYS, builtFacts, compareFacts, diffSets, dropSet, exportSet, makeClassifier, maskedLog, progIdsOf, unpackProject } from "../phase3/build-lib.mjs";
 
+const { exportProject, importProject } = await docsImport("scripts/impexp.mjs");
 const { values } = parseArgs({
   options: {
     ide: { type: "string" },

@@ -24,9 +24,11 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 import path from "node:path";
+import { docsUrl } from "./docs-root.mjs";
 import { TB_STD, tbStdSource } from "./tb-std-source.mjs";
 
-const DOCS = new URL("../../../scripts/lib/", import.meta.url).href;
+// the documentation repository's scripts/lib (tools/docs-root.mjs), for the one module taken from it, when it is needed
+const DOCS = docsUrl("scripts", "lib/");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // what the docs repo's tools listen for on a DevTools connection (attachIde, tb-wire.mjs)

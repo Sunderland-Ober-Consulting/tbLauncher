@@ -2,9 +2,11 @@
 // how many pixels differ, by how much at most, and their bounding box. With --mark <dir>, a copy of each differing
 // picture with the differing pixels in magenta goes there.
 //   node experiments/webview-ide/s5/png-diff.mjs <a> <b> [--mark <dir>]
-import { decodePng, encodePng } from "../../../../../scripts/lib/png.mjs";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { docsImport } from "../../../tools/docs-root.mjs";
+
+const { decodePng, encodePng } = await docsImport("scripts/lib/png.mjs");
 
 const [a, b] = process.argv.slice(2);
 const mi = process.argv.indexOf("--mark");

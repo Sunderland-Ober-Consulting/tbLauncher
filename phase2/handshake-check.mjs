@@ -19,8 +19,10 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { LR, installExe, killPids, makeCopy, processesUnder, runTblaunch } from "./lib.mjs";
+
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
 
 const { values } = parseArgs({ options: { ide: { type: "string" } } });
 const ide = installExe(values.ide);
@@ -150,7 +152,7 @@ try {
   dummy(`twinbasic_ide_beta_${betaN + 3}`); // newer, but not the right case
   dummy("twinBASIC_IDE_BETA_");
   writeFileSync(path.join(desktop, `twinBASIC_IDE_BETA_${betaN + 4}`), "a file"); // newer, but a file
-  const { makeIdeCopy } = await import("../../../scripts/lib/tb-ide-copy.mjs");
+  const { makeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
   const desktopCopy = makeIdeCopy({ ide: copyExe, dest: desktop }); // Desktop\twinBASIC_IDE_BETA_<n>
   r = await real([], { TB_IDE: undefined, USERPROFILE: home });
   ok(good(r), `Desktop search: exit ${r.code} ${r.stderr.trim()} ${r.stdout.trim()}`);

@@ -10,10 +10,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { docsPath } from "./docs-root.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const twin = path.resolve(here, "..", "src", "launcher", "Sources", "Ide", "IdeSettings.twin");
-const docs = path.resolve(here, "..", "..", "..", "scripts", "lib", "tb-defaults.mjs");
+const docs = docsPath("scripts", "lib", "tb-defaults.mjs");
 
 function fail(why) {
   console.log(`default-settings-check: ${why}`);

@@ -18,8 +18,10 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { removeIdeCopy } from "../../../scripts/lib/tb-ide-copy.mjs";
+import { docsImport } from "../tools/docs-root.mjs";
 import { CHECKED_BETAS, TBLAUNCH, installExe, makeCopy, processesUnder, runTblaunch } from "./lib.mjs";
+
+const { removeIdeCopy } = await docsImport("scripts/lib/tb-ide-copy.mjs");
 
 const { values } = parseArgs({ options: { ide: { type: "string" } } });
 const ide = installExe(values.ide);

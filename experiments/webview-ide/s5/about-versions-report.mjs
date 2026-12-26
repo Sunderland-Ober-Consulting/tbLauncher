@@ -8,7 +8,9 @@
 //   node experiments/webview-ide/s5/about-versions-report.mjs <dir>
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { decodePng, encodePng } from "../../../../../scripts/lib/png.mjs";
+import { docsImport } from "../../../tools/docs-root.mjs";
+
+const { decodePng, encodePng } = await docsImport("scripts/lib/png.mjs");
 
 const dir = process.argv[2];
 if (!dir) {
