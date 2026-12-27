@@ -54,7 +54,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
   `ide.setClipboard` are answered unsupported, and `clipboard.get`/`set` are served only if the backend serves them. The
   conformance suite's new case "an IDE without clipboard.private refuses it with unsupported" applies to tblaunch, which
-  lists no such token. tblaunch is still pinned at 0.15.0: **moving the pin to 0.17.0** is a step at the owner's word.
+  lists no such token. **The pin is at 0.17.0 in the sources** (`automation` 10 of 10, conformance 38 of 41 with the
+  private clipboard's 3 skipped, `20261227-163137-85848-6749`; NOTES.md, "tbIDEAutomation pinned at 0.17.0"); 60.1, the
+  install, still carries 0.15.0 until the next install.
   0.16.0 also brought `badLine` for a line that is not a JSON object or is over 64 MB, id null as invalidParams, menu
   paths free of case and `&`, `wait.idle`/`wait.change`'s `except` (`IaIdleExcept`), and SPEC.md decision 22. Later, at a
   time the owner sets: tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token.
@@ -157,7 +159,6 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel").
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60", "Left for later"):
-   - the pin moved to tbIDEAutomation 0.17.0 (Status, "The clipboard"), with `automation` and the conformance suite run on it;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
      owner sets; Status, "The clipboard"); `network`,

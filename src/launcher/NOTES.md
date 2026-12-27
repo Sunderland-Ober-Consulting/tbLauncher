@@ -2880,3 +2880,16 @@ No contract change. Not installed: the next install's CHANGELOG section is to sa
 **Checked:** run `20261227-160835-75144-abea` before the fix (`adddel` passed; `saveas` failed on the work folder alone), and
 `20261227-160909-86520-f466` after it, 15 of 15: the eleven earlier cases (`edit-load` under `system-load`), the two new
 ones, `prepare` and `build`.
+
+## tbIDEAutomation pinned at 0.17.0 (2026-12-27, after tblaunch 60.1)
+
+0.17.0 (`787eb63`) answers the clipboard question 0.15.0 raised: a backend gets `clipboard.private` only by listing the
+token in `IaIdeBackend.Capabilities`. tblaunch's backend lists none (its page copies and pastes through the WebView2), so
+`hello` no longer claims a private clipboard, `configure {clipboard: "private"}` is answered unsupported, and the default
+is `system`. Nothing of tblaunch changed but `IA_LIBRARY_WANTED`: between 0.15.0 and 0.17.0 the library added only
+(`IaIdleExcept`, an optional class beside `IaElementTree`; the role `caret`; `badLine`; `except` on the waits) and no source
+file, so `tBLaunch.json` is as it was and tblaunch's `Implements` still hold.
+
+**Checked:** `jobs/automation.job.json` (`20261227-163137-85848-6749`), 10 of 10; the conformance suite 41 tests, 38 passed
+and 3 skipped, the private clipboard's cases, which skip by design on an IDE without the token; its new case "an IDE without
+clipboard.private refuses it with unsupported" passed. Not installed: 60.1 carries 0.15.0.
