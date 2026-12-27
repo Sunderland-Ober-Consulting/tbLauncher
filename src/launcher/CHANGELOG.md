@@ -7,6 +7,13 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 60.1 (contract 60), 2026-12-27
+
+### Fixed
+
+- `ide <folder>` removes its work folder (`%LOCALAPPDATA%\tblaunch\trees\<key>`) at the end after a Save As too, as it
+  does when every save was written back. Before, a Save As left the folder behind and did not name it.
+
 ## 60.0 (contract 60), 2026-12-27
 
 ### Added
