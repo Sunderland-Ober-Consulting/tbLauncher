@@ -66,6 +66,10 @@
 ' sent (the page's reader after TcpSend to the compiler; the compiler's whole frames after TcpSend to the page), so it
 ' never holds a frame back. An error there stops the event model, never the relay.
 '
+' Under ide --automation the automation channel's compiler link is told the same (RelayFeed, contract 61): RelayFeed's
+' Feed* entries are called beside the event model's, and the reply hold's client is RelayFeed's. A connection's messages
+' are handed over while either wants them (EvWanted), so the link goes on when the event model has stopped.
+'
 ' All of it runs on the form's loop through Tcp.twin, and nothing here waits. Every public name starts with Relay
 ' (TB5134).
 Module Relay
@@ -322,6 +326,7 @@ Module Relay
         End If
         HostOpts.LogLine "  relay root port " & relays(r).Port(CH_ROOT) & " for compiler pid " & Pid & " (port " & CompilerPort & ")"
         RevRelayStarted r, Pid, IsMain
+        RelayFeed.FeedCompilerStarted r, Pid, IsMain
         Return relays(r).Port(CH_ROOT)
     End Function
 
@@ -335,6 +340,7 @@ Module Relay
             If relays(r).Pid = Pid And Not relays(r).Ended Then
                 relays(r).Ended = True
                 RevRelayEnded r
+                RelayFeed.FeedCompilerEnded Pid
                 For c = 0 To CH_COUNT - 1
                     If relays(r).Listener(c) <> 0 Then
                         x = TcpIndexOf(relays(r).Listener(c))
@@ -457,7 +463,8 @@ Module Relay
         conns(k).PageId = Id
         MapConn Id, k
         RevConnOpen k, r, relays(r).Pid, ch
-        conns(k).Ev = RevWants(k)
+        RelayFeed.FeedOpened k, relays(r).Pid, ch
+        conns(k).Ev = EvWanted(k)
         wireSocks += 1
         conns(k).WireSock = wireSocks
         WireText k, "A " & relays(r).Target(ch) & ":0"
@@ -501,7 +508,7 @@ Module Relay
         ' channel, once LangPump has them): nothing it learns can change them, and the compiler's answer comes in a
         ' later event. A model that has stopped (or
         ' stopped decoding this connection) is asked again, so that nothing is joined for it.
-        If conns(k).Ev Then conns(k).Ev = RevWants(k)
+        If conns(k).Ev Then conns(k).Ev = EvWanted(k)
         ReadClient k, Data, Length
         Exit Sub
     Failed:
@@ -535,7 +542,7 @@ Module Relay
         If conns(k).PageGone Then Exit Sub
         On Error GoTo Failed
         Append conns(k).Sb, conns(k).Sn, conns(k).SCap, Data, 0, Length
-        If conns(k).Ev Then conns(k).Ev = RevWants(k)
+        If conns(k).Ev Then conns(k).Ev = EvWanted(k)
         ForwardServer k
         Exit Sub
     Failed:
@@ -623,6 +630,7 @@ Module Relay
             relays(conns(k).RelayIx).InitId = -1
         End If
         RevConnClosed k
+        RelayFeed.FeedClosed k
         ForgetConn k
         DropParks k, "the connection ended"
         Dim blank As RlConn
@@ -1244,6 +1252,7 @@ Module Relay
         On Error GoTo Failed
         If conns(k).JOver Then
             RevSkipped k, True, conns(k).JLen
+            RelayFeed.FeedSkipped k, True, conns(k).JLen
         Else
             Dim m() As Byte
             If conns(k).Jn > 0 Then
@@ -1252,6 +1261,7 @@ Module Relay
             End If
             evTicks = Clock.NowTicks()
             RevMessage k, True, m
+            RelayFeed.FeedFromIde k, m
         End If
         conns(k).Jn = 0
         conns(k).JOver = False
@@ -1284,6 +1294,7 @@ Module Relay
                     RtlMoveMemory VarPtr(m(0)), VarPtr(conns(k).Sb(At)), Length
                 End If
                 RevMessage k, False, m
+                RelayFeed.FeedFromCompiler k, m
                 Exit Sub
             End If
             conns(k).KOn = True
@@ -1304,12 +1315,14 @@ Module Relay
         If Not fin Then Exit Sub
         If conns(k).KOver Then
             RevSkipped k, False, conns(k).KLen
+            RelayFeed.FeedSkipped k, False, conns(k).KLen
         Else
             If conns(k).Kn > 0 Then
                 ReDim m(0 To conns(k).Kn - 1)
                 RtlMoveMemory VarPtr(m(0)), VarPtr(conns(k).Kb(0)), conns(k).Kn
             End If
             RevMessage k, False, m
+            RelayFeed.FeedFromCompiler k, m
         End If
         conns(k).KOn = False
         conns(k).Kn = 0
@@ -1335,7 +1348,10 @@ Module Relay
         conns(k).KOn = (B0 And 128) = 0
         conns(k).KOver = conns(k).KOn
         conns(k).Kn = 0
-        If Not conns(k).KOn Then RevSkipped k, False, conns(k).KLen
+        If Not conns(k).KOn Then
+            RevSkipped k, False, conns(k).KLen
+            RelayFeed.FeedSkipped k, False, conns(k).KLen
+        End If
         Exit Sub
     Failed:
         EventsFailed k, "a long compiler message"
@@ -1648,6 +1664,12 @@ Module Relay
             conns(k).CjCap = 0
         End If
     End Sub
+
+    ' Whether connection K's whole messages are handed over: for the event model, or for the automation channel's
+    ' compiler link (RelayFeed, contract 61), which goes on when the event model has stopped.
+    Private Function EvWanted(ByVal k As Long) As Boolean
+        Return RevWants(k) Or RelayFeed.FeedWants(k)
+    End Function
 
     Private Function AskMayHold(ByVal k As Long) As Boolean
         On Error GoTo Failed

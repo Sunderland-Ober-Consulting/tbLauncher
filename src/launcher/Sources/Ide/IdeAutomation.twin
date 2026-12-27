@@ -15,6 +15,10 @@
 '   exiting    the last line: quit's, or the IDE's own end (AutEnd), written before the children end; for a mistake in
 '              the command line, the only line after hello (AutCommandLine, contract 60)
 '
+' From contract 61 the compiler link (RelayFeed) is given to the server before it starts: the compile events, the tap and
+' wait.idle's compiler condition are the library's from the relay's traffic, and the backend serves compiler.get,
+' test.holdResponse and test.releaseResponses through it.
+'
 ' Before tblaunch exits, every process still descended from it, the WebView2's, is ended and waited for (EndDescendants):
 ' SPEC.md section 1 (0.14.0) has nothing the IDE started run or hold a file in the profile once its exit code is out.
 '
@@ -154,6 +158,9 @@ Module IdeAutomation
         host.ClientWaitMs = CLIENT_MS
         Set server = New IaServer(backend, host)
         Set backend.Registry.Server = server
+        Set backend.Server = server
+        ' the compiler link (contract 61), before the server starts: hello lists the tap then
+        RelayFeed.FeedBegin server
         Dim inUse As Boolean
         If Not host.Open(server, HostOpts.AutomationName, Why, inUse) Then
             Why = "--automation: " & Why
@@ -475,6 +482,8 @@ Class IdeWebViewBackend
 
     ' configure's registry (contract 60): the tree IdeSettings reads and writes while Active
     Public Registry As New IaRegistry
+    ' the server, for compiler.get's version (contract 61)
+    Public Server As IaServer
 
     Private uiMs As Double = -1      ' the page loaded: the ui condition holds from then
     Private treeMs As Double = -1    ' the followed compiler's latest file tree: the io condition holds from then
@@ -516,12 +525,114 @@ Class IdeWebViewBackend
         Return h
     End Function
 
-    ' The server's own methods and events, and the registry's (not registry.addins: the compiler reads the real registry).
+    ' The registry's (not registry.addins: the compiler reads the real registry), and the compiler link's (contract 61):
+    ' compiler.get, the compile events and the response holds. The server adds its own, and the tap's.
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
+        If Not RelayFeed.FeedLink() Is Nothing Then
+            Dim own As Variant
+            For Each own In Array("compiler.get", "compile.started", "compile.ended", "test.holdResponse", "test.releaseResponses", "test.responseHeld")
+                a.AddItem IaJson.NewString(CStr(own))
+            Next
+        End If
         Return a
     End Function
+
+    ' compiler.get (contract 61): the page's main compiler as tblaunch started it, and the link's lastCompile. state is
+    ' starting before the first main compiler, down when the page ended the last one or it is not running, safeMode for a
+    ' Safe Mode one, compiling while a round of the link's is in flight, else idle. services says operational once the
+    ' compiler's file tree has been read, limited before, unavailable when down or in Safe Mode; licence, addins and
+    ' addinsRoot are not read yet, and are their empty values.
+    Private Sub CompilerGet(ByVal c As IaCall, ByVal link As IaCompilerLink)
+        Dim pid As Long = HostState.MainCompilerPid()
+        Dim st As String = CompilerState(link)
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "state", IaJson.NewString(st)
+        If pid <> 0 Then r.SetMember "pid", IaJson.NewInt(pid) Else r.SetMember "pid", IaJson.NewNull()
+        If Len(HostState.MainCompilerArch()) > 0 Then r.SetMember "arch", IaJson.NewString(HostState.MainCompilerArch()) Else r.SetMember "arch", IaJson.NewNull()
+        Dim sv As IaValue = IaJson.NewObject()
+        sv.SetMember "text", IaJson.NewString("")
+        Dim svState As String = "unavailable"
+        If st = "idle" Or st = "compiling" Then svState = IIf(HasTree, "operational", "limited")
+        sv.SetMember "state", IaJson.NewString(svState)
+        sv.SetMember "tooltip", IaJson.NewString("")
+        r.SetMember "services", sv
+        Dim lic As IaValue = IaJson.NewObject()
+        lic.SetMember "set", IaJson.NewBool(False)
+        lic.SetMember "edition", IaJson.NewNull()
+        r.SetMember "licence", lic
+        Dim lc As IaValue = link.LastCompile()
+        If lc Is Nothing Then r.SetMember "lastCompile", IaJson.NewNull() Else r.SetMember "lastCompile", lc
+        r.SetMember "addins", IaJson.NewArray()
+        r.SetMember "addinsRoot", IaJson.NewString("")
+        r.SetMember "version", IaJson.NewInt(Server.Version("compiler.get"))
+        c.Respond r
+    End Sub
+
+    Private Function CompilerState(ByVal link As IaCompilerLink) As String
+        If Not HostState.MainCompilerStarted() Then Return "starting"
+        Dim pid As Long = HostState.MainCompilerPid()
+        If pid = 0 Then Return "down"
+        If Not HostState.CompilerRunning(pid) Then Return "down"
+        If HostState.MainCompilerSafe() Then Return "safeMode"
+        If link.Compiling Then Return "compiling"
+        Return "idle"
+    End Function
+
+    ' test.holdResponse {channel, method, count?} and test.releaseResponses (contract 61), through the link.
+    Private Sub HoldResponse(ByVal c As IaCall, ByVal link As IaCompilerLink)
+        Dim ch As IaValue = c.Params.Member("channel")
+        Dim m As IaValue = c.Params.Member("method")
+        Dim n As IaValue = c.Params.Member("count")
+        Dim why As String
+        Dim bad As String
+        Dim chan As Long = -1
+        If ch Is Nothing Then
+            bad = "channel"
+        ElseIf ch.Kind <> iaString Then
+            bad = "channel"
+        Else
+            chan = IaCompiler.IaChannelOf(ch.StrValue)
+            If chan < 0 Or chan > iaChLanguage Then bad = "channel"
+        End If
+        If Len(bad) = 0 Then
+            If m Is Nothing Then
+                bad = "method"
+            ElseIf m.Kind <> iaString Or Len(m.StrValue) = 0 Then
+                bad = "method"
+            End If
+        End If
+        Dim count As Long = 1
+        If Len(bad) = 0 And Not n Is Nothing Then
+            If n.Kind <> iaNumber Or Not n.IsInteger Then
+                bad = "count"
+            ElseIf n.IntValue < 1 Or n.IntValue > 1000000 Then
+                bad = "count"
+            Else
+                count = CLng(n.IntValue)
+            End If
+        End If
+        If Len(bad) > 0 Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "member", IaJson.NewString(bad)
+            Select Case bad
+                Case "channel": why = "channel must be root, fs, debugger or language"
+                Case "method": why = "method must be a non-empty string"
+                Case Else: why = "count must be an integer of 1 or more"
+            End Select
+            c.Fail IaWire.ErrInvalidParams, why, d
+            Exit Sub
+        End If
+        If Not link.HoldMethod(chan, m.StrValue, count) Then
+            Dim du As IaValue = IaJson.NewObject()
+            du.SetMember "capability", IaJson.NewString("test.holdResponse")
+            c.Fail IaWire.ErrUnsupported, "the relay cannot hold on " & ch.StrValue, du
+            Exit Sub
+        End If
+        HostOpts.LogLine "automation: the next " & CStr(count) & " answer(s) of " & ch.StrValue & " " & m.StrValue & " are held"
+        c.Respond IaJson.NewObject()
+    End Sub
 
     ' configure: the library has checked its members and keeps them (IaServer.Config); IaRegistry checks registry and
     ' licence. This backend applies onDisconnect, which Ended honours; registry, which IdeSettings reads and writes from
@@ -551,6 +662,25 @@ Class IdeWebViewBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
+        Dim link As IaCompilerLink = RelayFeed.FeedLink()
+        If Not link Is Nothing Then
+            Select Case c.Method
+                Case "compiler.get"
+                    CompilerGet c, link
+                    Exit Sub
+                Case "test.holdResponse"
+                    HoldResponse c, link
+                    Exit Sub
+                Case "test.releaseResponses"
+                    Dim parked As Long = Relay.RelayHeldCount()
+                    Dim released As Long = link.ReleaseAll()
+                    HostOpts.LogLine "automation: " & CStr(released) & " held answer(s) released; the relay held " & CStr(parked) & " message(s) before, " & CStr(Relay.RelayHeldCount()) & " after"
+                    Dim rr As IaValue = IaJson.NewObject()
+                    rr.SetMember "released", IaJson.NewInt(released)
+                    c.Respond rr
+                    Exit Sub
+            End Select
+        End If
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "capability", IaJson.NewString(c.Method)
         c.Fail IaWire.ErrUnsupported, "this IDE does not serve " & c.Method, d
@@ -583,6 +713,20 @@ Class IdeWebViewBackend
                 End If
                 If treeMs < 0 Then Return IaSettle.iaHeldNot
                 Return treeMs
+            Case "compiler"
+                ' the backend's half (contract 61): the main compiler runs, and is not a Safe Mode one; the link adds
+                ' that no compile is in flight and the last ended 300 ms ago. Down and Safe Mode end the wait at once.
+                Dim link As IaCompilerLink = RelayFeed.FeedLink()
+                If link Is Nothing Then Return IaSettle.iaHeldNever
+                Select Case CompilerState(link)
+                    Case "starting"
+                        Return IaSettle.iaHeldNot
+                    Case "down", "safeMode"
+                        Return IaSettle.iaHeldNever
+                End Select
+                Dim since As Double = RelayFeed.FeedStartedMs(HostState.MainCompilerPid())
+                If since < 0 Then Return IaSettle.iaHeldNot
+                Return since
         End Select
         Return IaSettle.iaHeldNever
     End Function
@@ -594,6 +738,7 @@ Class IdeWebViewBackend
     Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
         ' registry.changed has nowhere to go; under onDisconnect "stay" the IDE keeps reading and writing the tree
         Set Registry.Server = Nothing
+        RelayFeed.FeedServerGone
         IdeAutomation.BackendEnded code, exitIde
     End Sub
 End Class

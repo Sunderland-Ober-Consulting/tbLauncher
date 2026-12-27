@@ -13,6 +13,9 @@ Module HostState
     Private compilers() As Proc.CompilerProcess
     Private compilerCount As Long
     Private mainPid As Long               ' the page's main compiler, until the page ends it
+    Private mainArch As String            ' its arch, "win32" or "win64" (compiler.get, contract 61)
+    Private mainSafe As Boolean           ' it is a Safe Mode compiler (--nocompile)
+    Private mainStarted As Boolean        ' a main compiler has been started in this run
     Private lastLostMs As Double = -1     ' when the page last replaced or ended a main compiler that had gone by itself
     Private awaited As String         ' the project the page is about to load, for its next main compiler (NextProject)
     Private givenOnce As Boolean          ' a main compiler has been asked for; givenDep and givenLaa are the last one's
@@ -185,6 +188,9 @@ Module HostState
         HostOpts.LogLine "  compiler " & stub & " pid " & c.Pid & " port " & c.Port & IIf(IsMain, "", ", an additional one") & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
         If IsMain Then
             mainPid = c.Pid
+            mainArch = IIf(Left$(stub, 15) = "twinBASIC_win64", "win64", "win32")
+            mainSafe = NoCompile
+            mainStarted = True
             If NoCompile Then
                 Dim crashed As Boolean = lastLostMs >= 0 And HostOpts.NowMs() - lastLostMs < LOST_MS
                 HostOpts.LogLine "  Safe Mode" & IIf(crashed, " after a compiler that ended by itself", ", with no compiler lost before it")
@@ -230,6 +236,24 @@ Module HostState
             End If
         Next
         Return False
+    End Function
+
+    ' The page's main compiler (compiler.get, contract 61): its pid, 0 when the page has ended it or started none; its
+    ' arch; whether it is a Safe Mode one; and whether one has been started in this run at all.
+    Public Function MainCompilerPid() As Long
+        Return mainPid
+    End Function
+
+    Public Function MainCompilerArch() As String
+        Return mainArch
+    End Function
+
+    Public Function MainCompilerSafe() As Boolean
+        Return mainSafe
+    End Function
+
+    Public Function MainCompilerStarted() As Boolean
+        Return mainStarted
     End Function
 
     ' Whether the compiler with that pid, one of ours, is still running.

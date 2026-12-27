@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 61.0 (contract 61), 2026-12-27
+
+### Added
+
+- `ide --automation` follows the IDE's compiler through tbIDEAutomation's compiler link: `compile.started` and
+  `compile.ended` for each compile, with its problems; `compiler.get`; the tap of the compiler's requests and answers
+  (`compiler.request`, `compiler.response`, `compiler.tapDetail`); and `test.holdResponse` and `test.releaseResponses`,
+  which keep the compiler's answers from the IDE until released. `wait.idle` holds for `compiler`.
+
 ## 60.2 (contract 60), 2026-12-27
 
 ### Changed

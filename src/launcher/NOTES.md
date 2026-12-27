@@ -2893,3 +2893,52 @@ file, so `tBLaunch.json` is as it was and tblaunch's `Implements` still hold.
 **Checked:** `jobs/automation.job.json` (`20261227-163137-85848-6749`), 10 of 10; the conformance suite 41 tests, 38 passed
 and 3 skipped, the private clipboard's cases, which skip by design on an IDE without the token; its new case "an IDE without
 clipboard.private refuses it with unsupported" passed. Installed as 60.2 (`9f6a272`).
+
+## Contract 61: the RelayFeed, tbIDEAutomation's compiler link over the relay (2026-12-27, tblaunch 61.0, tbIDEAutomation 0.17.0, BETA 1064)
+
+The design is plan/PLAN-relayfeed.md, which the owner took as it was. `Sources/Automation/RelayFeed.twin` tells the library's
+`IaCompilerLink` what the relay sees, under `--automation` only, and `IdeWebViewBackend` serves `compiler.get`,
+`test.holdResponse` and `test.releaseResponses` through it.
+
+**One message, once.** The relay's event model sees every compiler message after it was sent, held or not, and the reply hold
+gives `Hold` only the messages whose first frame `MayHold` said yes to, before they are sent. So `FromCompiler` is called from
+`FeedHold` for those, and from the event path (`FeedFromCompiler`) for the rest; each message `FeedHold` gave is kept per
+connection and skipped on the event path when it comes there, matched by its bytes against the oldest kept. Both paths keep a
+connection's order, and the held messages are a subsequence of it, so the head is always the next one the event path will see;
+two equal messages swapping places change nothing the link sees. A message that is not held reaches the page before the link
+raises what it ends, which the library's header allows.
+
+**`EvWanted`.** The relay hands a connection's messages over while `conns(k).Ev`, which followed `RevWants` alone; it is now
+`RevWants Or FeedWants`, so the link goes on when the event model stops. Nothing else in the relay changed: the feed's entries
+are called beside the event model's, and do nothing without `--automation`.
+
+**Ends.** `CompilerEnded` comes from `RelayEnd` (requested) or, for a compiler that died, from a check every 250 ms, 20 times,
+once its last connection closed, as `RelayEvents`' orphan check does for the followed one.
+
+**The tick** is armed at the link's `DueMs`: every 5 ms while a finished compile waits for its settle, as tblaunch's own
+CompileDone checks (`IDLE_CHECK_MS`), and only then.
+
+**What the checks found.**
+- The library answers requests only after `ready`: a `test.holdResponse` sent after configure took effect as `ready` went
+  (2397 ms), after the file tree's answer (2375 ms), so fs `DownloadFolderStructure` could not be held that way. The page's
+  requests after `ready`, read from the tap: root `StartCompiler`, `LoadAddins` and `NotifyModalResult`, fs `ReadFileContent`
+  (twice), debugger `threads`, `getFontsList` and `stackTrace`. The `hold` case holds fs `ReadFileContent`, asked before
+  `ready`, so it is in place before the page's reads without a race.
+- tblaunch's own settle counts its rounds from 0 (`compile settled (round 0)`), the protocol's `seq` from 1.
+- As proof the relay parked the held message and let it go, `test.releaseResponses` logs `RelayHeldCount` before and after
+  (1, then 0 in `hold`).
+
+**Checked:** `jobs/automation.job.json` 0.26, 13 of 13 (`20261227-170939-88692-2fe2`): the new cases `compile` (hello's names;
+`compile.started` then `compile.ended` seq 1 with as many rows as tblaunch's own settle counted; `wait.idle` for `compiler`;
+`compiler.get` idle, the main pid, win32, lastCompile seq 1; the tap's requests paired with responses), the same under
+`system-load` (`compile-load`), and `hold`; every earlier case as before; the conformance suite 38 of 41 with the private
+clipboard's 3 skipped, as on 60.2; again 13 of 13 on the sources as committed, with the version at 61.0
+(`20261227-172522-85968-cd57`). `jobs/relay-hold.job.json` 3 of 3 (`20261227-170939-7344-b263`). `jobs/webview-ide.job.json`
+40 of 105 (`20261227-170940-57360-8b8d`): every `s4b` unit that ran checks the event model against the `--wire` capture and
+passed; the 43 failures and the 22 that follow them are files this repository never had (WIP.md, Status).
+
+**Left for later**, each a step of its own: `problems.get`; `compiler.crashed`, `compiler.restarted` and `compiler.safeMode`;
+`compiler.restart` and `setTarget`; `compiler.get`'s licence, services text and add-ins. tbIDEAutomation 0.20.0 serves
+`problems.get`, `compiler.get`, `compiler.restart` and `setTarget` itself over a backend's `IaCompilerModel`, taking the pid,
+the state and lastCompile from the link, and lists `compile.started` and `compile.ended` in `hello` when a link is set: once
+the pin moves there, the backend's `compiler.get` becomes an `IaCompilerModel` and those two names leave its capabilities.

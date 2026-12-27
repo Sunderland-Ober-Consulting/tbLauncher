@@ -855,7 +855,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.0), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
-registry tree, configure's window and the io condition:
+registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`):
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -863,6 +863,9 @@ registry tree, configure's window and the io condition:
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
+  From version 61 the compiler link's too: `compiler.get`, `compile.started`, `compile.ended`, `compiler.tap`,
+  `compiler.tapDetail`, `compiler.request`, `compiler.response`, `test.holdResponse`, `test.releaseResponses` and
+  `test.responseHeld`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -877,6 +880,25 @@ registry tree, configure's window and the io condition:
   import or an export is not seen yet.
   `project` is the command line's, or null; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
   in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
+- **The compiler link** (version 61): the library's `IaCompilerLink`, told by the relay of every compiler the page starts,
+  every connection to it and every whole message both ways, follows the newest main compiler as SPEC.md section 5.9 says.
+  - `compile.started {seq, pid}` and `compile.ended {seq, pid, counts, rows, ms, files}` come for each compile, `seq` from 1
+    for each compiler process, `compile.ended` once the compile has settled by the rule tblaunch's own compile uses
+    (section 2.1). A message that is not held reaches the page before the client hears of the compile it ends.
+  - `wait.idle` holds for `compiler` when the main compiler runs and is not a Safe Mode one, no compile is in flight, and the
+    last `compile.ended` is 300 ms old; down or in Safe Mode, the wait ends at once with `idle: false`.
+  - `compiler.get` gives `state` (`starting` before the first main compiler; `down` when the page ended the last or it is
+    not running; `safeMode`; `compiling`; `idle`), `pid`, `arch`, `lastCompile` and `version`. `services.state` is
+    `operational` once the compiler's file tree has been read, `limited` before, `unavailable` when down or in Safe Mode;
+    `services.text` and `tooltip` are empty, `licence` is `{set: false, edition: null}`, `addins` empty and `addinsRoot`
+    empty: not read yet.
+  - The tap (`compiler.request`, `compiler.response`, `compiler.tapDetail`) is the library's, for the followed compiler.
+  - `test.holdResponse {channel, method, count?}` holds the next answers of that method from the compiler on root, fs,
+    debugger or language before the page sees them, each raising `test.responseHeld {channel, id, method}`;
+    `test.releaseResponses` gives `{released}` and sends them in order. A request sent before `ready` takes effect as
+    `ready` goes. A hold asked while a message is already on its way holds the next one.
+  - Not served yet: `problems.get`, `compiler.crashed`, `compiler.restarted` and `compiler.safeMode`, `compiler.restart` and
+    `setTarget`, `language.*`.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1493,7 +1515,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 60.
+A build that reports none is version 1. The newest is 61.
+
+### Version 61 (2026-12-27)
+
+The compiler link (plan/PLAN-relayfeed.md): tbIDEAutomation's `IaCompilerLink` told what passes through the relay. Asked for
+by the owner on 2026-12-27, the first of what tbdocs needs before it moves onto tblaunch (plan/facts-tbdocs-needs.md).
+Changes from version 60:
+
+- **Added** (section 2.8, the automation channel, "The compiler link"): `compile.started` and `compile.ended`, the tap
+  (`compiler.request`, `compiler.response`, `compiler.tapDetail`), `compiler.get`, `test.holdResponse`,
+  `test.releaseResponses` and `test.responseHeld`, each listed in `hello`; `wait.idle` holds for `compiler`.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 61.0**, and `contractVersion`
+  is 61.
 
 ### Version 60 (2026-12-27)
 

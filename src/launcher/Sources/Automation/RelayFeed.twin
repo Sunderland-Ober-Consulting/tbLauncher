@@ -1,0 +1,384 @@
+' The RelayFeed (contract 61; plan/PLAN-relayfeed.md): tbIDEAutomation's compiler link (IaCompilerLink, the library's
+' IaCompiler.twin, whose header has the feed and threading contract) told what passes through tblaunch's relay, under
+' ide --automation only. Relay calls the Feed* entries beside the event model's (RelayEvents); the link raises
+' compile.started and compile.ended, the tap and test.responseHeld through the server, and adds its half to wait.idle's
+' compiler condition. The backend (IdeWebViewBackend) serves compiler.get, test.holdResponse and test.releaseResponses
+' through FeedLink.
+'
+' Threads: Relay runs on the form's loop, and so does the pipe (IdeAutomation): the link is called on the thread that
+' serves it, as it requires, and nothing here waits.
+'
+' What the link is told, the connection number being the relay's K + 1 (the link takes no 0):
+'   CompilerStarted  from RelayStart, for every compiler a relay is made for (main or not)
+'   CompilerEnded    from RelayEnd (the page ends it: requested), or once a compiler with no connection open has exited
+'                    (not requested), checked every GONE_MS for GONE_CHECKS checks after its last connection closed
+'   Opened, Closed   from the relay's page connections, root to liveBackup
+'   FromIde          each whole page message; Skipped for one over 64 KB, and for a compiler message over 16 MB
+'   FromCompiler     each whole compiler message, once. When the link may hold a message on its connection (its
+'                    MayHold, which the relay asks at the message's first frame), the relay gives it to FeedHold before
+'                    the page sees it, and the link's answer (0, or a handle the relay parks until Release) decides.
+'                    Otherwise it comes from the event model's path after it was sent (FeedFromCompiler), when the link
+'                    cannot hold it (no hold is pending on its channel). The event model's path sees every message, held
+'                    or not, after those given to FeedHold: each of those is kept here and skipped there, by its bytes,
+'                    in the order of its connection (two equal messages swapping places change nothing the link sees).
+'   Tick             at the link's DueMs, from a timer: every 5 ms while a compile waits for its settle, the period of
+'                    tblaunch's own settle check (CompileDone.IDLE_CHECK_MS), and at once while bytes are unread
+'
+' The feed (RelayCompilerFeed): CanHold on root, fs, debugger and language (formImage and liveBackup are not handed
+' over); Release is RelayRelease; IdleState is the library's IaCompilerIdle.IdleState; Unread is RelayUnread of the
+' compiler's relay.
+'
+' An error in the link is logged and the message goes on as it would without it; after MAX_FAULTS the feed stops
+' (logged once), and the relay goes on as before contract 61. Every public name starts with Feed (TB5134).
+Module RelayFeed
+
+    Private Const MAX_FAULTS As Long = 20
+    Private Const GONE_MS As Long = 250         ' after a compiler's last connection closed: the exit check's period
+    Private Const GONE_CHECKS As Long = 20      ' and how many checks before it is left as running (the page left it)
+    Private Const CH_DECODED As Long = 4        ' channels below this are handed over: root, fs, debugger, language
+
+    Private link As IaCompilerLink
+    Private feedObj As RelayCompilerFeed
+    Private feedOn As Boolean
+    Private faults As Long
+
+    ' per relay connection K
+    Private kOpen() As Boolean
+    Private kPid() As Long
+    Private kChannel() As Long
+    Private kPend() As Collection     ' the messages given the link through FeedHold, not yet seen on the event path
+    Private kCount As Long
+
+    ' the compilers the link was told of, by "p<pid>": Array(pid, relayIx, ended, startedMs, goneChecks)
+    Private comps As New Collection
+
+    Private tickTimer As LongPtr
+    Private tickDue As Double
+    Private goneTimer As LongPtr
+
+    ' Under --automation, before the server starts (IdeAutomation.AutBegin): the link, given to the server, and the
+    ' relay's reply hold set to it. Nothing else changes.
+    Public Sub FeedBegin(ByVal Server As IaServer)
+        Set feedObj = New RelayCompilerFeed
+        Set link = New IaCompilerLink(feedObj)
+        Set link.Server = Server
+        Set Server.CompilerLink = link
+        Relay.RelaySetHold AddressOf FeedMayHold, AddressOf FeedHold
+        feedOn = True
+        HostOpts.LogLine "automation: the compiler link follows the relay (contract 61)"
+    End Sub
+
+    ' The link, for the backend's compiler.get and holds; Nothing without --automation, or once the feed stopped.
+    Public Function FeedLink() As IaCompilerLink
+        If Not feedOn Then Return Nothing
+        Return link
+    End Function
+
+    ' The connection's end has gone (IaIdeBackend.Ended): the link's events have nowhere to go.
+    Public Sub FeedServerGone()
+        If link Is Nothing Then Exit Sub
+        Set link.Server = Nothing
+    End Sub
+
+    ' Whether Relay should hand over connection K's messages for the link (beside RevWants).
+    Public Function FeedWants(ByVal K As Long) As Boolean
+        If Not feedOn Or K >= kCount Then Return False
+        Return kOpen(K) And kChannel(K) < CH_DECODED
+    End Function
+
+    ' The relay's index of a compiler, -1 when the link was not told of it.
+    Public Function FeedRelayOf(ByVal Pid As Long) As Long
+        If Not Has("p" & Pid) Then Return -1
+        Return comps("p" & Pid)(1)
+    End Function
+
+    ' When the link was told the compiler started, in the server's clock; -1 when it was not.
+    Public Function FeedStartedMs(ByVal Pid As Long) As Double
+        If Not Has("p" & Pid) Then Return -1
+        Return comps("p" & Pid)(3)
+    End Function
+
+    ' The time, in the server's clock (IaSystemClock: GetTickCount64).
+    Public Function FeedNowMs() As Double
+        Return CDbl(GetTickCount64())
+    End Function
+
+    ' ---- what Relay tells ----------------------------------------------------------------------
+
+    Public Sub FeedCompilerStarted(ByVal RelayIx As Long, ByVal Pid As Long, ByVal IsMain As Boolean)
+        If Not feedOn Then Exit Sub
+        On Error GoTo Failed
+        Dim now As Double = FeedNowMs()
+        If Has("p" & Pid) Then comps.Remove "p" & Pid
+        comps.Add Array(Pid, RelayIx, False, now, 0&), "p" & Pid
+        link.CompilerStarted now, Pid, IsMain
+        Arm
+        Exit Sub
+    Failed:
+        Fault "a compiler's start"
+    End Sub
+
+    ' The page ends the compiler (RelayEnd).
+    Public Sub FeedCompilerEnded(ByVal Pid As Long)
+        If Not feedOn Then Exit Sub
+        On Error GoTo Failed
+        EndCompiler Pid, True, "the page ended it"
+        Exit Sub
+    Failed:
+        Fault "a compiler's end"
+    End Sub
+
+    Public Sub FeedOpened(ByVal K As Long, ByVal Pid As Long, ByVal Channel As Long)
+        If Not feedOn Then Exit Sub
+        On Error GoTo Failed
+        If K >= kCount Then
+            ReDim Preserve kOpen(0 To K)
+            ReDim Preserve kPid(0 To K)
+            ReDim Preserve kChannel(0 To K)
+            ReDim Preserve kPend(0 To K)
+            kCount = K + 1
+        End If
+        kOpen(K) = False
+        Set kPend(K) = Nothing
+        If Not Has("p" & Pid) Then Exit Sub
+        If comps("p" & Pid)(2) Then Exit Sub
+        kPid(K) = Pid
+        kChannel(K) = Channel
+        Set kPend(K) = New Collection
+        link.Opened FeedNowMs(), K + 1, Pid, Channel
+        kOpen(K) = True
+        ' a connection opens: its compiler is not gone
+        Dim c As Variant = comps("p" & Pid)
+        c(4) = 0
+        comps.Remove "p" & Pid
+        comps.Add c, "p" & Pid
+        Arm
+        Exit Sub
+    Failed:
+        Fault "a connection's start"
+    End Sub
+
+    Public Sub FeedClosed(ByVal K As Long)
+        If Not feedOn Or K >= kCount Then Exit Sub
+        If Not kOpen(K) Then Exit Sub
+        On Error GoTo Failed
+        kOpen(K) = False
+        Set kPend(K) = Nothing
+        link.Closed FeedNowMs(), K + 1
+        ' the compiler's last connection: has it exited?
+        If OpenCount(kPid(K)) = 0 And goneTimer = 0 Then goneTimer = SetTimer(0, 0, GONE_MS, AddressOf GoneTick)
+        Arm
+        Exit Sub
+    Failed:
+        Fault "a connection's end"
+    End Sub
+
+    Public Sub FeedFromIde(ByVal K As Long, ByRef Msg() As Byte)
+        If Not FeedWants(K) Then Exit Sub
+        On Error GoTo Failed
+        link.FromIde FeedNowMs(), K + 1, Msg, ByteCount(Msg)
+        Arm
+        Exit Sub
+    Failed:
+        Fault "a page message"
+    End Sub
+
+    Public Sub FeedSkipped(ByVal K As Long, ByVal FromIde As Boolean, ByVal Length As LongLong)
+        If Not FeedWants(K) Then Exit Sub
+        On Error GoTo Failed
+        link.Skipped FeedNowMs(), K + 1, FromIde, Length
+        Exit Sub
+    Failed:
+        Fault "a skipped message"
+    End Sub
+
+    ' A whole compiler message from the event model's path, sent already: given to the link unless FeedHold gave it.
+    Public Sub FeedFromCompiler(ByVal K As Long, ByRef Msg() As Byte)
+        If Not FeedWants(K) Then Exit Sub
+        On Error GoTo Failed
+        Dim n As Long = ByteCount(Msg)
+        Dim pend As Collection = kPend(K)
+        If pend.Count > 0 Then
+            Dim first() As Byte = pend(1)
+            If SameBytes(first, Msg, n) Then
+                pend.Remove 1
+                Exit Sub
+            End If
+        End If
+        Dim hd As Long = link.FromCompiler(FeedNowMs(), K + 1, Msg, n)
+        ' a hold asked between this message's first frame and its last: it has gone already, and the next one is held
+        If hd <> 0 Then HostOpts.LogLine "automation: a " & IaCompiler.IaChannelName(kChannel(K)) & " message the link held had gone to the page already (handle " & CStr(hd) & ")"
+        Arm
+        Exit Sub
+    Failed:
+        Fault "a compiler message"
+    End Sub
+
+    ' The relay's reply hold (Relay.RelaySetHold): asked at a compiler data message's first frame.
+    Private Function FeedMayHold(ByVal K As Long, ByVal Channel As Long) As Boolean
+        If Not FeedWants(K) Then Return False
+        On Error GoTo Failed
+        Return link.MayHold(K + 1)
+    Failed:
+        Fault "MayHold"
+        Return False
+    End Function
+
+    ' A whole compiler message the page has not seen: 0 to send it, else the link's handle, parked until Release.
+    Private Function FeedHold(ByVal K As Long, ByVal Channel As Long, ByVal Opcode As Long, ByRef Payload() As Byte, ByVal Offset As Long, ByVal Length As Long) As Long
+        If Not FeedWants(K) Then Return 0
+        On Error GoTo Failed
+        Dim m() As Byte
+        If Length > 0 Then
+            ReDim m(0 To Length - 1)
+            RtlMoveMemory VarPtr(m(0)), VarPtr(Payload(Offset)), Length
+        End If
+        kPend(K).Add m
+        Dim hd As Long = link.FromCompiler(FeedNowMs(), K + 1, m, Length)
+        Arm
+        Return hd
+    Failed:
+        Fault "Hold"
+        Return 0
+    End Function
+
+    ' ---- timers -------------------------------------------------------------------------------
+
+    ' The tick timer set for the link's DueMs, when it wants one sooner than the one set.
+    Private Sub Arm()
+        If Not feedOn Then Exit Sub
+        Dim due As Double = link.DueMs
+        If due < 0 Then Exit Sub
+        If tickTimer <> 0 And due >= tickDue Then Exit Sub
+        If tickTimer <> 0 Then KillTimer 0, tickTimer
+        Dim wait As Double = due - FeedNowMs()
+        If wait < 1 Then wait = 1
+        tickDue = due
+        tickTimer = SetTimer(0, 0, CLng(wait), AddressOf TickProc)
+    End Sub
+
+    Private Sub TickProc(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
+        KillTimer 0, idEvent
+        If idEvent <> tickTimer Then Exit Sub
+        tickTimer = 0
+        If Not feedOn Then Exit Sub
+        On Error GoTo Failed
+        link.Tick FeedNowMs()
+        Arm
+        Exit Sub
+    Failed:
+        Fault "the settle's tick"
+    End Sub
+
+    ' Every compiler the link has running with no connection open: ended once it has exited; left running after
+    ' GONE_CHECKS checks (the page left it). The timer runs while any is still being checked.
+    Private Sub GoneTick(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal idEvent As LongPtr, ByVal dwTime As Long)
+        KillTimer 0, idEvent
+        If idEvent <> goneTimer Then Exit Sub
+        goneTimer = 0
+        If Not feedOn Then Exit Sub
+        On Error GoTo Failed
+        Dim more As Boolean
+        Dim c As Variant
+        Dim pids As New Collection
+        For Each c In comps
+            If Not c(2) And c(4) < GONE_CHECKS Then
+                If OpenCount(c(0)) = 0 Then pids.Add c(0)
+            End If
+        Next
+        Dim p As Variant
+        For Each p In pids
+            If Not HostState.CompilerRunning(p) Then
+                EndCompiler p, False, "it exited"
+            Else
+                c = comps("p" & p)
+                c(4) = c(4) + 1
+                comps.Remove "p" & p
+                comps.Add c, "p" & p
+                If c(4) < GONE_CHECKS Then more = True
+            End If
+        Next
+        If more Then goneTimer = SetTimer(0, 0, GONE_MS, AddressOf GoneTick)
+        Exit Sub
+    Failed:
+        Fault "the compiler's exit check"
+    End Sub
+
+    ' ---- helpers ------------------------------------------------------------------------------
+
+    Private Sub EndCompiler(ByVal Pid As Long, ByVal Requested As Boolean, ByVal Why As String)
+        If Not Has("p" & Pid) Then Exit Sub
+        Dim c As Variant = comps("p" & Pid)
+        If c(2) Then Exit Sub
+        c(2) = True
+        comps.Remove "p" & Pid
+        comps.Add c, "p" & Pid
+        link.CompilerEnded FeedNowMs(), Pid, Requested, Why
+        Arm
+    End Sub
+
+    Private Function OpenCount(ByVal Pid As Long) As Long
+        Dim k As Long
+        Dim n As Long
+        For k = 0 To kCount - 1
+            If kOpen(k) And kPid(k) = Pid Then n += 1
+        Next
+        Return n
+    End Function
+
+    Private Sub Fault(ByVal Where As String)
+        Dim msg As String = Err.Description
+        On Error Resume Next
+        faults += 1
+        HostOpts.LogLine "automation: the compiler link failed on " & Where & " (" & msg & ")"
+        If faults >= MAX_FAULTS And feedOn Then
+            feedOn = False
+            HostOpts.LogLine "automation: the compiler link failed " & CStr(MAX_FAULTS) & " times: it is not told anything more"
+        End If
+    End Sub
+
+    Private Function Has(ByVal Key As String) As Boolean
+        On Error Resume Next
+        Dim v As Variant = comps(Key)
+        Has = (Err.Number = 0)
+        Err.Clear
+    End Function
+
+    Private Function ByteCount(ByRef B() As Byte) As Long
+        If Not IsArrayInitialized(B) Then Return 0
+        Return UBound(B) + 1
+    End Function
+
+    Private Function SameBytes(ByRef A() As Byte, ByRef B() As Byte, ByVal N As Long) As Boolean
+        If ByteCount(A) <> N Then Return False
+        Dim i As Long
+        For i = 0 To N - 1
+            If A(i) <> B(i) Then Return False
+        Next
+        Return True
+    End Function
+
+End Module
+
+' What the link asks the relay (the library's IaCompilerFeed), on the form's loop, from the places its header names.
+Class RelayCompilerFeed
+    Implements IaCompilerFeed
+
+    Private Function IaCompilerFeed_CanHold(ByVal channel As IaChannel) As Boolean
+        Return channel <= iaChLanguage
+    End Function
+
+    Private Sub IaCompilerFeed_Release(ByVal handle As Long)
+        If Not Relay.RelayRelease(handle) Then HostOpts.LogLine "automation: the held message " & CStr(handle) & " was not with the relay any more"
+    End Sub
+
+    Private Function IaCompilerFeed_IdleState(ByVal pid As Long) As IaIdleState
+        Return IaCompilerIdle.IdleState(pid)
+    End Function
+
+    Private Function IaCompilerFeed_Unread(ByVal pid As Long) As Long
+        Dim r As Long = RelayFeed.FeedRelayOf(pid)
+        If r < 0 Then Return 0
+        Return Relay.RelayUnread(r)
+    End Function
+End Class

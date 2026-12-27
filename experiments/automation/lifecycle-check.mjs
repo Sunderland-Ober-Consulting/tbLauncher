@@ -21,6 +21,15 @@
 //              scale too, window is not in applied
 //   project    (contract 60) a project on the command line: ready names it, and comes after the compiler's file tree
 //              (the log's order); wait.idle for io holds after ready
+//   compile    (contract 61) hello lists compiler.get, the compile events, the tap and the holds; a project's first
+//              compile: compile.started then compile.ended, seq 1, its rows as many as tblaunch's own settle counted (the
+//              log's "compile settled (round 1): ... N diagnostic(s)"), files named; wait.idle for compiler holds;
+//              compiler.get says idle, the main compiler's pid, win32, lastCompile seq 1; the tap gives each
+//              compiler.request its compiler.response
+//   hold       (contract 61) test.holdResponse for fs ReadFileContent right after configure (the library applies it as
+//              ready goes, before the page's reads of the project's files): test.responseHeld names it, with the id of a
+//              request the tap saw; test.releaseResponses releases 1, and the log says the relay held 1 message before
+//              the release and none after; the compile then settles (wait.idle for compiler)
 // Exit 0 every check passed, 1 not, 2 a mistake in the command line.
 //
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
@@ -339,7 +348,112 @@ async function project() {
   }
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project };
+// A copy of projects/bas-only under the case's folder, and `ide --automation` on it with a log.
+async function startProject(caseName) {
+  const dir = path.join(OUT, caseName);
+  const proj = path.join(dir, "bas-only");
+  cpSync(path.resolve("projects/bas-only"), proj, { recursive: true });
+  const file = path.join(proj, "bas-only.twinproj");
+  const log = path.join(dir, "ide.log");
+  const s = await start(caseName, [file, "--log", log]);
+  return { ...s, file, log };
+}
+
+// The IDE log's lines about the compiler link and the settle, printed when a case of it failed (the job's folder goes).
+function logLines(log, from) {
+  if (bad === from) return;
+  let text = "";
+  try { text = readFileSync(log, "utf8"); } catch { return; }
+  const keep = text.split(/\r?\n/).filter((l) => /automation:|compile settled|fs tree|relay: .*reply hold|compile not done/.test(l));
+  console.log(`  log ${path.basename(path.dirname(log))}: ${keep.length} line(s)`);
+  for (const l of keep.slice(0, 60)) console.log(`  | ${l.trim()}`);
+}
+
+async function compile() {
+  const from = bad;
+  const { run, name, log } = await startProject("compile");
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    const caps = hello.params?.capabilities ?? [];
+    const want = ["compiler.get", "compile.started", "compile.ended", "compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response", "test.holdResponse", "test.releaseResponses", "test.responseHeld"];
+    check("compile: hello lists the compiler link's names", want.every((n) => caps.includes(n)), want.filter((n) => !caps.includes(n)));
+    await c.request("configure", {});
+    const sub = await c.request("subscribe", { events: ["compile.started", "compile.ended", "compiler.request", "compiler.response"] });
+    check("compile: subscribe is answered", sub.result !== undefined && !sub.error, sub);
+    const ended = await c.event("compile.ended", 60000);
+    const started = c.lines.find((m) => m.event === "compile.started");
+    const e = ended.params ?? {};
+    check("compile: compile.started {seq 1} came before compile.ended", !!started && started.params?.seq === 1 && c.lines.indexOf(started) < c.lines.indexOf(ended), started);
+    check("compile: compile.ended seq 1, counts, rows, files", e.seq === 1 && typeof e.counts === "object" && Array.isArray(e.rows) && Array.isArray(e.files) && e.files.length > 0, { seq: e.seq, counts: e.counts, rows: e.rows?.length, files: e.files });
+    const idle = await c.request("wait.idle", { for: ["compiler"], timeout: 10000 });
+    check("compile: wait.idle for compiler holds", idle.result?.idle === true, idle);
+    // tblaunch's own settle of the same round, logged by then
+    // tblaunch's own rounds count from 0, the protocol's seq from 1
+    const m = /compile settled [^\r\n]*\(round 0\):[^\r\n]*; (\d+) diagnostic\(s\) in (\d+) file\(s\)/.exec(readFileSync(log, "utf8"));
+    check("compile: compile.ended's rows are as many as tblaunch's own settle counted", !!m && Number(m[1]) === e.rows?.length, { log: m?.[0], rows: e.rows?.length });
+    const cg = await c.request("compiler.get");
+    const g = cg.result ?? {};
+    check("compile: compiler.get idle, a pid, win32, lastCompile seq 1, a version", g.state === "idle" && Number.isInteger(g.pid) && g.arch === "win32" && g.lastCompile?.seq === 1 && Number.isInteger(g.version), g);
+    const reqs = c.lines.filter((l) => l.event === "compiler.request").map((l) => l.params);
+    const resps = c.lines.filter((l) => l.event === "compiler.response").map((l) => l.params);
+    const paired = reqs.filter((q) => resps.some((r) => r.channel === q.channel && JSON.stringify(r.id) === JSON.stringify(q.id)));
+    check("compile: the tap gave requests, and their responses", reqs.length > 0 && paired.length > 0, { requests: reqs.length, responses: resps.length, paired: paired.length });
+    // the page's requests after ready, by channel and method, answered or not: what a hold can be set on after ready
+    const readyAt = c.lines.findIndex((l) => l.event === "ready");
+    const after = {};
+    for (const l of c.lines.slice(readyAt + 1)) {
+      if (l.event !== "compiler.request") continue;
+      const k = `${l.params.channel} ${l.params.method}`;
+      const answered = resps.some((r) => r.channel === l.params.channel && JSON.stringify(r.id) === JSON.stringify(l.params.id));
+      after[k] = after[k] ?? { n: 0, answered: 0 };
+      after[k].n++;
+      if (answered) after[k].answered++;
+    }
+    console.log(`  requests after ready: ${JSON.stringify(after)}`);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("compile: exit 0", code === 0, code);
+  } catch (e) {
+    check("compile ran", false, e.message);
+    run.launcher.kill();
+  }
+  logLines(log, from);
+}
+
+async function hold() {
+  const from = bad;
+  const { run, name, log } = await startProject("hold");
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    const sub = await c.request("subscribe", { events: ["test.responseHeld", "compiler.request"] });
+    check("hold: subscribe is answered", sub.result !== undefined && !sub.error, sub);
+    // asked before ready: the library applies it as ready goes, before the page reads the project's files
+    const h = await c.request("test.holdResponse", { channel: "fs", method: "ReadFileContent" }, 60000);
+    check("hold: test.holdResponse is answered {}", h.result !== undefined && !h.error, h);
+    const held = await c.event("test.responseHeld", 60000);
+    const asked = c.lines.find((l) => l.event === "compiler.request" && l.params?.channel === "fs" && JSON.stringify(l.params?.id) === JSON.stringify(held.params?.id));
+    check("hold: test.responseHeld names fs ReadFileContent, a request the tap saw", held.params?.channel === "fs" && held.params?.method === "ReadFileContent" && asked?.params?.method === "ReadFileContent", { held: held.params, asked: asked?.params });
+    const rel = await c.request("test.releaseResponses");
+    check("hold: test.releaseResponses released 1", rel.result?.released === 1, rel);
+    const idle = await c.request("wait.idle", { for: ["compiler"], timeout: 30000 }, 40000);
+    check("hold: the compile settles after the release (wait.idle for compiler)", idle.result?.idle === true, idle);
+    const said = /held answer\(s\) released; the relay held (\d+) message\(s\) before, (\d+) after/.exec(readFileSync(log, "utf8"));
+    check("hold: the log says the relay held 1 message before the release and none after", !!said && said[1] === "1" && said[2] === "0", said?.[0]);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("hold: exit 0", code === 0, code);
+  } catch (e) {
+    check("hold ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);
