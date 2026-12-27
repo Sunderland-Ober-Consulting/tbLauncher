@@ -526,13 +526,14 @@ Class IdeWebViewBackend
     End Function
 
     ' The registry's (not registry.addins: the compiler reads the real registry), and the compiler link's (contract 61):
-    ' compiler.get, the compile events and the response holds. The server adds its own, and the tap's.
+    ' compiler.get and the response holds. The server adds its own, and the link's: the tap's, and from tbIDEAutomation
+    ' 0.20.0 (contract 62) compile.started and compile.ended.
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
         If Not RelayFeed.FeedLink() Is Nothing Then
             Dim own As Variant
-            For Each own In Array("compiler.get", "compile.started", "compile.ended", "test.holdResponse", "test.releaseResponses", "test.responseHeld")
+            For Each own In Array("compiler.get", "test.holdResponse", "test.releaseResponses", "test.responseHeld")
                 a.AddItem IaJson.NewString(CStr(own))
             Next
         End If

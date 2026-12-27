@@ -17,7 +17,9 @@ if (!exe) {
 }
 const docs = requireDocs();
 const suite = path.join(CHECKOUT, "modules", "tbIDEAutomation", "test", "conformance", "run.mjs");
-const args = JSON.stringify(["ide", "--automation", "{pipe}", "--profile", "{profile}"]);
+// {project} (the library's 0.25.0): a case's project goes after the verb, as `ide [<project>]` takes it; dropped when the case
+// gives none.
+const args = JSON.stringify(["ide", "{project}", "--automation", "{pipe}", "--profile", "{profile}"]);
 const r = spawnSync(process.execPath, [suite, path.resolve(exe), args], {
   stdio: "inherit",
   cwd: path.join(CHECKOUT, "modules", "tbIDEAutomation"),

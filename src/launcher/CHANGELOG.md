@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 62.0 (contract 62), 2026-12-27
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.25.0. Its `hello` lists the same names as before.
+  `configure {projectOpens: "hold"}` is answered unsupported. Before, `configure` took the member and left it out of
+  `applied`. `ide.get` gives `version`, which grows each time the IDE's view changes.
+
 ## 61.0 (contract 61), 2026-12-27
 
 ### Added

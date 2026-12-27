@@ -855,7 +855,8 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.0), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
-registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`):
+registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
+version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -872,7 +873,9 @@ registry tree, configure's window and the io condition; version 61 the compiler 
   every key the tree lacks reading as a fresh install's (SPEC.md section 3.3; no `passThrough` of tblaunch's own, and the
   licence key is read from the real registry as without a tree, so `licence: "none"` is not done); and `window`, whose
   `clientSize` (logical pixels, at the monitor's scale) and `state` the window has when it is first shown, listed only when
-  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done.
+  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done. From version 62
+  `projectOpens: "hold"` is answered `unsupported` (data `{capability: "projectOpens.hold"}`), and the request changes nothing;
+  before, it was taken and left out of `applied`.
 - **`ready`** is `{project, window: {bounds, clientSize, scale}}`, sent once the WebView2 is there and the IDE's page has loaded,
   and from version 60, for a project on the command line, once its compiler's file tree has been read (SPEC.md's `io`
   condition). A project whose compiler cannot be started ends the run before `ready` (exit 3). `wait.idle` holds for `ui` from
@@ -1515,7 +1518,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 61.
+A build that reports none is version 1. The newest is 62.
+
+### Version 62 (2026-12-27)
+
+tbIDEAutomation 0.25.0 compiled in, where version 61 had 0.17.0 (plan/PLAN-pin-0.25.md, step 1). Asked for by the owner on
+2026-12-27, who made it a contract of its own. Changes from version 61:
+
+- **Changed** (section 2.8, the automation channel, `configure`): `projectOpens: "hold"` is answered `unsupported`, since
+  tblaunch does not serve `projectOpens.hold`. Version 61 took it and left it out of `applied`.
+- **Added** (section 2.8, the automation channel): `ide.get`'s result has `version` (SPEC.md section 5.1), the library's
+  count of the ide view's changes.
+- `hello` lists the same names, the library's own `compile.started` and `compile.ended` among them. Every other verb and
+  option is unchanged. **tblaunch is 62.0**, and `contractVersion` is 62.
 
 ### Version 61 (2026-12-27)
 

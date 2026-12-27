@@ -2942,3 +2942,37 @@ passed; the 43 failures and the 22 that follow them are files this repository ne
 `problems.get`, `compiler.get`, `compiler.restart` and `setTarget` itself over a backend's `IaCompilerModel`, taking the pid,
 the state and lastCompile from the link, and lists `compile.started` and `compile.ended` in `hello` when a link is set: once
 the pin moves there, the backend's `compiler.get` becomes an `IaCompilerModel` and those two names leave its capabilities.
+
+## Contract 62: tbIDEAutomation pinned at 0.25.0 (2026-12-27, tblaunch 62.0, BETA 1064)
+
+The plan is plan/PLAN-pin-0.25.md, step 1. The owner made it a contract of its own, first for 0.22.0, then moved it to
+0.23.0, and to 0.25.0 (`5bc6c1d`) once the library had answered tblaunch's two asks. Between 0.17.0 and 0.25.0 the
+library only adds. It has seven new sources (`IaProject`, `IaEditor`, `IaProblems`, `IaCapture`, `IaBuild`, `IaConsole`,
+`IaDebugger`), each a domain the server builds only when the backend implements its model. tblaunch implements none
+yet. So `tBLaunch.json` takes the seven, which it needs because `IaServer` names their classes, and
+`IA_LIBRARY_WANTED` is 0.25.0. `IdeWebViewBackend.Capabilities` drops `compile.started` and `compile.ended`, which the
+server lists itself with a link from 0.20.0; it drops duplicates, so the list did no harm. hello lists the same names.
+What a client sees change is the library's:
+- `configure` with projectOpens "hold" is answered `unsupported` unless `projectOpens.hold` is served
+  (`ide.setProjectOpens` was never served here);
+- `ide.get` has `version` (0.24.0).
+
+**The conformance suite and the project.** Up to 0.23.0, `test/conformance/lib/ide.mjs`'s `startIde` unshifted the
+project in front of the args template. So a file whose `before()` gives the fixture project started `tblaunch <folder>
+ide --automation ...`, which tblaunch refuses as a command line. The pipe was never made, and every case of the file
+failed `connect ENOENT` before it could reach its `skipUnless`. tblaunch asked the library's session on 2026-12-27 for
+two things: a place for the project, and a way for a backend to serve only part of a model. 0.25.0 answers both:
+- the `{project}` placeholder, which `experiments/automation/conformance.mjs` now puts after `ide`;
+- `IaWithheld`, for the later steps;
+- a file whose IDE cannot be set up skips or fails each case on its own.
+
+**Checked:**
+- On 0.22.0, `jobs/automation.job.json` (`20261227-180622-51396-90da`): 12 of 13 units. Conformance: 71 tests, 38
+  passed, 3 skipped (the private clipboard's), 30 failed (all of capture, editor, problems and project).
+- On 0.23.0 (`20261227-190122-81856-e322`): 12 of 13 units. Conformance: 82 tests, 38 passed, 3 skipped, 41 failed (all
+  of build, capture, console, editor, problems and project, each `ENOENT` on the pipe).
+- On 0.25.0 (`20261227-193836-68916-9103`): 13 of 13 units, `compile`, `compile-load` and `hold` among them.
+  Conformance: 88 tests, 38 passed (the same 38 as on 0.22.0 and 0.23.0, and as on 61.0), 50 skipped, none failed.
+  The skips name what tblaunch does not serve: `project.get` and the other project names, `capture.raster` and the
+  other capture names, and the private clipboard's.
+- `jobs/relay-hold.job.json` on 0.25.0 (`20261227-194223-81484-5fcf`): 3 of 3.
