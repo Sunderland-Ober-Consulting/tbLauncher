@@ -36,7 +36,7 @@
 - **Every version is tagged** (the owner, 2026-12-26; the owner tagged 57.1 to 58.3). When a version is installed, the
   session that installs it tags the installed commit, `installed.json`'s `commit`, `<contract>.<n>`: a lightweight tag,
   as the owner's are, and only once the install has passed. A `<contract>.<n>.<k>` tag is still the owner's to ask for.
-  Tags are pushed only at the owner's word, as branches are.
+  Tags are pushed by the owner alone, as branches are (WIP.md, "Commits and files").
 
 ## Installing
 

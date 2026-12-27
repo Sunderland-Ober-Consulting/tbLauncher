@@ -38,35 +38,29 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
   `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` passed 13 of 13 on 58.0; `jobs/ide-tree-facts.job.json` holds
   the measurements it rests on.
-- **58.1 is the relay's reply hold** (`Relay.twin`'s header, "The reply hold"; NOTES.md, "The reply hold").
-  It keeps a whole compiler message from the page until it is released. Nothing sets a client yet, so `ide` sends every byte as in 58.0.
-  `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`, 13 of 13 on 32 and 64 bits), and `landing` passed apart from
-  `handshake`. The relay's `MayHold` is to be answered by `IaCompilerLink.MayHold(conn)` (tbIDEAutomation 0.5.0, tagged and
-  pushed): true while a HoldNext or HoldMethod is pending on that connection's channel, safe to ask from inside the relay's handlers.
-- **58.3: tbIDEAutomation 0.6.0 compiled in** from the submodule `modules/tbIDEAutomation` (58.2 had
-  0.5.0, `c53770f`; WIP Next 2; NOTES.md, "The IDE automation library compiled in"). Nothing calls it yet.
-- **58.4:** a `build` whose compiler goes away after the exe was written is still exit 0,
-  with a note that names the lost compiler's exit code (NOTES.md, "A compiler lost after the exe";
-  `jobs/lost-after-exe.job.json`, 2 of 2 on 32 and 64 bits).
-- **Contract 59 is `ide --automation <name> --profile <dir>`**, the IDE automation protocol's
-  lifecycle served by tbIDEAutomation 0.14.0, whose conformance suite passes 11 of 11 against it (WIP Next 2; NOTES.md,
-  "Contract 59").
+- **The automation channel, `ide --automation <name> --profile <dir>`** (contract 59, completed in 60; CONTRACT.md 2.8,
+  "The automation channel"; `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59" and "Contract 60"): tbIDEAutomation's
+  protocol served by the library over tblaunch's WebView backend. It serves the lifecycle (`hello`, `configure`, `ready`,
+  `quit`, `exiting`, with `exiting {why: "commandLine"}` for a mistake in a command line that names a good pipe), `ready`
+  after the project's file tree when a project is given (exit 3 when its compiler cannot start), configure's
+  `onDisconnect`, `registry` (the IDE's settings in the client's tree, through `IdeSettings`) and `window` (not `scale`),
+  and `wait.idle` for `ui` and `io`. On 60.0 `jobs/automation.job.json` passed 10 of 10 (`20261227-154658-75588-1684`),
+  the library's conformance suite 39 of 39 with none skipped; `landing` 30 of 31, its `3-run` passing run again alone (a
+  docs sample's `.SetFocus` on the private desktop, NOTES.md "Contract 60").
+- **Waiting on the tbIDEAutomation session:** from 0.15.0 the library lists `clipboard.private` in every `hello`, which
+  tblaunch's IDE does not honour (its copy and paste go through the WebView2). Told on 2026-12-27 (a backend that can
+  leave the token out, or tblaunch routing copy and paste through the library's store); no answer yet.
+- **The relay's reply hold** (58.1; `Relay.twin`'s header, "The reply hold"): it keeps a whole compiler message from the
+  page until it is released. Nothing sets a client yet, so `ide` sends every byte as before. `tblaunch relayholdtest`
+  checks it (`jobs/relay-hold.job.json`). Its `MayHold` is to be answered by the library's `IaCompilerLink.MayHold(conn)`.
+- **A `build` whose compiler goes away after the exe was written** is exit 0 with a note naming the lost compiler's exit
+  code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.2`** (`d14d794`, the owner, 2026-12-27; 0.29.1 was
-  `b6ecaa7`), which changes no job file; the job files declare its
-  services at `broker-hold-4` and `lease-v6-t2-2`. On it, with 59.0's sources and tbIDEAutomation 0.15.0, `landing` passed
-  31 of 31 (`20261227-152741-84052-1784`): it builds `handshake`'s stand-in itself, with the tblaunch it built
-  ([topics/Lanes.md](topics/Lanes.md)).
-- **The sources are pinned at tbIDEAutomation 0.15.0** (`6c4f62d`, the owner, 2026-12-27), which changes no member
-  tblaunch calls. On it `automation` passed 7 of 7 (`20261227-153344-12024-76e5`), the
-  library's conformance suite 27 of 39 with none failing: the 12 skipped need the registry, which 59.0 does not serve.
-- **Contract 60 (tblaunch 60.0, installed):** what 59.0 left of the lifecycle and the registry tree
-  (NOTES.md, "Contract 60"; CONTRACT.md 2.8): `exiting {why: "commandLine"}` for a mistake in a command line that names a
-  good pipe; `ready` after the project's file tree (`io`), exit 3 when its compiler cannot start; configure's `registry`
-  (through `IdeSettings`) and `window`; `wait.idle` for `io`. `automation` passed 10 of 10
-  (`20261227-154658-75588-1684`), the conformance suite 39 of 39 with none skipped; `landing` 30 of 31, its `3-run` passing
-  run again alone (a docs sample's `.SetFocus`, NOTES.md).
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.2`** (`d14d794`, the owner, 2026-12-27), which
+  changes no job file; the job files declare its services at `broker-hold-4` and `lease-v6-t2-2`. `landing` builds
+  `handshake`'s stand-in itself, with the tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). The machine's Warden
+  still runs 0.29.1, with 0.29.2 installed beside it (the PicoLanes session, 2026-12-27).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
@@ -137,7 +131,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - Write files with the file tools, never a heredoc or `sed -i`.
 - **Citations name a heading, a member or a name, as of a commit or beta, never a line number**; only captures, logs and
   dumps are cited by line.
-- Push and publish only at the owner's word.
+- **Every write to the remote is the owner's** (the owner, 2026-12-27): no session pushes a branch or a tag, or publishes;
+  a session says what is ready to go up, and the owner pushes it.
 
 ## Next
 
@@ -153,19 +148,17 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `--backend <name>`. Its session (tbIDEAutomation) has this session's answers: the layout (`Sources/Automation/` for
    the front end and the feeds, `Sources/Backends/WebView/` and `Sources/Backends/Scripted/`), what the relay can give
    its `IaCompilerFeed`, and a review of the feed and threading contract, all taken into its `IaCompiler.twin` header.
-   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` (at tag 0.14.0 in
-   59.0, 0.15.0 in the sources since), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md)). **Done (59.0, the owner's word):
-   the lifecycle**, `ide --automation <name> --profile <dir>` (CONTRACT.md 2.8, "The automation channel";
-   `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59"; `jobs/automation.job.json`, 7 of 7, the library's
-   conformance suite 11 of 11 among them). **Done in the sources (contract 60, the owner's word):** what 59.0 left, the
-   command-line `exiting`, `ready` on `io`, configure's `registry` and `window`. Left of configure (NOTES.md, "Contract 60",
-   "Left for later"): `licence`, `firstRun`, `clipboard` (0.15.0's `clipboard.private` overstates tblaunch: the library's
-   session was told), the members that need the page intercepted, `shell.requested`, `registry.addins`. **Each next step at
-   the owner's word:** a `ScriptedFeed` that replays `--wire` captures; the `--backend` form, which is a contract change.
-   From 0.5.0 tblaunch's backend also implements
-   `IaIdeBackend.IdleSince(condition)` and `Frame()`, and its RelayFeed answers the relay's `MayHold` and `Hold` with the link's
-   `MayHold(conn)` and `FromCompiler`. From 0.6.0 the library's members without the Ia prefix are `[MustBeQualified]`
-   (`IaCodec.ByteCount`), `IaServer.WaitingIdle` is `Waiting`, and `IaServer.CompilerLink` is set before `Start`.
+   **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
+   the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel").
+   **Left, each a step at the owner's word** (NOTES.md, "Contract 60", "Left for later"):
+   - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
+     `clipboard` (the page's copy and paste go through the WebView2; see Status, the tbIDEAutomation session); `network`,
+     `clock`, `quiet`, `substitutions`/`forbidden`, `recents`, `exitRequests`, `projectOpens`, `compiler`, each needing
+     the page intercepted; `shell`'s `shell.requested` event; `registry.addins`;
+   - `io` beyond the file tree: a save, an import or an export;
+   - a `ScriptedFeed` that replays `--wire` captures; the `--backend` form, which is a contract change;
+   - the RelayFeed that answers the relay's `MayHold` and `Hold` with the library's `IaCompilerLink.MayHold(conn)` and
+     `FromCompiler` (the library's `IaCompiler.twin` header has the feed and threading contract).
    - **The control pipe's retirement**, in three steps the owner agreed to: (1) tbLauncher gave up the jobs that ran
      `shoot_docs --pipe-launcher` (`5779c10`); (2) the documentation repository's tools drop `--pipe-launcher`,
      `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
