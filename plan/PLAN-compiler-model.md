@@ -1,8 +1,8 @@
 # The compiler model (step 2 of plan/PLAN-pin-0.25.md)
 
 A plan, written 2026-12-27. The owner took it, and its four decisions as recommended, the same day. **Steps 1 to 3 are
-built and committed** (`8eec1a0`, `b1f2804`, `bb2a880`; "Built so far", below); **step 4 is next**, then step 5, which
-lands contract 63. Nothing of it is installed: `out/launcher/` is still 62.0. It rests on plan/PLAN-pin-0.25.md,
+built and committed** (`8eec1a0`, `b1f2804`, `bb2a880`), **step 4 is built** ("Built so far", below); **step 5 is
+next**, which lands contract 63. Nothing of it is installed: `out/launcher/` is still 62.0. It rests on plan/PLAN-pin-0.25.md,
 "Measured for the compiler model" (`jobs/automation-facts.job.json`, BETA 1064), and on tbIDEAutomation 0.25.0's
 `IaProblems.twin` (`IaCompilerModel`, `IaCompilerViews`) and SPEC.md sections 3.6 and 5.9. It is a contract change
 (proposed as **contract 63**): `ide --automation` serves more names, `compiler.get` fills members it left empty, and
@@ -148,8 +148,21 @@ Each step's commit, its check, and what building it found. The source is `src/la
   Check: `problems` (setFilters three ways), `restart` and `target` units; automation 17 of 17
   (`20261227-212633-48972-8a06`), conformance 38 passed, 50 skipped, none failed. **Found:** the completion rules above
   ("Completion, as built").
+- **Step 4**: `HostState.MainLost` reports a main compiler gone without the page ending it, once per pid, from
+  whichever sees it first: the page starting the next (`StartCompiler` with `mainPid <> 0`), the page ending one already
+  gone (`EndCompiler`), or `RelayFeed`'s `GoneTick` (in the facts the exit check sees it 0.6 s after the kill, before
+  the page's restart; at the third crash the Safe Mode compiler starts first). `StartCompiler` works out
+  `compiler.restarted`'s why (`start`, `crash` after a lost one, `target` when arch or Safe Mode differs, else
+  `request`) and raises `compiler.safeMode` for a Safe Mode start whose why is `crash`. `restarts` counts the crashes in
+  a row, reset by a start that is not after a crash. `IdeAutomation.AutCompilerCrashed`, `AutCompilerRestarted`,
+  `AutCompilerSafeMode` emit them; the backend lists them and `test.killCompiler`, which `HostState.KillMain` serves by
+  `TerminateProcess` of the process alone (its job, relay and `mainPid` stay, as an outside kill leaves them). Check:
+  the new `crash` and `crash-load` units, and `restart` and `target` checking the why; automation 19 of 19
+  (`20261227-214234-70904-8af6`), conformance 88 tests, 38 passed, 50 skipped, none failed. Safe Mode came at the third
+  kill in both, `restarts` 1, 2, 3. Open point 2 stands: the reading (crashes in a row) is still to be put to the
+  library's session.
 
-## Step 4, in detail (next)
+## Step 4, as it was planned
 
 What is there to build on, by name:
 - `HostState.StartCompiler`'s `IsMain` block: it sees each main compiler start; `mainPid <> 0` at a main start means the
@@ -197,7 +210,7 @@ Each step builds, keeps `automation` passing, and is committed at the owner's wo
    `test.killCompiler`), CHANGELOG, the NOTES.md section "Contract 63" completed, the version (topics/Building.md has
    the rules), WIP.md. Then the install and its tag, each the owner's word.
 
-Steps 1 to 3 are done (above, "Built so far").
+Steps 1 to 4 are done (above, "Built so far").
 
 ## How it is checked
 

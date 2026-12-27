@@ -292,6 +292,8 @@ Module RelayFeed
         For Each p In pids
             If Not HostState.CompilerRunning(p) Then
                 EndCompiler p, False, "it exited"
+                ' the main compiler gone by itself: compiler.crashed, if the page's next start has not said so first
+                HostState.MainLost p
             Else
                 c = comps("p" & p)
                 c(4) = c(4) + 1

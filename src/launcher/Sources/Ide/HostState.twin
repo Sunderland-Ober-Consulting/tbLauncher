@@ -21,9 +21,13 @@ Module HostState
     Private givenOnce As Boolean          ' a main compiler has been asked for; givenDep and givenLaa are the last one's
     Private givenDep As Boolean
     Private givenLaa As Boolean
+    Private lostPid As Long               ' the main compiler last reported lost (MainLost), so each is reported once
+    Private lostNotStarted As Boolean     ' a main compiler was lost and the next has not started yet
+    Private crashRun As Long              ' crashes in a row since a main compiler not started after a crash
 
     ' The page counts a compiler it lost for this long (main.js, autoRestartHistory).
     Private Const LOST_MS As Double = 60000
+    Private Const KILL_WAIT_MS As Long = 3000
     Public Const SAFE_MODE_TEXT As String = "the compiler crashed repeatedly and the IDE went to Safe Mode: nothing was built"
 
     ' The install, from --ide, TB_IDE or the Desktop; for a file named twinBASIC.exe, --ide or its own folder (contract
@@ -133,7 +137,10 @@ Module HostState
     Public Function StartCompiler(ByVal Arch As String, ByVal NoCompile As Boolean, ByVal Dep As Boolean, ByVal Laa As Boolean, ByVal OwnerHwnd As LongPtr, ByVal IsMain As Boolean) As Long
         If IsMain Then
             ' the page starts the next one without having ended the last: it lost that one
-            If mainPid <> 0 Then lastLostMs = HostOpts.NowMs()
+            If mainPid <> 0 Then
+                lastLostMs = HostOpts.NowMs()
+                MainLost mainPid
+            End If
             mainPid = 0
             If NoCompile And HostOpts.UnattendedBuild() Then
                 HostOpts.LogLine "  Safe Mode: no compiler started, the run ends"
@@ -187,18 +194,36 @@ Module HostState
         LatestPid = c.Pid
         HostOpts.LogLine "  compiler " & stub & " pid " & c.Pid & " port " & c.Port & IIf(IsMain, "", ", an additional one") & " (" & Format$(HostOpts.NowMs() - t, "0") & " ms)"
         If IsMain Then
+            ' compiler.restarted's why (contract 63): the first, after a lost one, a change of arch or Safe Mode, or
+            ' else the page's own restart
+            Dim newArch As String = IIf(Left$(stub, 15) = "twinBASIC_win64", "win64", "win32")
+            Dim restartWhy As String
+            If Not mainStarted Then
+                restartWhy = "start"
+            ElseIf lostNotStarted Then
+                restartWhy = "crash"
+            ElseIf newArch <> mainArch Or NoCompile <> mainSafe Then
+                restartWhy = "target"
+            Else
+                restartWhy = "request"
+            End If
+            If restartWhy <> "crash" Then crashRun = 0
+            lostNotStarted = False
             mainPid = c.Pid
-            mainArch = IIf(Left$(stub, 15) = "twinBASIC_win64", "win64", "win32")
+            mainArch = newArch
             mainSafe = NoCompile
             mainStarted = True
+            IdeAutomation.AutCompilerRestarted c.Pid, mainArch, restartWhy
             ' the compiler model's rows (contract 63): the page clears its panel now, except into Safe Mode
             ProblemStore.PsMainStarted c.Pid, NoCompile
             If NoCompile Then
                 Dim crashed As Boolean = lastLostMs >= 0 And HostOpts.NowMs() - lastLostMs < LOST_MS
                 HostOpts.LogLine "  Safe Mode" & IIf(crashed, " after a compiler that ended by itself", ", with no compiler lost before it")
                 IdeOps.OpsRelayEvent "safeMode", c.Pid, """crashed"":" & IIf(crashed, "true", "false")
-                ' the compiler model (contract 63): setTarget nocompile completes, a restart into a crash loop fails
+                ' the compiler model (contract 63): setTarget nocompile completes, a restart into a crash loop fails;
+                ' compiler.safeMode when the page gave up after crashes, not for nocompile asked on purpose
                 IdeAutomation.AutSafeMode c.Pid, crashed
+                If restartWhy = "crash" Then IdeAutomation.AutCompilerSafeMode
             End If
         End If
         If Not HostOpts.NoRelay Then
@@ -231,7 +256,10 @@ Module HostState
             If compilers(i).Pid = Pid And compilers(i).hJob <> 0 Then
                 If Pid = mainPid Then
                     ' the page can end a compiler that has already crashed
-                    If Not CompilerRunning(Pid) Then lastLostMs = HostOpts.NowMs()
+                    If Not CompilerRunning(Pid) Then
+                        lastLostMs = HostOpts.NowMs()
+                        MainLost Pid
+                    End If
                     mainPid = 0
                 End If
                 Relay.RelayEnd Pid
@@ -239,6 +267,46 @@ Module HostState
                 Return True
             End If
         Next
+        Return False
+    End Function
+
+    ' The main compiler with that pid has gone without the page ending it (contract 63: compiler.crashed). Whichever
+    ' sees it first tells: the page starting the next one (StartCompiler), the page ending one already gone
+    ' (EndCompiler), or RelayFeed's exit check; each lost compiler once. Nothing for a pid that is not the main one.
+    Public Sub MainLost(ByVal Pid As Long)
+        If Pid = 0 Or Pid <> mainPid Or Pid = lostPid Then Exit Sub
+        lostPid = Pid
+        lostNotStarted = True
+        crashRun += 1
+        HostOpts.LogLine "  the main compiler pid " & CStr(Pid) & " was lost (" & CStr(crashRun) & " in a row)"
+        IdeAutomation.AutCompilerCrashed Pid, crashRun
+    End Sub
+
+    ' test.killCompiler (contract 63): ends the main compiler's process as a crash, or an outside kill, ends it, and not
+    ' as the page ends one (EndCompiler): its job and the relay stay, mainPid stays, and the page sees it lost. True
+    ' once the process has ended; False with Why when it was not running or could not be ended.
+    Public Function KillMain(ByVal Pid As Long, ByRef Why As String) As Boolean
+        Dim i As Long
+        For i = 0 To compilerCount - 1
+            If compilers(i).Pid = Pid And compilers(i).hProcess <> 0 Then
+                If WaitForSingleObject(compilers(i).hProcess, 0) <> WAIT_TIMEOUT Then
+                    Why = "the compiler had already ended"
+                    Return False
+                End If
+                If TerminateProcess(compilers(i).hProcess, 1) = 0 Then
+                    Why = "TerminateProcess failed (" & CStr(Err.LastDllError) & ")"
+                    Return False
+                End If
+                ' the process ends at once once told; the wait only catches a hang
+                If WaitForSingleObject(compilers(i).hProcess, KILL_WAIT_MS) = WAIT_TIMEOUT Then
+                    Why = "the compiler did not end in " & CStr(KILL_WAIT_MS) & " ms"
+                    Return False
+                End If
+                HostOpts.LogLine "  the main compiler pid " & CStr(Pid) & " ended by test.killCompiler"
+                Return True
+            End If
+        Next
+        Why = "no such compiler"
         Return False
     End Function
 

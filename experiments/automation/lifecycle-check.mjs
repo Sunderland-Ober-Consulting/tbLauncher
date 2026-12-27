@@ -38,9 +38,15 @@
 //              rows as compile.ended's; compiler.get as in compile; problems.setFilters (step 3) both ways, the rows
 //              following, the counts not, the version growing
 //   restart    (contract 63, step 3) compiler.restart three times: each {pid} a new compiler's, whose compile.ended
-//              comes, and compiler.get names it, idle; the counts the project's after
+//              comes, and compiler.get names it, idle; the counts the project's after. Step 4: the first compiler's
+//              compiler.restarted is why start, each restart's why request, and no compiler.crashed or safeMode
 //   target     (contract 63, step 3) compiler.setTarget win32 when it is so: the same pid at once; win64, nocompile and
-//              win32: each a new compiler, compiler.get's arch and state (safeMode for nocompile, its rows kept)
+//              win32: each a new compiler, compiler.get's arch and state (safeMode for nocompile, its rows kept). Step 4:
+//              each compiler.restarted is why target, and no compiler.crashed or safeMode
+//   crash      (contract 63, step 4) test.killCompiler until Safe Mode: each {pid} the main compiler's, then
+//              compiler.crashed {pid, file null, restarts n} and compiler.restarted {why crash}; compiler.safeMode once,
+//              at the third kill (the page's count); compiler.get then safeMode. crash-load is the same, its unit
+//              holding system-load
 //   compiler   (contract 63, step 2) the same project: the page's services badge (operational, its text, its tooltip's
 //              four lines) in compiler.get and compiler.services; the licence set with the badge's edition, in
 //              compiler.get and compiler.licence (a machine with a licence key; only the edition is printed); the
@@ -636,13 +642,18 @@ async function restart() {
     const c = await connect(name, run);
     await c.event("hello", 10000);
     await c.request("configure", {});
-    await c.request("subscribe", { events: ["compile.ended"] });
+    // before the page starts its first compiler: its compiler.restarted is why "start"
+    await c.request("subscribe", { events: ["compile.ended", "compiler.restarted", "compiler.crashed", "compiler.safeMode"] });
     await c.event("compile.ended", 60000);
     let pid = (await c.request("compiler.get")).result?.pid;
+    const first = c.lines.find((l) => l.event === "compiler.restarted");
+    check("restart: the first compiler's compiler.restarted is why start, its pid, win32", first?.params?.why === "start" && first?.params?.pid === pid && first?.params?.arch === "win32", first?.params);
     for (let n = 1; n <= 3; n++) {
       const r = await c.request("compiler.restart", {}, 30000);
       const np = r.result?.pid;
       check(`restart ${n}: {pid} a new compiler's`, Number.isInteger(np) && np !== pid, { answer: r, before: pid });
+      const rs = c.lines.find((l) => l.event === "compiler.restarted" && l.params?.pid === np);
+      check(`restart ${n}: compiler.restarted {pid, win32, why request} came before the answer`, rs?.params?.why === "request" && rs?.params?.arch === "win32" && c.lines.indexOf(rs) < c.lines.indexOf(r), rs?.params);
       // the link's compile.ended and tblaunch's own settle, which answers the restart, are two: either may come first
       const ended = await c.when((l) => l.event === "compile.ended" && l.params?.pid === np, 10000, "the new compiler's compile.ended").catch(() => null);
       check(`restart ${n}: the new compiler's compile.ended came`, !!ended, ended?.params?.seq);
@@ -652,6 +663,8 @@ async function restart() {
     }
     const p = (await c.request("problems.get")).result ?? {};
     check("restart: the counts are the project's after the restarts", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
+    const odd = c.lines.filter((l) => l.event === "compiler.crashed" || l.event === "compiler.safeMode");
+    check("restart: no compiler.crashed and no compiler.safeMode", odd.length === 0, odd);
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
     check("restart: exit 0", code === 0, code);
@@ -677,7 +690,7 @@ async function target() {
     const c = await connect(name, run);
     await c.event("hello", 10000);
     await c.request("configure", {});
-    await c.request("subscribe", { events: ["compile.ended"] });
+    await c.request("subscribe", { events: ["compile.ended", "compiler.restarted", "compiler.crashed", "compiler.safeMode"] });
     await c.event("compile.ended", 60000);
     let pid = (await c.request("compiler.get")).result?.pid;
     const same = await c.request("compiler.setTarget", { target: "win32" });
@@ -688,12 +701,16 @@ async function target() {
       const g = (await c.request("compiler.get")).result ?? {};
       check(`target ${want}: {pid} a new compiler's, compiler.get ${state}, ${want === "win64" ? "win64" : "win32"}`,
         Number.isInteger(np) && np !== pid && g.pid === np && g.state === state && g.arch === (want === "win64" ? "win64" : "win32"), { answer: r, compiler: g });
+      const rs = c.lines.find((l) => l.event === "compiler.restarted" && l.params?.pid === np);
+      check(`target ${want}: compiler.restarted {pid, why target}`, rs?.params?.why === "target" && rs?.params?.arch === g.arch, rs?.params);
       if (want === "nocompile") {
         const p = (await c.request("problems.get")).result ?? {};
         check("target nocompile: the rows are kept in Safe Mode", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
       }
       pid = np;
     }
+    const odd = c.lines.filter((l) => l.event === "compiler.crashed" || l.event === "compiler.safeMode");
+    check("target: no compiler.crashed and no compiler.safeMode (nocompile asked on purpose)", odd.length === 0, odd);
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
     check("target: exit 0", code === 0, code);
@@ -705,7 +722,65 @@ async function target() {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target };
+// The page's count: it goes to Safe Mode at the third crash (plan/PLAN-pin-0.25.md, "Measured": its history holds the
+// first connection's entry too); more kills than that are a failure, not a wait.
+const SAFE_AT = 3;
+
+async function crashCase(caseName) {
+  const from = bad;
+  let s;
+  try {
+    s = await startFacts(caseName);
+  } catch (e) {
+    check(`${caseName}: set up`, false, e.message);
+    return;
+  }
+  const { run, name, log } = s;
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    const caps = hello.params?.capabilities ?? [];
+    const want = ["compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler"];
+    check(`${caseName}: hello lists the crash events and test.killCompiler`, want.every((n) => caps.includes(n)), want.filter((n) => !caps.includes(n)));
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended", "compiler.restarted", "compiler.crashed", "compiler.safeMode"] });
+    await c.event("compile.ended", 60000);
+    let pid = (await c.request("compiler.get")).result?.pid;
+    let safeAt = 0;
+    for (let n = 1; n <= SAFE_AT + 1 && !safeAt; n++) {
+      const k = await c.request("test.killCompiler", {}, 10000);
+      check(`${caseName} kill ${n}: {pid} the main compiler's`, k.result?.pid === pid, { answer: k, main: pid });
+      const cr = await c.when((l) => l.event === "compiler.crashed" && l.params?.pid === pid, 20000, `compiler.crashed for ${pid}`);
+      check(`${caseName} kill ${n}: compiler.crashed {pid, file null, restarts ${n}}`, cr.params?.file === null && cr.params?.restarts === n, cr.params);
+      const rs = await c.when((l) => l.event === "compiler.restarted" && c.lines.indexOf(l) > c.lines.indexOf(cr), 20000, "the next compiler.restarted");
+      check(`${caseName} kill ${n}: then compiler.restarted {why crash}, a new pid`, rs.params?.why === "crash" && Number.isInteger(rs.params?.pid) && rs.params.pid !== pid, rs.params);
+      const np = rs.params?.pid;
+      // Safe Mode's start or the new compiler's compile, whichever this crash brings
+      const next = await c.when((l) => (l.event === "compiler.safeMode" && c.lines.indexOf(l) > c.lines.indexOf(rs)) ||
+        (l.event === "compile.ended" && l.params?.pid === np), 30000, "Safe Mode or the new compiler's compile.ended");
+      if (next.event === "compiler.safeMode") safeAt = n;
+      pid = np;
+    }
+    check(`${caseName}: compiler.safeMode at kill ${SAFE_AT}, the page's count`, safeAt === SAFE_AT, { safeAt });
+    const safes = c.lines.filter((l) => l.event === "compiler.safeMode");
+    check(`${caseName}: one compiler.safeMode, {}`, safes.length === 1 && JSON.stringify(safes[0].params ?? {}) === "{}", safes);
+    if (safeAt) {
+      const g = await compilerGetUntil(c, (g) => g.state === "safeMode" && g.pid === pid, 10000);
+      check(`${caseName}: compiler.get says safeMode, the Safe Mode compiler's pid`, g.state === "safeMode" && g.pid === pid, g);
+    }
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check(`${caseName}: exit 0`, code === 0, code);
+  } catch (e) {
+    check(`${caseName} ran`, false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target,
+  crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load") };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);

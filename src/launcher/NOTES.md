@@ -2981,8 +2981,8 @@ two things: a place for the project, and a way for a backend to serve only part 
 
 The plan is plan/PLAN-compiler-model.md (step 2 of plan/PLAN-pin-0.25.md), the owner's word with its four decisions as
 recommended. Its facts are plan/PLAN-pin-0.25.md's "Measured for the compiler model" (`jobs/automation-facts.job.json`).
-Steps 1 to 3 are built (`8eec1a0`, `b1f2804`, `bb2a880`), step 4 (the crash events and `test.killCompiler`) and step 5
-(the contract's text) are not, and nothing is installed. This section is completed with step 5.
+Steps 1 to 3 are built (`8eec1a0`, `b1f2804`, `bb2a880`), and step 4 (the crash events and `test.killCompiler`); step 5
+(the contract's text) is not, and nothing is installed. This section is completed with step 5.
 
 - **The rows from the relay.** `ProblemStore` keeps each file's latest publish of the followed compiler and gives them
   in the panel's order; the library orders files of one base name by full name. On `projects/problems-facts` the 12
@@ -3003,6 +3003,12 @@ Steps 1 to 3 are built (`8eec1a0`, `b1f2804`, `bb2a880`), step 4 (the crash even
   the backend. A Safe Mode compiler's start is too early to complete `nocompile`: the page is still loading the project
   into it, and the next request's command was lost; its services badge reading operational comes after the load. And
   a page command can be lost in a modal state, so every target goes through the toolbar's list.
+- **A crash has three witnesses, and is told once.** The page starting the next main compiler without ending the last,
+  the page ending one already gone, and the relay feed's exit check each can see it first (in the facts the exit check
+  comes 0.6 s after the kill and before the page's restart, while at the third crash the Safe Mode compiler starts
+  before it), so `HostState.MainLost` takes the first and ignores the rest by pid. `test.killCompiler` ends the process
+  alone, not its job, as `facts.mjs`'s outside kill did: ending the job would be the page's own end, and hide the crash.
 - **Checked** (each `jobs/automation.job.json`): step 1, 14 of 14 (`20261227-203729-61824-6dce`); step 2, 15 of 15
-  (`20261227-210742-40284-172f`); step 3, 17 of 17 (`20261227-212633-48972-8a06`). Conformance each time 88 tests, 38
-  passed (the same 38), 50 skipped, none failed.
+  (`20261227-210742-40284-172f`); step 3, 17 of 17 (`20261227-212633-48972-8a06`); step 4, 19 of 19
+  (`20261227-214234-70904-8af6`), `crash` and `crash-load` going to Safe Mode at the third kill. Conformance each time 88
+  tests, 38 passed (the same 38), 50 skipped, none failed.

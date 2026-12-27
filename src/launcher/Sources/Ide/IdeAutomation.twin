@@ -18,7 +18,8 @@
 ' From contract 61 the compiler link (RelayFeed) is given to the server before it starts: the compile events, the tap and
 ' wait.idle's compiler condition are the library's from the relay's traffic, and the backend serves test.holdResponse
 ' and test.releaseResponses through it. From contract 63 the backend is the library's IaCompilerModel too
-' (plan/PLAN-compiler-model.md): problems.get from ProblemStore, and compiler.get served by the library from the model.
+' (plan/PLAN-compiler-model.md): problems.get from ProblemStore, and compiler.get served by the library from the model;
+' the events compiler.crashed, compiler.restarted and compiler.safeMode from HostState, and test.killCompiler.
 '
 ' Before tblaunch exits, every process still descended from it, the WebView2's, is ended and waited for (EndDescendants):
 ' SPEC.md section 1 (0.14.0) has nothing the IDE started run or hold a file in the profile once its exit code is out.
@@ -232,6 +233,39 @@ Module IdeAutomation
         If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
         backend.SafeModeStarted Pid, Crashed
     End Sub
+
+    ' The compiler's lifecycle events (contract 63), from HostState: compiler.crashed {pid, file: null, restarts} when the
+    ' main compiler went without the page ending it (restarts: the crashes in a row); compiler.restarted {pid, arch, why}
+    ' at each main compiler's start; compiler.safeMode {} when the page goes to Safe Mode after a crash. Each may come from
+    ' inside a call of the page's; Emit only writes the line.
+    Public Sub AutCompilerCrashed(ByVal Pid As Long, ByVal Restarts As Long)
+        If Not Live() Then Exit Sub
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "pid", IaJson.NewInt(Pid)
+        p.SetMember "file", IaJson.NewNull()
+        p.SetMember "restarts", IaJson.NewInt(Restarts)
+        server.Emit "compiler.crashed", p
+    End Sub
+
+    Public Sub AutCompilerRestarted(ByVal Pid As Long, ByVal Arch As String, ByVal Why As String)
+        If Not Live() Then Exit Sub
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "pid", IaJson.NewInt(Pid)
+        p.SetMember "arch", IaJson.NewString(Arch)
+        p.SetMember "why", IaJson.NewString(Why)
+        server.Emit "compiler.restarted", p
+    End Sub
+
+    Public Sub AutCompilerSafeMode()
+        If Not Live() Then Exit Sub
+        HostOpts.LogLine "automation: compiler.safeMode"
+        server.Emit "compiler.safeMode", IaJson.NewObject()
+    End Sub
+
+    Private Function Live() As Boolean
+        If server Is Nothing Or backend Is Nothing Or ending Then Return False
+        Return Not server.Ended
+    End Function
 
     ' A view of the library's changed (contract 63: ProblemStore's rows), for its version and wait.change.
     Public Sub AutChanged(ByVal View As String)
@@ -567,6 +601,11 @@ Class IdeWebViewBackend
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
+        ' the compiler's lifecycle (contract 63), from HostState, with or without the link
+        Dim life As Variant
+        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler")
+            a.AddItem IaJson.NewString(CStr(life))
+        Next
         If Not RelayFeed.FeedLink() Is Nothing Then
             Dim own As Variant
             For Each own In Array("test.holdResponse", "test.releaseResponses", "test.responseHeld")
@@ -959,6 +998,30 @@ Class IdeWebViewBackend
         Return "idle"
     End Function
 
+    ' test.killCompiler {} (contract 63, SPEC.md section 5.17): the main compiler's process ended as a crash ends it, so
+    ' the page sees it lost, restarts, and goes to Safe Mode at its own count. {pid} once it has ended; compilerDown
+    ' {state} with no main compiler running.
+    Private Sub KillCompiler(ByVal c As IaCall)
+        Dim pid As Long = HostState.MainCompilerPid()
+        Dim why As String
+        If pid <> 0 Then
+            If Not HostState.CompilerRunning(pid) Then pid = 0
+        End If
+        If pid <> 0 Then
+            If HostState.KillMain(pid, why) Then
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "pid", IaJson.NewInt(pid)
+                c.Respond r
+                Exit Sub
+            End If
+        Else
+            why = "no main compiler is running"
+        End If
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "state", IaJson.NewString(IaCompilerModel_CompilerState())
+        c.Fail IaWire.ErrCompilerDown, why, d
+    End Sub
+
     ' test.holdResponse {channel, method, count?} and test.releaseResponses (contract 61), through the link.
     Private Sub HoldResponse(ByVal c As IaCall, ByVal link As IaCompilerLink)
         Dim ch As IaValue = c.Params.Member("channel")
@@ -1041,6 +1104,10 @@ Class IdeWebViewBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
+        If c.Method = "test.killCompiler" Then
+            KillCompiler c
+            Exit Sub
+        End If
         Dim link As IaCompilerLink = RelayFeed.FeedLink()
         If Not link Is Nothing Then
             Select Case c.Method
