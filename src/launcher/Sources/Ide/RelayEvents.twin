@@ -659,6 +659,9 @@ Module RelayEvents
         trKeptCount = 0
         RevLog trPid, "compile settled " & IIf(Len(How) = 0, "", How & " ") & "(round " & CStr(trRound) & "): " & CStr(CompileDone.LateCount()) & " late publish(es); " & ProblemsText()
         IdeOps.OpsRelayEvent "settled", trPid, RoundMembers() & Extra
+        ' the compiler model's actions (contract 63): a restart or a change of target completes at the new compiler's
+        ' first settle
+        IdeAutomation.AutSettled trPid
     End Sub
 
     ' ================================================================================

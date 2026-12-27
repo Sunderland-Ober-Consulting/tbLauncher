@@ -41,6 +41,10 @@
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "problems"] },
     { "name": "compiler", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "compiler"] },
+    { "name": "restart", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "restart"] },
+    { "name": "target", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "target"] },
     { "name": "conformance", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
   ]

@@ -377,6 +377,7 @@ Class HostForm
             Case "automation-ready": IdeAutomation.AutPageLoaded
             Case "automation-tree": IdeAutomation.AutTreeRead
             Case "automation-view": IdeAutomation.AutPageView CStr(Arg)
+            Case "automation-script": If ready Then WebView.ExecuteScript CStr(Arg)
             Case "automation-failed": IdeAutomation.AutFailed CStr(Arg)
             Case "title"
                 ' not Me.Caption: setting it on a maximized form makes the maximized size the one Restore goes back to

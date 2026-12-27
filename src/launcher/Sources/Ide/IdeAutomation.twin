@@ -215,6 +215,24 @@ Module IdeAutomation
         backend.PageView Line
     End Sub
 
+    ' The compiler link has ticked (RelayFeed, contract 63): it may have ended a round, which an action waits for.
+    Public Sub AutLinkTicked()
+        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+        backend.LinkTicked
+    End Sub
+
+    ' The followed compiler's compile has settled (RelayEvents' Settle, contract 63): an action may complete.
+    Public Sub AutSettled(ByVal Pid As Long)
+        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+        backend.CompilerSettled Pid
+    End Sub
+
+    ' A Safe Mode main compiler has started (HostState.StartCompiler, contract 63): Crashed when the page lost one first.
+    Public Sub AutSafeMode(ByVal Pid As Long, ByVal Crashed As Boolean)
+        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+        backend.SafeModeStarted Pid, Crashed
+    End Sub
+
     ' A view of the library's changed (contract 63: ProblemStore's rows), for its version and wait.change.
     Public Sub AutChanged(ByVal View As String)
         If server Is Nothing Or ending Then Exit Sub
@@ -611,6 +629,7 @@ Class IdeWebViewBackend
                     End If
                 End If
             End If
+            If svState = "operational" Then SafeLoaded
             Dim l As IaValue = view.Member("licence")
             If Not l Is Nothing Then
                 Dim ls As Boolean = BoolOf(l, "set")
@@ -665,14 +684,122 @@ Class IdeWebViewBackend
         Return m.BoolValue
     End Function
 
+    ' Nothing of the compiler model is withheld from step 3 on; the library's other domains are not implemented, so not
+    ' served either way.
     Private Function IaWithheld_Withheld() As IaValue
-        Dim a As IaValue = IaJson.NewArray()
-        Dim n As Variant
-        For Each n In Array("problems.setFilters", "compiler.restart", "compiler.setTarget")
-            a.AddItem IaJson.NewString(CStr(n))
-        Next
-        Return a
+        Return Nothing
     End Function
+
+    ' ---- the actions (plan/PLAN-compiler-model.md, "Where each part comes from", 3) ---------------
+    ' A page command is run with ExecuteScript from the message loop (HostForm's automation-script). A restart or a change
+    ' of target is one at a time (busy otherwise), and completes on what tblaunch already sees: the first settle of a
+    ' main compiler other than the one running when it was asked (CompilerSettled), or, where a Safe Mode compiler is
+    ' wanted (nocompile, or a restart in Safe Mode), that compiler's start (SafeModeStarted). A Safe Mode the page goes
+    ' to after crashes instead fails it, compilerDown. The request's own timeout is the only limit.
+
+    Private pendingOp As IaOperation
+    Private pendingFrom As Long         ' the main compiler's pid when it was asked
+    Private pendingSafe As Boolean      ' a Safe Mode compiler is what completes it
+    Private pendingSafePid As Long      ' that compiler, once it has started
+    Private pendingSettled As Boolean   ' tblaunch's own settle of the new compiler has come
+    Private pendingAskedMs As Double    ' when it was asked, in the link's clock (RelayFeed.FeedNowMs)
+
+    ' The services badge reads operational (PageView): a Safe Mode compiler the pending action waits for has its four
+    ' connections open, after the page has loaded the project into it.
+    Private Sub SafeLoaded()
+        If pendingOp Is Nothing Or Not pendingSafe Then Exit Sub
+        If pendingSafePid = 0 Or pendingSafePid <> HostState.MainCompilerPid() Then Exit Sub
+        Finish pendingSafePid
+    End Sub
+
+    Private Sub PageCommand(ByVal id As String)
+        HostOpts.LogLine "automation: the page's command " & id
+        HostFiles.Later "automation-script", "if (typeof executeIdeCommand === 'function') executeIdeCommand('" & id & "');"
+    End Sub
+
+    ' What the toolbar's list says now: nocompile in Safe Mode, else the main compiler's arch.
+    Private Function TargetNow() As String
+        If HostState.MainCompilerSafe() Then Return "nocompile"
+        Return IaCompilerModel_CompilerArch()
+    End Function
+
+    ' The checks every action makes: a project open (its main compiler started), and none running. False when op failed.
+    Private Function MayAct(ByVal op As IaOperation) As Boolean
+        If Not HostState.MainCompilerStarted() Then
+            op.Fail IaWire.ErrNoProject, "no project is open"
+            Return False
+        End If
+        If Not pendingOp Is Nothing Then
+            If Not pendingOp.Finished And Not pendingOp.TimedOut Then
+                op.Fail IaWire.ErrBusy, "a " & pendingOp.Method & " is running"
+                Return False
+            End If
+        End If
+        Return True
+    End Function
+
+    Private Sub Pend(ByVal op As IaOperation, ByVal safe As Boolean)
+        Set pendingOp = op
+        pendingFrom = HostState.MainCompilerPid()
+        pendingSafe = safe
+        pendingSafePid = 0
+        pendingSettled = False
+        pendingAskedMs = RelayFeed.FeedNowMs()
+    End Sub
+
+    ' Completes the pending action with that compiler's pid; nothing when it was answered already (a timeout).
+    Private Sub Finish(ByVal pid As Long)
+        Dim op As IaOperation = pendingOp
+        Set pendingOp = Nothing
+        If op.Finished Then Exit Sub
+        op.Pid = pid
+        op.Complete
+        HostOpts.LogLine "automation: " & op.Method & " completed, compiler " & CStr(pid)
+    End Sub
+
+    Friend Sub CompilerSettled(ByVal pid As Long)
+        If pendingOp Is Nothing Then Exit Sub
+        If pendingSafe Or pid = pendingFrom Or pid <> HostState.MainCompilerPid() Then Exit Sub
+        pendingSettled = True
+        TryFinish
+    End Sub
+
+    ' The link has ticked (RelayFeed), and may have ended its round.
+    Friend Sub LinkTicked()
+        TryFinish
+    End Sub
+
+    ' A restart or a change of target completes once tblaunch's own settle of the new compiler has come and the link has
+    ' ended a round of it since the request, so that the client has had its compile.ended and compiler.get says idle;
+    ' without a link, at the settle.
+    Private Sub TryFinish()
+        If pendingOp Is Nothing Or pendingSafe Or Not pendingSettled Then Exit Sub
+        Dim pid As Long = HostState.MainCompilerPid()
+        Dim link As IaCompilerLink = RelayFeed.FeedLink()
+        If Not link Is Nothing Then
+            Dim found As Boolean
+            If link.MainPid(found) <> pid Or Not found Then Exit Sub
+            If link.Compiling Or link.LastEndedMs <= pendingAskedMs Then Exit Sub
+        End If
+        Finish pid
+    End Sub
+
+    Friend Sub SafeModeStarted(ByVal pid As Long, ByVal crashed As Boolean)
+        If pendingOp Is Nothing Then Exit Sub
+        If pid = pendingFrom Then Exit Sub
+        If pendingSafe Then
+            ' not yet: the page loads the project into it first, and a command sent before then is lost; the page hook's
+            ' services badge reading operational for it completes it (SafeLoaded)
+            pendingSafePid = pid
+            Exit Sub
+        End If
+        Dim op As IaOperation = pendingOp
+        Set pendingOp = Nothing
+        If op.Finished Then Exit Sub
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "state", IaJson.NewString("safeMode")
+        op.Fail IaWire.ErrCompilerDown, "the IDE went to Safe Mode before the new compiler compiled the project", d
+    End Sub
 
     ' The rows the panel shows: every severity but those its filters hide.
     Private Function IaCompilerModel_Problems() As Collection
@@ -727,8 +854,11 @@ Class IdeWebViewBackend
         Return showInfos
     End Function
 
-    ' Withheld until step 3 (problems.setFilters).
+    ' The panel's own commands, each only where it changes something; the library answers once the page hook reports
+    ' the filters asked for and the ui condition has held 100 ms.
     Private Sub IaCompilerModel_SetProblemFilters(ByVal hints As Boolean, ByVal infos As Boolean)
+        If hints <> showHints Then PageCommand IIf(hints, "tbProblems_TurnShowHintsOn", "tbProblems_TurnShowHintsOff")
+        If infos <> showInfos Then PageCommand IIf(infos, "tbProblems_TurnShowInfosOn", "tbProblems_TurnShowInfosOff")
     End Sub
 
     ' starting before the first main compiler, down when the page ended the last one or it is not running, safeMode for a
@@ -797,13 +927,26 @@ Class IdeWebViewBackend
         Return Nothing
     End Function
 
-    ' Withheld until step 3.
+    ' tbCompiler_Restart (restartCompilerSafely: the page ends the compiler, starts another, and does not count it toward
+    ' Safe Mode). In Safe Mode the new compiler is a Safe Mode one, and its start completes it.
     Private Sub IaCompilerModel_RestartCompiler(ByVal op As IaOperation)
-        op.Fail IaWire.ErrUnsupported, "this IDE does not serve compiler.restart yet"
+        If Not MayAct(op) Then Exit Sub
+        Pend op, HostState.MainCompilerSafe()
+        PageCommand "tbCompiler_Restart"
     End Sub
 
+    ' The toolbar's list: its value and its onchange, as tbBuild_SwitchToWin32/64 and the page's own crash loop set it
+    ' (a command can be refused in a modal state, such as Safe Mode's box). A target already in force completes at once.
     Private Sub IaCompilerModel_SetTarget(ByVal target As String, ByVal op As IaOperation)
-        op.Fail IaWire.ErrUnsupported, "this IDE does not serve compiler.setTarget yet"
+        If Not MayAct(op) Then Exit Sub
+        If target = TargetNow() Then
+            op.Pid = HostState.MainCompilerPid()
+            op.Complete
+            Exit Sub
+        End If
+        Pend op, target = "nocompile"
+        HostOpts.LogLine "automation: the toolbar's target set to " & target
+        HostFiles.Later "automation-script", "if (typeof buildConfigSelector === 'object' && buildConfigSelector.value !== '" & target & "') { buildConfigSelector.value = '" & target & "'; buildConfigSelector.onchange(); }"
     End Sub
 
     Private Function CompilerState(ByVal link As IaCompilerLink) As String

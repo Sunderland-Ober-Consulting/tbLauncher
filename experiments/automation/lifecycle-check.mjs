@@ -35,7 +35,12 @@
 //              problems.get has the 12 rows plan/PLAN-pin-0.25.md's "Measured" found, in the panel's order (alpha.twin,
 //              Other.twin, Startup.twin, Zulu.twin, each file's rows as the compiler gave them), counts 7, 3, 1, 1, the
 //              filters as the page hook reports them and the rows following them, compile.ended's seq, and the same
-//              rows as compile.ended's; compiler.get as in compile; problems.setFilters unsupported
+//              rows as compile.ended's; compiler.get as in compile; problems.setFilters (step 3) both ways, the rows
+//              following, the counts not, the version growing
+//   restart    (contract 63, step 3) compiler.restart three times: each {pid} a new compiler's, whose compile.ended
+//              comes, and compiler.get names it, idle; the counts the project's after
+//   target     (contract 63, step 3) compiler.setTarget win32 when it is so: the same pid at once; win64, nocompile and
+//              win32: each a new compiler, compiler.get's arch and state (safeMode for nocompile, its rows kept)
 //   compiler   (contract 63, step 2) the same project: the page's services badge (operational, its text, its tooltip's
 //              four lines) in compiler.get and compiler.services; the licence set with the badge's edition, in
 //              compiler.get and compiler.licence (a machine with a licence key; only the edition is printed); the
@@ -126,6 +131,8 @@ function client(s) {
     lines,
     closed: closedP,
     event: (name, ms = 30000) => within(next((m) => m.event === name), ms, `event ${name}`),
+    // the first line, seen or to come, that test holds for
+    when: (test, ms, what) => within(next(test), ms, what),
     request: (method, params, ms = 30000) => {
       const myId = ++id;
       s.write(JSON.stringify(params ? { id: myId, method, params } : { id: myId, method }) + "\n");
@@ -474,7 +481,8 @@ const PROBLEM_ROWS = [
   ["Startup.twin", 8, 9, 1, "TB5079"], ["Startup.twin", 9, 9, 1, "TB5079"],
   ["Zulu.twin", 4, 15, 2, "TB0001"], ["Zulu.twin", 8, 13, 1, "TB5098"], ["Zulu.twin", 9, 9, 1, "TB5079"],
 ];
-const WITHHELD = ["problems.setFilters", "compiler.restart", "compiler.setTarget"];
+// the compiler model's names a step withheld until it was built (contract 63: none from step 3)
+const ACTIONS = ["problems.setFilters", "compiler.restart", "compiler.setTarget"];
 // the rows the panel shows under the filters: severity 4 hints, 3 infos
 const shownRows = (f) => PROBLEM_ROWS.filter((r) => (r[3] !== 4 || f?.hints) && (r[3] !== 3 || f?.infos));
 
@@ -496,7 +504,7 @@ async function problems() {
     const hello = await c.event("hello", 10000);
     const caps = hello.params?.capabilities ?? [];
     check("problems: hello lists problems.get and compiler.get", caps.includes("problems.get") && caps.includes("compiler.get"), caps.filter((n) => /^(problems|compiler)\./.test(n)));
-    check("problems: hello lists none of the names withheld", WITHHELD.every((n) => !caps.includes(n)), WITHHELD.filter((n) => caps.includes(n)));
+    check("problems: hello lists the actions", ACTIONS.every((n) => caps.includes(n)), ACTIONS.filter((n) => !caps.includes(n)));
     await c.request("configure", {});
     await c.request("subscribe", { events: ["compile.ended"] });
     const ended = await c.event("compile.ended", 60000);
@@ -520,8 +528,21 @@ async function problems() {
     const cg = await c.request("compiler.get");
     const g = cg.result ?? {};
     check("problems: compiler.get idle, a pid, win32, lastCompile, a version", g.state === "idle" && Number.isInteger(g.pid) && g.arch === "win32" && g.lastCompile?.seq === ended.params?.seq && Number.isInteger(g.version), g);
-    const sf = await c.request("problems.setFilters", { hints: false });
-    check("problems: problems.setFilters is unsupported", sf.error?.code === "unsupported", sf);
+    // the filters both ways, by the panel's own commands: the rows follow, the counts do not, the version grows
+    let version = p.version;
+    for (const want of [{ hints: true, infos: true }, { hints: false, infos: false }, { hints: true, infos: false }]) {
+      const sf = await c.request("problems.setFilters", want);
+      const q = (await c.request("problems.get")).result ?? {};
+      const qrows = (q.rows ?? []).map((r) => [r.file.slice(r.file.lastIndexOf("/") + 1), r.line, r.column, r.severity, r.code]);
+      check(`problems: setFilters ${JSON.stringify(want)} answered, the rows follow, the counts stay`, sf.result !== undefined && !sf.error &&
+        q.filters?.hints === want.hints && q.filters?.infos === want.infos && JSON.stringify(qrows) === JSON.stringify(shownRows(want)) &&
+        JSON.stringify(q.counts) === JSON.stringify(p.counts), { answer: sf, filters: q.filters, rows: qrows.length });
+      if (want.hints !== p.filters?.hints || want.infos !== p.filters?.infos) {
+        check(`problems: the version grew`, q.version > version, { before: version, after: q.version });
+      }
+      version = q.version;
+      p.filters = q.filters;
+    }
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
     check("problems: exit 0", code === 0, code);
@@ -601,7 +622,90 @@ async function compiler() {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler };
+async function restart() {
+  const from = bad;
+  let s;
+  try {
+    s = await startFacts("restart");
+  } catch (e) {
+    check("restart: set up", false, e.message);
+    return;
+  }
+  const { run, name, log } = s;
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended"] });
+    await c.event("compile.ended", 60000);
+    let pid = (await c.request("compiler.get")).result?.pid;
+    for (let n = 1; n <= 3; n++) {
+      const r = await c.request("compiler.restart", {}, 30000);
+      const np = r.result?.pid;
+      check(`restart ${n}: {pid} a new compiler's`, Number.isInteger(np) && np !== pid, { answer: r, before: pid });
+      // the link's compile.ended and tblaunch's own settle, which answers the restart, are two: either may come first
+      const ended = await c.when((l) => l.event === "compile.ended" && l.params?.pid === np, 10000, "the new compiler's compile.ended").catch(() => null);
+      check(`restart ${n}: the new compiler's compile.ended came`, !!ended, ended?.params?.seq);
+      const g = (await c.request("compiler.get")).result ?? {};
+      check(`restart ${n}: compiler.get names it, idle, win32`, g.pid === np && g.state === "idle" && g.arch === "win32", g);
+      pid = np;
+    }
+    const p = (await c.request("problems.get")).result ?? {};
+    check("restart: the counts are the project's after the restarts", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("restart: exit 0", code === 0, code);
+  } catch (e) {
+    check("restart ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+async function target() {
+  const from = bad;
+  let s;
+  try {
+    s = await startFacts("target");
+  } catch (e) {
+    check("target: set up", false, e.message);
+    return;
+  }
+  const { run, name, log } = s;
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended"] });
+    await c.event("compile.ended", 60000);
+    let pid = (await c.request("compiler.get")).result?.pid;
+    const same = await c.request("compiler.setTarget", { target: "win32" });
+    check("target: win32 already: {pid} the same compiler, at once", same.result?.pid === pid, same);
+    for (const [want, state] of [["win64", "idle"], ["nocompile", "safeMode"], ["win32", "idle"]]) {
+      const r = await c.request("compiler.setTarget", { target: want }, 30000);
+      const np = r.result?.pid;
+      const g = (await c.request("compiler.get")).result ?? {};
+      check(`target ${want}: {pid} a new compiler's, compiler.get ${state}, ${want === "win64" ? "win64" : "win32"}`,
+        Number.isInteger(np) && np !== pid && g.pid === np && g.state === state && g.arch === (want === "win64" ? "win64" : "win32"), { answer: r, compiler: g });
+      if (want === "nocompile") {
+        const p = (await c.request("problems.get")).result ?? {};
+        check("target nocompile: the rows are kept in Safe Mode", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
+      }
+      pid = np;
+    }
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("target: exit 0", code === 0, code);
+  } catch (e) {
+    check("target ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);

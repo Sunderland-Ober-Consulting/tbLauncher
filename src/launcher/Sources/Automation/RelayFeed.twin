@@ -265,6 +265,8 @@ Module RelayFeed
         On Error GoTo Failed
         link.Tick FeedNowMs()
         Arm
+        ' a restart or a change of target waits for the link's round to end (contract 63)
+        IdeAutomation.AutLinkTicked
         Exit Sub
     Failed:
         Fault "the settle's tick"
