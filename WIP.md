@@ -29,7 +29,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 60.0, contract 60**, installed in `out/launcher/` from `98c751f` (2026-12-27; tagged `60.0`, as every version
+- **tblaunch 60.1, contract 60**, installed in `out/launcher/` from `7e790e7` (2026-12-27; tagged `60.1`, as every version
   from 57.1 is), with tbIDEAutomation 0.15.0 (`6c4f62d`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
@@ -38,8 +38,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
   `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` (0.12) passed 15 of 15 (`20261227-160909-86520-f466`), with a
   file added and one deleted and a Save As among its cases; the Save As case found the work folder kept after a Save
-  As, fixed in `IdeTree` (`begun`) and **not installed yet** (NOTES.md, "`ide <folder>`: a file added and one deleted,
-  and a Save As"). `jobs/ide-tree-facts.job.json` holds the measurements it rests on.
+  As, fixed in 60.1 (`IdeTree`'s `begun`; NOTES.md, "`ide <folder>`: a file added and one deleted, and a Save As").
+  `jobs/ide-tree-facts.job.json` holds the measurements it rests on.
 - **The automation channel, `ide --automation <name> --profile <dir>`** (contract 59, completed in 60; CONTRACT.md 2.8,
   "The automation channel"; `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59" and "Contract 60"): tbIDEAutomation's
   protocol served by the library over tblaunch's WebView backend. It serves the lifecycle (`hello`, `configure`, `ready`,
@@ -49,9 +49,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   and `wait.idle` for `ui` and `io`. On 60.0 `jobs/automation.job.json` passed 10 of 10 (`20261227-154658-75588-1684`),
   the library's conformance suite 39 of 39 with none skipped; `landing` 30 of 31, its `3-run` passing run again alone (a
   docs sample's `.SetFocus` on the private desktop, NOTES.md "Contract 60").
-- **Waiting on the tbIDEAutomation session:** from 0.15.0 the library lists `clipboard.private` in every `hello`, which
-  tblaunch's IDE does not honour (its copy and paste go through the WebView2). Told on 2026-12-27 (a backend that can
-  leave the token out, or tblaunch routing copy and paste through the library's store); no answer yet.
+- **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
+  owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
+  `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
+  `ide.setClipboard` are answered unsupported, and `clipboard.get`/`set` are served only if the backend serves them. The
+  conformance suite's new case "an IDE without clipboard.private refuses it with unsupported" applies to tblaunch, which
+  lists no such token. tblaunch is still pinned at 0.15.0: **moving the pin to 0.17.0** is a step at the owner's word.
+  0.16.0 also brought `badLine` for a line that is not a JSON object or is over 64 MB, id null as invalidParams, menu
+  paths free of case and `&`, `wait.idle`/`wait.change`'s `except` (`IaIdleExcept`), and SPEC.md decision 22. Later, at a
+  time the owner sets: tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token.
 - **The relay's reply hold** (58.1; `Relay.twin`'s header, "The reply hold"): it keeps a whole compiler message from the
   page until it is released. Nothing sets a client yet, so `ide` sends every byte as before. `tblaunch relayholdtest`
   checks it (`jobs/relay-hold.job.json`). Its `MayHold` is to be answered by the library's `IaCompilerLink.MayHold(conn)`.
@@ -151,8 +157,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel").
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60", "Left for later"):
+   - the pin moved to tbIDEAutomation 0.17.0 (Status, "The clipboard"), with `automation` and the conformance suite run on it;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
-     `clipboard` (the page's copy and paste go through the WebView2; see Status, the tbIDEAutomation session); `network`,
+     `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
+     owner sets; Status, "The clipboard"); `network`,
      `clock`, `quiet`, `substitutions`/`forbidden`, `recents`, `exitRequests`, `projectOpens`, `compiler`, each needing
      the page intercepted; `shell`'s `shell.requested` event; `registry.addins`;
    - `io` beyond the file tree: a save, an import or an export;
