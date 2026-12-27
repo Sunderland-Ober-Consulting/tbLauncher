@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 59.0, contract 59**, installed in `out/launcher/` from `5b5d0fc` (2026-12-27; tagged `59.0`, as every version
-  from 57.1 is), with tbIDEAutomation 0.14.0 (`4de4e7e`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 60.0, contract 60**, installed in `out/launcher/` from `98c751f` (2026-12-27; tagged `60.0`, as every version
+  from 57.1 is), with tbIDEAutomation 0.15.0 (`6c4f62d`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -61,7 +61,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **The sources are pinned at tbIDEAutomation 0.15.0** (`6c4f62d`, the owner, 2026-12-27), which changes no member
   tblaunch calls. On it `automation` passed 7 of 7 (`20261227-153344-12024-76e5`), the
   library's conformance suite 27 of 39 with none failing: the 12 skipped need the registry, which 59.0 does not serve.
-- **Contract 60 is in the sources, not installed (tblaunch 60.0):** what 59.0 left of the lifecycle and the registry tree
+- **Contract 60 (tblaunch 60.0, installed):** what 59.0 left of the lifecycle and the registry tree
   (NOTES.md, "Contract 60"; CONTRACT.md 2.8): `exiting {why: "commandLine"}` for a mistake in a command line that names a
   good pipe; `ready` after the project's file tree (`io`), exit 3 when its compiler cannot start; configure's `registry`
   (through `IdeSettings`) and `window`; `wait.idle` for `io`. `automation` passed 10 of 10
