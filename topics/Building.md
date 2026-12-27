@@ -48,10 +48,12 @@
 
 ## Releasing
 
-- A release goes into `out/release-v<N>/`: the install's own project, as it was built, under the names
-  `tblaunch-<version>.twinproj` and `tblaunch64-<version>.twinproj`. It is not stripped: the repository is public, so
-  the release carries the sources' comments and notes as they are (the owner, 2026-12-26; before, a comment-stripped
-  pack with a banner). It is checked to compile on win32 and win64 before the owner publishes it.
+- **A release is made by GitHub Actions** for each tag pushed, from 63.0.1 on (63.0.1 by a manual run, 63.0.2 by its
+  tag push, both 2026-12-27): `tblaunch-<version>.twinproj`, packed from the tag's blobs (below). It is not stripped:
+  the repository is public, so the release carries the sources' comments and notes as they are (the owner, 2026-12-26;
+  before, a comment-stripped pack with a banner). It is checked to compile on win32 and win64 before the tag is pushed
+  (`jobs/release-check.job.json`). 62.0's release, made by hand from the install's own project, stays as it was;
+  earlier tags get none.
 - **What a build packs is a function of the commit** (the owner, 2026-12-27, for releases built in CI from a tag, going
   forward only). A clean tree differs from its commit in line endings alone, file by file (a checkout writes CR LF, a
   tool may write LF), and the 63.0 install's project carried them: `CONTRACT.md` and `NOTES.md` LF, the rest CR LF. So
@@ -70,5 +72,7 @@
 - **Before a tag is pushed**, on its commit: `python tools/repack.py lock --write` when the docs repository's included
   files have moved (it refuses uncommitted changes in them, and a commit on no branch of the lock's remote, where CI
   could not fetch it), committed; then `jobs/release-check.job.json`, which builds (both arches compile), checks the
-  lock, repacks from local blobs (`repack`) and rehearses the workflow from a shallow copy of the commit with the
-  submodule and the docs files from GitHub (`ci`), each equal to the build's `tblaunch.twinproj` byte for byte.
+  lock (the docs checkout's included files on disk hold the lock commit's content, whatever HEAD it is at), repacks
+  from local blobs (`repack`) and rehearses the workflow from a shallow copy of the commit with the submodule and the
+  docs files from GitHub (`ci`), each equal to the build's `tblaunch.twinproj` byte for byte. Then the tag, pushed on
+  its own, after main.

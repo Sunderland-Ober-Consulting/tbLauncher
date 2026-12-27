@@ -221,10 +221,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 3. **GitHub releases built in CI on a tag push**, going forward only (the owner, 2026-12-27): a Python tool that does
    what `build.mjs`'s staging does from the tag's blobs alone (`tBLaunch.json`'s includes, the submodule at its gitlink,
    the docs files from GitHub at a recorded commit) and packs the `.twinproj` with the docs repository's `impexp.py`.
-   **Done:** a build packs the same bytes as its commit (`tools/stage-eol.mjs`); `tools/repack.py`, the docs commit in
-   `includes.lock.json`, `.github/workflows/release.yml`, and `jobs/release-check.job.json` to run before a tag
-   ([topics/Building.md](topics/Building.md), "Releasing"). **Next:** the first release, tag `63.0.1`, at the owner's
-   word once release-check passes on its commit.
+   **Done, and working:** a build packs the same bytes as its commit (`tools/stage-eol.mjs`); `tools/repack.py`, the
+   docs commit in `includes.lock.json`, `.github/workflows/release.yml` (a tag push, or a manual run for a tag), and
+   `jobs/release-check.job.json` to run before a tag ([topics/Building.md](topics/Building.md), "Releasing"). Released
+   so far: `63.0.1` (`b1c7836`, by a manual run: its tag came in the push that first added the workflow, and started
+   none) and `63.0.2` (`90af72f`, by its tag push), each `tblaunch-63.0.twinproj`, 3,351,759 bytes, the size of the
+   build release-check compiled. Every tag pushed from now on is released the same way.
 4. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
    then takes tbLauncher as a submodule; until then nothing is vendored. The broker goes to PicoLanes, which the owner
    coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here". **What tblaunch
