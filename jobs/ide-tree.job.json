@@ -1,7 +1,7 @@
 {
   "project": "tbLauncher",
   "job": "ide-tree",
-  "version": "0.11",
+  "version": "0.12",
   "params": {
     "beta": "1064",
     "out": "out/ide-tree"
@@ -46,6 +46,8 @@
     {"name":"include","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","include","{jobdir}\\build\\launcher\\tblaunch.exe","include"]},
     {"name":"outside","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","outside","{jobdir}\\build\\launcher\\tblaunch.exe","outside"]},
     {"name":"locked","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","locked","{jobdir}\\build\\launcher\\tblaunch.exe","locked"]},
-    {"name":"leftover","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","leftover","{jobdir}\\build\\launcher\\tblaunch.exe","leftover"]}
+    {"name":"leftover","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","leftover","{jobdir}\\build\\launcher\\tblaunch.exe","leftover"]},
+    {"name":"adddel","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","adddel","{jobdir}\\build\\launcher\\tblaunch.exe","adddel"]},
+    {"name":"saveas","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","saveas","{jobdir}\\build\\launcher\\tblaunch.exe","saveas"]}
   ]
 }

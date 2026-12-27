@@ -17,6 +17,10 @@
 //              a second ide on the tree is refused (exit 2) for the conflict kept
 //   locked     a second ide on the tree while the first runs: exit 2, "another tblaunch ide"
 //   leftover   a work folder whose state.json says the last save was not exported: exit 2, naming the folder
+//   adddel     Sources/Added.twin made and Sources/Gen.twin deleted in the IDE: exit 0, those two changed alone, Added.twin
+//              as the IDE made it (CRLF), Gen.twin gone, the work folder gone
+//   saveas     an edit saved, then a second edit saved after a Save As to <work>\saved-as.twinproj: exit 0, Helper.twin
+//              alone changed, with the first edit and not the second, the Save As's file written, the work folder gone
 // Exit 0 when the case held, 1 when it did not or could not be run.
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -82,6 +86,11 @@ if (kase === "include") {
 }
 const OUTSIDE_TEXT = "Module Gen\r\n    ' written from outside the IDE\r\nEnd Module\r\n";
 if (kase === "outside") Object.assign(params, { outside: path.relative(work, at("Sources/Gen.twin")), outsideText: OUTSIDE_TEXT });
+const ADDED = "Sources/Added.twin";
+const ADDED_TEXT = "Module Added\r\n    Public Const Three As Long = 3\r\nEnd Module\r\n";
+if (kase === "adddel") Object.assign(params, { add: ADDED, addText: ADDED_TEXT, del: "Sources/Gen.twin" });
+const savedAs = path.join(work, "saved-as.twinproj");
+if (kase === "saveas") Object.assign(params, { saveAs: savedAs });
 if (kase === "leftover") {
   mkdirSync(treeWork, { recursive: true });
   writeFileSync(path.join(treeWork, "state.json"), JSON.stringify({ tree, exported: false }));
@@ -134,7 +143,7 @@ function ide(run, scenario) {
   return result(run, (p.stdout || "") + (p.stderr || ""));
 }
 
-const scenario = { unchanged: "save", edit: "edit", lf: "edit", linked: "edit", include: "edit", outside: "outside", locked: "wait", leftover: "save" }[kase];
+const scenario = { unchanged: "save", edit: "edit", lf: "edit", linked: "edit", include: "edit", outside: "outside", locked: "wait", leftover: "save", adddel: "adddel", saveas: "saveas" }[kase];
 if (!scenario) die(`no case ${kase}`);
 
 if (kase === "locked") {
@@ -199,6 +208,21 @@ if (kase === "locked") {
   } else if (kase === "leftover") {
     check(r.exit === 2, `exit 2 (it gave ${r.exit})`);
     check(r.stderr.includes(treeWork), "standard error names the work folder");
+  } else if (kase === "adddel") {
+    check(r.exit === 0, `exit 0 (it gave ${r.exit})`);
+    check(changed.join(",") === `${ADDED},Sources/Gen.twin`, `${ADDED} and Sources/Gen.twin alone changed (changed: ${changed.join(", ") || "none"})`);
+    check(existsSync(at(ADDED)) && text(ADDED) === ADDED_TEXT, `${ADDED} is as the IDE made it`);
+    check(!existsSync(at("Sources/Gen.twin")), "Sources/Gen.twin is deleted");
+    check(/ tree: written back: 1 written, 1 deleted/.test(r.log), "the log says 1 written, 1 deleted");
+    check(!existsSync(treeWork), "the work folder is gone");
+  } else if (kase === "saveas") {
+    check(r.exit === 0, `exit 0 (it gave ${r.exit})`);
+    check(changed.length === 1 && changed[0] === HELPER, `only ${HELPER} changed (changed: ${changed.join(", ") || "none"})`);
+    check(text(HELPER).includes("' r1"), `${HELPER} has the edit saved before the Save As`);
+    check(!text(HELPER).includes("' r2"), `${HELPER} does not have the edit saved after it`);
+    check(existsSync(savedAs), "the Save As's file was written");
+    check(/ tree: the page asked for Save As/.test(r.log), "the log says the page asked for Save As");
+    check(!existsSync(treeWork), "the work folder is gone");
   }
   if (target) check(!readFileSync(target).equals(targetBefore) || kase !== "linked", "the target was written");
 }

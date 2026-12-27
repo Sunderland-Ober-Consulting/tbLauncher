@@ -138,3 +138,7 @@ changed), with the reason on standard error. It is given only when the run would
 
 The job `ide-tree` passes, under `system-load` as well, `landing` passes with the new refusals, and an IDE session on a
 real tree (the owner's) leaves `git status` empty after a save with no change.
+
+Where it stands (2026-12-27): `ide-tree` 15 of 15 with a file added and one deleted and a Save As among its cases
+(NOTES.md, "`ide <folder>`: a file added and one deleted, and a Save As"). Left: the owner's tree, and a box for a person
+when the tree is not written back (standard error only today), which is put to the owner first.

@@ -647,7 +647,8 @@ shows it.
   - A Save As (root `SaveProjectAs`) ends the following: the saves made until then are written back, the later ones are
     not. A save of another project that the IDE opened changes nothing.
   - Checked by `experiments/ide-tree/tree.mjs` (`jobs/ide-tree.job.json`): a save with nothing changed, an edit (CRLF,
-    LF, under load, 32 and 64 bits), a link, an include, a change from outside, a second IDE, and a run left over.
+    LF, under load, 32 and 64 bits), a link, an include, a change from outside, a second IDE, a run left over, a file
+    added and one deleted in the IDE, and a Save As.
 - **`--buildAndExit32/64` without `--script` ends when the build cannot succeed** (version 41). The page calls `Exit`
   only after a build that worked, and otherwise waits for ever. tblaunch ends the run then, with one line on standard
   error that starts `tblaunch ide: `:

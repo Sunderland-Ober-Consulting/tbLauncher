@@ -36,8 +36,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   unknown origin, left alone.
 - **Contract 58 is `ide <folder>`**, the IDE on an exported project folder, each save written back
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
-  `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` passed 13 of 13 on 58.0; `jobs/ide-tree-facts.job.json` holds
-  the measurements it rests on.
+  `Sources/Ide/IdeTree.twin`). `jobs/ide-tree.job.json` (0.12) passed 15 of 15 (`20261227-160909-86520-f466`), with a
+  file added and one deleted and a Save As among its cases; the Save As case found the work folder kept after a Save
+  As, fixed in `IdeTree` (`begun`) and **not installed yet** (NOTES.md, "`ide <folder>`: a file added and one deleted,
+  and a Save As"). `jobs/ide-tree-facts.job.json` holds the measurements it rests on.
 - **The automation channel, `ide --automation <name> --profile <dir>`** (contract 59, completed in 60; CONTRACT.md 2.8,
   "The automation channel"; `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59" and "Contract 60"): tbIDEAutomation's
   protocol served by the library over tblaunch's WebView backend. It serves the lifecycle (`hello`, `configure`, `ready`,
@@ -137,8 +139,6 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
-   - a file added or deleted from inside the IDE (the rules are in `IdeTree.ExportNow`; no case of `ide-tree` makes one);
-   - a Save As (`IdeTree.TreeSaveAs`, untested);
    - a box for a person when the folder is not written back: today standard error only, which a person who started
      `twinBASIC.exe` does not see;
    - the owner's own tree: `git status` empty after a save with nothing changed.

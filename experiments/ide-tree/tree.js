@@ -1,9 +1,13 @@
 // jobs/ide-tree.job.json's IDE side (plan/PLAN-ide-tree.md, step 5): `tblaunch ide <folder> --export`, driven by tree.mjs.
-// <read>\params.json: {scenario, file, marker, line, outside, outsideText, flag}.
+// <read>\params.json: {scenario, file, marker, line, outside, outsideText, flag, add, addText, del, saveAs}.
 //   save      saves with nothing changed
 //   edit      types a comment at the end of `line` of `file` (found by `marker`), saves
 //   outside   writes `outsideText` over the tree's `outside` file (under --out), then edits and saves as `edit`
 //   wait      waits until `flag` is in the read folder (tree.mjs's second IDE on the same tree has run), up to 60 s
+//   adddel    creates `add` (a path in the project) holding `addText` and deletes `del`, as the page's explorer does
+//             (fs CreateFileWithContent and Delete), then saves
+//   saveas    edits and saves as `edit` (' r1), types ' r2 after it, asks for Save As to `saveAs` (a path under --out;
+//             root SaveProjectAs, as the page sends it once its dialog is answered), and saves again
 // Then it returns: the exit code is the run's (0, or 9 when the tree was not written back). A step that cannot be
 // done throws (exit 1).
 const p = JSON.parse(await tb.readFile(tb.readDirs[0] + '/params.json', 'utf8'));
@@ -21,7 +25,7 @@ async function save() {
   await tb.log(`tree: saved, ${ev.text}`);
   if (SAVED.exec(ev.text)[1] !== '1') throw new Error(`the save answered ${ev.text}`);
 }
-async function edit() {
+async function edit(text = " ' r1") {
   await tb.ide.openFile(`/${name}/${p.file}`, { line: p.line, column: 1 });
   const at = await tb.evaluate(`(() => {
     const ed = monaco.editor.getEditors().find((e) => (e.getModel()?.getValue() ?? '').includes(${JSON.stringify(p.marker)}));
@@ -32,7 +36,23 @@ async function edit() {
     return m.getLineContent(${p.line});
   })()`);
   if (at === null) throw new Error(`no code editor holds ${p.marker}`);
-  await tb.page.type(" ' r1");
+  await tb.page.type(text);
+}
+// a request on one of the page's sockets, with the page's own request functions: {code, bytes}
+async function ask(what, js) {
+  const r = await tb.evaluate(`new Promise((done) => {
+    const end = setTimeout(() => done({ timeout: true }), 10000);
+    const ans = (code, payload) => { clearTimeout(end); done({ code, bytes: payload ? payload.byteLength : 0 }); };
+    ${js}
+  })`, { awaitPromise: true });
+  await tb.log(`tree: ${what}: ${JSON.stringify(r)}`);
+  if (r.timeout) throw new Error(`${what} had no answer within 10 s`);
+  return r;
+}
+// an fs push the page received since `since`, from the relay's ev lines, up to 10 s
+async function pushed(since, re, what) {
+  const ev = await tb.waitFor('ev', { since, timeout: 10000, test: (m) => re.test(m.text) });
+  await tb.log(`tree: ${what}: ${ev.text}`);
 }
 
 if (p.scenario === 'save') {
@@ -44,6 +64,22 @@ if (p.scenario === 'save') {
   await tb.writeFile(p.outside, p.outsideText, 'utf8');
   await tb.log(`tree: wrote ${p.outside} from outside the IDE`);
   await edit();
+  await save();
+} else if (p.scenario === 'adddel') {
+  const add = `/${name}/${p.add}`;
+  const del = `/${name}/${p.del}`;
+  let since = tb.seq();
+  await ask(`fs CreateFileWithContent ${add}`, `fs.webSocket.request2a(3, 0, 0, ${JSON.stringify(add)}, ${JSON.stringify(p.addText)}, ans)`);
+  await pushed(since, /^fs push .*(Created|255)/, 'created');
+  since = tb.seq();
+  await ask(`fs Delete ${del}`, `fs.webSocket.request1(5, ${JSON.stringify(del)}, ans)`);
+  await pushed(since, /^fs push .*(Deleted|253)/, 'deleted');
+  await save();
+} else if (p.scenario === 'saveas') {
+  await edit();
+  await save();
+  await edit(" ' r2");
+  await ask(`root SaveProjectAs ${p.saveAs}`, `root.webSocket.request1(RequestSaveProjectAs, ${JSON.stringify(p.saveAs)}, ans)`);
   await save();
 } else if (p.scenario === 'wait') {
   const seen = await tb.poll(async () => {

@@ -37,7 +37,8 @@ Module IdeTree
     Private Const FILE_FLAG_DELETE_ON_CLOSE As Long = &H4000000
     Public Const TREE_NOT_WRITTEN As Long = 9
 
-    Private active As Boolean
+    Private active As Boolean            ' the IDE's saves are followed into the tree (until a Save As)
+    Private begun As Boolean             ' TreeBegin packed the tree: this run owns the work folder
     Private writeBack As Boolean
     Private stopped As Boolean           ' an outside change, a failed export: no more writes into the tree
     Private notWritten As New Collection ' why the tree was not written back, each a line for standard error
@@ -101,6 +102,7 @@ Module IdeTree
         lastProject = FileSha1(projFile)
         WriteState True
         active = True
+        begun = True
         HostOpts.Project = projFile
         ' no recent entry names the work folder (contract 58)
         If InStr(HostOpts.PassOn, "--no-update-recent-files") = 0 Then HostOpts.PassOn = HostOpts.PassOn & " --no-update-recent-files"
@@ -267,7 +269,8 @@ Module IdeTree
         On Error Resume Next
         If lockHandle <> INVALID_HANDLE_VALUE Then CloseHandle lockHandle
         lockHandle = INVALID_HANDLE_VALUE
-        If active And notWritten.Count = 0 And writeBack Then FileSys.RemovePath workDir
+        ' after a Save As too (active then False): every save until it was written back, the later ones went elsewhere
+        If begun And notWritten.Count = 0 And writeBack Then FileSys.RemovePath workDir
         On Error GoTo 0
         Dim line As Variant
         For Each line In notWritten

@@ -2860,3 +2860,23 @@ each with `hello` then `exiting {code 2, why commandLine}`, and the conformance 
 (`20261227-154953-20668-9256`), 30 of 31: `3-run`'s VBFlexGrid sample (the documentation repository's
 `Reference/Contributed/VBFLXGRD18/VBFlexGrid/Editing.md`, its sample 11) raised error 5, most likely at its `.SetFocus` on
 the private desktop; it passed run again alone (`20261227-155427-7956-8baa`), and nothing of `run` changed here.
+
+## `ide <folder>`: a file added and one deleted, and a Save As (2026-12-27, after tblaunch 60.0, BETA 1064)
+
+Two cases of `jobs/ide-tree.job.json` (0.12) for what plan/PLAN-ide-tree.md's "Done when" left untested, driven as the page
+drives them once its explorer or its dialog has been answered (`experiments/ide-tree/tree.js`):
+- **`adddel`**: fs `CreateFileWithContent` of `Sources/Added.twin` (answer code 0, push `FileCreated`), fs `Delete` of
+  `Sources/Gen.twin` (code 0, push `ItemDeleted`), then a save. The tree got exactly those two changes ("written back: 1
+  written, 1 deleted"), the new file byte for byte as made (CRLF), and the work folder was removed.
+- **`saveas`**: an edit saved (written back), a second edit, root `SaveProjectAs` to a file under `--out` (code 0), a second
+  save. The tree has the first edit and not the second, the Save As's file was written, and `TreeSaveAs` logged its line.
+
+**A fault it found:** after a Save As the work folder was kept and not named, against CONTRACT.md 2.8 ("removed at the end
+when every save was written back; else it is kept, and named on standard error"). `TreeEnd` removed it only while `active`,
+which `TreeSaveAs` clears. `IdeTree` now has `begun`, set where TreeBegin succeeds, and `TreeEnd` removes the folder for a
+run that began on the tree; a refused run (a second IDE, a run left over) never begins, so it never touches another's folder.
+No contract change. Not installed: the next install's CHANGELOG section is to say it.
+
+**Checked:** run `20261227-160835-75144-abea` before the fix (`adddel` passed; `saveas` failed on the work folder alone), and
+`20261227-160909-86520-f466` after it, 15 of 15: the eleven earlier cases (`edit-load` under `system-load`), the two new
+ones, `prepare` and `build`.
