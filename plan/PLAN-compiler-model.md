@@ -1,7 +1,8 @@
 # The compiler model (step 2 of plan/PLAN-pin-0.25.md)
 
-A plan, written 2026-12-27. The owner took it, and its four decisions as recommended, the same day; step 1 is being
-built. It rests on plan/PLAN-pin-0.25.md,
+A plan, written 2026-12-27. The owner took it, and its four decisions as recommended, the same day. **Steps 1 to 3 are
+built and committed** (`8eec1a0`, `b1f2804`, `bb2a880`; "Built so far", below); **step 4 is next**, then step 5, which
+lands contract 63. Nothing of it is installed: `out/launcher/` is still 62.0. It rests on plan/PLAN-pin-0.25.md,
 "Measured for the compiler model" (`jobs/automation-facts.job.json`, BETA 1064), and on tbIDEAutomation 0.25.0's
 `IaProblems.twin` (`IaCompilerModel`, `IaCompilerViews`) and SPEC.md sections 3.6 and 5.9. It is a contract change
 (proposed as **contract 63**): `ide --automation` serves more names, `compiler.get` fills members it left empty, and
@@ -72,13 +73,20 @@ each add-in is `{name, file: "", loaded: true}`, since request 32 gives names al
 - `SetProblemFilters`: `tbProblems_TurnShowHintsOn`/`Off` and `tbProblems_TurnShowInfosOn`/`Off`, each only where it
   changes something. The library answers once `ShowsHints` and `ShowsInfos` say so (the hook's next message) and the
   ui condition has held 100 ms.
-- `RestartCompiler`: `tbCompiler_Restart` (`restartCompilerSafely`, which never counts toward Safe Mode: measured). The
-  op completes, with the new pid, at the first settle of a main compiler other than the one running when it was asked
-  (`RelayEvents`' settle tells `IdeAutomation`, a new `AutSettled`).
-- `SetTarget`: `win32` and `win64` by `tbBuild_SwitchToWin32`/`Win64`, `nocompile` by the toolbar's list
-  (`buildConfigSelector`'s value and its `onchange`, as `tb.ide.setTarget` does). It completes as a restart does, and
-  `nocompile` at the Safe Mode compiler's start (`HostState`'s `safeMode`). A target already in force completes at once
-  with the running compiler's pid.
+- `RestartCompiler`: `tbCompiler_Restart` (`restartCompilerSafely`, which never counts toward Safe Mode: measured).
+- `SetTarget`: every target by the toolbar's list (`buildConfigSelector`'s value and its `onchange`, as
+  `tbBuild_SwitchToWin32`/`Win64` and the page's own crash loop set it), since a command can be lost in a modal state
+  such as Safe Mode's box (as built: the first build sent `tbBuild_SwitchToWin32` and it was lost). A target already in
+  force completes at once with the running compiler's pid.
+- **Completion, as built.** One action at a time. A restart or a change of target to win32 or win64 completes when
+  both have come: tblaunch's own settle of a main compiler other than the one running when it was asked (`RelayEvents`'
+  `Settle` calls `IdeAutomation.AutSettled`), and the link's end of a round of it since the request
+  (`IaCompilerLink.MainPid`, `Compiling`, `LastEndedMs`, checked after each of the link's ticks: `RelayFeed`'s `TickProc`
+  calls `IdeAutomation.AutLinkTicked`). So the client has its `compile.ended` first and `compiler.get` says idle. Where
+  a Safe Mode compiler is wanted (`nocompile`, or a restart in Safe Mode) it completes when the page hook's services
+  badge first reads operational for that compiler (`HostState`'s Safe Mode start calls `IdeAutomation.AutSafeMode`,
+  then `PageView` calls `SafeLoaded`): its start is too early, since the page is still loading the project into it, and
+  a request sent then was lost (as built).
 - Each fails with `noProject` when no project is open, and `compilerDown` (with `{state}`) if the page goes to Safe Mode
   before the new compiler settles. The request's own `timeout` is the only limit.
 
@@ -118,6 +126,60 @@ answers `{pid}` of the compiler it ended; with none running, `compilerDown`.
 3. File > Close Project and Open Project empty the panel; the store empties at the next main compiler's start, which a
    project change brings. Not measured: whether the rows go at the close itself. It matters for the project model.
 
+## Built so far
+
+Each step's commit, its check, and what building it found. The source is `src/launcher/Sources/`.
+
+- **Step 1** (`8eec1a0`): `Automation/ProblemStore.twin` (fed from `RelayEvents.Published` for the followed compiler,
+  emptied by `HostState.StartCompiler`'s `PsMainStarted` unless into Safe Mode); `IdeWebViewBackend` (in
+  `Ide/IdeAutomation.twin`) implements `IaCompilerModel` and `IaWithheld`; its own `CompilerGet` went. Check: the
+  `problems` unit of `jobs/automation.job.json`; automation 14 of 14 (`20261227-203729-61824-6dce`).
+- **Step 2** (`b1f2804`): `PageHook.AutomationHookSource`, added by `HostForm.WebView_Ready` under `--automation`;
+  `HostApp.AutomationView` (section H, tblaunch's own) hands each line to `IdeAutomation.AutPageView` through
+  `HostFiles.Later`; `IdeWebViewBackend.PageView` keeps it and raises `ServicesChanged`, `LicenceChanged`,
+  `Changed "problems.get"` and `Changed "compiler.get"`. Check: the `compiler` unit; automation 15 of 15
+  (`20261227-210742-40284-172f`). **Found:** the hook's first build called `.catch()` on what the host method returned,
+  and from then on the page's own host calls were not answered: it stalled after `GetIDESetting("LICENCEAGREEMENTV3")`
+  and never started a compiler. The hook now does nothing with the call's result, and uses the page's own
+  `window.hostAppObject` (whose `typeof` can be `function`), waiting for the next change until the page has it. On a
+  failure `lifecycle-check.mjs` prints the IDE log's last 40 lines, which is how this was found.
+- **Step 3** (`bb2a880`): `IaCompilerModel_SetProblemFilters`, `_RestartCompiler`, `_SetTarget`, with `PageCommand`
+  and `HostForm`'s `automation-script` (`WebView.ExecuteScript` from the message loop); `Withheld` returns Nothing.
+  Check: `problems` (setFilters three ways), `restart` and `target` units; automation 17 of 17
+  (`20261227-212633-48972-8a06`), conformance 38 passed, 50 skipped, none failed. **Found:** the completion rules above
+  ("Completion, as built").
+
+## Step 4, in detail (next)
+
+What is there to build on, by name:
+- `HostState.StartCompiler`'s `IsMain` block: it sees each main compiler start; `mainPid <> 0` at a main start means the
+  page lost the last one (it sets `lastLostMs`); `EndCompiler` (the page's `taskkill`) sets `mainPid = 0`; `mainArch`
+  and `mainSafe` are the last one's; the Safe Mode branch computes `crashed` and calls `IdeAutomation.AutSafeMode`.
+- `IdeAutomation`'s module entries (`AutSettled`, `AutSafeMode`, `AutLinkTicked`, `AutPageView`, `AutChanged`) and the
+  backend's `Server` (`IaServer.Emit` for an event).
+
+The events, from `HostState.StartCompiler` (through new `IdeAutomation` entries), each emitted with `IaServer.Emit`
+and listed in `IdeWebViewBackend.Capabilities`:
+- `compiler.crashed {pid, file: null, restarts}` at a main start that finds `mainPid <> 0` (the last one lost), with the
+  lost one's pid, before `compiler.restarted`. In the facts the page starts the next compiler before tblaunch's own
+  exit check of the dead one (`RelayFeed`'s `GoneTick`, every 250 ms), so the start is where tblaunch first knows.
+  `restarts`: crashes in a row since a compiler not started after a crash (open point 2).
+- `compiler.restarted {pid, arch, why}` at every main start: `start` for the first, `crash` after a lost one, `target`
+  when arch or Safe Mode differs from the last one's, else `request`.
+- `compiler.safeMode {}` in the Safe Mode branch when `crashed` is true.
+
+`test.killCompiler {}` (SPEC.md 5.17, an action): served in `IdeWebViewBackend`'s `Handle` and listed. It ends the main
+compiler's process as a crash does, so not through `HostState.EndCompiler` (which marks it ended by the page and would
+hide the crash): a new `HostState` member that terminates the process by its pid and leaves `mainPid` as it is. It
+answers `{pid}` once the process has ended; `compilerDown` with no main compiler running.
+
+The checks to add to `experiments/automation/lifecycle-check.mjs` and `jobs/automation.job.json`:
+- `crash` and `crash-load` (holding `system-load`): `test.killCompiler` until `compiler.safeMode`: each kill gives
+  `compiler.crashed` with its pid, then `compiler.restarted` with `why: "crash"`; Safe Mode at the page's count (the
+  third kill in the facts, since the page's first connection counts once); `compiler.get` then `safeMode`.
+- `restart`: each `compiler.restarted` has `why: "request"`; `target`: `why: "target"`; the first compiler's
+  `compiler.restarted` after subscribing early is `why: "start"` (subscribe before ready catches it).
+
 ## The work, in steps
 
 Each step builds, keeps `automation` passing, and is committed at the owner's word; contract 63 lands with the last.
@@ -131,8 +193,11 @@ Each step builds, keeps `automation` passing, and is committed at the owner's wo
    `IdeAutomation`.
 4. **The events and `test.killCompiler`.** `compiler.restarted`, `compiler.crashed`, `compiler.safeMode`, listed and
    raised; `test.killCompiler` served.
-5. **Contract 63.** CONTRACT.md 2.8 ("The automation channel": what is served, the services rule, the events),
-   CHANGELOG, a NOTES.md section, the version, WIP.md.
+5. **Contract 63.** CONTRACT.md 2.8 ("The automation channel": what is served, the services rule, the events,
+   `test.killCompiler`), CHANGELOG, the NOTES.md section "Contract 63" completed, the version (topics/Building.md has
+   the rules), WIP.md. Then the install and its tag, each the owner's word.
+
+Steps 1 to 3 are done (above, "Built so far").
 
 ## How it is checked
 

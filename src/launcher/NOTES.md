@@ -2976,3 +2976,33 @@ two things: a place for the project, and a way for a backend to serve only part 
   The skips name what tblaunch does not serve: `project.get` and the other project names, `capture.raster` and the
   other capture names, and the private clipboard's.
 - `jobs/relay-hold.job.json` on 0.25.0 (`20261227-194223-81484-5fcf`): 3 of 3.
+
+## Contract 63, being built: the compiler model (2026-12-27, after tblaunch 62.0, tbIDEAutomation 0.25.0, BETA 1064)
+
+The plan is plan/PLAN-compiler-model.md (step 2 of plan/PLAN-pin-0.25.md), the owner's word with its four decisions as
+recommended. Its facts are plan/PLAN-pin-0.25.md's "Measured for the compiler model" (`jobs/automation-facts.job.json`).
+Steps 1 to 3 are built (`8eec1a0`, `b1f2804`, `bb2a880`), step 4 (the crash events and `test.killCompiler`) and step 5
+(the contract's text) are not, and nothing is installed. This section is completed with step 5.
+
+- **The rows from the relay.** `ProblemStore` keeps each file's latest publish of the followed compiler and gives them
+  in the panel's order; the library orders files of one base name by full name. On `projects/problems-facts` the 12
+  rows, their order and the counts are the facts' exactly, and equal `compile.ended`'s rows as sets.
+- **The page's state through a hook.** The services and licence badges and the filters differ from anything tblaunch
+  could compute (the panel shows every row before its first resync; the services badge says operational in Safe
+  Mode), so a document script observes them and calls `HostApp.AutomationView`. **A read on what a host-object call
+  returns stalls the page**: the first build did `hostAppObject.AutomationView(...).catch(...)`, and from then on the
+  page's own host calls went unanswered. The page stopped after `GetIDESetting("LICENCEAGREEMENTV3")`, so no compiler
+  started and every project unit failed. With the result left alone, nothing stalls. The likeliest reading, not
+  proved: a member read on the WebView2 proxy's result goes to the host as a call of its own, with a function as its
+  argument.
+- **The filters move under a check**: after the first settle the page may load the project's saved state and hide
+  hints and infos (seen in one run of `problems` and not in another), so the checks follow the filters problems.get
+  reports rather than expect one state.
+- **Completion of an action** needs both settles: tblaunch's own (`RelayEvents`) and the link's round. Answered at the
+  first alone, `compiler.get` still said compiling; the link ends its rounds in `Tick`, after which `RelayFeed` tells
+  the backend. A Safe Mode compiler's start is too early to complete `nocompile`: the page is still loading the project
+  into it, and the next request's command was lost; its services badge reading operational comes after the load. And
+  a page command can be lost in a modal state, so every target goes through the toolbar's list.
+- **Checked** (each `jobs/automation.job.json`): step 1, 14 of 14 (`20261227-203729-61824-6dce`); step 2, 15 of 15
+  (`20261227-210742-40284-172f`); step 3, 17 of 17 (`20261227-212633-48972-8a06`). Conformance each time 88 tests, 38
+  passed (the same 38), 50 skipped, none failed.
