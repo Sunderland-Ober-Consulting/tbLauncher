@@ -1,0 +1,37 @@
+# A GitHub release for each tag pushed (topics/Building.md, "Releasing"): tblaunch's project file, packed from the tag's
+# blobs alone by tools/repack.py, which fetches the one submodule it needs and downloads the documentation repository's
+# files at includes.lock.json's commit. Nothing is compiled here: jobs/release-check.job.json, run on the commit before
+# it is tagged, compiles the same bytes on win32 and win64 and checks that this pack equals them.
+name: release
+
+on:
+  push:
+    tags: ["*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pack the project
+        run: python tools/repack.py pack --out-dir dist
+
+      - name: The release's notes
+        run: python tools/repack.py notes > notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/*.twinproj --verify-tag --title "tblaunch $TAG" --notes-file notes.md

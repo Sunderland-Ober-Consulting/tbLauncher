@@ -4,11 +4,12 @@
 // Why: an install packs a staged copy of src/launcher, which the install check requires to be committed. Under
 // core.autocrlf a clean working tree still differs from its commit in line endings, file by file: a checkout writes CR
 // LF, a tool that rewrites a file may write LF, and git calls both clean. So before this rule the install's
-// tblaunch-<version>.twinproj depended on how each file was last written (jobs/repack-facts.job.json measured it on
-// 63.0: CONTRACT.md and NOTES.md were LF in the tree, every other text file CR LF). A CI build, which has the commit's
-// blobs alone, could not make the same bytes.
+// tblaunch-<version>.twinproj depended on how each file was last written (measured on 63.0: CONTRACT.md and NOTES.md
+// were LF in the tree, every other text file CR LF; topics/Building.md, "Releasing"). A CI build, which has the
+// commit's blobs alone, could not make the same bytes.
 //
-// The rule, which a build from the commit's blobs applies the same way (experiments/repack/repack-check.py does):
+// The rule, which tools/repack.py applies the same way to the blobs it packs (jobs/release-check.job.json checks that
+// the two agree):
 //   a file is text when it holds no NUL byte and is valid UTF-8 (a BOM allowed); every other file is left as it is;
 //   in a text file every LF not preceded by CR becomes CR LF; nothing else changes (a lone CR stays).
 // It maps a file's LF form and its CR LF form to the same bytes, which is all a clean tree can differ by.

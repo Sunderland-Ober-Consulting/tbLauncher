@@ -56,12 +56,17 @@
   forward only). A clean tree differs from its commit in line endings alone, file by file (a checkout writes CR LF, a
   tool may write LF), and the 63.0 install's project carried them: `CONTRACT.md` and `NOTES.md` LF, the rest CR LF. So
   `build.mjs` gives every staged text file CR LF (`tools/stage-eol.mjs`: text is no NUL byte and valid UTF-8; every LF
-  not after a CR becomes CR LF). `jobs/repack-facts.job.json` checks it: `experiments/repack/repack-check.py` reads only
-  blobs (the commit's, the gitlink's, the docs commit's), stages as `build.mjs` does, packs with the docs repository's
-  `impexp.py`, and gets the build's `tblaunch.twinproj` byte for byte (`20261227-224305-44712-ef0c`). `impexp.py` packs
-  what the docs repository's JavaScript impexp packs, and packs it the same each time.
-- **Not done yet for a CI release:** the docs repository's remote and commit committed with the sources (only the
-  install reads them, off the local checkout; the commit must be on the remote it names, `origin`, KubaO/twinBASIC-docs,
-  for 63.0); the install refusing an included docs file with uncommitted changes, which no CI build could reproduce;
-  the Python tool and the workflow. tblaunch's own `Pack.twin`, which packs a folder with a `tBLaunch.json`, does not
-  apply the rule.
+  not after a CR becomes CR LF). Measured first by a repack from blobs (`20261227-224305-44712-ef0c`): `impexp.py`
+  packs what the docs repository's JavaScript impexp packs, and packs it the same each time. tblaunch's own
+  `Pack.twin`, which packs a folder with a `tBLaunch.json`, does not apply the rule; nothing in a release uses it.
+- **A GitHub release for each tag pushed** (`.github/workflows/release.yml`): `tools/repack.py pack` makes
+  `tblaunch-<version>.twinproj` from the tag's blobs alone, as `build.mjs` stages tblaunch.exe: the includes
+  `tBLaunch.json` names, the submodule at the tree's gitlink (fetched at depth 1), and the docs repository's files and
+  `impexp.py` at **`includes.lock.json`'s commit**, downloaded from its GitHub remote. The release's text is
+  CHANGELOG.md's section of the version (`repack.py notes`). A tag whose tblaunch is unchanged (`<contract>.<n>.<k>`)
+  gets a release too, of the same version's project.
+- **Before a tag is pushed**, on its commit: `python tools/repack.py lock --write` when the docs repository's included
+  files have moved (it refuses uncommitted changes in them, and a commit on no branch of the lock's remote, where CI
+  could not fetch it), committed; then `jobs/release-check.job.json`, which builds (both arches compile), checks the
+  lock, repacks from local blobs (`repack`) and rehearses the workflow from a shallow copy of the commit with the
+  submodule and the docs files from GitHub (`ci`), each equal to the build's `tblaunch.twinproj` byte for byte.

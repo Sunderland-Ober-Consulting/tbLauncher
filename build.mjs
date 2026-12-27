@@ -86,6 +86,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // Every shipped executable is DYNAMIC_BASE and TERMINAL_SERVER_AWARE. A tB
 // build is neither by default: an EXE's relocations are stripped, and ASLR
 // needs them.
+// tools/repack.py's SETTINGS copy these and tblaunch.exe's own, for the release it packs from blobs:
+// jobs/release-check.job.json fails when the two drift apart.
 const COMMON = {
   "project.relocationSymbolsStripped": "NO",
   "project.addressSpaceLayoutRandomization": true,
