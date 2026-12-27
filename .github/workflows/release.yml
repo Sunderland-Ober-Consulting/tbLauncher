@@ -2,11 +2,21 @@
 # blobs alone by tools/repack.py, which fetches the one submodule it needs and downloads the documentation repository's
 # files at includes.lock.json's commit. Nothing is compiled here: jobs/release-check.job.json, run on the commit before
 # it is tagged, compiles the same bytes on win32 and win64 and checks that this pack equals them.
+#
+# A tag whose push started no run (a tag pushed with the commit that first added this file did not) is released by
+# hand: Actions > release > Run workflow, or `gh workflow run release -f tag=<tag>`. The run uses this file as main has
+# it, and checks out the tag it is given, whose own tools/repack.py packs it.
 name: release
 
 on:
   push:
     tags: ["*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release, such as 63.0.1"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -14,9 +24,12 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -33,5 +46,5 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
         run: gh release create "$TAG" dist/*.twinproj --verify-tag --title "tblaunch $TAG" --notes-file notes.md

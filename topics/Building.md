@@ -64,7 +64,9 @@
   `tBLaunch.json` names, the submodule at the tree's gitlink (fetched at depth 1), and the docs repository's files and
   `impexp.py` at **`includes.lock.json`'s commit**, downloaded from its GitHub remote. The release's text is
   CHANGELOG.md's section of the version (`repack.py notes`). A tag whose tblaunch is unchanged (`<contract>.<n>.<k>`)
-  gets a release too, of the same version's project.
+  gets a release too, of the same version's project. **A tag push that started no run** (63.0.1's, pushed with the
+  commit that first added the workflow) is released by hand: `gh workflow run release -f tag=<tag>`, or Actions >
+  release > Run workflow; the run takes the workflow from main and packs the tag with the tag's own `repack.py`.
 - **Before a tag is pushed**, on its commit: `python tools/repack.py lock --write` when the docs repository's included
   files have moved (it refuses uncommitted changes in them, and a commit on no branch of the lock's remote, where CI
   could not fetch it), committed; then `jobs/release-check.job.json`, which builds (both arches compile), checks the
