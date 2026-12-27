@@ -29,7 +29,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 60.2, contract 60**, installed in `out/launcher/` from `9f6a272` (2026-12-27; tagged `60.2`, as every version
+- **tblaunch 61.0, contract 61**, installed in `out/launcher/` from `68e984e` (2026-12-27; tagged `61.0`, as every version
   from 57.1 is), with tbIDEAutomation 0.17.0 (`787eb63`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
@@ -49,7 +49,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   and `wait.idle` for `ui` and `io`. On 60.0 `jobs/automation.job.json` passed 10 of 10 (`20261227-154658-75588-1684`),
   the library's conformance suite 39 of 39 with none skipped; `landing` 30 of 31, its `3-run` passing run again alone (a
   docs sample's `.SetFocus` on the private desktop, NOTES.md "Contract 60").
-- **Contract 61 is the compiler link, in the sources and not installed** (CONTRACT.md 2.8, "The compiler link";
+- **Contract 61 is the compiler link, installed as 61.0** (CONTRACT.md 2.8, "The compiler link";
   `Sources/Automation/RelayFeed.twin`; NOTES.md, "Contract 61"; plan/PLAN-relayfeed.md): under `--automation` the library's
   `IaCompilerLink` is told what passes through the relay, so `compile.started`/`compile.ended`, the tap and `wait.idle`'s
   `compiler` condition are served, and the backend serves `compiler.get`, `test.holdResponse` and `test.releaseResponses`.
@@ -181,7 +181,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    its `IaCompilerFeed`, and a review of the feed and threading contract, all taken into its `IaCompiler.twin` header.
    **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
-   the RelayFeed (61.0, not installed; Status, "Contract 61").
+   the RelayFeed (61.0; Status, "Contract 61").
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the pin moved to tbIDEAutomation 0.20.0 (Status), and with it `compiler.get` as an `IaCompilerModel`, `problems.get`,
      and the compiler's crash, restart and Safe Mode events;
