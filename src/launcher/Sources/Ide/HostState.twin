@@ -203,6 +203,8 @@ Module HostState
     ' unattended build, which the page would leave waiting for ever, ends with exit 1 (contract 44).
     Private Function NoCompiler(ByVal What As String, ByVal Why As String, ByVal BoxText As String, ByVal IsMain As Boolean) As Long
         HostOpts.LogLine "  compiler " & What & ": " & Why
+        ' before the automation channel's ready, a project's tree cannot come now (contract 60)
+        If IsMain And IdeAutomation.AutActive() Then IdeAutomation.AutNoCompiler Why
         If IsMain And HostOpts.UnattendedBuild() Then
             HostForm.EndUnattended 1, "the compiler could not be started: " & Why
             Return 0

@@ -2802,3 +2802,61 @@ varies from run to run, and `json-same` compares it as if it did not. `landing` 
 (`20261227-142526-68024-05d7`): 31 of 31. On 0.14.0 with `EndDescendants`: `jobs/automation.job.json`
 (`20261227-143527-35636-8bae`), 7 of 7, the suite's profile checks included; the conformance unit alone three times more
 (`20261227-143654-21260-3cff`, `--repeat 3`), no failure; `landing` (`20261227-144043-80752-95b4`), 31 of 31.
+
+## Contract 60: what 59 left of the lifecycle, and the registry tree (2026-12-27, tblaunch 60.0, tbIDEAutomation 0.15.0, BETA 1064)
+
+**What was decided.** tbIDEAutomation 0.15.0's conformance suite ran 27 of 39 cases against 59.0 with none failing: the 12
+skipped need the registry, which 59.0 did not serve. The owner asked for what 59.0 had left ("Not done in this step" above),
+and agreed to the proposal: an `exiting` line for a command-line mistake; `ready` waiting for SPEC.md's `io` condition with a
+project, a project whose compiler cannot be started being a failure before `ready` (exit 3), not a `ready` whose `io` does not
+hold; of configure's members, `registry` and `window` now, the rest later, each for its own reason (below).
+
+**The command-line mistake** (`HostOpts.AutomationAsked`, `IdeCmd.CommandLineEnd`, `IdeAutomation.AutCommandLine`).
+`ParseArgs` stops at the first mistake, so the `--automation` name is looked for first, over the whole command line: the
+first `--automation` followed by a good pipe name. With one, the pipe is made with the server over a backend as for a run,
+but no window, and pumped until the client is connected; the server's `Start` has written `hello` then, and `Exiting 2,
+"commandLine", message` follows, then the drain. tblaunch exits 2 whether or not a client came within the 20 s: SPEC.md
+section 1's 1 is for a client that never came to a good command line. A refusal of a project folder (`IdeTree.TreeBegin`)
+goes the same way, since it is the command line's too. A refusal no longer ends at once when it names a good pipe, so the
+`refusals` case connects a client to each and reads its lines; `--profile` alone, which names none, still ends at once.
+
+**`ready` and `io`.** The relay already sees the moment: the followed compiler's reply to fs DownloadFolderStructure, the file
+tree (`RelayEvents.FsTree`, which CompileDone reads), sent once the project is loaded. FsTree queues `automation-tree`
+(`HostFiles.Later`), as the page's load queues `automation-ready`, so that `ready` is written from the message loop either
+way. `TryReady` writes it once the page has loaded and, with a project, a tree has come. A tree read again is the file tree
+changing, so `wait.idle`'s `io` holds from the latest one (from the page's load with no project); a save, an import or an
+export is not seen yet, so `io` claims less than SPEC.md's whole condition. A project needs the relay for this, so a
+project with `--automation` refuses `--no-relay`. `HostState.NoCompiler` for a main compiler, before `ready` and with a
+project, queues `automation-failed`: the tree cannot come, and the run ends with exit 3. A project the compiler opens but
+never sends a tree for (none is known) would leave `ready` waiting; the client's request limits catch that.
+
+**The registry tree.** The library's `IaRegistry` does the protocol: configure's `registry` and `licence` checks, the tree,
+`registry.read`, `registry.write`, `registry.changed` (the backend calls `Registry.Serve`, as the stand-in does). tblaunch's
+part is where the IDE's state goes: every key the page reads or writes goes through `IdeSettings.GetS` and `SaveS` (no other
+call of the GetSetting store is in the sources), so with a tree both use the key the shipped shell's GetSetting does,
+`HKEY_CURRENT_USER\Software\VB and VBA Program Settings\twinBASIC_IDE\<section>`, value `<key>`, before `--default-settings`
+and `--no-save` are looked at, and `DefaultSection` gives the window, project states and recents to the tree too. A key the
+tree lacks reads as absent, a fresh install's. LicenceKey is still read from the real registry: the compiler reads it there
+itself, so a tree cannot hold it from the compiler, and `licence: "none"` is not in `applied`. tblaunch gives `IaRegistry`
+no `passThrough` of its own, since the spec's licence key would bring the user's whole IDESettings key with it. Two reads stay
+outside the tree: the recent lists, which `--default-settings`'s page hook keeps as the page's own (configure's `recents`,
+later), and `HostForm`'s read of the system's TextScaleFactor, which is not the IDE's state. Under `onDisconnect: "stay"` the
+IDE keeps the tree after the client has gone, and `registry.changed` goes nowhere.
+
+**The window.** `AutPlaceWindow`, after `PlaceWindow` and before the form is shown: `clientSize` in logical pixels times the
+monitor's scale, the frame kept as `PlaceWindow` made it (window rectangle minus client rectangle), and `state`. `window` is in
+`applied` only without `scale`: tblaunch lays out for the monitor's scale, and does what it can of the rest either way.
+
+**Left for later**, each a step of its own: `licence: "none"` and `firstRun` (the compiler's own registry reads); `clipboard`
+(the page copies and pastes through the WebView2, not the library's store, so 0.15.0's `clipboard.private` in every `hello`
+overstates what tblaunch does; tbIDEAutomation's session was told on 2026-12-27); `network`, `clock`, `quiet`, `substitutions`
+and `forbidden`, `recents`, `exitRequests`, `projectOpens` and `compiler`, each of which needs the page intercepted; `shell`'s
+`shell.requested` event (links are intercepted already); `registry.addins`.
+
+**Checked:** `jobs/automation.job.json` (`20261227-154658-75588-1684`), 10 of 10: the new cases `registry` (the IDE placed its
+window by the tree's rectangle, 1000x750 pixels), `window` (900x600 asked, 900x600 in `ready`; with `scale`, `applied` empty)
+and `project` (`ready` 113 bytes of log after the fs tree's line; `wait.idle` for `io` idle), the five refusals that name a pipe
+each with `hello` then `exiting {code 2, why commandLine}`, and the conformance suite 39 of 39, none skipped. `landing`
+(`20261227-154953-20668-9256`), 30 of 31: `3-run`'s VBFlexGrid sample (the documentation repository's
+`Reference/Contributed/VBFLXGRD18/VBFlexGrid/Editing.md`, its sample 11) raised error 5, most likely at its `.SetFocus` on
+the private desktop; it passed run again alone (`20261227-155427-7956-8baa`), and nothing of `run` changed here.

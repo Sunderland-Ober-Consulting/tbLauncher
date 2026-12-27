@@ -1,24 +1,32 @@
-// Contract 59's checks: `tblaunch ide --automation <name> --profile <dir>` (CONTRACT.md 2.8, "The automation channel"), the
-// lifecycle of tbIDEAutomation's SPEC.md section 3, through a bare pipe client. Each run is on a private tbbroker desktop,
-// with its profile under LR_AUT_OUT/<case>/, and writes no IDE state.
+// Contracts 59 and 60's checks: `tblaunch ide --automation <name> --profile <dir>` (CONTRACT.md 2.8, "The automation
+// channel"), the lifecycle of tbIDEAutomation's SPEC.md section 3, through a bare pipe client. Each run is on a private
+// tbbroker desktop, with its profile under LR_AUT_OUT/<case>/, and writes no IDE state.
 //
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.0, the install's build, tblaunch's pid, the library's methods); a request before configure
-//              refused; configure answered with applied ["onDisconnect"]; ready with the window; ide.get ready; quit 7
-//              answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
+//   lifecycle  hello (protocol 1.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
+//              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
 //   noclient   nobody connects: exit 1 after the 20 s, standard error says so
 //   inuse      the pipe's name is taken: exit 2, standard error says so, no window
-//   refusals   --automation without --profile, with --control, with --script, --profile without --automation, --profile
-//              that is a file: exit 2 each, before anything starts
+//   refusals   --automation without --profile, with --control, with --script, a project with --no-relay, --profile that is
+//              a file: each names a good pipe, so its client gets hello and then exiting {code 2, why commandLine,
+//              message}, the pipe closes, and exit 2 with the message on standard error (contract 60); --profile without
+//              --automation names none: exit 2 at once
+//   registry   (contract 60) configure with a registry tree that holds the window's rectangle: applied has "registry",
+//              registry.read gives the tree back, and ready's window has the tree's size (the IDE read it from the tree)
+//   window     (contract 60) configure's window.clientSize: applied has "window", ready's clientSize is the one asked; with
+//              scale too, window is not in applied
+//   project    (contract 60) a project on the command line: ready names it, and comes after the compiler's file tree
+//              (the log's order); wait.idle for io holds after ready
 // Exit 0 every check passed, 1 not, 2 a mistake in the command line.
 //
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
 // event to wait on (tools/tb-control.mjs does the same).
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -121,6 +129,7 @@ async function lifecycle() {
     check("hello: arch win32", p.arch === "win32", p.arch);
     const caps = p.capabilities ?? [];
     check("hello: configure, quit, ready and exiting in capabilities", ["configure", "quit", "ready", "exiting"].every((n) => caps.includes(n)), caps);
+    check("hello: the registry's in capabilities, not registry.addins", ["registry", "registry.read", "registry.write", "registry.changed"].every((n) => caps.includes(n)) && !caps.includes("registry.addins"), caps);
     const early = await c.request("ide.get");
     check("a request before configure is refused", early.error?.code === "refused", early);
     const conf = await c.request("configure", { onDisconnect: "exit" });
@@ -198,8 +207,9 @@ async function inuse() {
   }
 }
 
-// Each refusal ends before any window, page server or WebView2 exists (CONTRACT.md 2.8), so it runs as a plain child.
-function refusals() {
+// Each refusal ends before any window, page server or WebView2 exists (CONTRACT.md 2.8), so it runs as a plain child. One
+// that names a good pipe makes it, and tells its client (contract 60); one that names none ends at once.
+async function refusals() {
   const dir = path.join(OUT, "refusals");
   const profile = path.join(dir, "profile");
   mkdirSync(profile, { recursive: true });
@@ -208,19 +218,128 @@ function refusals() {
   const script = path.join(dir, "s.js");
   writeFileSync(script, "tb.exit(0);\n");
   const cases = [
-    ["without --profile", ["--automation", pipeName()], "--automation needs --profile"],
-    ["with --control", ["--automation", pipeName(), "--profile", profile, "--control", pipeName()], "not used with --control"],
-    ["with --script", ["--automation", pipeName(), "--profile", profile, "--script", script], "not used with --script"],
-    ["--profile alone", ["--profile", profile], "--profile needs --automation"],
-    ["--profile a file", ["--automation", pipeName(), "--profile", file], "a file, not a folder"],
+    ["without --profile", (n) => ["--automation", n], "--automation needs --profile"],
+    ["with --control", (n) => ["--automation", n, "--profile", profile, "--control", pipeName()], "not used with --control"],
+    ["with --script", (n) => ["--automation", n, "--profile", profile, "--script", script], "not used with --script"],
+    ["a project with --no-relay", (n) => [path.join(dir, "p.twinproj"), "--automation", n, "--profile", profile, "--no-relay"], "needs the relay"],
+    ["--profile a file", (n) => ["--automation", n, "--profile", file], "a file, not a folder"],
   ];
   for (const [what, args, says] of cases) {
-    const r = spawnSync(exe, ["ide", ...args, "--no-save"], { encoding: "utf8", timeout: 10000 });
-    check(`refusals: ${what}: exit 2, "${says}"`, r.status === 2 && (r.stderr ?? "").includes(says), { code: r.status, stderr: r.stderr });
+    const name = pipeName();
+    let stderr = "";
+    const child = spawn(exe, ["ide", ...args(name), "--no-save"], { stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
+    const run = { pid: child.pid, launcher: child, exited: new Promise((r) => child.on("exit", (code) => r(code))) };
+    try {
+      const c = await connect(name, run, 10000);
+      const hello = await c.event("hello", 10000);
+      const ex = await c.event("exiting", 10000);
+      const p = ex.params ?? {};
+      check(`refusals: ${what}: hello, then exiting {code 2, why commandLine, "${says}"}`, c.lines[0] === hello && p.code === 2 && p.why === "commandLine" && (p.message ?? "").includes(says), c.lines);
+      await within(c.closed, 10000, "the pipe's close");
+      check(`refusals: ${what}: exiting is the last line`, c.lines[c.lines.length - 1] === ex, c.lines[c.lines.length - 1]);
+      const code = await within(run.exited, 10000, "tblaunch's end");
+      check(`refusals: ${what}: exit 2, standard error says "${says}"`, code === 2 && stderr.includes(says), { code, stderr });
+    } catch (e) {
+      check(`refusals: ${what} ran`, false, e.message);
+      child.kill();
+    }
+  }
+  const r = spawnSync(exe, ["ide", "--profile", profile, "--no-save"], { encoding: "utf8", timeout: 10000 });
+  check(`refusals: --profile alone: exit 2 at once, "--profile needs --automation"`, r.status === 2 && (r.stderr ?? "").includes("--profile needs --automation"), { code: r.status, stderr: r.stderr });
+}
+
+// The window's rectangle as the shipped shell keeps it, in physical pixels (IdeSettings, the GetSetting store).
+const SETTINGS_KEY = ["HKEY_CURRENT_USER", "Software", "VB and VBA Program Settings", "twinBASIC_IDE", "Window"];
+const WIN_W = 1000, WIN_H = 750;
+
+async function registry() {
+  const { run, name } = await start("registry");
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    let tree = { "": { Left: "0", Top: "0", Width: String(WIN_W), Height: String(WIN_H), State: "0" } };
+    for (const k of [...SETTINGS_KEY].reverse()) tree = { [k]: tree };
+    const conf = await c.request("configure", { registry: { tree } });
+    check("registry: applied has registry", (conf.result?.applied ?? []).includes("registry"), conf);
+    const read = await c.request("registry.read", { key: SETTINGS_KEY.join("\\") });
+    check("registry: registry.read gives the window's key back", read.result?.tree?.[""]?.Width === String(WIN_W), read);
+    const ready = await c.event("ready", 30000);
+    const w = ready.params?.window ?? {};
+    const pw = (w.bounds?.w ?? 0) * (w.scale ?? 1), ph = (w.bounds?.h ?? 0) * (w.scale ?? 1);
+    check(`registry: ready's window is the tree's ${WIN_W}x${WIN_H} pixels`, Math.abs(pw - WIN_W) <= 2 && Math.abs(ph - WIN_H) <= 2, { pw, ph, w });
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("registry: exit 0", code === 0, code);
+  } catch (e) {
+    check("registry ran", false, e.message);
+    run.launcher.kill();
   }
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals };
+async function windowCase() {
+  const size = { w: 900, h: 600 };
+  {
+    const { run, name } = await start("window");
+    try {
+      const c = await connect(name, run);
+      await c.event("hello", 10000);
+      const conf = await c.request("configure", { window: { clientSize: size, state: "normal" } });
+      check("window: applied has window", (conf.result?.applied ?? []).includes("window"), conf);
+      const ready = await c.event("ready", 30000);
+      const cs = ready.params?.window?.clientSize;
+      check(`window: ready's clientSize is ${size.w}x${size.h}`, cs?.w === size.w && cs?.h === size.h, ready.params?.window);
+      await c.request("quit", { code: 0 });
+      await within(run.exited, 15000, "tblaunch's end");
+    } catch (e) {
+      check("window ran", false, e.message);
+      run.launcher.kill();
+    }
+  }
+  {
+    const { run, name } = await start("window-scale");
+    try {
+      const c = await connect(name, run);
+      await c.event("hello", 10000);
+      const conf = await c.request("configure", { window: { clientSize: size, scale: 1 } });
+      check("window: with scale, window is not in applied", Array.isArray(conf.result?.applied) && !conf.result.applied.includes("window"), conf);
+      await c.request("quit", { code: 0 });
+      await within(run.exited, 15000, "tblaunch's end");
+    } catch (e) {
+      check("window with scale ran", false, e.message);
+      run.launcher.kill();
+    }
+  }
+}
+
+async function project() {
+  const dir = path.join(OUT, "project");
+  const proj = path.join(dir, "bas-only");
+  cpSync(path.resolve("projects/bas-only"), proj, { recursive: true });
+  const file = path.join(proj, "bas-only.twinproj");
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start("project", [file, "--log", log]);
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    const ready = await c.event("ready", 60000);
+    check("project: ready names the project", ready.params?.project === file, ready.params);
+    const text = readFileSync(log, "utf8");
+    const tree = text.indexOf("fs tree:"), said = text.indexOf("automation: ready");
+    check("project: ready comes after the compiler's file tree (the log's order)", tree >= 0 && said > tree, { tree, ready: said });
+    const idle = await c.request("wait.idle", { for: ["io"], timeout: 10000 });
+    check("project: wait.idle for io holds after ready", idle.result?.idle === true, idle);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("project: exit 0", code === 0, code);
+  } catch (e) {
+    check("project ran", false, e.message);
+    run.launcher.kill();
+  }
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);

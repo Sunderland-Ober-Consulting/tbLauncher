@@ -7,6 +7,27 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 60.0 (contract 60), 2026-12-27
+
+### Added
+
+- `ide --automation`'s `configure` takes `registry`: the IDE's settings are read from and written into the client's
+  registry tree, and the real registry is not written. `registry.read`, `registry.write` and `registry.changed` are served.
+  The licence key is still read from the real registry.
+- `configure` takes `window`: the client area's size and the window's state, given before the window is shown. With
+  `scale` it is not listed in `applied`, since tblaunch lays out for the monitor's scale.
+- `wait.idle` holds for `io` as well as `ui`.
+
+### Changed
+
+- With a project on the command line, `ready` now also waits for the project to be loaded and its file tree read. A
+  project whose compiler cannot be started ends the run before `ready`, with exit 3. A project with `--automation`
+  needs the relay, so `--no-relay` is refused with it.
+- A mistake in a command line that names a good `--automation` pipe is also told to the client: the pipe is made, and the
+  client gets `hello` and then `exiting {code: 2, why: "commandLine", message}`. The exit is still 2, with the message
+  on standard error.
+- The IDE automation library compiled in is tbIDEAutomation 0.15.0, where 59.0 had 0.14.0.
+
 ## 59.0 (contract 59), 2026-12-27
 
 ### Added

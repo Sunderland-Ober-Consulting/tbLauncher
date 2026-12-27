@@ -16,6 +16,9 @@
 ' recent projects (RecentlyOpened): a fresh install has none, so each key of those sections reads as absent and its
 ' writes are dropped (DefaultSection). The docs repo's tools give the shipped IDE no recent projects either.
 ' Every other key, the licence's included, reads as without it.
+'
+' Under --automation with a registry tree in configure (contract 60) every key but LicenceKey is read from and written
+' into that tree (TreeKey), and the options above do not apply: a key the tree lacks reads as absent, as a fresh install's.
 Module IdeSettings
 
     Public Const SHIPPED_APP As String = "twinBASIC_IDE"
@@ -63,6 +66,8 @@ Module IdeSettings
     ' fresh install has none of it.
     Public Function DefaultSection(ByVal Section As String) As Boolean
         If Not HostOpts.DefaultSettings Then Return False
+        ' a registry tree (contract 60) holds these sections as it holds every other
+        If Not IdeAutomation.AutRegistry() Is Nothing Then Return False
         Select Case Section
             Case "Window", "ProjectState", "RecentlyOpened"
                 Return True
@@ -70,10 +75,22 @@ Module IdeSettings
         Return False
     End Function
 
+    ' Contract 60: the registry tree configure gave the automation channel (IdeAutomation.AutRegistry), where every key but
+    ' the licence's is read and written in place of the GetSetting store, as a fresh install's where the tree lacks it;
+    ' Nothing without one. The key the shipped shell's GetSetting reads, from the hive down.
+    Private Function TreeKey(ByVal Section As String) As String
+        Return "HKEY_CURRENT_USER\Software\VB and VBA Program Settings\" & SHIPPED_APP & "\" & Section
+    End Function
+
     Public Function GetS(ByVal Section As String, ByVal Key As String) As String
         On Error Resume Next
         Dim v As String
         If Section = "IDESettings" And Key = "LicenceKey" Then Return GetSetting(SHIPPED_APP, Section, Key, "")
+        Dim tree As IaRegistry = IdeAutomation.AutRegistry()
+        If Not tree Is Nothing Then
+            If tree.GetString(TreeKey(Section), Key, v) Then Return v
+            Return ""
+        End If
         If Section = "IDESettings" And HostOpts.DefaultSettings Then
             If DefaultAnswer(Key, v) Then Return v
         End If
@@ -96,6 +113,12 @@ Module IdeSettings
         If Section = "IDESettings" And Key = "LicenceKey" Then
             HostOpts.LogLine "  (not written: the launcher never writes the licence key)"
             Return False
+        End If
+        Dim tree As IaRegistry = IdeAutomation.AutRegistry()
+        If Not tree Is Nothing Then
+            ' into the tree, which registry.changed reports; never the real registry
+            tree.SetString TreeKey(Section), Key, Value
+            Return True
         End If
         If Section = "IDESettings" And HostOpts.DefaultSettings Then
             Dim unused As String

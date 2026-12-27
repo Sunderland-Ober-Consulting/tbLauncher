@@ -47,7 +47,9 @@
 ' --automation (contract 59) serves the IDE automation library's protocol on the pipe \\.\pipe\<name> instead
 ' (IdeAutomation.twin), and needs --profile <dir>: the WebView2's user data goes in the folder, and the IDE state reads as
 ' a fresh install's and is never written (--default-settings and --no-save). Not with --control, --script, --shot,
-' --buildAndExit32/64, --exit-after, --settings or --udf; --profile only with it.
+' --buildAndExit32/64, --exit-after, --settings or --udf; --profile only with it. From contract 60 a project with it needs
+' the relay (not --no-relay), which sees the project's file tree that ready waits for; and a mistake in a command line
+' that names a good --automation pipe is told to the client too, as an exiting line (AutomationAsked, IdeCmd.Start).
 '
 ' A <project> that is a folder (contract 58) is a tree, an exported project folder: IdeTree.twin packs it into a project
 ' file of its own and writes each save back into the folder. Not with --no-relay or --buildAndExit32/64. With --script
@@ -93,6 +95,7 @@ Module HostOpts
 
     Private parsed As Boolean
     Private parseResult As String
+    Private askedName As String       ' the first good --automation name on the command line, whatever else is wrong
     Private t0 As Double
     Private freq As LongLong
 
@@ -140,6 +143,14 @@ Module HostOpts
         Dim v As String
         ' a(0) is the program and a(1) the verb, ide, which a twinBASIC.exe has not
         i = IIf(IsTheIde(), 1, 2)
+        ' contract 60: the pipe a mistake below is told on, found before the mistake stops the reading
+        Dim j As Long
+        For j = i To n - 2
+            If LCase$(a(j)) = "--automation" And PipeName(a(j + 1)) Then
+                askedName = a(j + 1)
+                Exit For
+            End If
+        Next
         Do While i < n
             ' --help or -h: tblaunch's whole usage, as after every other verb (Opts.Parse: the same test, token by
             ' token, so a mistake before it is still refused; IdeCmd.Start prints it)
@@ -241,6 +252,7 @@ Module HostOpts
             If Len(ProfileDir) = 0 Then Return "--automation needs --profile <dir>"
             If Len(SettingsApp) > 0 Then Return "--settings is not used with --automation: --profile holds the IDE state"
             If Len(Udf) > 0 Then Return "--udf is not used with --automation: the WebView2's profile is in --profile's folder"
+            If NoRelay And Len(Project) > 0 Then Return "a project with --automation needs the relay, which sees the file tree ready waits for: not with --no-relay"
             ' the IDE state reads as a fresh install's and is never written; the WebView2's user data is in the folder
             NoSave = True
             DefaultSettings = True
@@ -264,6 +276,13 @@ Module HostOpts
             Return "--export needs a project folder"
         End If
         Return ""
+    End Function
+
+    ' Contract 60: the --automation pipe's name when the command line has a good one, whether or not the rest is good; "".
+    ' A mistake in the command line is then told on that pipe too (IdeAutomation.AutCommandLine).
+    Public Function AutomationAsked() As String
+        Parse
+        Return askedName
     End Function
 
     ' A name --control takes. One that starts with - is an option where the name should be.

@@ -53,6 +53,8 @@ Class HostForm
         Me.Caption = "twinBASIC"
         HostFrame.Hook Me.hWnd
         PlaceWindow
+        ' configure's window (contract 60) over what PlaceWindow chose
+        If IdeAutomation.AutActive() Then IdeAutomation.AutPlaceWindow
         placed = True
         If HostOpts.ExitAfterMs > 0 Then HostFiles.After HostOpts.ExitAfterMs, "exit-after"
         If Runner.RunActive() Then Runner.RunBegin
@@ -371,6 +373,7 @@ Class HostForm
             Case "start-failed": StartFailed ""
             Case "control-ready": IdeControl.CtrIdeReady
             Case "automation-ready": IdeAutomation.AutPageLoaded
+            Case "automation-tree": IdeAutomation.AutTreeRead
             Case "automation-failed": IdeAutomation.AutFailed CStr(Arg)
             Case "title"
                 ' not Me.Caption: setting it on a maximized form makes the maximized size the one Restore goes back to

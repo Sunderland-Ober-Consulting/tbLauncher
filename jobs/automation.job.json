@@ -25,6 +25,12 @@
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "noclient"] },
     { "name": "inuse", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "inuse"] },
+    { "name": "registry", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "registry"] },
+    { "name": "window", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "window"] },
+    { "name": "project", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "project"] },
     { "name": "conformance", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
   ]

@@ -1,13 +1,19 @@
 ' tblaunch ide --automation <name> --profile <dir> (contract 59): the IDE automation library's protocol (tbIDEAutomation,
 ' its spec/SPEC.md) on the pipe \\.\pipe\<name>, served by the library's IaServer and IaPipeHost over the WebView
-' backend here. This first step serves the lifecycle only (SPEC.md section 3):
+' backend here. It serves the lifecycle (SPEC.md section 3) and the registry tree:
 '
 '   hello      written by the server when the client connects: the install's build and version, tblaunch's pid
 '   configure  the client's first request; nothing but the pipe exists until it is answered, so AutBegin serves the
-'              pipe itself, waiting on its read event, and the window is made after it
-'   ready      when the WebView2 is there and the IDE's page has loaded (the stand-in for SPEC.md's ui condition)
+'              pipe itself, waiting on its read event, and the window is made after it. Taken (contract 60):
+'              onDisconnect; registry, the library's IaRegistry, which IdeSettings reads and writes in place of the
+'              GetSetting store (AutRegistry); window's clientSize and state, given the window as it is first placed
+'              (AutPlaceWindow), and listed in applied only without scale, which tblaunch does not lay out for
+'   ready      when the WebView2 is there and the IDE's page has loaded (the stand-in for SPEC.md's ui condition), and,
+'              for a project on the command line, its file tree has been read (the io condition: AutTreeRead, from the
+'              relay's RelayEvents.FsTree). A project whose compiler cannot be started fails the run before ready
 '   quit       the server answers it, writes exiting and calls the backend's Ended, which ends the run
-'   exiting    the last line: quit's, or the IDE's own end (AutEnd), written before the children end
+'   exiting    the last line: quit's, or the IDE's own end (AutEnd), written before the children end; for a mistake in
+'              the command line, the only line after hello (AutCommandLine, contract 60)
 '
 ' Before tblaunch exits, every process still descended from it, the WebView2's, is ended and waited for (EndDescendants):
 ' SPEC.md section 1 (0.14.0) has nothing the IDE started run or hold a file in the profile once its exit code is out.
@@ -26,6 +32,7 @@ Module IdeAutomation
     Private Declare PtrSafe Function GetWindowRect Lib "user32" (ByVal hWnd As LongPtr, ByVal lpRect As LongPtr) As Long
     Private Declare PtrSafe Function GetClientRect Lib "user32" (ByVal hWnd As LongPtr, ByVal lpRect As LongPtr) As Long
     Private Declare PtrSafe Function GetDpiForWindow Lib "user32" (ByVal hWnd As LongPtr) As Long
+    Private Declare PtrSafe Function SetWindowPos Lib "user32" (ByVal hWnd As LongPtr, ByVal hWndInsertAfter As LongPtr, ByVal X As Long, ByVal Y As Long, ByVal cx As Long, ByVal cy As Long, ByVal uFlags As Long) As Long
     Private Declare PtrSafe Function CreateToolhelp32Snapshot Lib "kernel32" (ByVal dwFlags As Long, ByVal th32ProcessID As Long) As LongPtr
     Private Declare PtrSafe Function Process32FirstW Lib "kernel32" (ByVal hSnapshot As LongPtr, ByVal lppe As LongPtr) As Long
     Private Declare PtrSafe Function Process32NextW Lib "kernel32" (ByVal hSnapshot As LongPtr, ByVal lppe As LongPtr) As Long
@@ -82,6 +89,9 @@ Module IdeAutomation
     Private Const WM_AUT_WAKE As Long = 33892   ' WM_APP + 1124
     Private Const WM_TIMER As Long = 275
     Private Const HWND_MESSAGE As LongPtr = -3
+    Private Const SWP_NOMOVE As Long = 2
+    Private Const SWP_NOZORDER As Long = 4
+    Private Const SWP_NOACTIVATE As Long = 16
 
     Private host As IaPipeHost
     Private server As IaServer
@@ -93,10 +103,44 @@ Module IdeAutomation
     Private endCode As Long
     Private endWhy As String
     Private endMessage As String
+    Private pageLoaded As Boolean    ' the ui condition holds: ready waits for the io condition too, with a project
 
     Public Function AutActive() As Boolean
         Return Len(HostOpts.AutomationName) > 0
     End Function
+
+    ' The registry tree configure gave (contract 60), which IdeSettings reads and writes; Nothing without one.
+    Public Function AutRegistry() As IaRegistry
+        If backend Is Nothing Then Return Nothing
+        If Not backend.Registry.Active Then Return Nothing
+        Return backend.Registry
+    End Function
+
+    ' A mistake in the command line, already on standard error, when it names a good --automation pipe (contract 60,
+    ' SPEC.md section 1): the pipe is made, and its client, once it connects, gets hello and then exiting {code: 2, why:
+    ' "commandLine", message}. No window is made. IdeCmd then exits 2, whether or not a client came in 20 s.
+    Public Sub AutCommandLine(ByVal Name As String, ByVal Why As String)
+        ' the install, for hello's ide member; a command line too wrong to find it gives build 0
+        HostState.FindInstall
+        Set backend = New IdeWebViewBackend
+        Set host = New IaPipeHost
+        host.ClientWaitMs = CLIENT_MS
+        Set server = New IaServer(backend, host)
+        Dim openWhy As String
+        Dim inUse As Boolean
+        If Not host.Open(server, Name, openWhy, inUse) Then
+            ErrOut "tblaunch ide: --automation: " & openWhy
+            Exit Sub
+        End If
+        Dim st As IaPipeState
+        Do
+            st = host.Pump(PUMP_MS)
+        Loop While st = iaPipeWaiting
+        ' no client in 20 s, or one that left: nobody to tell
+        If st <> iaPipeConnected Or server.Ended Then Exit Sub
+        server.Exiting 2, "commandLine", Why
+        Drain
+    End Sub
 
     ' Before any window (IdeCmd.Start): makes the pipe and serves it until configure is answered. 0 when it was, and the
     ' window is to be made; else the exit code, with Why for standard error (SPEC.md section 1: 2 for a pipe that could
@@ -109,6 +153,7 @@ Module IdeAutomation
         Set host = New IaPipeHost
         host.ClientWaitMs = CLIENT_MS
         Set server = New IaServer(backend, host)
+        Set backend.Registry.Server = server
         Dim inUse As Boolean
         If Not host.Open(server, HostOpts.AutomationName, Why, inUse) Then
             Why = "--automation: " & Why
@@ -157,10 +202,70 @@ Module IdeAutomation
 
     ' ---- the host's calls ---------------------------------------------------------------------
 
-    ' The IDE's WebView2 is there and its page has loaded (HostForm): ready, with the project and the window.
+    ' The IDE's WebView2 is there and its page has loaded (HostForm): the ui condition holds, and ready follows unless it
+    ' waits for the project's file tree.
     Public Sub AutPageLoaded()
         If server Is Nothing Or ending Then Exit Sub
+        If pageLoaded Then Exit Sub
+        pageLoaded = True
+        backend.PageLoaded
+        TryReady
+    End Sub
+
+    ' The followed compiler's file tree has been read (RelayEvents.FsTree): the project is loaded and its tree complete,
+    ' SPEC.md's io condition, which ready waits for when a project is on the command line (contract 60).
+    Public Sub AutTreeRead()
+        If server Is Nothing Or ending Then Exit Sub
+        backend.TreeRead
+        TryReady
+    End Sub
+
+    ' No compiler could be started for the page (HostState.NoCompiler): before ready, with a project on the command
+    ' line, the tree ready waits for cannot come, so the run fails (exit 3, SPEC.md section 1). Else nothing more is done.
+    Public Sub AutNoCompiler(ByVal Why As String)
+        If server Is Nothing Or ending Then Exit Sub
+        If server.Ended Or server.Ready Or Len(HostOpts.Project) = 0 Then Exit Sub
+        ' from inside a call of the page's: the run ends from the message loop
+        HostFiles.Later "automation-failed", "the project's compiler could not be started: " & Why
+    End Sub
+
+    ' configure's window (contract 60), once the window has been placed and before it is shown: clientSize, in logical
+    ' pixels at the monitor's scale, and state. Without it the window is as for every ide run.
+    Public Sub AutPlaceWindow()
+        If server Is Nothing Then Exit Sub
+        Dim w As IaValue = server.Config.Value("window")
+        Dim size As IaValue = w.Member("clientSize")
+        Dim hw As LongPtr = HostForm.hWnd
+        If Not size Is Nothing Then
+            Dim factor As Double = 1
+            Dim dpi As Long = GetDpiForWindow(hw)
+            If dpi > 0 Then factor = dpi / 96
+            Dim wr As AutRect
+            Dim cr As AutRect
+            GetWindowRect hw, VarPtr(wr)
+            GetClientRect hw, VarPtr(cr)
+            ' the frame is what the window has beyond its client area, kept as it is
+            Dim cw As Long = CLng(Round(size.Member("w").IntValue * factor))
+            Dim ch As Long = CLng(Round(size.Member("h").IntValue * factor))
+            Dim ow As Long = cw + (wr.Right - wr.Left) - (cr.Right - cr.Left)
+            Dim oh As Long = ch + (wr.Bottom - wr.Top) - (cr.Bottom - cr.Top)
+            SetWindowPos hw, 0, 0, 0, ow, oh, SWP_NOMOVE Or SWP_NOZORDER Or SWP_NOACTIVATE
+            HostOpts.LogLine "automation: window client area " & CStr(cw) & "x" & CStr(ch) & " pixels (configure's " & CStr(size.Member("w").IntValue) & "x" & CStr(size.Member("h").IntValue) & " at scale " & CStr(factor) & ")"
+        End If
+        Dim st As IaValue = w.Member("state")
+        If Not st Is Nothing Then
+            If st.StrValue = "maximized" Then HostForm.WindowState = vbMaximized Else HostForm.WindowState = vbNormal
+        End If
+    End Sub
+
+    ' ready once the page has loaded and, with a project on the command line, its file tree has been read.
+    Private Sub TryReady()
         If server.Ended Or server.Ready Then Exit Sub
+        If Not pageLoaded Then Exit Sub
+        If Len(HostOpts.Project) > 0 And Not backend.HasTree Then
+            HostOpts.LogLine "automation: the page has loaded; ready waits for the project's file tree"
+            Exit Sub
+        End If
         backend.ReadyNow
         Dim p As IaValue = IaJson.NewObject()
         If Len(HostOpts.Project) > 0 Then
@@ -360,19 +465,39 @@ Module IdeAutomation
 
 End Module
 
-' The WebView backend (the library's spec/DESIGN.md section 12): the UI half of tblaunch's IDE mode. In this first step
-' it serves configure and the ide view, and reports ready through IdeAutomation; the server serves the rest of the
-' lifecycle itself.
+' The WebView backend (the library's spec/DESIGN.md section 12): the UI half of tblaunch's IDE mode. It serves configure,
+' the registry tree (the library's IaRegistry) and the ide view, and reports ready through IdeAutomation; the server
+' serves the rest of the lifecycle itself.
 Class IdeWebViewBackend
     Implements IaIdeBackend
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
 
-    Private readyMs As Double = -1
+    ' configure's registry (contract 60): the tree IdeSettings reads and writes while Active
+    Public Registry As New IaRegistry
+
+    Private uiMs As Double = -1      ' the page loaded: the ui condition holds from then
+    Private treeMs As Double = -1    ' the followed compiler's latest file tree: the io condition holds from then
+    Private isReady As Boolean
 
     ' The page has loaded (IdeAutomation.AutPageLoaded): the ui condition holds from now.
+    Friend Sub PageLoaded()
+        If uiMs < 0 Then uiMs = CDbl(GetTickCount64())
+    End Sub
+
+    ' A file tree of the followed compiler's has been read (IdeAutomation.AutTreeRead). A tree read again is the file
+    ' tree changing, so io holds from the latest.
+    Friend Sub TreeRead()
+        treeMs = CDbl(GetTickCount64())
+    End Sub
+
+    Friend Property Get HasTree() As Boolean
+        Return treeMs >= 0
+    End Property
+
+    ' ready has been sent.
     Friend Sub ReadyNow()
-        If readyMs < 0 Then readyMs = CDbl(GetTickCount64())
+        isReady = True
     End Sub
 
     Private Function IaIdeBackend_Hello() As IaValue
@@ -391,22 +516,41 @@ Class IdeWebViewBackend
         Return h
     End Function
 
-    ' Nothing beyond the server's own methods and events in this step.
+    ' The server's own methods and events, and the registry's (not registry.addins: the compiler reads the real registry).
     Private Function IaIdeBackend_Capabilities() As IaValue
-        Return IaJson.NewArray()
+        Dim a As IaValue = IaJson.NewArray()
+        Registry.AddCapabilities a
+        Return a
     End Function
 
-    ' configure: the library has checked its members and keeps them (IaServer.Config). This backend applies only
-    ' onDisconnect, which Ended honours; a member left out of applied is not done (SPEC.md section 3.2).
+    ' configure: the library has checked its members and keeps them (IaServer.Config); IaRegistry checks registry and
+    ' licence. This backend applies onDisconnect, which Ended honours; registry, which IdeSettings reads and writes from
+    ' now on, with no passThrough of its own (the licence key is read from the real registry as without a tree, and
+    ' licence "none" is not done); and window without scale, which AutPlaceWindow gives the window. A member left out
+    ' of applied is not done (SPEC.md section 3.2).
     Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
         If c.Method = "configure" Then
+            Dim member As String
+            Dim why As String
+            If Not Registry.Configure(c.Params, Empty, Nothing, member, why) Then
+                Dim dm As IaValue = IaJson.NewObject()
+                dm.SetMember "member", IaJson.NewString(member)
+                c.Fail IaWire.ErrInvalidParams, why, dm
+                Exit Sub
+            End If
             Dim applied As IaValue = IaJson.NewArray()
             If Not c.Params.Member("onDisconnect") Is Nothing Then applied.AddItem IaJson.NewString("onDisconnect")
+            If Registry.Active Then applied.AddItem IaJson.NewString("registry")
+            Dim w As IaValue = c.Params.Member("window")
+            If Not w Is Nothing Then
+                If w.Member("scale") Is Nothing Then applied.AddItem IaJson.NewString("window")
+            End If
             Dim r As IaValue = IaJson.NewObject()
             r.SetMember "applied", applied
             c.Respond r
             Exit Sub
         End If
+        If Registry.Serve(c) Then Exit Sub
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "capability", IaJson.NewString(c.Method)
         c.Fail IaWire.ErrUnsupported, "this IDE does not serve " & c.Method, d
@@ -414,7 +558,7 @@ Class IdeWebViewBackend
 
     Private Function IaIdeBackend_State() As IaValue
         Dim s As IaValue = IaJson.NewObject()
-        s.SetMember "ready", IaJson.NewBool(readyMs >= 0)
+        s.SetMember "ready", IaJson.NewBool(isReady)
         s.SetMember "pid", IaJson.NewInt(GetCurrentProcessId())
         If Len(HostOpts.Project) > 0 Then
             s.SetMember "project", IaJson.NewString(HostOpts.Project)
@@ -424,12 +568,22 @@ Class IdeWebViewBackend
         Return s
     End Function
 
-    ' ui holds from the page's load; the other conditions are not served yet, and cannot hold.
+    ' ui holds from the page's load. io (contract 60) holds, with a project on the command line, from the latest file tree
+    ' of the followed compiler's, and without one from the page's load: a save, an import or an export is not seen yet.
+    ' The other conditions are not served yet, and cannot hold.
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
-        If condition = "ui" Then
-            If readyMs < 0 Then Return IaSettle.iaHeldNot
-            Return readyMs
-        End If
+        Select Case condition
+            Case "ui"
+                If uiMs < 0 Then Return IaSettle.iaHeldNot
+                Return uiMs
+            Case "io"
+                If Len(HostOpts.Project) = 0 Then
+                    If uiMs < 0 Then Return IaSettle.iaHeldNot
+                    Return uiMs
+                End If
+                If treeMs < 0 Then Return IaSettle.iaHeldNot
+                Return treeMs
+        End Select
         Return IaSettle.iaHeldNever
     End Function
 
@@ -438,6 +592,8 @@ Class IdeWebViewBackend
     End Function
 
     Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        ' registry.changed has nowhere to go; under onDisconnect "stay" the IDE keeps reading and writing the tree
+        Set Registry.Server = Nothing
         IdeAutomation.BackendEnded code, exitIde
     End Sub
 End Class

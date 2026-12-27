@@ -59,8 +59,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   31 of 31 (`20261227-152741-84052-1784`): it builds `handshake`'s stand-in itself, with the tblaunch it built
   ([topics/Lanes.md](topics/Lanes.md)).
 - **The sources are pinned at tbIDEAutomation 0.15.0** (`6c4f62d`, the owner, 2026-12-27), which changes no member
-  tblaunch calls; no install carries it yet. On it `automation` passed 7 of 7 (`20261227-153344-12024-76e5`), the
-  library's conformance suite 27 of 39 with none failing: the 12 skipped need the registry, which tblaunch does not serve.
+  tblaunch calls. On it `automation` passed 7 of 7 (`20261227-153344-12024-76e5`), the
+  library's conformance suite 27 of 39 with none failing: the 12 skipped need the registry, which 59.0 does not serve.
+- **Contract 60 is in the sources, not installed (tblaunch 60.0):** what 59.0 left of the lifecycle and the registry tree
+  (NOTES.md, "Contract 60"; CONTRACT.md 2.8): `exiting {why: "commandLine"}` for a mistake in a command line that names a
+  good pipe; `ready` after the project's file tree (`io`), exit 3 when its compiler cannot start; configure's `registry`
+  (through `IdeSettings`) and `window`; `wait.idle` for `io`. `automation` passed 10 of 10
+  (`20261227-154658-75588-1684`), the conformance suite 39 of 39 with none skipped; `landing` 30 of 31, its `3-run` passing
+  run again alone (a docs sample's `.SetFocus`, NOTES.md).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
@@ -151,8 +157,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    59.0, 0.15.0 in the sources since), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md)). **Done (59.0, the owner's word):
    the lifecycle**, `ide --automation <name> --profile <dir>` (CONTRACT.md 2.8, "The automation channel";
    `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59"; `jobs/automation.job.json`, 7 of 7, the library's
-   conformance suite 11 of 11 among them). Left of it: `exiting` for a command-line mistake, configure's other members,
-   `ready`'s `io` condition. **Each next step at
+   conformance suite 11 of 11 among them). **Done in the sources (contract 60, the owner's word):** what 59.0 left, the
+   command-line `exiting`, `ready` on `io`, configure's `registry` and `window`. Left of configure (NOTES.md, "Contract 60",
+   "Left for later"): `licence`, `firstRun`, `clipboard` (0.15.0's `clipboard.private` overstates tblaunch: the library's
+   session was told), the members that need the page intercepted, `shell.requested`, `registry.addins`. **Each next step at
    the owner's word:** a `ScriptedFeed` that replays `--wire` captures; the `--backend` form, which is a contract change.
    From 0.5.0 tblaunch's backend also implements
    `IaIdeBackend.IdleSince(condition)` and `Frame()`, and its RelayFeed answers the relay's `MayHold` and `Hold` with the link's

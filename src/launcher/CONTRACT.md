@@ -514,7 +514,7 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59, its registry, window and io from version 60)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
@@ -853,21 +853,31 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
 `\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.0), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
-backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3, and nothing more:
+backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
+registry tree, configure's window and the io condition:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
 - **`hello`** is the first line: `{protocol: {major: 1, minor: 0}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
-  `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events.
+  `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
+  and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
-  The library checks its members. tblaunch takes `onDisconnect` only: `applied` is `["onDisconnect"]` when it was given, else `[]`,
-  and every other member is not done.
-- **`ready`** is `{project, window: {bounds, clientSize, scale}}`, sent once the WebView2 is there and the IDE's page has loaded.
+  The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
+  `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
+  every key the tree lacks reading as a fresh install's (SPEC.md section 3.3; no `passThrough` of tblaunch's own, and the
+  licence key is read from the real registry as without a tree, so `licence: "none"` is not done); and `window`, whose
+  `clientSize` (logical pixels, at the monitor's scale) and `state` the window has when it is first shown, listed only when
+  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done.
+- **`ready`** is `{project, window: {bounds, clientSize, scale}}`, sent once the WebView2 is there and the IDE's page has loaded,
+  and from version 60, for a project on the command line, once its compiler's file tree has been read (SPEC.md's `io`
+  condition). A project whose compiler cannot be started ends the run before `ready` (exit 3). `wait.idle` holds for `ui` from
+  the page's load and, from version 60, for `io` from the latest file tree (from the page's load with no project); a save, an
+  import or an export is not seen yet.
   `project` is the command line's, or null; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
   in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
-  `clientLeft`, `exit` (the page called `Exit`) or `failure` (`message` says what failed).
+  `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
   goes on alone until the page exits.
 - **tblaunch's processes end with it** (SPEC.md section 1, from tbIDEAutomation 0.14.0). Before tblaunch exits, every process
@@ -875,11 +885,16 @@ backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecyc
   at most. So once tblaunch's exit code is out, nothing it started runs or holds a file in `--profile`'s folder, and the client
   may remove the folder at once.
 - **`--profile <dir>`** is required: the WebView2's user data goes in the folder (in place of `--udf`), and the IDE state is
-  `--default-settings` and `--no-save` together, a fresh install's that nothing writes. The licence key is read as without it.
+  `--default-settings` and `--no-save` together, a fresh install's that nothing writes, unless `configure` gave a registry tree
+  (version 60). The licence key is read as without it.
 - **No box is shown**: tblaunch's message boxes are not shown and the host's file dialogs are cancelled, as with `--answer-dialogs`.
   A link the page asks to open is not opened, and the page is told that it was.
 - With `--automation` there is no `--control`, `--script`, `--shot`, `--buildAndExit32/64`, `--exit-after`, `--settings` or `--udf`,
-  and `--profile` is only with it (exit 2). A mistake in the command line is reported on standard error, as for every `ide`.
+  and `--profile` is only with it (exit 2); from version 60 a project with it is not used with `--no-relay` (exit 2). A
+  mistake in the command line is reported on standard error, as for every `ide`. From version 60, when the command line
+  names a good `--automation` pipe, the mistake is told to the client too: the pipe is made, no window is, and the client,
+  once it connects, gets `hello` and then `exiting {code: 2, why: "commandLine", message}`. The exit is 2 whether or not a
+  client came within 20 s. A refusal of a project folder (version 58) is told so too.
 
 The exit codes, with `--automation` (SPEC.md section 1):
 
@@ -888,8 +903,8 @@ The exit codes, with `--automation` (SPEC.md section 1):
 | `quit`'s | the client ended the run |
 | 0 | the page called `Exit` |
 | 1 | no client connected within 20 s; the client left (under `onDisconnect: "exit"`); a failure after `ready` |
-| 2 | a mistake in the command line, before anything starts; a pipe that could not be made, the name in use included |
-| 3 | a failure before `ready`: no install, the page server, the WebView2, a page that did not load |
+| 2 | a mistake in the command line, before any window exists (from version 60 told to the client too, above); a pipe that could not be made, the name in use included |
+| 3 | a failure before `ready`: no install, the page server, the WebView2, a page that did not load; from version 60, a project whose compiler could not be started |
 
 | Option | Meaning |
 |---|---|
@@ -1477,7 +1492,21 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 59.
+A build that reports none is version 1. The newest is 60.
+
+### Version 60 (2026-12-27)
+
+What version 59 left of `ide --automation`'s lifecycle, and the registry tree. Asked for by the owner on 2026-12-27, after
+tbIDEAutomation 0.15.0's conformance suite skipped its registry cases against 59.0. Changes from version 59:
+
+- **Added** (section 2.8, the automation channel): `configure` takes `registry` (the IDE's settings in the client's tree;
+  `registry.read`, `registry.write` and `registry.changed`) and `window` (`clientSize` and `state`, not `scale`). `wait.idle`
+  holds for `io`.
+- **Changed**: with a project on the command line, `ready` waits for its file tree too, and a project whose compiler cannot be
+  started is exit 3 before `ready`. A project with `--automation` is refused with `--no-relay` (exit 2).
+- **Changed**: a mistake in a command line that names a good `--automation` pipe is told to the client as `exiting {code: 2,
+  why: "commandLine", message}` after `hello`; the exit is still 2, with the message on standard error.
+- Every other verb and option is unchanged. **tblaunch is 60.0**, and `contractVersion` is 60.
 
 ### Version 59 (2026-12-27)
 

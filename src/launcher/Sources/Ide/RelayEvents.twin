@@ -453,6 +453,8 @@ Module RelayEvents
         Set trTree = tree.Find("entries")
         CompileDone.ReadTree trTree
         RevLog Pid, "fs tree: " & CStr(CompileDone.SourceCount()) & " source(s), " & CStr(CompileDone.TreeFileCount()) & " file(s)"
+        ' the automation channel's io condition, which its ready waits for (contract 60), from the message loop
+        If IdeAutomation.AutActive() Then HostFiles.Later "automation-tree"
         Check Pid
     End Sub
 
