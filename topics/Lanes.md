@@ -39,7 +39,7 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.29.1` now (commit `b6ecaa7`, the owner, 2026-12-27);
+The Lanes release the job files are written for is a pin, `spec-0.29.2` now (commit `d14d794`, the owner, 2026-12-27);
 moving it is the owner's word. The submodule `modules/PicoLanes` is at the pin's tag. To move it: in the submodule,
 `git fetch --tags origin` and `git checkout <tag>`, check the tag's commit against the one the Lanes session names, then
 commit the gitlink in this repository. Its services are
