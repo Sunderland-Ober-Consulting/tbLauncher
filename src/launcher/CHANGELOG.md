@@ -7,6 +7,17 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 60.2 (contract 60), 2026-12-27
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.17.0. Its `hello` no longer lists `clipboard.private`, which
+  tblaunch's IDE does not honour (its copy and paste go through the WebView2): `configure {clipboard: "private"}` and
+  `ide.setClipboard {clipboard: "private"}` are answered unsupported, and the default clipboard is `system`.
+- From the library's 0.16.0: a line that is not a JSON object, or is over 64 MB, is answered `badLine` before the
+  connection closes; an `id` of null is `invalidParams`; menu paths ignore case and `&`; `wait.idle` and `wait.change`
+  take `except`, and the caret has the role `caret`.
+
 ## 60.1 (contract 60), 2026-12-27
 
 ### Fixed
