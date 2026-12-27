@@ -38,4 +38,74 @@ Module PageHook
         Return s
     End Function
 
+    ' Under --automation (contract 63; plan/PLAN-compiler-model.md, "Where each part comes from", 2): in main.htm, the
+    ' page's own state the compiler model reports, sent to the host (HostApp.AutomationView) each time it changes, from
+    ' MutationObservers, never a timer:
+    '   {view: {services: {text, tooltip, state}, licence: {set, edition}, filters: {hints, infos}}}
+    '     services the badge #compilerStatus, its tooltip #compilerStatusOuter's title, state from its classes
+    '              (servicesOK operational, servicesPARTIAL limited, neither unavailable); licence the page's licenceIsSet
+    '              and, when set, the badge #compilerLicence's text (the edition); filters true unless the counter
+    '              #statusHints or #statusInfos is statusUnselected, which resyncProblemsPanelOptions sets with the
+    '              panel's hide flags (before the first resync neither is set, and the panel shows every row)
+    '   {addins: {pid, names, root}} once for each compiler, when its services first read operational: root request 32
+    '     (root.getAddinsList) and the page's commonFolderRootPath
+    ' The badges are in main.htm; the counters are made later by the page, so the document is watched until all four are
+    ' there. Nothing of the licence but the badge's text is read.
+    Public Function AutomationHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const ids = ['compilerStatus', 'compilerStatusOuter', 'compilerLicence', 'compilerLicenceOuter', 'statusHints', 'statusInfos'];" & vbLf
+        s = s & "  const el = (id) => document.getElementById(id);" & vbLf
+        ' the page's own proxy (window.hostAppObject, which the page assigns once): the hook never makes the first use of
+        ' chrome.webview.hostObjects, which made the page stall before it started a compiler
+        ' (a WebView2 host object's proxy may be of type function)
+        s = s & "  const host = () => window.hostAppObject || null;" & vbLf
+        ' nothing is done with what the call returns: a member read on it (such as catch) can go to the host, and with
+        ' one the page's own host calls stopped being answered
+        s = s & "  const send = (o) => { try { host().AutomationView(JSON.stringify(o)); } catch (e) {} };" & vbLf
+        s = s & "  let last = '';" & vbLf
+        s = s & "  let addinsPid = 0;" & vbLf
+        s = s & "  const read = () => {" & vbLf
+        s = s & "    const outer = el('compilerStatusOuter').classList;" & vbLf
+        s = s & "    const state = outer.contains('servicesOK') ? 'operational' : outer.contains('servicesPARTIAL') ? 'limited' : 'unavailable';" & vbLf
+        s = s & "    const set = typeof licenceIsSet !== 'undefined' && !!licenceIsSet;" & vbLf
+        s = s & "    return {" & vbLf
+        s = s & "      services: { text: el('compilerStatus').innerText, tooltip: el('compilerStatusOuter').title, state }," & vbLf
+        s = s & "      licence: { set, edition: set ? el('compilerLicence').innerText : null }," & vbLf
+        s = s & "      filters: { hints: !el('statusHints').classList.contains('statusUnselected'), infos: !el('statusInfos').classList.contains('statusUnselected') }," & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const note = () => {" & vbLf
+        ' before the page has its proxy, the view waits for the next change (the page builds itself on with many)
+        s = s & "    if (!host()) return;" & vbLf
+        s = s & "    const view = read();" & vbLf
+        s = s & "    const text = JSON.stringify(view);" & vbLf
+        s = s & "    if (text !== last) { last = text; send({ view }); }" & vbLf
+        s = s & "    if (view.services.state !== 'operational' || typeof root === 'undefined' || !root || !root.compilerProcessId) return;" & vbLf
+        s = s & "    if (root.compilerProcessId === addinsPid) return;" & vbLf
+        s = s & "    const pid = (addinsPid = root.compilerProcessId);" & vbLf
+        s = s & "    try {" & vbLf
+        s = s & "      root.getAddinsList((list) => send({ addins: { pid, names: (Array.isArray(list) ? list : []).map((a) => String(a && a.name))," & vbLf
+        s = s & "        root: typeof commonFolderRootPath === 'string' ? commonFolderRootPath : '' } }));" & vbLf
+        s = s & "    } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const begin = () => {" & vbLf
+        s = s & "    const o = new MutationObserver(note);" & vbLf
+        s = s & "    for (const id of ['compilerStatusOuter', 'compilerLicenceOuter', 'statusHints', 'statusInfos']) {" & vbLf
+        s = s & "      o.observe(el(id), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'class'] });" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    note();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const all = () => ids.every((id) => el(id));" & vbLf
+        s = s & "  const watch = () => {" & vbLf
+        s = s & "    if (all()) return begin();" & vbLf
+        s = s & "    const w = new MutationObserver(() => { if (all()) { w.disconnect(); begin(); } });" & vbLf
+        s = s & "    w.observe(document.documentElement, { subtree: true, childList: true });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
 End Module

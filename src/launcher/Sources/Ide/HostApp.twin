@@ -593,6 +593,19 @@ Class HostApp
         Return Empty
     End Function
 
+    ' ---- H. tblaunch's own -----------------------------------------------------------------
+
+    ' Under --automation (contract 63): a line of PageHook.AutomationHookSource's, the page's badges, filters or add-ins,
+    ' given to the compiler model from the message loop (IdeAutomation.AutPageView). Not the page's: only the hook calls it.
+    Public Function AutomationView(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        Note "AutomationView", a, b, c, d, e
+        If IdeAutomation.AutActive() Then HostFiles.Later "automation-view", Text(a)
+        Return Empty
+    Failed:
+        Return Oops("AutomationView", Empty)
+    End Function
+
     ' ---- G. dead in the page ------------------------------------------------------------
 
     Public Function PostMessageToToolWindow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant

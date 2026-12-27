@@ -162,6 +162,8 @@ Class HostForm
             HostOpts.LogLine "page hook: the recent lists are the page's own (window.__tbRecents, window.__tbVb6Recents)"
         End If
         WebView.AddScriptToExecuteOnDocumentCreated FileDrop.HookSource()
+        ' --automation (contract 63): the badges, the filters and the add-ins the compiler model reports (PageHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.AutomationHookSource()
         ready = True
         ' a control client has the page loaded itself (load), once it has put its scripts in and subscribed
         If IdeControl.CtrActive() Then
@@ -374,6 +376,7 @@ Class HostForm
             Case "control-ready": IdeControl.CtrIdeReady
             Case "automation-ready": IdeAutomation.AutPageLoaded
             Case "automation-tree": IdeAutomation.AutTreeRead
+            Case "automation-view": IdeAutomation.AutPageView CStr(Arg)
             Case "automation-failed": IdeAutomation.AutFailed CStr(Arg)
             Case "title"
                 ' not Me.Caption: setting it on a maximized form makes the maximized size the one Restore goes back to

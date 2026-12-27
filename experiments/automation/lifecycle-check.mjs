@@ -33,9 +33,13 @@
 //   problems   (contract 63, plan/PLAN-compiler-model.md step 1) projects/problems-facts, packed by `tblaunch import`:
 //              hello lists problems.get and compiler.get and none of the names withheld; after the first compile,
 //              problems.get has the 12 rows plan/PLAN-pin-0.25.md's "Measured" found, in the panel's order (alpha.twin,
-//              Other.twin, Startup.twin, Zulu.twin, each file's rows as the compiler gave them), counts 7, 3, 1, 1, both
-//              filters shown, compile.ended's seq, and the same rows as compile.ended's; compiler.get as in compile;
-//              problems.setFilters unsupported
+//              Other.twin, Startup.twin, Zulu.twin, each file's rows as the compiler gave them), counts 7, 3, 1, 1, the
+//              filters as the page hook reports them and the rows following them, compile.ended's seq, and the same
+//              rows as compile.ended's; compiler.get as in compile; problems.setFilters unsupported
+//   compiler   (contract 63, step 2) the same project: the page's services badge (operational, its text, its tooltip's
+//              four lines) in compiler.get and compiler.services; the licence set with the badge's edition, in
+//              compiler.get and compiler.licence (a machine with a licence key; only the edition is printed); the
+//              add-ins by name, and addinsRoot the common folder's addins\win32
 // Exit 0 every check passed, 1 not, 2 a mistake in the command line.
 //
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
@@ -370,9 +374,12 @@ function logLines(log, from) {
   if (bad === from) return;
   let text = "";
   try { text = readFileSync(log, "utf8"); } catch { return; }
-  const keep = text.split(/\r?\n/).filter((l) => /automation:|compile settled|fs tree|relay: .*reply hold|compile not done/.test(l));
+  const keep = text.split(/\r?\n/).filter((l) => /automation:|compile settled|fs tree|relay: .*reply hold|compile not done|call (CreateCompilerInstance|StartCompiler|AutomationView)|compiler twinBASIC|error|exception|failed/i.test(l));
   console.log(`  log ${path.basename(path.dirname(log))}: ${keep.length} line(s)`);
-  for (const l of keep.slice(0, 60)) console.log(`  | ${l.trim()}`);
+  for (const l of keep.slice(0, 80)) console.log(`  | ${l.trim().slice(0, 300)}`);
+  const all = text.split(/\r?\n/).filter((l) => l.trim());
+  console.log(`  log's last ${Math.min(40, all.length)} line(s):`);
+  for (const l of all.slice(-40)) console.log(`  : ${l.trim().slice(0, 300)}`);
 }
 
 async function compile() {
@@ -467,7 +474,9 @@ const PROBLEM_ROWS = [
   ["Startup.twin", 8, 9, 1, "TB5079"], ["Startup.twin", 9, 9, 1, "TB5079"],
   ["Zulu.twin", 4, 15, 2, "TB0001"], ["Zulu.twin", 8, 13, 1, "TB5098"], ["Zulu.twin", 9, 9, 1, "TB5079"],
 ];
-const WITHHELD = ["problems.setFilters", "compiler.restart", "compiler.setTarget", "compiler.licence", "compiler.services"];
+const WITHHELD = ["problems.setFilters", "compiler.restart", "compiler.setTarget"];
+// the rows the panel shows under the filters: severity 4 hints, 3 infos
+const shownRows = (f) => PROBLEM_ROWS.filter((r) => (r[3] !== 4 || f?.hints) && (r[3] !== 3 || f?.infos));
 
 async function problems() {
   const from = bad;
@@ -497,15 +506,17 @@ async function problems() {
     const p = pg.result ?? {};
     const rows = p.rows ?? [];
     const got = rows.map((r) => [r.file.slice(r.file.lastIndexOf("/") + 1), r.line, r.column, r.severity, r.code]);
-    check("problems: the 12 rows in the panel's order", JSON.stringify(got) === JSON.stringify(PROBLEM_ROWS), got);
+    // the page shows every row until its first resync, and then what the project's saved state says: the rows follow
+    // whatever filters problems.get reports
+    check("problems: the filters are booleans", typeof p.filters?.hints === "boolean" && typeof p.filters?.infos === "boolean", p.filters);
+    check("problems: the rows the filters show, in the panel's order", JSON.stringify(got) === JSON.stringify(shownRows(p.filters)), { filters: p.filters, rows: got });
     check("problems: each row's file is the project's path", rows.every((r) => /^\/ProblemsFacts\/Sources\/[^/]+\.twin$/.test(r.file)), rows.map((r) => r.file));
-    check("problems: counts 7, 3, 1, 1", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
-    check("problems: both filters shown", p.filters?.hints === true && p.filters?.infos === true, p.filters);
+    check("problems: counts 7, 3, 1, 1, the filters aside", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
     check("problems: seq is compile.ended's, and a version", p.seq === ended.params?.seq && Number.isInteger(p.version), { seq: p.seq, ended: ended.params?.seq, version: p.version });
     const key = (r) => JSON.stringify([r.file, r.line, r.column, r.severity, r.code, r.message]);
     const a = rows.map(key).sort();
-    const b = (ended.params?.rows ?? []).map(key).sort();
-    check("problems: the same rows as compile.ended's", JSON.stringify(a) === JSON.stringify(b), { problems: a.length, ended: b.length });
+    const b = (ended.params?.rows ?? []).filter((r) => (r.severity !== 4 || p.filters?.hints) && (r.severity !== 3 || p.filters?.infos)).map(key).sort();
+    check("problems: the same rows as compile.ended's, under the filters", JSON.stringify(a) === JSON.stringify(b), { problems: a.length, ended: b.length });
     const cg = await c.request("compiler.get");
     const g = cg.result ?? {};
     check("problems: compiler.get idle, a pid, win32, lastCompile, a version", g.state === "idle" && Number.isInteger(g.pid) && g.arch === "win32" && g.lastCompile?.seq === ended.params?.seq && Number.isInteger(g.version), g);
@@ -522,7 +533,75 @@ async function problems() {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems };
+// projects/problems-facts packed by `tblaunch import` under the case's folder, and `ide --automation` on it with a log.
+async function startFacts(caseName) {
+  const dir = path.join(OUT, caseName);
+  const tree = path.join(dir, "ProblemsFacts");
+  cpSync(path.resolve("projects/problems-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "problems-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error(`tblaunch import exited ${imp.status}: ${(imp.stdout || "") + (imp.stderr || "")}`);
+  const log = path.join(dir, "ide.log");
+  return { ...(await start(caseName, [file, "--log", log])), log };
+}
+
+// compiler.get until test(it) holds, each wait a wait.change on its version (no polling), or the deadline
+async function compilerGetUntil(c, test, ms) {
+  const end = Date.now() + ms;
+  let g = (await c.request("compiler.get")).result ?? {};
+  while (!test(g) && Date.now() < end) {
+    const w = await c.request("wait.change", { view: "compiler.get", from: g.version, timeout: Math.max(1, end - Date.now()) }, ms + 5000);
+    if (!w.result?.changed) break;
+    g = (await c.request("compiler.get")).result ?? {};
+  }
+  return g;
+}
+
+async function compiler() {
+  const from = bad;
+  let s;
+  try {
+    s = await startFacts("compiler");
+  } catch (e) {
+    check("compiler: set up", false, e.message);
+    return;
+  }
+  const { run, name, log } = s;
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    const caps = hello.params?.capabilities ?? [];
+    check("compiler: hello lists compiler.services and compiler.licence", caps.includes("compiler.services") && caps.includes("compiler.licence"), caps.filter((n) => /^compiler\./.test(n)));
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended", "compiler.services", "compiler.licence"] });
+    await c.event("compile.ended", 60000);
+    // the licence comes 0.5 to 5 s after the first settle, the add-ins once the services read operational
+    const g = await compilerGetUntil(c, (g) => g.services?.state === "operational" && g.licence?.set && g.addinsRoot, 20000);
+    const sv = g.services ?? {};
+    const lines = String(sv.tooltip ?? "").split("\n");
+    check("compiler: services operational, the badge's text and its four lines", sv.state === "operational" && sv.text === "tB Services: OPERATIONAL" &&
+      lines.length === 4 && ["COMPILER", "FS", "LSP", "DEBUGGER"].every((n, i) => lines[i].startsWith(`${n}: `)), sv);
+    const sevs = c.lines.filter((l) => l.event === "compiler.services").map((l) => l.params);
+    check("compiler: compiler.services events, the last operational", sevs.length > 0 && sevs[sevs.length - 1].state === "operational" && sevs[sevs.length - 1].text === sv.text, sevs);
+    // on a machine with a licence key: only the edition is printed, never the key
+    check("compiler: the licence set, its edition the badge's", g.licence?.set === true && /EDITION$/.test(g.licence?.edition ?? ""), g.licence);
+    const lev = c.lines.filter((l) => l.event === "compiler.licence").map((l) => l.params);
+    check("compiler: compiler.licence says the same", lev.length > 0 && lev[lev.length - 1].set === true && lev[lev.length - 1].edition === g.licence?.edition, lev);
+    const ad = g.addins ?? [];
+    check("compiler: the add-ins by name, no file, loaded", Array.isArray(ad) && ad.every((a) => typeof a.name === "string" && a.file === "" && a.loaded === true && a.error === undefined), ad);
+    check("compiler: addinsRoot is the common folder's addins\\win32", /\\addins\\win32$/.test(g.addinsRoot ?? ""), g.addinsRoot);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("compiler: exit 0", code === 0, code);
+  } catch (e) {
+    check("compiler ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);

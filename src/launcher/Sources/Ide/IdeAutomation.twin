@@ -208,6 +208,13 @@ Module IdeAutomation
         HostForm.Quit endCode
     End Sub
 
+    ' A line of the page hook's (HostApp.AutomationView, contract 63), from the message loop: the badges, the filters or
+    ' the add-ins, for the compiler model.
+    Public Sub AutPageView(ByVal Line As String)
+        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+        backend.PageView Line
+    End Sub
+
     ' A view of the library's changed (contract 63: ProblemStore's rows), for its version and wait.change.
     Public Sub AutChanged(ByVal View As String)
         If server Is Nothing Or ending Then Exit Sub
@@ -553,13 +560,115 @@ Class IdeWebViewBackend
 
     ' ---- the compiler model (contract 63; plan/PLAN-compiler-model.md) ----------------------------
     ' The library serves problems.get and compiler.get from these, taking the pid, the compiling state and lastCompile
-    ' from the link. Step 1: the rows and counts from ProblemStore; the filters, services, licence and add-ins as 62 had
-    ' them, and the actions and the licence and services events withheld (IaWithheld).
+    ' from the link. The rows and counts come from ProblemStore; the services and licence badges, the filters and the
+    ' add-ins from the page hook (PageView); the actions are withheld (IaWithheld) until they are built.
+
+    ' What the page hook last reported (PageHook.AutomationHookSource): before its first line, services unavailable with
+    ' no text, no licence, both filters shown (the panel hides nothing before its first resync), no add-ins.
+    Private svText As String
+    Private svTooltip As String
+    Private svState As String = "unavailable"
+    Private licSet As Boolean
+    Private licEdition As String
+    Private showHints As Boolean = True
+    Private showInfos As Boolean = True
+    Private addinNames As New Collection
+    Private addinsFolder As String
+
+    ' A line of the page hook's: {view: {services, licence, filters}} or {addins: {pid, names, root}}. Each change raises
+    ' what the library makes of it: compiler.services, compiler.licence (each counting a change of compiler.get), and a
+    ' change of problems.get for the filters, of compiler.get for the add-ins.
+    Friend Sub PageView(ByVal Line As String)
+        Dim v As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(Line, v, problem) Then
+            HostOpts.LogLine "automation: the page hook's line did not parse (" & problem & ")"
+            Exit Sub
+        End If
+        If v.Kind <> iaObject Then Exit Sub
+        Dim live As Boolean = Not Server Is Nothing
+        If live Then live = Not Server.Ended
+        Dim view As IaValue = v.Member("view")
+        If Not view Is Nothing Then
+            Dim s As IaValue = view.Member("services")
+            If Not s Is Nothing Then
+                Dim t As String = StrOf(s, "text")
+                Dim tip As String = StrOf(s, "tooltip")
+                Dim st As String = StrOf(s, "state")
+                Select Case st
+                    Case "operational", "limited", "unavailable"
+                    Case Else
+                        st = "unavailable"
+                End Select
+                If t <> svText Or tip <> svTooltip Or st <> svState Then
+                    Dim stateOrText As Boolean = (t <> svText Or st <> svState)
+                    svText = t
+                    svTooltip = tip
+                    svState = st
+                    If live Then
+                        ' the event says state and text; a tooltip alone changes compiler.get only
+                        If stateOrText Then Server.Compiler.ServicesChanged st, t Else Server.Changed "compiler.get"
+                    End If
+                End If
+            End If
+            Dim l As IaValue = view.Member("licence")
+            If Not l Is Nothing Then
+                Dim ls As Boolean = BoolOf(l, "set")
+                Dim le As String = IIf(ls, StrOf(l, "edition"), "")
+                If ls <> licSet Or le <> licEdition Then
+                    licSet = ls
+                    licEdition = le
+                    HostOpts.LogLine "automation: the licence badge reads " & IIf(ls, le, "not set")
+                    If live Then Server.Compiler.LicenceChanged ls, le
+                End If
+            End If
+            Dim f As IaValue = view.Member("filters")
+            If Not f Is Nothing Then
+                Dim fh As Boolean = BoolOf(f, "hints")
+                Dim fi As Boolean = BoolOf(f, "infos")
+                If fh <> showHints Or fi <> showInfos Then
+                    showHints = fh
+                    showInfos = fi
+                    If live Then Server.Changed "problems.get"
+                End If
+            End If
+        End If
+        Dim ad As IaValue = v.Member("addins")
+        If Not ad Is Nothing Then
+            Set addinNames = New Collection
+            Dim names As IaValue = ad.Member("names")
+            If Not names Is Nothing Then
+                If names.Kind = iaArray Then
+                    Dim i As Long
+                    For i = 0 To names.Count - 1
+                        If names.ItemAt(i).Kind = iaString Then addinNames.Add names.ItemAt(i).StrValue
+                    Next
+                End If
+            End If
+            addinsFolder = StrOf(ad, "root")
+            HostOpts.LogLine "automation: the compiler reports " & CStr(addinNames.Count) & " add-in(s)"
+            If live Then Server.Changed "compiler.get"
+        End If
+    End Sub
+
+    Private Function StrOf(ByVal o As IaValue, ByVal name As String) As String
+        Dim m As IaValue = o.Member(name)
+        If m Is Nothing Then Return ""
+        If m.Kind <> iaString Then Return ""
+        Return m.StrValue
+    End Function
+
+    Private Function BoolOf(ByVal o As IaValue, ByVal name As String) As Boolean
+        Dim m As IaValue = o.Member(name)
+        If m Is Nothing Then Return False
+        If m.Kind <> iaBool Then Return False
+        Return m.BoolValue
+    End Function
 
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Dim n As Variant
-        For Each n In Array("problems.setFilters", "compiler.restart", "compiler.setTarget", "compiler.licence", "compiler.services")
+        For Each n In Array("problems.setFilters", "compiler.restart", "compiler.setTarget")
             a.AddItem IaJson.NewString(CStr(n))
         Next
         Return a
@@ -608,14 +717,14 @@ Class IdeWebViewBackend
         Return CLng(s.IntValue)
     End Function
 
-    ' Before the first resync the panel hides nothing (plan/PLAN-pin-0.25.md, "Measured"): until the page hook (step 2)
-    ' reports the panel, both are shown.
+    ' What the panel shows, as the page hook reads its counters (before the first resync the panel hides nothing:
+    ' plan/PLAN-pin-0.25.md, "Measured").
     Private Function IaCompilerModel_ShowsHints() As Boolean
-        Return True
+        Return showHints
     End Function
 
     Private Function IaCompilerModel_ShowsInfos() As Boolean
-        Return True
+        Return showInfos
     End Function
 
     ' Withheld until step 3 (problems.setFilters).
@@ -645,28 +754,42 @@ Class IdeWebViewBackend
         Return HostState.MainCompilerArch()
     End Function
 
-    ' 62's rule until the page hook (step 2): operational once the compiler's file tree has been read, limited before,
-    ' unavailable when down or in Safe Mode; no text and no tooltip.
+    ' The page's services badge (contract 63: in Safe Mode too, which says operational once its four connections are
+    ' open, where 62 said unavailable).
     Private Sub IaCompilerModel_Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
-        text = ""
-        tooltip = ""
-        Dim st As String = IaCompilerModel_CompilerState()
-        state = "unavailable"
-        If st = "idle" Or st = "compiling" Then state = IIf(HasTree, "operational", "limited")
+        text = svText
+        state = svState
+        tooltip = svTooltip
     End Sub
 
-    ' Not read until the page hook (step 2).
+    ' The page's licence badge: set once the page has validated a key, its text the edition.
     Private Function IaCompilerModel_LicenceSet(ByRef edition As String) As Boolean
-        edition = ""
-        Return False
+        edition = licEdition
+        Return licSet
     End Function
 
+    ' The add-ins root request 32 names, for the main compiler the page asked last: names alone, so no file, each
+    ' loaded, none with an error.
     Private Function IaCompilerModel_Addins() As Collection
-        Return New Collection
+        Dim out As New Collection
+        Dim n As Variant
+        Dim a As IaAddinInfo
+        For Each n In addinNames
+            Set a = New IaAddinInfo
+            a.Name = CStr(n)
+            a.Loaded = True
+            out.Add a
+        Next
+        Return out
     End Function
 
+    ' The page's common folder and addins\<arch> below it, where the compiler is told to load them from (root request
+    ' 31 names the folder; plan/PLAN-compiler-model.md, open point 1); "" before the hook has reported it.
     Private Function IaCompilerModel_AddinsRoot() As String
-        Return ""
+        If Len(addinsFolder) = 0 Then Return ""
+        Dim f As String = addinsFolder
+        If Right$(f, 1) <> "\" Then f = f & "\"
+        Return f & "addins\" & IaCompilerModel_CompilerArch()
     End Function
 
     ' Read only without a link: none then.
