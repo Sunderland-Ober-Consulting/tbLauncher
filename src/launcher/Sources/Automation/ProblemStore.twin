@@ -1,0 +1,124 @@
+' The Problems panel's rows for the compiler model (contract 63; plan/PLAN-compiler-model.md, "Where each part comes
+' from", 1), under ide --automation only: each file's latest textDocument/publishDiagnostics of the followed compiler,
+' as RelayEvents decodes it, in the panel's order.
+'
+'   PsMainStarted  from HostState.StartCompiler, for each main compiler, before its relay starts: a compiler that is not
+'                  a Safe Mode one empties the store, as the page's restartCompiler clears the panel; into Safe Mode the
+'                  page keeps the rows, and so does the store
+'   PsPublished    from RelayEvents.Published, for the followed compiler's publishes: the file's rows replaced, or the
+'                  file put in the panel's place for it
+'   PsRows         the rows as IaProblem, every severity, of the files the page has a node for (CompileDone.IsKnownFile,
+'                  asked at the read, since the tree can come after a publish), in the panel's order
+'
+' The panel's order (plan/PLAN-pin-0.25.md, "Measured for the compiler model"; CONTRACT.md 2.1, contracts 19 and 20):
+' files by lower-cased base name, compared by UTF-16 code units, a file whose name is held already going in before
+' it (the page's addSubNode), each file's diagnostics in the compiler's order. The library orders the files of one base
+' name by their full names (IaCompilerViews.Ordered). A row's file is the URI without "twinbasic:", as the link's
+' compile.ended rows are; its line and column count from 1, and its severity is the LSP's, which is the panel's.
+'
+' Each change calls IdeAutomation.AutChanged "problems.get". Everything runs on the form's loop. Public names start
+' with Ps (TB5134).
+Module ProblemStore
+
+    Private Const URI_HEAD As String = "twinbasic:"
+
+    Private psUri() As String
+    Private psDoc() As JsonValue
+    Private psCount As Long
+
+    ' A main compiler starts (HostState.StartCompiler).
+    Public Sub PsMainStarted(ByVal Pid As Long, ByVal Safe As Boolean)
+        If Not IdeAutomation.AutActive() Then Exit Sub
+        If Safe Or psCount = 0 Then Exit Sub
+        psCount = 0
+        Erase psUri
+        Erase psDoc
+        IdeAutomation.AutChanged "problems.get"
+    End Sub
+
+    ' A publish of the followed compiler's (RelayEvents.Published): Parms is its params object.
+    Public Sub PsPublished(ByVal Uri As String, ByVal Parms As JsonValue)
+        If Not IdeAutomation.AutActive() Then Exit Sub
+        Dim i As Long
+        For i = 0 To psCount - 1
+            If StrComp(psUri(i), Uri, vbBinaryCompare) = 0 Then
+                Set psDoc(i) = Parms
+                IdeAutomation.AutChanged "problems.get"
+                Exit Sub
+            End If
+        Next
+        ' the panel's place: after every file whose lower-cased base name sorts before this one's
+        Dim key As String = LCase$(ConsoleText.UriBaseName(Uri))
+        Dim at As Long = 0
+        Do While at < psCount
+            If Json.CompareUnits(key, LCase$(ConsoleText.UriBaseName(psUri(at)))) > 0 Then at += 1 Else Exit Do
+        Loop
+        If psCount = 0 Then
+            ReDim psUri(15)
+            ReDim psDoc(15)
+        ElseIf psCount > UBound(psUri) Then
+            ReDim Preserve psUri(psCount * 2 - 1)
+            ReDim Preserve psDoc(psCount * 2 - 1)
+        End If
+        For i = psCount To at + 1 Step -1
+            psUri(i) = psUri(i - 1)
+            Set psDoc(i) = psDoc(i - 1)
+        Next
+        psUri(at) = Uri
+        Set psDoc(at) = Parms
+        psCount += 1
+        IdeAutomation.AutChanged "problems.get"
+    End Sub
+
+    ' The rows, every severity, as IaProblem.
+    Public Function PsRows() As Collection
+        Dim out As New Collection
+        Dim i As Long
+        Dim j As Long
+        For i = 0 To psCount - 1
+            If CompileDone.IsKnownFile(psUri(i)) Then
+                Dim ds As JsonValue = psDoc(i).Find("diagnostics")
+                If Not ds Is Nothing Then
+                    If ds.Kind = jkArray Then
+                        For j = 0 To ds.Count - 1
+                            Dim p As IaProblem = Problem(ds.ItemAt(j), psUri(i))
+                            If Not p Is Nothing Then out.Add p
+                        Next
+                    End If
+                End If
+            End If
+        Next
+        Return out
+    End Function
+
+    ' One diagnostic, as the link's compile.ended rows read it (IaCompiler.twin, Problem): a severity left out or out of
+    ' range is an error, as LSP's client takes it.
+    Private Function Problem(ByVal D As JsonValue, ByVal Uri As String) As IaProblem
+        If D.Kind <> jkObject Then Return Nothing
+        Dim p As New IaProblem
+        p.Severity = 1
+        Dim v As JsonValue = D.Find("severity")
+        If Not v Is Nothing Then
+            If v.Kind = jkNumber And v.IsInteger Then
+                If v.IntValue >= 1 And v.IntValue <= 4 Then p.Severity = CLng(v.IntValue)
+            End If
+        End If
+        Set v = D.Find("code")
+        If Not v Is Nothing Then
+            If v.Kind = jkString Or v.Kind = jkNumber Then p.Code = v.StrValue
+        End If
+        Set v = D.Find("message")
+        If Not v Is Nothing Then
+            If v.Kind = jkString Then p.Message = v.StrValue
+        End If
+        ' a range left out is the file's start
+        Dim ln As Long = 1
+        Dim col As Long = 1
+        ConsoleText.LineAndColumn D, ln, col
+        p.Line = ln
+        p.Column = col
+        If LCase$(Left$(Uri, Len(URI_HEAD))) = URI_HEAD Then p.File = Mid$(Uri, Len(URI_HEAD) + 1) Else p.File = Uri
+        Return p
+    End Function
+
+End Module

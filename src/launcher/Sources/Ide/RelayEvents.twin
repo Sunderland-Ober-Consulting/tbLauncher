@@ -533,6 +533,8 @@ Module RelayEvents
         ' this was unread
         If trSettled Then KeepPublish Pid, u.StrValue, p
         CompileDone.NotePublished u.StrValue, p
+        ' the compiler model's rows (contract 63)
+        ProblemStore.PsPublished u.StrValue, p
         Check Pid
     End Sub
 

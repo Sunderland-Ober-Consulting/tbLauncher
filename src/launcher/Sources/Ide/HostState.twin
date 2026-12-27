@@ -191,6 +191,8 @@ Module HostState
             mainArch = IIf(Left$(stub, 15) = "twinBASIC_win64", "win64", "win32")
             mainSafe = NoCompile
             mainStarted = True
+            ' the compiler model's rows (contract 63): the page clears its panel now, except into Safe Mode
+            ProblemStore.PsMainStarted c.Pid, NoCompile
             If NoCompile Then
                 Dim crashed As Boolean = lastLostMs >= 0 And HostOpts.NowMs() - lastLostMs < LOST_MS
                 HostOpts.LogLine "  Safe Mode" & IIf(crashed, " after a compiler that ended by itself", ", with no compiler lost before it")

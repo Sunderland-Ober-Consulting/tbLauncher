@@ -30,6 +30,12 @@
 //              ready goes, before the page's reads of the project's files): test.responseHeld names it, with the id of a
 //              request the tap saw; test.releaseResponses releases 1, and the log says the relay held 1 message before
 //              the release and none after; the compile then settles (wait.idle for compiler)
+//   problems   (contract 63, plan/PLAN-compiler-model.md step 1) projects/problems-facts, packed by `tblaunch import`:
+//              hello lists problems.get and compiler.get and none of the names withheld; after the first compile,
+//              problems.get has the 12 rows plan/PLAN-pin-0.25.md's "Measured" found, in the panel's order (alpha.twin,
+//              Other.twin, Startup.twin, Zulu.twin, each file's rows as the compiler gave them), counts 7, 3, 1, 1, both
+//              filters shown, compile.ended's seq, and the same rows as compile.ended's; compiler.get as in compile;
+//              problems.setFilters unsupported
 // Exit 0 every check passed, 1 not, 2 a mistake in the command line.
 //
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
@@ -453,7 +459,70 @@ async function hold() {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold };
+// The rows of projects/problems-facts in the panel's order, as the facts measured them: [file, line, column, severity, code].
+const PROBLEM_ROWS = [
+  ["alpha.twin", 4, 15, 2, "TB0001"], ["alpha.twin", 8, 13, 1, "TB5098"],
+  ["Other.twin", 4, 15, 2, "TB0001"], ["Other.twin", 8, 13, 1, "TB5098"],
+  ["Startup.twin", 6, 13, 1, "TB0012"], ["Startup.twin", 7, 15, 4, "TB0003"], ["Startup.twin", 7, 15, 3, "TB0016"],
+  ["Startup.twin", 8, 9, 1, "TB5079"], ["Startup.twin", 9, 9, 1, "TB5079"],
+  ["Zulu.twin", 4, 15, 2, "TB0001"], ["Zulu.twin", 8, 13, 1, "TB5098"], ["Zulu.twin", 9, 9, 1, "TB5079"],
+];
+const WITHHELD = ["problems.setFilters", "compiler.restart", "compiler.setTarget", "compiler.licence", "compiler.services"];
+
+async function problems() {
+  const from = bad;
+  const dir = path.join(OUT, "problems");
+  const tree = path.join(dir, "ProblemsFacts");
+  cpSync(path.resolve("projects/problems-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "problems-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check("problems: tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start("problems", [file, "--log", log]);
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    const caps = hello.params?.capabilities ?? [];
+    check("problems: hello lists problems.get and compiler.get", caps.includes("problems.get") && caps.includes("compiler.get"), caps.filter((n) => /^(problems|compiler)\./.test(n)));
+    check("problems: hello lists none of the names withheld", WITHHELD.every((n) => !caps.includes(n)), WITHHELD.filter((n) => caps.includes(n)));
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended"] });
+    const ended = await c.event("compile.ended", 60000);
+    const idle = await c.request("wait.idle", { for: ["compiler"], timeout: 10000 });
+    check("problems: wait.idle for compiler holds", idle.result?.idle === true, idle);
+    const pg = await c.request("problems.get");
+    const p = pg.result ?? {};
+    const rows = p.rows ?? [];
+    const got = rows.map((r) => [r.file.slice(r.file.lastIndexOf("/") + 1), r.line, r.column, r.severity, r.code]);
+    check("problems: the 12 rows in the panel's order", JSON.stringify(got) === JSON.stringify(PROBLEM_ROWS), got);
+    check("problems: each row's file is the project's path", rows.every((r) => /^\/ProblemsFacts\/Sources\/[^/]+\.twin$/.test(r.file)), rows.map((r) => r.file));
+    check("problems: counts 7, 3, 1, 1", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
+    check("problems: both filters shown", p.filters?.hints === true && p.filters?.infos === true, p.filters);
+    check("problems: seq is compile.ended's, and a version", p.seq === ended.params?.seq && Number.isInteger(p.version), { seq: p.seq, ended: ended.params?.seq, version: p.version });
+    const key = (r) => JSON.stringify([r.file, r.line, r.column, r.severity, r.code, r.message]);
+    const a = rows.map(key).sort();
+    const b = (ended.params?.rows ?? []).map(key).sort();
+    check("problems: the same rows as compile.ended's", JSON.stringify(a) === JSON.stringify(b), { problems: a.length, ended: b.length });
+    const cg = await c.request("compiler.get");
+    const g = cg.result ?? {};
+    check("problems: compiler.get idle, a pid, win32, lastCompile, a version", g.state === "idle" && Number.isInteger(g.pid) && g.arch === "win32" && g.lastCompile?.seq === ended.params?.seq && Number.isInteger(g.version), g);
+    const sf = await c.request("problems.setFilters", { hints: false });
+    check("problems: problems.setFilters is unsupported", sf.error?.code === "unsupported", sf);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("problems: exit 0", code === 0, code);
+  } catch (e) {
+    check("problems ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);

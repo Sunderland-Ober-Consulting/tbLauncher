@@ -16,8 +16,9 @@
 '              the command line, the only line after hello (AutCommandLine, contract 60)
 '
 ' From contract 61 the compiler link (RelayFeed) is given to the server before it starts: the compile events, the tap and
-' wait.idle's compiler condition are the library's from the relay's traffic, and the backend serves compiler.get,
-' test.holdResponse and test.releaseResponses through it.
+' wait.idle's compiler condition are the library's from the relay's traffic, and the backend serves test.holdResponse
+' and test.releaseResponses through it. From contract 63 the backend is the library's IaCompilerModel too
+' (plan/PLAN-compiler-model.md): problems.get from ProblemStore, and compiler.get served by the library from the model.
 '
 ' Before tblaunch exits, every process still descended from it, the WebView2's, is ended and waited for (EndDescendants):
 ' SPEC.md section 1 (0.14.0) has nothing the IDE started run or hold a file in the profile once its exit code is out.
@@ -205,6 +206,13 @@ Module IdeAutomation
     ' The timer BackendEnded set.
     Public Sub AutEndNow()
         HostForm.Quit endCode
+    End Sub
+
+    ' A view of the library's changed (contract 63: ProblemStore's rows), for its version and wait.change.
+    Public Sub AutChanged(ByVal View As String)
+        If server Is Nothing Or ending Then Exit Sub
+        If server.Ended Then Exit Sub
+        server.Changed View
     End Sub
 
     ' ---- the host's calls ---------------------------------------------------------------------
@@ -477,6 +485,8 @@ End Module
 ' serves the rest of the lifecycle itself.
 Class IdeWebViewBackend
     Implements IaIdeBackend
+    Implements IaCompilerModel
+    Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
 
@@ -526,49 +536,151 @@ Class IdeWebViewBackend
     End Function
 
     ' The registry's (not registry.addins: the compiler reads the real registry), and the compiler link's (contract 61):
-    ' compiler.get and the response holds. The server adds its own, and the link's: the tap's, and from tbIDEAutomation
-    ' 0.20.0 (contract 62) compile.started and compile.ended.
+    ' the response holds. The server adds its own, and the link's: the tap's, and from tbIDEAutomation 0.20.0 (contract
+    ' 62) compile.started and compile.ended; and from contract 63 the compiler model's (IaCompilerViews), less those
+    ' withheld.
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
         If Not RelayFeed.FeedLink() Is Nothing Then
             Dim own As Variant
-            For Each own In Array("compiler.get", "test.holdResponse", "test.releaseResponses", "test.responseHeld")
+            For Each own In Array("test.holdResponse", "test.releaseResponses", "test.responseHeld")
                 a.AddItem IaJson.NewString(CStr(own))
             Next
         End If
         Return a
     End Function
 
-    ' compiler.get (contract 61): the page's main compiler as tblaunch started it, and the link's lastCompile. state is
-    ' starting before the first main compiler, down when the page ended the last one or it is not running, safeMode for a
-    ' Safe Mode one, compiling while a round of the link's is in flight, else idle. services says operational once the
-    ' compiler's file tree has been read, limited before, unavailable when down or in Safe Mode; licence, addins and
-    ' addinsRoot are not read yet, and are their empty values.
-    Private Sub CompilerGet(ByVal c As IaCall, ByVal link As IaCompilerLink)
-        Dim pid As Long = HostState.MainCompilerPid()
-        Dim st As String = CompilerState(link)
-        Dim r As IaValue = IaJson.NewObject()
-        r.SetMember "state", IaJson.NewString(st)
-        If pid <> 0 Then r.SetMember "pid", IaJson.NewInt(pid) Else r.SetMember "pid", IaJson.NewNull()
-        If Len(HostState.MainCompilerArch()) > 0 Then r.SetMember "arch", IaJson.NewString(HostState.MainCompilerArch()) Else r.SetMember "arch", IaJson.NewNull()
-        Dim sv As IaValue = IaJson.NewObject()
-        sv.SetMember "text", IaJson.NewString("")
-        Dim svState As String = "unavailable"
-        If st = "idle" Or st = "compiling" Then svState = IIf(HasTree, "operational", "limited")
-        sv.SetMember "state", IaJson.NewString(svState)
-        sv.SetMember "tooltip", IaJson.NewString("")
-        r.SetMember "services", sv
-        Dim lic As IaValue = IaJson.NewObject()
-        lic.SetMember "set", IaJson.NewBool(False)
-        lic.SetMember "edition", IaJson.NewNull()
-        r.SetMember "licence", lic
+    ' ---- the compiler model (contract 63; plan/PLAN-compiler-model.md) ----------------------------
+    ' The library serves problems.get and compiler.get from these, taking the pid, the compiling state and lastCompile
+    ' from the link. Step 1: the rows and counts from ProblemStore; the filters, services, licence and add-ins as 62 had
+    ' them, and the actions and the licence and services events withheld (IaWithheld).
+
+    Private Function IaWithheld_Withheld() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim n As Variant
+        For Each n In Array("problems.setFilters", "compiler.restart", "compiler.setTarget", "compiler.licence", "compiler.services")
+            a.AddItem IaJson.NewString(CStr(n))
+        Next
+        Return a
+    End Function
+
+    ' The rows the panel shows: every severity but those its filters hide.
+    Private Function IaCompilerModel_Problems() As Collection
+        Dim out As New Collection
+        Dim p As IaProblem
+        For Each p In ProblemStore.PsRows()
+            Select Case p.Severity
+                Case 3
+                    If IaCompilerModel_ShowsInfos() Then out.Add p
+                Case 4
+                    If IaCompilerModel_ShowsHints() Then out.Add p
+                Case Else
+                    out.Add p
+            End Select
+        Next
+        Return out
+    End Function
+
+    ' The panel's counters: every row, the filters aside.
+    Private Function IaCompilerModel_ProblemCounts() As IaProblemCounts
+        Dim c As New IaProblemCounts
+        Dim p As IaProblem
+        For Each p In ProblemStore.PsRows()
+            Select Case p.Severity
+                Case 1: c.Errors += 1
+                Case 2: c.Warnings += 1
+                Case 3: c.Infos += 1
+                Case 4: c.Hints += 1
+            End Select
+        Next
+        Return c
+    End Function
+
+    ' The seq of the link's latest compile.ended, 0 before any.
+    Private Function IaCompilerModel_ProblemsSeq() As Long
+        Dim link As IaCompilerLink = RelayFeed.FeedLink()
+        If link Is Nothing Then Return 0
         Dim lc As IaValue = link.LastCompile()
-        If lc Is Nothing Then r.SetMember "lastCompile", IaJson.NewNull() Else r.SetMember "lastCompile", lc
-        r.SetMember "addins", IaJson.NewArray()
-        r.SetMember "addinsRoot", IaJson.NewString("")
-        r.SetMember "version", IaJson.NewInt(Server.Version("compiler.get"))
-        c.Respond r
+        If lc Is Nothing Then Return 0
+        Dim s As IaValue = lc.Member("seq")
+        If s Is Nothing Then Return 0
+        Return CLng(s.IntValue)
+    End Function
+
+    ' Before the first resync the panel hides nothing (plan/PLAN-pin-0.25.md, "Measured"): until the page hook (step 2)
+    ' reports the panel, both are shown.
+    Private Function IaCompilerModel_ShowsHints() As Boolean
+        Return True
+    End Function
+
+    Private Function IaCompilerModel_ShowsInfos() As Boolean
+        Return True
+    End Function
+
+    ' Withheld until step 3 (problems.setFilters).
+    Private Sub IaCompilerModel_SetProblemFilters(ByVal hints As Boolean, ByVal infos As Boolean)
+    End Sub
+
+    ' starting before the first main compiler, down when the page ended the last one or it is not running, safeMode for a
+    ' Safe Mode one, else idle or compiling, which the link tells apart.
+    Private Function IaCompilerModel_CompilerState() As String
+        Dim link As IaCompilerLink = RelayFeed.FeedLink()
+        If Not link Is Nothing Then Return CompilerState(link)
+        If Not HostState.MainCompilerStarted() Then Return "starting"
+        Dim pid As Long = HostState.MainCompilerPid()
+        If pid = 0 Then Return "down"
+        If Not HostState.CompilerRunning(pid) Then Return "down"
+        If HostState.MainCompilerSafe() Then Return "safeMode"
+        Return "idle"
+    End Function
+
+    Private Function IaCompilerModel_CompilerPid() As Long
+        Return HostState.MainCompilerPid()
+    End Function
+
+    ' The page asks for a win32 compiler first (hello's arch), so that is the arch before any.
+    Private Function IaCompilerModel_CompilerArch() As String
+        If Len(HostState.MainCompilerArch()) = 0 Then Return "win32"
+        Return HostState.MainCompilerArch()
+    End Function
+
+    ' 62's rule until the page hook (step 2): operational once the compiler's file tree has been read, limited before,
+    ' unavailable when down or in Safe Mode; no text and no tooltip.
+    Private Sub IaCompilerModel_Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
+        text = ""
+        tooltip = ""
+        Dim st As String = IaCompilerModel_CompilerState()
+        state = "unavailable"
+        If st = "idle" Or st = "compiling" Then state = IIf(HasTree, "operational", "limited")
+    End Sub
+
+    ' Not read until the page hook (step 2).
+    Private Function IaCompilerModel_LicenceSet(ByRef edition As String) As Boolean
+        edition = ""
+        Return False
+    End Function
+
+    Private Function IaCompilerModel_Addins() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaCompilerModel_AddinsRoot() As String
+        Return ""
+    End Function
+
+    ' Read only without a link: none then.
+    Private Function IaCompilerModel_LastCompile() As IaValue
+        Return Nothing
+    End Function
+
+    ' Withheld until step 3.
+    Private Sub IaCompilerModel_RestartCompiler(ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "this IDE does not serve compiler.restart yet"
+    End Sub
+
+    Private Sub IaCompilerModel_SetTarget(ByVal target As String, ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "this IDE does not serve compiler.setTarget yet"
     End Sub
 
     Private Function CompilerState(ByVal link As IaCompilerLink) As String
@@ -666,9 +778,6 @@ Class IdeWebViewBackend
         Dim link As IaCompilerLink = RelayFeed.FeedLink()
         If Not link Is Nothing Then
             Select Case c.Method
-                Case "compiler.get"
-                    CompilerGet c, link
-                    Exit Sub
                 Case "test.holdResponse"
                     HoldResponse c, link
                     Exit Sub
