@@ -34,6 +34,22 @@ counts `..` out of the checkout. `requireDocs()` refuses a place that is not the
 - **The screenshot rules are the documentation repository's** (the owner: "the rules must be the same for tbdocs'
   shooter"): its noise rule and its capture loop.
 
+## Moving here
+
+**Nothing is vendored** (the owner, 2026-12-27). tbdocs is to move from its own scripts to tblaunch; once tblaunch is ready
+for it, what tblaunch takes from the documentation repository moves into this repository, and tbdocs takes tbLauncher as a
+submodule. **The broker belongs in PicoLanes**, a move the owner coordinates. What tblaunch's build takes from there today
+(the documentation repository at `3cbefcba`):
+- **tblaunch's sources** (`src/launcher/tBLaunch.json`): `scripts/impexp/src/Sources/` (11 files), `scripts/broker/src/Sources/`
+  (9), and `scripts/lib/`'s `shot-caption.mjs`, `shot-change.mjs`, `shot-settle.mjs` and `png-decode.mjs`.
+- **`build.mjs` and `phase2/lib.mjs`**, by `docsImport`: `scripts/lib/`'s `tb-ide.mjs` (the private desktop, through
+  `tb_windows.py`, which needs Python), `tb-ide-copy.mjs`, `tb-install.mjs` and `tb-project.mjs`, and what they import:
+  `scripts/impexp.mjs`, `lib/cli.mjs`, `lib/repo-paths.mjs`, and `scripts/lib/`'s `harness-settings.mjs` (which reads the
+  repository's `test/harness.json`), `tb-broker.mjs`, `tb-cdp.mjs`, `tb-click.mjs`, `tb-defaults.mjs`, `tb-ide-console.mjs`,
+  `tb-input.mjs`, `tb-timings.mjs`, `tb-wait-record.mjs` and `tb-wire.mjs`.
+- The test scripts load more of `scripts/lib/` ("What tblaunch takes from it", above).
+The documentation repository is MIT-licensed ("Copyright (c) 2022 twinbasic"): its notice goes with whatever moves.
+
 ## What it takes from tblaunch
 
 - Its tools load tblaunch's installed `tblaunch64.exe` with `tools/tb-control.mjs`, a client of the control channel: tell the

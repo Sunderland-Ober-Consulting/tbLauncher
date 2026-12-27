@@ -78,9 +78,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `.claude/`), with Lanes (PicoLanes) as the submodule `modules/PicoLanes` ([topics/Lanes.md](topics/Lanes.md)). With the documentation
   repository found through `tools/docs-root.mjs`: in its `.claude/`, `landing` passed 28 of 28; outside it, `serve` passed
   44 of 44 and `landing` 29 of 29, now that it builds `handshake`'s stand-in itself.
-- **tblaunch does not build from this repository alone yet:** `src/launcher/tBLaunch.json` takes the sources of `impexp`
-  and `broker` from the twinBASIC documentation repository, found as every script here finds it
-  ([topics/Docs-Repo.md](topics/Docs-Repo.md), "Where it is").
+- **tblaunch does not build from this repository alone, and is not to be vendored** (the owner, 2026-12-27):
+  `src/launcher/tBLaunch.json` takes `impexp`, `broker` and the screenshot modules from the twinBASIC documentation
+  repository, and `build.mjs` loads its Node launcher modules too ([topics/Docs-Repo.md](topics/Docs-Repo.md), "Where it
+  is" and "Moving here").
 
 ## Where things live
 
@@ -172,8 +173,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
      `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
      and probes drive the IDE over the protocol or are retired. Until then every other `ide --control` job and probe
      stays, and so does `tools/tb-control.mjs`'s `--control` client.
-3. **Make tblaunch build from this repository alone:** `impexp` and `broker` from the documentation repository
-   ([topics/Docs-Repo.md](topics/Docs-Repo.md)), and `Resources/RUNNER`'s shared screenshot modules.
+3. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
+   then takes tbLauncher as a submodule; until then nothing is vendored. The broker goes to PicoLanes, which the owner
+   coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here".
 4. Open from the private repository's notes, each in its topic: the pipe's cost to the page and the relay's
    forwarding thread, deferred to 2027 ([topics/Protocol.md](topics/Protocol.md)); `tblaunch decode` reading a capture's
    request 30 in its pre-1045 layout, a contract change ([topics/Protocol.md](topics/Protocol.md)).
