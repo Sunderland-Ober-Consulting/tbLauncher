@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 63.0, contract 63**, installed in `out/launcher/` from `4130007` (2026-12-27; tagged `63.0`, as every version
-  from 57.1 is), with tbIDEAutomation 0.25.0 (`5bc6c1d`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 64.0, contract 64**, installed in `out/launcher/` from `19044d8` (2026-12-28; tagged `64.0`, as every version
+  from 57.1 is), with tbIDEAutomation 0.31.0 (`0703375`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -83,6 +83,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   19 of 19 (`20261227-221418-79648-5fea`), `crash` and `crash-load` reaching Safe Mode at the third kill; conformance 88
   tests, 38 passed, 50 skipped, none failed. Installed by `jobs/install.job.json` (`20261227-221916-92612-2d6c`). Left:
   what `restarts` counts (open point 2), to be put to the library's session.
+- **Contract 64 is tbIDEAutomation pinned at 0.31.0, installed as 64.0** (NOTES.md, "Contract 64"; CONTRACT.md's
+  Version 64). The library's six new sources are compiled in, and none of their models is implemented. From 0.29.0 the
+  library serves `test.holdResponse` and `test.releaseResponses` itself, so the backend's handlers went. `hello` lists the
+  same names. On 64.0 `jobs/automation.job.json` passed 19 of 19 (`20261228-000154-31216-8544`), conformance 124 tests,
+  42 passed, 82 skipped, none failed; `relay-hold` 3 of 3. Installed by `jobs/install.job.json`
+  (`20261228-001717-58884-6aa1`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
