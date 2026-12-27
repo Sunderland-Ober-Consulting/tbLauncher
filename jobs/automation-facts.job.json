@@ -1,0 +1,49 @@
+{
+  "project": "tbLauncher",
+  "job": "automation-facts",
+  "version": "0.11",
+  "params": {
+    "beta": "1064",
+    "out": "out/automation-facts",
+    "restarts": "5",
+    "crashes": "6"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1",
+    "LR_WV_OUT": "{root}\\..\\{out}"
+  },
+  "logs": "../out/drover/automation-facts",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"problems-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","problems-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"problems-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","problems-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"status-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","status-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"restart-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","restart-32","{jobdir}\\build\\launcher\\tblaunch.exe","--rounds","{restarts}"]},
+    {"name":"restart-load","plain":true,"cwd":"..","uses":["tbbroker"],"holds":["system-load"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","restart-load","{jobdir}\\build\\launcher\\tblaunch.exe","--rounds","{restarts}"]},
+    {"name":"target-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","target-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"crash-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/automation-facts/facts.mjs","crash-32","{jobdir}\\build\\launcher\\tblaunch.exe","--rounds","{crashes}"]}
+  ]
+}

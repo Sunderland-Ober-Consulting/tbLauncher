@@ -48,12 +48,8 @@ Read from `git diff 0.17.0 0.25.0` in the library, at `src/tbIDEAutomation/`. 0.
 
 - **IaCompilerModel.** The relay sees every `textDocument/publishDiagnostics`, and the link's rounds already end on
   them (PROTOCOL-verified.md section 7: one per source file, with per-file counts). `HostState` knows the main
-  compiler's pid, its arch and Safe Mode. What is not known yet, each to be measured before step 2 is built:
-  - the order of the Problems panel's rows;
-  - where the panel keeps its hints and infos filters (the page, or a setting `IdeSettings` sees);
-  - where the licence's edition, the services badge's text and tooltip, and the add-ins can be read;
-  - how a restart and a change of target can be asked for. The page restarts the compiler itself (`main.js`,
-    `autoRestartHistory`), and a compiler tblaunch ends counts toward Safe Mode.
+  compiler's pid, its arch and Safe Mode. Four things were not known; `jobs/automation-facts.job.json` measured them
+  (below, "Measured for the compiler model").
 - **IaProjectModel.** `project.get`, `project.files` and `project.readFile` could be read from the relay's fs traffic
   (`DownloadFolderStructure`, `ReadFileContent`) and root `LoadProject`'s reply. Open, close, save, import, export and
   the explorer need the page intercepted (WIP.md, Next 2: "`io` beyond the file tree").
@@ -68,6 +64,66 @@ Read from `git diff 0.17.0 0.25.0` in the library, at `src/tbIDEAutomation/`. 0.
   the program's start and end, which tblaunch sees as a child of the compiler.
 - **IaConsoleModel.** The debugger channel's `output` and `clearDebugConsole` events are the console's lines and
   clears, all in the relay. `console.execute`, the timestamps toggle and the input box are the page's.
+
+## Measured for the compiler model
+
+`jobs/automation-facts.job.json` (0.11, BETA 1064, tblaunch built from 62.0's sources): every unit passed in
+`20261227-200429-19548-09b8`, and `problems-32` and `status-32` again in `20261227-201723-84912-5ea1`, with the panel's
+hide flags, the add-ins and the licence push added (the first run's add-ins call lacked `awaitPromise`). The scripts are
+`experiments/automation-facts/facts.mjs` and `facts.js`; the project is `projects/problems-facts` (diag-load's three
+files and `alpha.twin` and `Zulu.twin`, 12 problems in 4 files). Where a fact names the page's code it is BETA 1064's
+`ide/main.js`, by member name.
+
+- **The rows' order** is `compile`'s (CONTRACT.md 2.1, contract 20): files by lower-cased base name (`alpha.twin`,
+  `Other.twin`, `Startup.twin`, `Zulu.twin`, where code units would put `alpha` last), each file's rows in the compiler's
+  order (at one position, `Startup.twin`'s hint TB0003 before its info TB0016). The panel's severities are the LSP's, as
+  `IaProblem`'s are: 1 error, 2 warning, 3 info, 4 hint. The four counters (`statusErrorsDiv` and the others) count every
+  problem whatever the filters (7, 3, 1, 1 in all seven filter states), as `IaProblemCounts` says, and agree with the
+  relay's `settled` (12 problems, 4 files). The rows survive `tbCompiler_Restart`.
+- **The filters** are the page's global `problemsPanelOptions` (`showErrors`, `showWarnings`, `showHints`, `showInfos`;
+  hints and infos off by default). The commands `tbProblems_TurnShowHintsOn`/`Off` and `tbProblems_TurnShowInfosOn`/`Off`
+  (and `Toggle`) set it and call `resyncProblemsPanelOptions`, which sets the panel's `hideGroup1` to `hideGroup4`
+  (`showHints` hides severity 4, `showInfos` severity 3) and the counters' `statusUnselected` class. **Until the first
+  resync the panel hides nothing**: right after the first settle all four severities were shown while the options said
+  hints and infos off. So `ShowsHints` and `ShowsInfos` read the panel's flags, not the options. The options are saved in
+  the project's meta state (`saveProjectMetaState`, every 5 s, member `problemsPanelOptions`), which reaches tblaunch as
+  `SaveProjectMetaState` and `IdeSettings`' `ProjectState`, and `restoreProjectState` applies them when a project
+  loads. The meta state loads some time after the first settle: in the first run it had not (`projectMetaStateLoaded`
+  false, nothing saved), in the second it had and held the four flags. A restart keeps the filters.
+- **The licence** is the badge `compilerLicence`: "tB Licence: NOT READY" until the compiler's push 250
+  (`KeyValidationResult`, PROTOCOL-client.md: `i32` result, then the key), then "ULTIMATE EDITION" and the like, with the
+  page's `licenceIsSet` and `g_LicenceKeyResult` (result 2 here). The push came 0.5 to 5 s after the first settle. A
+  compiler ended before it sends it never does: restarted every 1.5 s, the badge stayed NOT READY for 9.7 s. A restart
+  does not reset the badge. So `LicenceSet` and `LicenceChanged` come best from push 250 in the relay, its result decoded
+  and the key never logged; without a key the page sets COMMUNITY only on a debugger path.
+- **The services badge** is `compilerStatus` ("tB Services: OPERATIONAL", "LIMITED" or "UNAVAILABLE", the page's
+  localized `{%GeneralStatus...}`), classed `servicesOK`, `servicesPARTIAL` or neither, with the tooltip
+  `compilerStatusOuter.title`: four lines `COMPILER`, `FS`, `LSP`, `DEBUGGER`, each "OPERATIONAL", "Not initialized",
+  "Connecting", "Disconnecting", "Disconnected" or "Error occured" (`connectionStateChanged`, `getConnectionState`). At
+  the start it goes UNAVAILABLE, LIMITED as each connection opens, then OPERATIONAL with all four, and through a restart
+  LIMITED, UNAVAILABLE, LIMITED, OPERATIONAL again. **A Safe Mode compiler's badge is OPERATIONAL** once its four
+  connections are open, where tblaunch's `Services` answers unavailable in Safe Mode today: step 2 takes the page's word.
+- **The add-ins** are root request 32 (`AddinsStateList`, `root.getAddinsList`): `[{name}]` and nothing more, five names
+  here (ICO Editor, Hex Editor, GlobalSearchAddIn AddIn, Diff Compare, Data Explorer). The folder is the page's
+  `commonFolderRootPath` (the private `%APPDATA%\twinBASIC\` under the runner) and `addins\<arch>` below it, which root
+  request 31 sends. Nothing gives an add-in's file or why one did not load: `IaAddinInfo`'s `File` stays empty, each
+  listed add-in is `Loaded`, and none has an error.
+- **A restart** is the command `tbCompiler_Restart` (`restartCompilerSafely`): the page ends the compiler (the relay's
+  `compilerEnded` "the page ends it"), empties `autoRestartHistory`, and starts a new one; the events are
+  `compilerEnded`, `compiler`, `done`, `settled`, 1.4 to 1.7 s from the command to the settle (to 2.7 s under
+  `system-load`). Five in a row, 8 s in all, gave no Safe Mode, with and without load. `RestartCompiler` completes on the
+  new compiler's first `settled`.
+- **A change of target** is the command `tbBuild_SwitchToWin64` or `tbBuild_SwitchToWin32`, or the toolbar's list
+  (`buildConfigSelector`'s value and a `change` event, `tb.ide.setTarget`); each gives the same events as a restart, with
+  the other arch's stub (`twinBASIC_win64_noDEP`), 1.4 to 1.7 s to the settle. `nocompile` gives `compilerEnded`,
+  `safeMode` (crashed false) and the Safe Mode compiler's `compiler`, in 361 ms and with no settle; from `nocompile`
+  back to win32 settles as any change does. `SetTarget "nocompile"` completes on the `compiler` event after `safeMode`.
+- **A crash** (the compiler ended from outside, by its pid): `compilerEnded` "its last connection closed, and it has
+  exited" 0.6 s later, then the page's own restart (`compiler`, `done`, `settled`, 1.8 to 2 s from the kill).
+  `autoRestartHistory` holds one entry from the page's first connection and gains one each crash; at four within 60 s
+  the page goes to Safe Mode, so here at the third crash: the relay's `safeMode` (crashed true) came before the dead
+  compiler's `compilerEnded`, and the page then asked to end that dead pid. After Safe Mode the history is empty. These
+  are the events step 2 raises as `compiler.crashed`, `compiler.restarted` and `compiler.safeMode`.
 
 ## Two things asked of the library, both answered in 0.25.0
 
@@ -127,20 +183,23 @@ How it is checked, from job files only:
 
 ### Step 2: the compiler model (a contract of its own)
 
-Built only after the facts above are measured (a `jobs/automation-facts.job.json` on the private desktop, as
-`ide-tree-facts` was). The step:
+Its facts are measured ("Measured for the compiler model", above). The step:
 
 - `IdeWebViewBackend` implements `IaCompilerModel`. Its `CompilerGet` goes, because the library serves
   `compiler.get` from the model and takes the pid, the compiling state and lastCompile from the link.
-  - `Services` keeps today's rule: operational once the file tree is read, limited before, unavailable when down or
-    in Safe Mode.
-  - The rows and counts come from a store that `RelayFeed` fills from `publishDiagnostics`, counted from the latest
-    `compilationStarted` as the link's rounds are.
-  - The backend calls `IaServer.Changed "problems.get"` when the rows change.
+  - `Services` takes the page's badge: its text, its state from the classes, and its tooltip. That changes today's
+    rule, which answers unavailable in Safe Mode, where the page says operational.
+  - The rows and counts come from a store that `RelayFeed` fills from `publishDiagnostics`, each file's latest publish
+    as `compile`'s rows are (contract 19), in `compile`'s order. The filters are read from the panel's hide flags and
+    set through the `tbProblems_TurnShow*` commands.
+  - The licence comes from push 250 in the relay, the key never logged; the add-ins from root request 32's answer, as
+    names alone.
+  - The backend calls `IaServer.Changed "problems.get"` when the rows or the filters change.
 - `compiler.crashed`, `compiler.restarted` and `compiler.safeMode` are raised from what `HostState` and the relay
   already see (a main compiler ended by itself, started, Safe Mode), and listed by the backend.
-- `compiler.restart` and `compiler.setTarget` are built if the facts show a way. If not, the backend implements
-  `IaWithheld` and withholds them, and so does every later step for what it cannot serve yet.
+- `compiler.restart` is `tbCompiler_Restart`, and `compiler.setTarget` the toolbar's list, each completed on the new
+  compiler's first `settled` (for `nocompile`, its `compiler` event). Whatever a step cannot serve yet, the backend
+  withholds through `IaWithheld`.
 
 How it is checked: new cases in `lifecycle-check.mjs` (problems against a project with known errors, from
 `projects/`, and the crash and Safe Mode events), compared with the wire as `webview-ide`'s `s4b` units were. The

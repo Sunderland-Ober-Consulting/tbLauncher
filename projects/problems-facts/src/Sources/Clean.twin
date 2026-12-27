@@ -1,0 +1,8 @@
+' Probe capture: no diagnostics in this file.
+Module Clean
+
+    Public Function Twice(ByVal n As Long) As Long
+        Return n * 2
+    End Function
+
+End Module
