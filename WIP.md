@@ -68,8 +68,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `jobs/automation.job.json` passed 13 of 13 (`20261227-193836-68916-9103`), conformance 88 tests with 38 passed (the same
   38 as on 61.0), 50 skipped and none failed; `relay-hold` 3 of 3. The library answered tblaunch's two asks in 0.25.0:
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
-  (`experiments/automation/conformance.mjs`). The next step is the compiler model, after its facts are measured
-  (plan/PLAN-pin-0.25.md, step 2).
+  (`experiments/automation/conformance.mjs`). The next step is the compiler model (plan/PLAN-pin-0.25.md, step 2),
+  whose facts `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`;
+  the plan's "Measured for the compiler model"). tbIDEAutomation 0.26.0 is tagged (options, keymap and theme); its
+  suite against 62.0 is 38 passed and none failed on both arches, as ours.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
