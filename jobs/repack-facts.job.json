@@ -1,0 +1,15 @@
+{
+  "project": "tbLauncher",
+  "job": "repack-facts",
+  "version": "0.26",
+  "params": { "commit": "HEAD" },
+  "env": { "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/repack-facts",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "repack", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["python", "experiments/repack/repack-check.py", "{commit}", "{jobdir}\\build\\launcher\\tblaunch.twinproj", "{jobdir}\\repack"] }
+  ]
+}

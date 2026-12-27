@@ -52,3 +52,16 @@
   `tblaunch-<version>.twinproj` and `tblaunch64-<version>.twinproj`. It is not stripped: the repository is public, so
   the release carries the sources' comments and notes as they are (the owner, 2026-12-26; before, a comment-stripped
   pack with a banner). It is checked to compile on win32 and win64 before the owner publishes it.
+- **What a build packs is a function of the commit** (the owner, 2026-12-27, for releases built in CI from a tag, going
+  forward only). A clean tree differs from its commit in line endings alone, file by file (a checkout writes CR LF, a
+  tool may write LF), and the 63.0 install's project carried them: `CONTRACT.md` and `NOTES.md` LF, the rest CR LF. So
+  `build.mjs` gives every staged text file CR LF (`tools/stage-eol.mjs`: text is no NUL byte and valid UTF-8; every LF
+  not after a CR becomes CR LF). `jobs/repack-facts.job.json` checks it: `experiments/repack/repack-check.py` reads only
+  blobs (the commit's, the gitlink's, the docs commit's), stages as `build.mjs` does, packs with the docs repository's
+  `impexp.py`, and gets the build's `tblaunch.twinproj` byte for byte (`20261227-224305-44712-ef0c`). `impexp.py` packs
+  what the docs repository's JavaScript impexp packs, and packs it the same each time.
+- **Not done yet for a CI release:** the docs repository's remote and commit committed with the sources (only the
+  install reads them, off the local checkout; the commit must be on the remote it names, `origin`, KubaO/twinBASIC-docs,
+  for 63.0); the install refusing an included docs file with uncommitted changes, which no CI build could reproduce;
+  the Python tool and the workflow. tblaunch's own `Pack.twin`, which packs a folder with a `tBLaunch.json`, does not
+  apply the rule.

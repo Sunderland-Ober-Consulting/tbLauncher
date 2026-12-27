@@ -7,7 +7,8 @@
 // the files its tBLaunch.json names, for a build of a changed copy). For each variant of it the
 // tree is copied, the files its tBLaunch.json includes (src/shared/Sources/Win32.twin) are copied into
 // the copy at the paths it names and the JSON is left out of the copy (the bootstrap tblaunch does not
-// know it), the variant's settings are set, and the copy is packed (the docs repo's
+// know it), the variant's settings are set, every text file's line endings are made CR LF (tools/stage-eol.mjs: so a
+// clean tree packs the same bytes as its commit, whatever each file was last written with), and the copy is packed (the docs repo's
 // stageProject) and built with `tblaunch build <packed project> --arch <arch>
 // --out <staging folder> --no-register --json`. The built file goes to
 // out/<target>/, or <dir>/<target>/ with --out.
@@ -77,6 +78,7 @@ import { peFields, setDllCharacteristics } from "./pe-flags.mjs";
 import { checkInstall, readState, sameSources, writeInstalled } from "./tools/install-check.mjs";
 import { DOCS as docs, docsImport } from "./tools/docs-root.mjs";
 import { applyIncludes, readIncludes } from "./tools/tblaunch-json.mjs";
+import { crlfTree } from "./tools/stage-eol.mjs";
 import { checkIaLibrary } from "./tools/ia-library.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -339,7 +341,11 @@ async function build(job, lane) {
     stage,
     project,
     settings: job.settings,
-    prepare: (dir) => applyIncludes(dir, includes[job.target]),
+    prepare: (dir) => {
+      applyIncludes(dir, includes[job.target]);
+      // the packed bytes a function of the commit, whatever line endings the working tree has (tools/stage-eol.mjs)
+      crlfTree(dir);
+    },
   });
   const dir = path.join(outRoot, job.target);
   mkdirSync(dir, { recursive: true });

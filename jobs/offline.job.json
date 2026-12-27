@@ -17,6 +17,8 @@
       "run": ["node", "--test", "tools/ia-library.test.mjs"] },
     { "name": "tblaunch-json", "plain": true, "cwd": "..",
       "run": ["node", "--test", "tools/tblaunch-json.test.mjs"] },
+    { "name": "stage-eol", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "tools/stage-eol.test.mjs"] },
     { "name": "tb-std-source", "plain": true, "cwd": "..",
       "run": ["node", "--test", "tools/tb-std-source.test.mjs"] },
     { "name": "write-json-atomic", "plain": true, "cwd": "..",

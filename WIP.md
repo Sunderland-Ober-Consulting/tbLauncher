@@ -218,12 +218,18 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
      `tb-ide-control.mjs` and `tblaunch-install.mjs` (its session's work); (3) `--control` goes once tblaunch's own tests
      and probes drive the IDE over the protocol or are retired. Until then every other `ide --control` job and probe
      stays, and so does `tools/tb-control.mjs`'s `--control` client.
-3. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
+3. **GitHub releases built in CI on a tag push**, going forward only (the owner, 2026-12-27): a Python tool that does
+   what `build.mjs`'s staging does from the tag's blobs alone (`tBLaunch.json`'s includes, the submodule at its gitlink,
+   the docs files from GitHub at a recorded commit) and packs the `.twinproj` with the docs repository's `impexp.py`.
+   **Done:** a build packs the same bytes as its commit (`tools/stage-eol.mjs`), and a repack from blobs equals it
+   (`jobs/repack-facts.job.json`). **Left:** the docs commit and remote committed with the sources; the install
+   refusing dirty docs includes; the tool and the workflow ([topics/Building.md](topics/Building.md), "Releasing").
+4. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
    then takes tbLauncher as a submodule; until then nothing is vendored. The broker goes to PicoLanes, which the owner
    coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here". **What tblaunch
    lacks before tbdocs can move** is [plan/facts-tbdocs-needs.md](plan/facts-tbdocs-needs.md) (60.2): without the IDE,
    a runtime error's file and line, `--beside` and the reaping of COM servers; with it, every protocol domain past the
    lifecycle, the registry and, from 61, the compile events (its gap 1); the element tree and input next.
-4. Open from the private repository's notes, each in its topic: the pipe's cost to the page and the relay's
+5. Open from the private repository's notes, each in its topic: the pipe's cost to the page and the relay's
    forwarding thread, deferred to 2027 ([topics/Protocol.md](topics/Protocol.md)); `tblaunch decode` reading a capture's
    request 30 in its pre-1045 layout, a contract change ([topics/Protocol.md](topics/Protocol.md)).
