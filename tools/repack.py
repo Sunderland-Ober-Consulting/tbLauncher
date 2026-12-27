@@ -22,9 +22,10 @@
 #         TBLAUNCH_VERSION at <c>. Prints the file and its sha1. --expect: exit 1 unless the file equals that one
 #         (both are then exported and the files that differ named); jobs/release-check.job.json gives it build.mjs's.
 # lock    includes.lock.json, {"docs": {"remote", "commit"}}: the documentation repository's commit pack reads from.
-#         Checks that the checkout's included files (and impexp.py) have no uncommitted changes, that HEAD is on a
-#         branch of the remote the lock names, and, without --write, that the lock's commit is HEAD. --write sets the
-#         lock to HEAD, on the remote whose URL is the lock's (KubaO/twinBASIC-docs's origin when there is no lock).
+#         Without --write: the checkout's included files (and impexp.py), as they are on disk, hold what the lock's
+#         commit holds (by content under tools/stage-eol.mjs's rule), whatever HEAD the checkout is at: so a build here
+#         packs what CI packs. --write sets the lock to HEAD, once the included files have no uncommitted changes and
+#         HEAD is on a branch of the remote whose URL is the lock's (KubaO/twinBASIC-docs's origin when there is none).
 # notes   CHANGELOG.md's section for the version at <c>, for a release's text.
 # rehearse  The workflow's pack from the commit alone: a shallow repository of <c> under <dir>, its own repack.py, the
 #         submodule fetched from GitHub and the docs files downloaded (REPACK_NO_LOCAL_DOCS=1); then its notes.
@@ -325,18 +326,41 @@ def lock(do_write):
     if not names:
         raise Refused(f"the checkout {here} has no remote for {remote_url}")
     head = run(here, "rev-parse", "HEAD")
+    paths = docs_included_paths()
     problems = []
-    dirty = run(here, "status", "--porcelain", "--untracked-files=all", "--", *docs_included_paths())
-    if dirty:
-        problems.append(f"included files with uncommitted changes: {'; '.join(dirty.splitlines())}")
-    on = [b.strip() for b in run(here, "branch", "-r", "--contains", head).splitlines()
-          if any(b.strip().startswith(n + "/") for n in names) and "->" not in b]
-    if not on:
-        problems.append(f"HEAD {head[:7]} is on no branch of {remote_url} ({', '.join(names)}): push it, or fetch")
-    if not do_write and current and current["commit"] != head:
-        problems.append(f"the lock's commit is {current['commit'][:7]}, the checkout's HEAD {head[:7]}: run `lock --write`")
-    print(f"lock: {here} HEAD {head[:7]}, on {', '.join(on) or 'no branch of the remote'}; "
-          f"lock {current['commit'][:7] if current else 'none'}")
+    if do_write:
+        # the lock moves to HEAD: its included files committed, and HEAD where CI can fetch it
+        dirty = run(here, "status", "--porcelain", "--untracked-files=all", "--", *paths)
+        if dirty:
+            problems.append(f"included files with uncommitted changes: {'; '.join(dirty.splitlines())}")
+        on = [b.strip() for b in run(here, "branch", "-r", "--contains", head).splitlines()
+              if any(b.strip().startswith(n + "/") for n in names) and "->" not in b]
+        if not on:
+            problems.append(f"HEAD {head[:7]} is on no branch of {remote_url} ({', '.join(names)}): push it, or fetch")
+        print(f"lock: {here} HEAD {head[:7]}, on {', '.join(on) or 'no branch of the remote'}; "
+              f"lock {current['commit'][:7] if current else 'none'}")
+    elif not current:
+        problems.append(f"no {os.path.basename(LOCK)}: run `lock --write`")
+    else:
+        # what a build reads, the checkout's files as they are, is what the lock's commit holds, by the content a pack
+        # takes (tools/stage-eol.mjs's rule on both), whatever HEAD the checkout is at
+        if not has_commit(here, current["commit"]):
+            problems.append(f"the checkout has not got the lock's commit {current['commit'][:7]}: fetch")
+        else:
+            differ = []
+            for p in paths:
+                f = os.path.join(here, *p.split("/"))
+                if not os.path.isfile(f):
+                    differ.append(f"{p} (not in the checkout)")
+                    continue
+                with open(f, "rb") as fh:
+                    mine = fh.read()
+                if crlf(mine) != crlf(blob(here, current["commit"], p)):
+                    differ.append(p)
+            if differ:
+                problems.append(f"the checkout's included files differ from the lock's commit {current['commit'][:7]}: "
+                                f"{'; '.join(differ)}; run `lock --write` once they are committed and pushed")
+        print(f"lock: {here} HEAD {head[:7]}; lock {current['commit'][:7]}; {len(paths)} included file(s) compared")
     if problems:
         raise Refused("lock: " + " | ".join(problems))
     if do_write:
