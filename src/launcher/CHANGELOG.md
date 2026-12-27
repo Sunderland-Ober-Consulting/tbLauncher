@@ -7,6 +7,15 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 64.0 (contract 64), 2026-12-28
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.31.0. Its `hello` lists the same names as before.
+  `test.holdResponse` on the `formImage` or `liveBackup` channel is answered refused, where before it was invalidParams,
+  and its `count` has no upper limit. `configure` refuses a `substitutions` or `forbidden` pattern meant as a regular
+  expression that does not compile.
+
 ## 63.0 (contract 63), 2026-12-27
 
 ### Added

@@ -3019,7 +3019,7 @@ its Version 63). Not installed until the owner says so.
   (`20261227-214234-70904-8af6`), `crash` and `crash-load` going to Safe Mode at the third kill; 63.0, 19 of 19
   (`20261227-221418-79648-5fea`). Conformance each time 88 tests, 38 passed (the same 38), 50 skipped, none failed.
 
-## tbIDEAutomation pinned at 0.31.0 (2026-12-27, after tblaunch 63.0, BETA 1064)
+## Contract 64: tbIDEAutomation pinned at 0.31.0 (2026-12-28, tblaunch 64.0, BETA 1064)
 
 The owner's word, on the library's session's message of 0.31.0 (`0703375`, protocol 1.0). Between 0.25.0 and 0.31.0
 the library adds six sources (`IaPreferences`, `IaDesigner`, `IaRegex`, `IaSubstitute`, `IaTest`, `IaWeb`), which

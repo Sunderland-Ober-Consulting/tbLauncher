@@ -857,7 +857,8 @@ this paragraph does not repeat, served by the library compiled into tblaunch (`I
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
 version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; version 63 serves the compiler model
-(`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook):
+(`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook); version 64 is built with
+tbIDEAutomation 0.31.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -902,7 +903,9 @@ version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; ve
   - `test.holdResponse {channel, method, count?}` holds the next answers of that method from the compiler on root, fs,
     debugger or language before the page sees them, each raising `test.responseHeld {channel, id, method}`;
     `test.releaseResponses` gives `{released}` and sends them in order. A request sent before `ready` takes effect as
-    `ready` goes. A hold asked while a message is already on its way holds the next one.
+    `ready` goes. A hold asked while a message is already on its way holds the next one. From version 64 the library
+    serves both and checks their params: a hold on `formImage` or `liveBackup`, which the relay cannot hold, is
+    `refused`, where versions 61 to 63 answered `invalidParams`, and `count` has no upper bound.
   - Not served yet: `language.*`.
 - **The compiler model** (version 63; plan/PLAN-compiler-model.md): SPEC.md section 5.9's views, served by the library from
   what tblaunch knows, each the page's own state, learned from an event and never by asking the page on a timer.
@@ -1556,7 +1559,21 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 63.
+A build that reports none is version 1. The newest is 64.
+
+### Version 64 (2026-12-28)
+
+tbIDEAutomation 0.31.0 compiled in (protocol 1.0), where version 63 had 0.25.0. Asked for by the owner on 2026-12-27 and
+2026-12-28, who made it a contract of its own. Changes from version 63:
+
+- **Changed** (section 2.8, the automation channel, "The compiler link"): `test.holdResponse` and `test.releaseResponses`
+  are the library's. A hold on `formImage` or `liveBackup` is answered `refused`, where version 63 answered
+  `invalidParams`; `count` has no upper bound, where version 63 took 1 to 1000000.
+- **Changed** (section 2.8, `configure`): a `substitutions` find with `regex: true`, or a `forbidden` pattern written
+  `/.../`, that is not a regular expression the library takes is answered `invalidParams` naming the member. tblaunch
+  serves neither member, and lists neither in `applied`.
+- `hello` lists the same names. Every other verb and option, and `ide` without `--automation`, is unchanged.
+  **tblaunch is 64.0**, and `contractVersion` is 64.
 
 ### Version 63 (2026-12-27)
 
