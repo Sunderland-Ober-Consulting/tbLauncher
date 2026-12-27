@@ -39,9 +39,11 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.29.3` now (commit `a123880`, the owner, 2026-12-27);
+The Lanes release the job files are written for is a pin, `spec-0.29.4` now (commit `fa3023a`, the owner, 2026-12-27);
 Drover and Warden need Python 3.12 or later from 0.29.3;
-moving it is the owner's word. The submodule `modules/PicoLanes` is at the pin's tag. To move it: in the submodule,
+moving it is the owner's word. A tag the Lanes session has made and the owner has not pushed yet can be fetched from
+its checkout instead (`git fetch --no-tags <its folder> refs/tags/<tag>:refs/tags/<tag>`); a fresh checkout's
+`git submodule update` finds the commit only once it is on GitHub. The submodule `modules/PicoLanes` is at the pin's tag. To move it: in the submodule,
 `git fetch --tags origin` and `git checkout <tag>`, check the tag's commit against the one the Lanes session names, then
 commit the gitlink in this repository. Its services are
 at `broker-hold-4` (the broker that hands out private desktops) and `lease-v6-t2-2` (twinBASIC's LLVM cache server, two
