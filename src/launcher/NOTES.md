@@ -3043,3 +3043,23 @@ substitution or forbidden pattern meant as a regular expression that does not co
   profile are the same after a run" and the waits' "each view read twice between two wait.idle is identical".
   `modal`, `input` and `isolation` skip on what tblaunch does not serve (`project.get`, `options.get` and the rest).
 - `jobs/relay-hold.job.json` (`20261227-235701-21304-cee1`): 3 of 3.
+
+## tbIDEAutomation pinned at 0.32.0 (2026-12-28, after tblaunch 64.0, BETA 1064; not installed)
+
+The owner's word, on the library's session's message of 0.32.0 (`65dd840`, protocol 1.1). Between 0.31.0 and 0.32.0 the
+library adds `test.requestPackageList` and `test.openLink` to `IaTestModel` and to its catalogue, and no source. tblaunch
+implements no `IaTestModel`, so nothing of its own changes; `IA_LIBRARY_WANTED` is 0.32.0. **A client sees one change:
+hello's `protocol` is 1.1**, where 64.0 says 1.0, so the install that carries this is a contract of its own. The
+`lifecycle` check's "hello: protocol" moves to 1.1 with it.
+
+**Not served, for later** (the library's message): its add-in case needs `ide --addins <dir>` (a command-line change)
+and the console, project and input models; its SVG case needs `capture.vector` and `capture.raster`. The library's own
+job makes both folders of `tblaunch build --out` because tblaunch makes only the last; whether `--out` makes the whole
+path is a contract question.
+
+**Checked:**
+- `jobs/automation.job.json` before the check moved (`20261228-001826-44600-9e31`): 18 of 19, `lifecycle` failing on
+  "hello: protocol 1.0" alone (`{"major":1,"minor":1}`).
+- After (`20261228-002415-84316-abcd`): 19 of 19. Conformance: 128 tests, 42 passed (the same 42 as on 0.31.0), 86
+  skipped, none failed.
+- `jobs/relay-hold.job.json` (`20261228-002350-87176-ace1`): 3 of 3.
