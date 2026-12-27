@@ -59,7 +59,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   31 of 31 (`20261227-152741-84052-1784`): it builds `handshake`'s stand-in itself, with the tblaunch it built
   ([topics/Lanes.md](topics/Lanes.md)).
 - **The sources are pinned at tbIDEAutomation 0.15.0** (`6c4f62d`, the owner, 2026-12-27), which changes no member
-  tblaunch calls; no install carries it yet.
+  tblaunch calls; no install carries it yet. On it `automation` passed 7 of 7 (`20261227-153344-12024-76e5`), the
+  library's conformance suite 27 of 39 with none failing: the 12 skipped need the registry, which tblaunch does not serve.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
