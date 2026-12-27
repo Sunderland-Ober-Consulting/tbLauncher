@@ -1,0 +1,443 @@
+' tblaunch ide --automation <name> --profile <dir> (contract 59): the IDE automation library's protocol (tbIDEAutomation,
+' its spec/SPEC.md) on the pipe \\.\pipe\<name>, served by the library's IaServer and IaPipeHost over the WebView
+' backend here. This first step serves the lifecycle only (SPEC.md section 3):
+'
+'   hello      written by the server when the client connects: the install's build and version, tblaunch's pid
+'   configure  the client's first request; nothing but the pipe exists until it is answered, so AutBegin serves the
+'              pipe itself, waiting on its read event, and the window is made after it
+'   ready      when the WebView2 is there and the IDE's page has loaded (the stand-in for SPEC.md's ui condition)
+'   quit       the server answers it, writes exiting and calls the backend's Ended, which ends the run
+'   exiting    the last line: quit's, or the IDE's own end (AutEnd), written before the children end
+'
+' Before tblaunch exits, every process still descended from it, the WebView2's, is ended and waited for (EndDescendants):
+' SPEC.md section 1 (0.14.0) has nothing the IDE started run or hold a file in the profile once its exit code is out.
+'
+' The server and the pipe are served on the main thread: the pipe's thread posts WM_AUT_WAKE to a message-only window
+' of this module's when something waits, and a timer of 250 ms pumps between wakes (IaPipeHost.Pump's rule). The
+' protocol's own limits are the library's: 20 s for the client, a line that is not a JSON object ends the connection.
+Module IdeAutomation
+
+    Private Declare PtrSafe Function CreateWindowExW Lib "user32" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal X As Long, ByVal Y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function RegisterClassExW Lib "user32" (ByVal lpwcx As LongPtr) As Long
+    Private Declare PtrSafe Function DefWindowProcW Lib "user32" (ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function SetTimer Lib "user32" (ByVal hWnd As LongPtr, ByVal nIDEvent As LongPtr, ByVal uElapse As Long, ByVal lpTimerFunc As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetTickCount Lib "kernel32" () As Long
+    Private Declare PtrSafe Function GetWindowRect Lib "user32" (ByVal hWnd As LongPtr, ByVal lpRect As LongPtr) As Long
+    Private Declare PtrSafe Function GetClientRect Lib "user32" (ByVal hWnd As LongPtr, ByVal lpRect As LongPtr) As Long
+    Private Declare PtrSafe Function GetDpiForWindow Lib "user32" (ByVal hWnd As LongPtr) As Long
+    Private Declare PtrSafe Function CreateToolhelp32Snapshot Lib "kernel32" (ByVal dwFlags As Long, ByVal th32ProcessID As Long) As LongPtr
+    Private Declare PtrSafe Function Process32FirstW Lib "kernel32" (ByVal hSnapshot As LongPtr, ByVal lppe As LongPtr) As Long
+    Private Declare PtrSafe Function Process32NextW Lib "kernel32" (ByVal hSnapshot As LongPtr, ByVal lppe As LongPtr) As Long
+    Private Declare PtrSafe Function AutOpenProcess Lib "kernel32" Alias "OpenProcess" (ByVal dwDesiredAccess As Long, ByVal bInheritHandle As Long, ByVal dwProcessId As Long) As LongPtr
+    Private Declare PtrSafe Function AutTerminateProcess Lib "kernel32" Alias "TerminateProcess" (ByVal hProcess As LongPtr, ByVal uExitCode As Long) As Long
+    Private Declare PtrSafe Function AutWaitForSingleObject Lib "kernel32" Alias "WaitForSingleObject" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function AutGetProcessTimes Lib "kernel32" Alias "GetProcessTimes" (ByVal hProcess As LongPtr, ByRef lpCreationTime As LongLong, ByRef lpExitTime As LongLong, ByRef lpKernelTime As LongLong, ByRef lpUserTime As LongLong) As Long
+    Private Declare PtrSafe Function AutCloseHandle Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function AutGetCurrentProcess Lib "kernel32" Alias "GetCurrentProcess" () As LongPtr
+
+    Private Type AutWndClass
+        cbSize As Long
+        style As Long
+        lpfnWndProc As LongPtr
+        cbClsExtra As Long
+        cbWndExtra As Long
+        hInstance As LongPtr
+        hIcon As LongPtr
+        hCursor As LongPtr
+        hbrBackground As LongPtr
+        lpszMenuName As LongPtr
+        lpszClassName As LongPtr
+        hIconSm As LongPtr
+    End Type
+
+    Private Type AutRect
+        Left As Long
+        Top As Long
+        Right As Long
+        Bottom As Long
+    End Type
+
+    ' PROCESSENTRY32W
+    Private Type AutProcEntry
+        dwSize As Long
+        cntUsage As Long
+        th32ProcessID As Long
+        th32DefaultHeapID As LongPtr
+        th32ModuleID As Long
+        cntThreads As Long
+        th32ParentProcessID As Long
+        pcPriClassBase As Long
+        dwFlags As Long
+        szExeFile(0 To 259) As Integer
+    End Type
+
+    Private Const TH32CS_SNAPPROCESS As Long = 2
+    Private Const PROC_ACCESS As Long = &H101001    ' SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION
+    Private Const END_WAIT_MS As Long = 3000        ' for the WebView2's processes to be gone, once they are told to end
+
+    Private Const CLIENT_MS As Long = 20000     ' SPEC.md section 1: the IDE waits 20 s for its first client
+    Private Const PUMP_MS As Long = 250         ' IaPipeHost.Pump at least once a second between wakes
+    Private Const DRAIN_MS As Long = 2000       ' at the end, for the client to be given what is left
+    Private Const WM_AUT_WAKE As Long = 33892   ' WM_APP + 1124
+    Private Const WM_TIMER As Long = 275
+    Private Const HWND_MESSAGE As LongPtr = -3
+
+    Private host As IaPipeHost
+    Private server As IaServer
+    Private backend As IdeWebViewBackend
+    Private hwndAut As LongPtr
+    Private pumping As Boolean
+    Private shown As Boolean         ' the window exists: an end goes through HostForm.Quit
+    Private ending As Boolean
+    Private endCode As Long
+    Private endWhy As String
+    Private endMessage As String
+
+    Public Function AutActive() As Boolean
+        Return Len(HostOpts.AutomationName) > 0
+    End Function
+
+    ' Before any window (IdeCmd.Start): makes the pipe and serves it until configure is answered. 0 when it was, and the
+    ' window is to be made; else the exit code, with Why for standard error (SPEC.md section 1: 2 for a pipe that could
+    ' not be made, a name in use included; 1 for no client in 20 s, or one that left first).
+    Public Function AutBegin(ByRef Why As String) As Long
+        ' the install, for hello's ide member (Form_Load finds it again, and judges it)
+        HostState.FindInstall
+        If Not MakeWindow(Why) Then Return 2
+        Set backend = New IdeWebViewBackend
+        Set host = New IaPipeHost
+        host.ClientWaitMs = CLIENT_MS
+        Set server = New IaServer(backend, host)
+        Dim inUse As Boolean
+        If Not host.Open(server, HostOpts.AutomationName, Why, inUse) Then
+            Why = "--automation: " & Why
+            Return 2
+        End If
+        host.WakeWith hwndAut, WM_AUT_WAKE
+        HostOpts.LogLine "automation: \\.\pipe\" & HostOpts.AutomationName & " waits " & CStr(CLIENT_MS) & " ms for its client"
+        Dim st As IaPipeState
+        Do
+            pumping = True
+            st = host.Pump(PUMP_MS)
+            pumping = False
+            If server.Configured Then Exit Do
+            If st = iaPipeNoClient Then
+                Why = "the automation channel ended: no client in " & CStr(CLIENT_MS) & " ms" & IIf(host.Visitors > 0, " (" & CStr(host.Visitors) & " connected and left without sending a byte)", "")
+                Return 1
+            End If
+            If server.Ended Or st = iaPipeEnded Then
+                Drain
+                Why = "the automation channel ended before configure was answered: the client left"
+                Return IIf(endCode = 0, 1, endCode)
+            End If
+        Loop
+        HostOpts.LogLine "automation: configure answered; the window is made"
+        shown = True
+        SetTimer hwndAut, 1, PUMP_MS, 0
+        Return 0
+    End Function
+
+    ' ---- the backend's calls ------------------------------------------------------------------
+
+    ' The connection has ended (IaIdeBackend.Ended): after quit, or once the client left. Under onDisconnect "stay" the
+    ' IDE goes on alone. Inside Pump, so the run ends on a timer.
+    Public Sub BackendEnded(ByVal Code As Long, ByVal ExitIde As Boolean)
+        HostOpts.LogLine "automation: the connection ended, code " & CStr(Code) & IIf(ExitIde, "", "; the IDE goes on (onDisconnect stay)")
+        If Not ExitIde Then Exit Sub
+        endCode = Code
+        ending = True
+        If shown Then HostFiles.After 1, "automation-end"
+    End Sub
+
+    ' The timer BackendEnded set.
+    Public Sub AutEndNow()
+        HostForm.Quit endCode
+    End Sub
+
+    ' ---- the host's calls ---------------------------------------------------------------------
+
+    ' The IDE's WebView2 is there and its page has loaded (HostForm): ready, with the project and the window.
+    Public Sub AutPageLoaded()
+        If server Is Nothing Or ending Then Exit Sub
+        If server.Ended Or server.Ready Then Exit Sub
+        backend.ReadyNow
+        Dim p As IaValue = IaJson.NewObject()
+        If Len(HostOpts.Project) > 0 Then
+            p.SetMember "project", IaJson.NewString(HostOpts.Project)
+        Else
+            p.SetMember "project", IaJson.NewNull()
+        End If
+        p.SetMember "window", WindowView()
+        ' IaPipeHost publishes the ide view before it queues each line (0.13.1), so ide.get after ready says ready true
+        HostOpts.LogLine "automation: ready"
+        server.SignalReady p
+    End Sub
+
+    ' {bounds, clientSize, scale}: the window's rectangle on the screen and its client area, at scale 1 (SPEC.md's
+    ' coordinates), and the scale the monitor gives it.
+    Private Function WindowView() As IaValue
+        Dim hw As LongPtr = HostForm.hWnd
+        Dim factor As Double = 1
+        Dim dpi As Long = GetDpiForWindow(hw)
+        If dpi > 0 Then factor = dpi / 96
+        Dim wr As AutRect
+        Dim cr As AutRect
+        GetWindowRect hw, VarPtr(wr)
+        GetClientRect hw, VarPtr(cr)
+        Dim b As IaValue = IaJson.NewObject()
+        b.SetMember "x", IaJson.NewDouble(wr.Left / factor)
+        b.SetMember "y", IaJson.NewDouble(wr.Top / factor)
+        b.SetMember "w", IaJson.NewDouble((wr.Right - wr.Left) / factor)
+        b.SetMember "h", IaJson.NewDouble((wr.Bottom - wr.Top) / factor)
+        Dim c As IaValue = IaJson.NewObject()
+        ' clientSize is {w: int, h: int} (SPEC.md 3.2, configure's window), the bounds a Rect of numbers
+        c.SetMember "w", IaJson.NewInt(CLngLng(Round((cr.Right - cr.Left) / factor)))
+        c.SetMember "h", IaJson.NewInt(CLngLng(Round((cr.Bottom - cr.Top) / factor)))
+        Dim w As IaValue = IaJson.NewObject()
+        w.SetMember "bounds", b
+        w.SetMember "clientSize", c
+        w.SetMember "scale", IaJson.NewDouble(factor)
+        Return w
+    End Function
+
+    ' Ends the run (the page called Exit, or a failure): Why is exiting's, "exit" or "failure", Message its text.
+    Public Sub AutEnd(ByVal Code As Long, ByVal Why As String, Optional ByVal Message As String = "")
+        If ending Then Exit Sub
+        ending = True
+        endWhy = Why
+        endMessage = Message
+        HostOpts.LogLine "automation: the run ends: " & Why & IIf(Len(Message) > 0, ": " & Message, "")
+        HostForm.Quit Code
+    End Sub
+
+    ' The run cannot go on: the message on standard error, exit 3 before ready and 1 after it (SPEC.md section 1).
+    Public Sub AutFailed(ByVal Why As String)
+        If ending Then Exit Sub
+        ErrOut "tblaunch ide: " & Why
+        Dim beforeReady As Boolean = True
+        If Not server Is Nothing Then beforeReady = Not server.Ready
+        AutEnd IIf(beforeReady, 3, 1), "failure", Why
+    End Sub
+
+    ' The last line, from HostForm.Quit when the children have ended: the next thing is ExitProcess. exiting is written
+    ' unless the connection has ended (quit wrote it then), and the client is given what is left.
+    Public Sub AutLast(ByVal Code As Long)
+        If Not AutActive() Or host Is Nothing Then Exit Sub
+        ending = True
+        If Not server Is Nothing Then
+            If Not server.Ended And server.Configured Then
+                If Len(endWhy) = 0 Then endWhy = IIf(Code = 0, "exit", "failure")
+                server.Exiting Code, endWhy, endMessage
+            End If
+        End If
+        Drain
+        EndDescendants
+    End Sub
+
+    ' SPEC.md section 1 (tbIDEAutomation 0.14.0): once the IDE's process has ended, no process it started runs, and none
+    ' holds a file in the profile. HostState.EndAll has ended the page server and the compilers by then, so what is still
+    ' descended from tblaunch is the WebView2's: the browser of the IDE page, the WEBPAGE panel's if it was made, and their
+    ' renderers and helpers. Each is ended by its pid, and waited for, END_WAIT_MS at most: its handle is signalled when it
+    ' has ended, and its files are closed. A process is taken for a child only when it started after its parent did, so
+    ' a parent pid that the system has given again names nobody here.
+    Private Sub EndDescendants()
+        Dim pids As New Collection
+        Dim handles As New Collection
+        Dim ownBorn As LongLong
+        Dim t1 As LongLong, t2 As LongLong, t3 As LongLong
+        AutGetProcessTimes AutGetCurrentProcess(), ownBorn, t1, t2, t3
+        pids.Add CLng(GetCurrentProcessId()), "p" & CStr(GetCurrentProcessId())
+        Dim born As New Collection
+        born.Add ownBorn, "p" & CStr(GetCurrentProcessId())
+        ' each pass adds the children of the processes found so far; a snapshot is taken again until a pass finds none
+        Dim found As Boolean
+        Dim passes As Long
+        Do
+            found = False
+            passes += 1
+            Dim snap As LongPtr = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            If snap = -1 Or snap = 0 Then Exit Do
+            Dim pe As AutProcEntry
+            pe.dwSize = LenB(pe)
+            Dim more As Long = Process32FirstW(snap, VarPtr(pe))
+            Do While more <> 0
+                If Has(pids, "p" & CStr(pe.th32ParentProcessID)) And Not Has(pids, "p" & CStr(pe.th32ProcessID)) Then
+                    Dim h As LongPtr = AutOpenProcess(PROC_ACCESS, 0, pe.th32ProcessID)
+                    If h <> 0 Then
+                        Dim created As LongLong
+                        AutGetProcessTimes h, created, t1, t2, t3
+                        If created >= CLngLng(born("p" & CStr(pe.th32ParentProcessID))) Then
+                            pids.Add pe.th32ProcessID, "p" & CStr(pe.th32ProcessID)
+                            born.Add created, "p" & CStr(pe.th32ProcessID)
+                            handles.Add h
+                            found = True
+                        Else
+                            AutCloseHandle h
+                        End If
+                    End If
+                End If
+                more = Process32NextW(snap, VarPtr(pe))
+            Loop
+            AutCloseHandle snap
+        Loop While found And passes < 8
+        If handles.Count = 0 Then Exit Sub
+        Dim v As Variant
+        For Each v In handles
+            AutTerminateProcess CLngPtr(v), 1
+        Next
+        Dim t0 As Long = GetTickCount()
+        Dim left As Long
+        Dim remaining As Long
+        For Each v In handles
+            left = END_WAIT_MS - (GetTickCount() - t0)
+            If left < 0 Then left = 0
+            If AutWaitForSingleObject(CLngPtr(v), left) <> 0 Then remaining += 1
+            AutCloseHandle CLngPtr(v)
+        Next
+        HostOpts.LogLine "automation: " & CStr(handles.Count) & " process(es) of the WebView2 ended" & IIf(remaining > 0, "; " & CStr(remaining) & " not gone after " & CStr(END_WAIT_MS) & " ms", "") & " (" & CStr(GetTickCount() - t0) & " ms)"
+    End Sub
+
+    Private Function Has(ByVal C As Collection, ByVal Key As String) As Boolean
+        On Error Resume Next
+        Dim v As Variant = C(Key)
+        Has = (Err.Number = 0)
+        Err.Clear
+    End Function
+
+    ' Pumps until the pipe has closed, or DRAIN_MS: each Pump waits on the pipe's read event, at most 100 ms.
+    Private Sub Drain()
+        If host Is Nothing Then Exit Sub
+        Dim t0 As Long = GetTickCount()
+        Dim st As IaPipeState
+        Do
+            pumping = True
+            st = host.Pump(100)
+            pumping = False
+            If st = iaPipeEnded Or st = iaPipeNoClient Then Exit Do
+        Loop While GetTickCount() - t0 < DRAIN_MS
+    End Sub
+
+    ' ---- the wake window ------------------------------------------------------------------------
+
+    Private Function AutWndProc(ByVal hWnd As LongPtr, ByVal uMsg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As LongPtr
+        On Error GoTo Oops
+        Select Case uMsg
+            Case WM_AUT_WAKE, WM_TIMER
+                ' not from inside a Pump: a message loop that a request's handler runs comes here too
+                If Not pumping And Not host Is Nothing And Not HostState.Exiting Then
+                    pumping = True
+                    host.Pump 0
+                    pumping = False
+                End If
+                Return 0
+        End Select
+        Return DefWindowProcW(hWnd, uMsg, wParam, lParam)
+    Oops:
+        pumping = False
+        HostOpts.LogLine "automation: internal error while serving the pipe: " & Err.Description
+        Return 0
+    End Function
+
+    Private Function MakeWindow(ByRef Why As String) As Boolean
+        Dim wc As AutWndClass
+        Dim cls As String = "TblaunchAutomationWindow"
+        wc.cbSize = LenB(wc)
+        wc.lpfnWndProc = AddressOf AutWndProc
+        wc.hInstance = GetModuleHandleW(0)
+        wc.lpszClassName = StrPtr(cls)
+        If (RegisterClassExW(VarPtr(wc)) And 65535) = 0 Then
+            Why = "--automation: RegisterClassExW failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        hwndAut = CreateWindowExW(0, StrPtr(cls), StrPtr(cls), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, wc.hInstance, 0)
+        If hwndAut = 0 Then
+            Why = "--automation: CreateWindowExW failed (error " & CStr(Err.LastDllError) & ")"
+            Return False
+        End If
+        Return True
+    End Function
+
+End Module
+
+' The WebView backend (the library's spec/DESIGN.md section 12): the UI half of tblaunch's IDE mode. In this first step
+' it serves configure and the ide view, and reports ready through IdeAutomation; the server serves the rest of the
+' lifecycle itself.
+Class IdeWebViewBackend
+    Implements IaIdeBackend
+
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+
+    Private readyMs As Double = -1
+
+    ' The page has loaded (IdeAutomation.AutPageLoaded): the ui condition holds from now.
+    Friend Sub ReadyNow()
+        If readyMs < 0 Then readyMs = CDbl(GetTickCount64())
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim ide As IaValue = IaJson.NewObject()
+        Dim unread As String
+        Dim ver As String
+        If Len(HostState.IdeBinDir) > 0 Then ver = DllVersion.ReadVersion(HostState.IdeBinDir & "\twinBASIC_win32.dll", unread)
+        ide.SetMember "build", IaJson.NewInt(IIf(Len(ver) > 0, DllVersion.BetaNumber(DllVersion.BetaOf(ver)), 0))
+        ide.SetMember "version", IaJson.NewString(ver)
+        ide.SetMember "product", IaJson.NewString("twinBASIC IDE in tblaunch " & Harness.TBLAUNCH_VERSION)
+        Dim h As IaValue = IaJson.NewObject()
+        h.SetMember "ide", ide
+        h.SetMember "pid", IaJson.NewInt(GetCurrentProcessId())
+        ' the page asks for a win32 compiler first, whatever the project (CONTRACT.md 2.8, the project's own variant)
+        h.SetMember "arch", IaJson.NewString("win32")
+        Return h
+    End Function
+
+    ' Nothing beyond the server's own methods and events in this step.
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Return IaJson.NewArray()
+    End Function
+
+    ' configure: the library has checked its members and keeps them (IaServer.Config). This backend applies only
+    ' onDisconnect, which Ended honours; a member left out of applied is not done (SPEC.md section 3.2).
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        If c.Method = "configure" Then
+            Dim applied As IaValue = IaJson.NewArray()
+            If Not c.Params.Member("onDisconnect") Is Nothing Then applied.AddItem IaJson.NewString("onDisconnect")
+            Dim r As IaValue = IaJson.NewObject()
+            r.SetMember "applied", applied
+            c.Respond r
+            Exit Sub
+        End If
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "capability", IaJson.NewString(c.Method)
+        c.Fail IaWire.ErrUnsupported, "this IDE does not serve " & c.Method, d
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim s As IaValue = IaJson.NewObject()
+        s.SetMember "ready", IaJson.NewBool(readyMs >= 0)
+        s.SetMember "pid", IaJson.NewInt(GetCurrentProcessId())
+        If Len(HostOpts.Project) > 0 Then
+            s.SetMember "project", IaJson.NewString(HostOpts.Project)
+        Else
+            s.SetMember "project", IaJson.NewNull()
+        End If
+        Return s
+    End Function
+
+    ' ui holds from the page's load; the other conditions are not served yet, and cannot hold.
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        If condition = "ui" Then
+            If readyMs < 0 Then Return IaSettle.iaHeldNot
+            Return readyMs
+        End If
+        Return IaSettle.iaHeldNever
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Return 0
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        IdeAutomation.BackendEnded code, exitIde
+    End Sub
+End Class

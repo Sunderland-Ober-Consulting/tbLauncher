@@ -388,6 +388,11 @@ its folder, --out and each --read, and writes under --out (default <its folder>\
 user's programs only, one client, once. The page is loaded when the tool asks for it, and the run ends when the tool
 goes. CONTRACT.md section 2.8 has the operations and events.
 
+--automation serves the IDE automation library's protocol (tbIDEAutomation, its SPEC.md) on the named pipe
+\\.\pipe\<name> instead: hello, then the client's configure, before which no window exists; ready once the page has
+loaded; quit; exiting last. It needs --profile <dir>, which holds the WebView2's data; the IDE's state then reads as a
+fresh install's and is never written.
+
 Options:
 
 - --ide <twinBASIC.exe>
@@ -424,6 +429,11 @@ Options:
   with --script: one more folder the script may read under; may be given more than once
 - --control <name>
   a tool operates the IDE over this pipe (above); not with --script, --shot or --buildAndExit32/64
+- --automation <name>
+  an automation client operates the IDE over this pipe (above); needs --profile; not with --control, --script,
+  --shot, --buildAndExit32/64, --exit-after, --settings or --udf
+- --profile <dir>
+  with --automation: the folder of the WebView2's data
 - --export
   with a folder, under --script or --control: writes each save back into the folder too
 - --buildAndExit32
@@ -453,6 +463,9 @@ Exit codes:
 - with --control
   the code the tool gave; 0 when the page called Exit, 1 when no tool connected within 20 s or it went, 2 also for a
   name in use, 3 when --exit-after came first
+- with --automation
+  quit's code; 0 when the page called Exit; 1 when no client connected within 20 s, the client went, or a failure
+  after ready; 2 also for a name in use; 3 a failure before ready
 
 ## serve
 

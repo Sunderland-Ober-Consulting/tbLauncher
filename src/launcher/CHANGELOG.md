@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 59.0 (contract 59), 2026-12-27
+
+### Added
+
+- `tblaunch ide --automation <name> --profile <dir>` serves the IDE automation protocol (tbIDEAutomation's SPEC.md) on
+  the named pipe `\\.\pipe\<name>`. This first version serves the protocol's lifecycle: `hello` when the client
+  connects, the client's `configure` (no window exists before it is answered), `ready` once the IDE's page has loaded,
+  `quit`, and `exiting` as the last line. `--profile` holds the WebView2's data, and the IDE's state reads as a fresh
+  install's and is never written. `--control` is unchanged, and the two are not used together. When the run ends, the
+  WebView2's processes end before tblaunch does, so a client may remove the profile as soon as it has the exit code.
+
+### Changed
+
+- The IDE automation library compiled in is tbIDEAutomation 0.14.0, where 58.4 had 0.6.0.
+
 ## 58.4 (contract 58), 2026-12-26
 
 ### Fixed

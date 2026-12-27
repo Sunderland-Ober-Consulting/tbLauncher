@@ -1,0 +1,31 @@
+{
+  "project": "tbLauncher",
+  "job": "tblaunch-automation",
+  "version": "0.25",
+  "params": { "beta": "1064" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_AUT_OUT": "{jobdir}\\aut" },
+  "logs": "../out/drover/automation",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "refusals", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "refusals"] },
+    { "name": "lifecycle", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "lifecycle"] },
+    { "name": "left", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "left"] },
+    { "name": "noclient", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "noclient"] },
+    { "name": "inuse", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "inuse"] },
+    { "name": "conformance", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+  ]
+}

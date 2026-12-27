@@ -39,6 +39,14 @@ Module IdeCmd
                 ExitProcess code
             End If
         End If
+        ' --automation (contract 59): the pipe is served here until configure is answered; only then is the window made
+        If IdeAutomation.AutActive() Then
+            Dim acode As Long = IdeAutomation.AutBegin(why)
+            If acode <> 0 Then
+                ErrOut "tblaunch ide: " & why
+                ExitProcess acode
+            End If
+        End If
         HostForm.Show
     End Sub
 

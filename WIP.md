@@ -48,6 +48,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **58.4:** a `build` whose compiler goes away after the exe was written is still exit 0,
   with a note that names the lost compiler's exit code (NOTES.md, "A compiler lost after the exe";
   `jobs/lost-after-exe.job.json`, 2 of 2 on 32 and 64 bits).
+- **Contract 59, built and checked, not installed: `ide --automation <name> --profile <dir>`**, the IDE automation protocol's
+  lifecycle served by tbIDEAutomation 0.14.0, whose conformance suite passes 11 of 11 against it (WIP Next 2; NOTES.md,
+  "Contract 59"). Its install is the owner's word.
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.1`** (`b6ecaa7`, the owner, 2026-12-27; 0.29.0 was
@@ -141,11 +144,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `--backend <name>`. Its session (tbIDEAutomation) has this session's answers: the layout (`Sources/Automation/` for
    the front end and the feeds, `Sources/Backends/WebView/` and `Sources/Backends/Scripted/`), what the relay can give
    its `IaCompilerFeed`, and a review of the feed and threading contract, all taken into its `IaCompiler.twin` header.
-   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` (at tag 0.6.0 from
-   58.3), its
-   version checked by `build.mjs` ([topics/Building.md](topics/Building.md)); nothing calls it yet. **Each next step at the
-   owner's word:** `--control`'s hello, ready, exiting and quit first; a `ScriptedFeed` that replays `--wire` captures;
-   the `--backend` form, which is a contract change. From 0.5.0 tblaunch's backend also implements
+   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` (at tag 0.14.0 from
+   59.0), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md)). **Done (59.0, the owner's word):
+   the lifecycle**, `ide --automation <name> --profile <dir>` (CONTRACT.md 2.8, "The automation channel";
+   `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59"; `jobs/automation.job.json`, 7 of 7, the library's
+   conformance suite 11 of 11 among them). Left of it: `exiting` for a command-line mistake, configure's other members,
+   `ready`'s `io` condition. **Each next step at
+   the owner's word:** a `ScriptedFeed` that replays `--wire` captures; the `--backend` form, which is a contract change.
+   From 0.5.0 tblaunch's backend also implements
    `IaIdeBackend.IdleSince(condition)` and `Frame()`, and its RelayFeed answers the relay's `MayHold` and `Hold` with the link's
    `MayHold(conn)` and `FromCompiler`. From 0.6.0 the library's members without the Ia prefix are `[MustBeQualified]`
    (`IaCodec.ByteCount`), `IaServer.WaitingIdle` is `Waiting`, and `IaServer.CompilerLink` is set before `Start`.

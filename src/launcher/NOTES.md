@@ -2743,3 +2743,62 @@ connection closed first and was named, so the check takes whichever connection i
 `run.stoppedExecution` (58.3 counted 1, 58.4 2: the compiler's events, which this change does not touch) and `3-run` stall on a combination of 75
 VBCCR18 samples, each clean alone, while Warden was replaced. On Lanes 0.29.1, `landing` (`20261227-000601-31032-c923`) passed 31 of 31, the
 two lost-check units and `json-same` (24 of 24) among them.
+
+## Contract 59: the automation channel (2026-12-27, tblaunch 59.0, tbIDEAutomation 0.14.0, BETA 1064)
+
+**What was decided.** The owner chose the first tbIDEAutomation step in tblaunch: the protocol's lifecycle (hello, configure,
+ready, quit, exiting) served from `tblaunch ide`. tbIDEAutomation's session answered four questions, and the owner settled the
+rest: the option is `--automation <name>` (SPEC.md section 1's name), beside `--control` and never with it; the transport is the
+library's `IaPipeHost`, not tblaunch's `Control.twin`, so that the library's pipe tests cover what runs; `--profile <dir>` is
+required, holding the WebView2's user data, with the IDE state read as a fresh install's and never written (`--default-settings`
+and `--no-save`); the library's pin moves from 0.6.0 to 0.12.0, which checks configure's members itself (`IaServer.Config`) and
+makes `IaPipeHost` the nested pump of native calls. 0.12.0 brings six sources more (`IaConfig`, `IaDialog`, `IaElement`,
+`IaInput`, `IaLayout`, `IaMenu`), now in `tBLaunch.json`. The pin then moved on to 0.13.1 (the owner's word), which fixes the
+ide view's race below in the library and holds the conformance suite; and then to 0.14.0 (the owner's word), for the rule on
+the IDE's processes below. Neither brings a source more.
+
+**How it runs** (`Sources/Ide/IdeAutomation.twin`). `IdeCmd.Start` calls `AutBegin` before any window: a message-only window for
+the pipe's wake message, `IaServer` over `IdeWebViewBackend`, `IaPipeHost.Open`. SPEC.md says nothing but the pipe exists before
+configure is answered, and there is no message loop before `HostForm.Show`, so `AutBegin` serves the pipe itself, in
+`Pump(250)`, which waits on the pipe's read event, until the server is configured, no client came (exit 1), or the client left
+(exit 1). Then the window is made, a 250 ms timer pumps between wakes (`IaPipeHost.Pump`'s rule: once a second at least), and
+`WM_AUT_WAKE` pumps on each wake. `ready` follows the page's `NavigationComplete`, the step's stand-in for SPEC.md's `ui`
+condition. quit is the server's: it writes exiting and calls the backend's `Ended`, which ends the run on a timer. An end of the
+IDE's own (the page's Exit, a failure) writes exiting in `HostForm.Quit` through `AutLast`, which then pumps until the pipe has
+closed, 2 s at most. Boxes are not shown and file dialogs are cancelled (`HostBox.Wanted`), and links are not opened (SPEC.md's
+`shell: "intercept"` default).
+
+**The ide view's race.** The first run of `jobs/automation.job.json` had `ide.get`, sent right after `ready`, answer `ready: false`.
+The pipe's thread answers `ide.get` itself, from the ide view the last `Pump` published, and the view was republished only at the
+next Pump. `AutPageLoaded` pumped once before `SignalReady` for a run; tbIDEAutomation's session, told, made `IaPipeHost` publish
+the view before it queues each line the server writes (0.13.1), and that pump went.
+
+**The conformance suite** (the submodule's `test/conformance`, run by `experiments/automation/conformance.mjs`, which gives it
+`TB_DOCS` from `tools/docs-root.mjs`). Its first run against 59.0 passed 8 of 11. One failure was tblaunch's: `ready`'s
+`clientSize` was DPI-scaled fractions (1265.33 at 150 %), and the suite wants integers, as configure's `window.clientSize` is
+`{w: int, h: int}`; it is rounded now. The other two, and the third once the first passed, were the suite's cleanup: every
+assertion held, then `stopIde`'s `rmSync` of the profile threw EPERM, the WebView2's browser processes still holding files a
+moment after tblaunch's exit. The next run passed 11 of 11, the race not met. Asked whether the suite should retry the removal
+or tblaunch wait for its browser, the owner made it the IDE's guarantee (SPEC.md section 1, tbIDEAutomation 0.14.0): once the
+IDE's process has ended, nothing it started runs or holds a file in the profile; the suite removes the profile after quit and
+after the client leaves, retrying for 1 s, and fails otherwise.
+
+**The processes ended before tblaunch** (`IdeAutomation.EndDescendants`, from `AutLast`). `HostState.EndAll` has ended the page
+server and the compilers by then, so what still descends from tblaunch is the WebView2's: the browser of the page, the WEBPAGE
+panel's if one was made, their renderers and helpers. A Toolhelp snapshot, taken again until a pass finds no child more, gives
+them by parent pid; a process counts as a child only when it started after its parent, so a parent pid that the system has given
+again names nobody. Each is ended by its pid (TerminateProcess) and its handle waited for, 3 s at most: a handle is signalled once
+the process has ended and its files are closed. Only with `--automation`: elsewhere `ide` ends as before.
+
+**Not done in this step:** a command-line mistake is tblaunch's usual line on standard error, not an `exiting` line (SPEC.md
+section 1); `configure` applies `onDisconnect` only; `ready` does not wait for SPEC.md's `io` condition for a project on the
+command line; `wait.idle` holds only `ui`.
+
+**Checked:** `jobs/automation.job.json` on 0.13.1 (`20261227-142241-54732-18d7`), 7 of 7: the build, lifecycle, left, noclient,
+inuse and refusals on 32 bits (IDE mode is 32-bit), and the conformance suite, 11 of 11. `landing` on 0.12.0's sources
+(`20261227-141026-38992-363f`), 30 of 31: `json-same` differed on `run.stoppedExecution` again (the installed 58.4 counted 1, 59.0
+2), now in `run probe json`, where 58.3 against 58.4 differed in `run probe exe json`. Neither change touched `run`: the count
+varies from run to run, and `json-same` compares it as if it did not. `landing` on 0.13.1 and the rounded `clientSize`
+(`20261227-142526-68024-05d7`): 31 of 31. On 0.14.0 with `EndDescendants`: `jobs/automation.job.json`
+(`20261227-143527-35636-8bae`), 7 of 7, the suite's profile checks included; the conformance unit alone three times more
+(`20261227-143654-21260-3cff`, `--repeat 3`), no failure; `landing` (`20261227-144043-80752-95b4`), 31 of 31.

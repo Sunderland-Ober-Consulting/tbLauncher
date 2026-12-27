@@ -3,7 +3,7 @@
 '   tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>]
 '         [--log <file>] [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>]
 '         [--no-relay] [--wire <file>] [--script <file.js> [--out <dir>] [--read <dir>]...]
-'         [--control <name>]
+'         [--control <name> | --automation <name> --profile <dir>]
 '
 '   [--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings] [--no-update-recent-files]
 '
@@ -44,6 +44,11 @@
 ' --control (contract 47) lets a tool operate the IDE over the pipe \\.\pipe\<name> (IdeControl.twin). Not with --script,
 ' --shot or --buildAndExit32/64.
 '
+' --automation (contract 59) serves the IDE automation library's protocol on the pipe \\.\pipe\<name> instead
+' (IdeAutomation.twin), and needs --profile <dir>: the WebView2's user data goes in the folder, and the IDE state reads as
+' a fresh install's and is never written (--default-settings and --no-save). Not with --control, --script, --shot,
+' --buildAndExit32/64, --exit-after, --settings or --udf; --profile only with it.
+'
 ' A <project> that is a folder (contract 58) is a tree, an exported project folder: IdeTree.twin packs it into a project
 ' file of its own and writes each save back into the folder. Not with --no-relay or --buildAndExit32/64. With --script
 ' or --control the folder is written only with --export, which needs a folder.
@@ -55,6 +60,8 @@
 ' script passes to tb.exit (0 when it returns without calling it), 1 when it throws or the runner fails, 3 when
 ' --exit-after comes first, 4 when the page ends the IDE first (its Exit). With --control: quit's code, 0 when the page
 ' called Exit, 1 when it could not start or the client went, 2 also for a name in use, 3 when --exit-after comes first.
+' With --automation: quit's code, 0 when the page called Exit, 1 when the client went or none came within 20 s, 2 a
+' mistake in the command line or a name in use, 3 a failure before ready, 1 a failure after it (SPEC.md section 1).
 ' With a project folder (contract 58), 9 in place of 0 when the folder was not written back (IdeTree).
 Module HostOpts
 
@@ -81,6 +88,8 @@ Module HostOpts
     Public ReadDirs As New Collection
     Public ControlName As String      ' --control's pipe, without \\.\pipe\
     Public ExportGiven As Boolean     ' --export: a tree is written back under --script or --control too (IdeTree)
+    Public AutomationName As String   ' --automation's pipe, without \\.\pipe\ (contract 59, IdeAutomation.twin)
+    Public ProfileDir As String       ' --profile: the WebView2's user data, and the IDE state read as a fresh install's
 
     Private parsed As Boolean
     Private parseResult As String
@@ -139,7 +148,7 @@ Module HostOpts
                 Return ""
             End If
             Select Case LCase$(a(i))
-                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size", "--wire", "--script", "--out", "--read", "--control"
+                Case "--ide", "--settings", "--udf", "--log", "--exit-after", "--shot", "--size", "--wire", "--script", "--out", "--read", "--control", "--automation", "--profile"
                     If i + 1 >= n Then Return a(i) & " needs a value"
                     v = a(i + 1)
                     Select Case LCase$(a(i))
@@ -162,6 +171,13 @@ Module HostOpts
                         Case "--control"
                             If Not PipeName(v) Then Return "--control needs a pipe's name: 1 to 200 letters, digits, -, _ and ., not starting with -"
                             ControlName = v
+                        Case "--automation"
+                            If Not PipeName(v) Then Return "--automation needs a pipe's name: 1 to 200 letters, digits, -, _ and ., not starting with -"
+                            AutomationName = v
+                        Case "--profile"
+                            If Len(v) = 0 Or Left$(v, 1) = "-" Then Return "--profile needs a folder"
+                            ProfileDir = Install.FullPath(v)
+                            If (GetFileAttributesW(StrPtr(ProfileDir)) And FILE_ATTRIBUTE_DIRECTORY) = 0 Then Return "--profile: a file, not a folder: " & ProfileDir
                         Case "--exit-after"
                             If Not IsNumeric(v) Then Return "--exit-after needs seconds"
                             ExitAfterMs = CLng(CDbl(v) * 1000)
@@ -214,6 +230,23 @@ Module HostOpts
             If Len(ScriptFile) > 0 Then Return "--control is not used with --script"
             If Len(ShotFile) > 0 Then Return "--shot is not used with --control: the tool captures what it needs"
             If BuildAndExit Then Return "--control is not used with --buildAndExit32 or --buildAndExit64"
+        End If
+        ' --automation (contract 59): the protocol of the IDE automation library, SPEC.md section 1, with its --profile
+        If Len(AutomationName) > 0 Then
+            If Len(ControlName) > 0 Then Return "--automation is not used with --control: they are two channels"
+            If Len(ScriptFile) > 0 Then Return "--automation is not used with --script"
+            If Len(ShotFile) > 0 Then Return "--shot is not used with --automation: the client captures what it needs"
+            If BuildAndExit Then Return "--automation is not used with --buildAndExit32 or --buildAndExit64"
+            If ExitAfterMs > 0 Then Return "--exit-after is not used with --automation: the client ends the run with quit"
+            If Len(ProfileDir) = 0 Then Return "--automation needs --profile <dir>"
+            If Len(SettingsApp) > 0 Then Return "--settings is not used with --automation: --profile holds the IDE state"
+            If Len(Udf) > 0 Then Return "--udf is not used with --automation: the WebView2's profile is in --profile's folder"
+            ' the IDE state reads as a fresh install's and is never written; the WebView2's user data is in the folder
+            NoSave = True
+            DefaultSettings = True
+            Udf = ProfileDir
+        ElseIf Len(ProfileDir) > 0 Then
+            Return "--profile needs --automation"
         End If
         If Len(ShotFile) > 0 And ExitAfterMs = 0 Then Return "--shot needs --exit-after"
         If Len(WireFile) > 0 And NoRelay Then Return "--wire needs the relay: not with --no-relay"

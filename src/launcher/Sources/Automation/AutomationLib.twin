@@ -1,13 +1,13 @@
 ' The IDE automation library, tbIDEAutomation (WIP.md, Next; the library's spec/DESIGN.md section 12), compiled into
 ' tblaunch from the submodule modules/tbIDEAutomation: tBLaunch.json includes its sources as Sources/tbIDEAutomation/.
 '
-' From 58.2 the library is compiled in and nothing calls it yet. Its front end and backends, the WebView backend
-' (tblaunch's IDE mode) and a scripted one, each come at the owner's word, as does the command line that picks one
-' (--backend <name>), which is a contract change. Every public name of the library starts with Ia.
+' From 58.2 the library is compiled in. From 59.0 `ide --automation` serves its protocol's lifecycle over the WebView
+' backend (Sources/Ide/IdeAutomation.twin). The rest of the front end, a scripted backend, and the command line that picks
+' one (--backend <name>, a contract change) each come at the owner's word. Every public name of the library starts with Ia.
 Module AutomationLib
 
     ' The library's version that this tblaunch is written against. build.mjs refuses to build when the submodule's
     ' IaLibrary.IaLibraryVersion is another (tools/ia-library.mjs), so a moved pin moves this constant with it, in one
     ' commit.
-    Public Const IA_LIBRARY_WANTED As String = "0.6.0"
+    Public Const IA_LIBRARY_WANTED As String = "0.14.0"
 End Module

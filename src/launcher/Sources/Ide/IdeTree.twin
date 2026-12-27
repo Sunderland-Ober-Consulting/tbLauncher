@@ -68,7 +68,7 @@ Module IdeTree
         Do While Len(treeDir) > 3 And Right$(treeDir, 1) = "\"
             treeDir = Left$(treeDir, Len(treeDir) - 1)
         Loop
-        writeBack = HostOpts.ExportGiven Or (Len(HostOpts.ScriptFile) = 0 And Len(HostOpts.ControlName) = 0)
+        writeBack = HostOpts.ExportGiven Or (Len(HostOpts.ScriptFile) = 0 And Len(HostOpts.ControlName) = 0 And Len(HostOpts.AutomationName) = 0)
         workDir = Environ$("LOCALAPPDATA") & "\tblaunch\trees\" & Left$(Sha1Text(LCase$(treeDir)), 16)
         projFile = workDir & "\" & FileSys.BaseName(treeDir) & ".twinproj"
         Dim why As String

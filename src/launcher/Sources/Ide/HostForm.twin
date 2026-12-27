@@ -66,6 +66,8 @@ Class HostForm
         If Len(Text) = 0 Then Text = "ERROR: the IDE could not be started:" & vbCrLf & "    " & failedText & vbCrLf & vbCrLf & "The application will now exit."
         HostBox.Show Text, 0
         If IdeControl.CtrActive() Then IdeControl.CtrEnd 1, "failed: " & failedText
+        ' before ready: exit 3 (SPEC.md section 1), the message on standard error already
+        If IdeAutomation.AutActive() Then IdeAutomation.AutEnd 3, "failure", failedText
         Quit 1
     End Sub
 
@@ -175,6 +177,15 @@ Class HostForm
 
     Private Sub WebView_NavigationComplete(ByVal IsSuccess As Boolean, ByVal WebErrorStatus As Long) Handles WebView.NavigationComplete
         HostOpts.LogLine "page loaded: ok=" & IsSuccess & " status=" & WebErrorStatus
+        ' --automation (contract 59): the page's load is ready's stand-in for SPEC.md's ui condition; a page that did not
+        ' load is a failure before ready. From a WebView2 event, so the end runs on a timer.
+        If IdeAutomation.AutActive() Then
+            If IsSuccess Then
+                HostFiles.Later "automation-ready"
+            Else
+                HostFiles.Later "automation-failed", "the IDE's page did not load (WebView2 error status " & CStr(WebErrorStatus) & ")"
+            End If
+        End If
     End Sub
 
     Private Sub WebView_ProcessFailed(ByVal Kind As wv2ProcessFailedKind) Handles WebView.ProcessFailed
@@ -183,6 +194,7 @@ Class HostForm
         Dim why As String = "the IDE page's WebView2 process failed (" & ProcessFailedName(Kind) & ")"
         If Runner.RunActive() Then Runner.RunFailed why
         If IdeControl.CtrActive() Then IdeControl.CtrFailed why
+        If IdeAutomation.AutActive() Then HostFiles.Later "automation-failed", why
     End Sub
 
     Private Function ProcessFailedName(ByVal Kind As wv2ProcessFailedKind) As String
@@ -347,6 +359,8 @@ Class HostForm
                     Runner.RunPageExited
                 ElseIf IdeControl.CtrActive() Then
                     IdeControl.CtrEnd 0, "page"
+                ElseIf IdeAutomation.AutActive() Then
+                    IdeAutomation.AutEnd 0, "exit"
                 ElseIf HostOpts.UnattendedBuild() And Len(BuildLogRule.LogRefusals()) > 0 Then
                     ' an exe with a procedure LLVM refused: a failed build, as for `tblaunch build` (contract 2.2)
                     EndUnattended 5, "the build failed: " & BuildLogRule.LogRefusals()
@@ -356,6 +370,8 @@ Class HostForm
             Case "box": HostBox.Show CStr(Arg), Me.hWnd
             Case "start-failed": StartFailed ""
             Case "control-ready": IdeControl.CtrIdeReady
+            Case "automation-ready": IdeAutomation.AutPageLoaded
+            Case "automation-failed": IdeAutomation.AutFailed CStr(Arg)
             Case "title"
                 ' not Me.Caption: setting it on a maximized form makes the maximized size the one Restore goes back to
                 Dim title As String = CStr(Arg)
@@ -412,6 +428,7 @@ Class HostForm
                     Quit 0
                 End If
             Case "control-lost": IdeControl.CtrLost
+            Case "automation-end": IdeAutomation.AutEndNow
             Case "relay-split": Relay.RelaySplitTick
             Case "relay-fold": Relay.RelayFoldTick
             Case "panel-shot-timeout": WebPanel.ShotTimedOut
@@ -447,6 +464,7 @@ Class HostForm
         ' a tree gets its last export, and 9 when it was not written back (contract 58)
         Code = IdeTree.TreeEnd(Code)
         IdeControl.CtrLast Code
+        IdeAutomation.AutLast Code
         ExitProcess Code
     End Sub
 

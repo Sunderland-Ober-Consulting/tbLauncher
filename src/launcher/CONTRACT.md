@@ -514,12 +514,12 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
-[--script <file.js> [--out <dir>] [--read <dir>]...] [--control <name>] [--buildAndExit32 | --buildAndExit64]
-[--no-save-ide-settings] [--no-update-recent-files]`
+[--script <file.js> [--out <dir>] [--read <dir>]...] [--control <name> | --automation <name> --profile <dir>]
+[--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings] [--no-update-recent-files]`
 
 **It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
 and tools start it only on a private desktop (the docs repo's `launchOnDesktop`, or a broker lease), and pass
@@ -850,6 +850,47 @@ The exit codes, with `--control`:
 Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it asked for, and `exiting` says who ended the run. The
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
+**The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.0), whose sections 1 to 3
+this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
+backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3, and nothing more:
+
+- **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
+  client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 0}, ide: {build, version, product}, pid, capabilities, arch}`.
+  `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
+  `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events.
+- **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
+  The library checks its members. tblaunch takes `onDisconnect` only: `applied` is `["onDisconnect"]` when it was given, else `[]`,
+  and every other member is not done.
+- **`ready`** is `{project, window: {bounds, clientSize, scale}}`, sent once the WebView2 is there and the IDE's page has loaded.
+  `project` is the command line's, or null; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
+  in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
+- **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
+  `clientLeft`, `exit` (the page called `Exit`) or `failure` (`message` says what failed).
+- **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
+  goes on alone until the page exits.
+- **tblaunch's processes end with it** (SPEC.md section 1, from tbIDEAutomation 0.14.0). Before tblaunch exits, every process
+  descended from it that is still running, the WebView2's browsers and their renderers, is ended by its pid and waited for, 3 s
+  at most. So once tblaunch's exit code is out, nothing it started runs or holds a file in `--profile`'s folder, and the client
+  may remove the folder at once.
+- **`--profile <dir>`** is required: the WebView2's user data goes in the folder (in place of `--udf`), and the IDE state is
+  `--default-settings` and `--no-save` together, a fresh install's that nothing writes. The licence key is read as without it.
+- **No box is shown**: tblaunch's message boxes are not shown and the host's file dialogs are cancelled, as with `--answer-dialogs`.
+  A link the page asks to open is not opened, and the page is told that it was.
+- With `--automation` there is no `--control`, `--script`, `--shot`, `--buildAndExit32/64`, `--exit-after`, `--settings` or `--udf`,
+  and `--profile` is only with it (exit 2). A mistake in the command line is reported on standard error, as for every `ide`.
+
+The exit codes, with `--automation` (SPEC.md section 1):
+
+| Code | When |
+|---|---|
+| `quit`'s | the client ended the run |
+| 0 | the page called `Exit` |
+| 1 | no client connected within 20 s; the client left (under `onDisconnect: "exit"`); a failure after `ready` |
+| 2 | a mistake in the command line, before anything starts; a pipe that could not be made, the name in use included |
+| 3 | a failure before `ready`: no install, the page server, the WebView2, a page that did not load |
+
 | Option | Meaning |
 |---|---|
 | `--settings <app>` | The IDE state is read from the GetSetting app `<app>` first, then from the shipped IDE's `twinBASIC_IDE`, and written only to `<app>`. Without it, the state is the shipped IDE's, read and written. The licence key is read from `twinBASIC_IDE` and never written |
@@ -869,7 +910,9 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 | `--out <dir>` | With `--script`: the folder the script writes to (default: the script's folder's `out`). Refused without `--script` |
 | `--read <dir>` | With `--script`, may be given more than once: a folder the script may read besides its own and `--out`. Refused without `--script` |
 | `--control <name>` | (version 47) A tool operates the IDE over the pipe `\\.\pipe\<name>` (above). `<name>` is 1 to 200 letters, digits, `-`, `_` and `.`, not starting with `-`; the tool should put a random part in it. Anything else, and a name in use, is refused (exit 2) |
-| `--export` | (version 58) With a project folder: each save is written back into the folder under `--script` or `--control` too (without either it always is). Refused without a folder (exit 2) |
+| `--automation <name>` | (version 59) A client operates the IDE over the pipe `\\.\pipe\<name>` in the automation protocol (above). `<name>` as for `--control`. Needs `--profile` |
+| `--profile <dir>` | (version 59) With `--automation` only: the folder of the WebView2's user data; the IDE state reads as a fresh install's and is never written. A path that is a file is refused (exit 2) |
+| `--export` | (version 58) With a project folder: each save is written back into the folder under `--script`, `--control` or `--automation` too (without any of them it always is). Refused without a folder (exit 2) |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
@@ -901,7 +944,7 @@ server, the WebView2; from version 44 the message is on standard error too, and 
 41, with `--buildAndExit32/64` and no `--script`, 5 the build failed and 8 the IDE went to Safe Mode (above). With
 `--script` (version 13) the code is the script's (above): its `tb.exit` code, 0 when it returns, 1 when it throws or
 the runner fails, 3 when `--exit-after` runs out first, 4 when the page ends the IDE first. With `--control` (version 47) the control
-channel's table above holds. With a project folder (version 58), 9 in place of 0 when the folder was not written back
+channel's table above holds, and with `--automation` (version 59) the automation channel's. With a project folder (version 58), 9 in place of 0 when the folder was not written back
 (above), whichever of these gave the 0.
 
 **Needs** the WebView2 runtime (Evergreen), which the IDE itself needs.
@@ -1434,7 +1477,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 58.
+A build that reports none is version 1. The newest is 59.
+
+### Version 59 (2026-12-27)
+
+`ide --automation <name> --profile <dir>`, the IDE automation protocol's lifecycle served by the library compiled in. Asked for by
+the owner on 2026-12-27, who chose the option's name with tbIDEAutomation's session, `--profile`, and the library's pin at 0.14.0, whose conformance suite's lifecycle and framing cases tblaunch passes.
+Changes from version 58:
+
+- **Added** (section 2.8, the automation channel): `--automation <name>` and `--profile <dir>`. tblaunch serves `hello`,
+  `configure`, `ready`, `quit` and `exiting` of tbIDEAutomation's SPEC.md, with its exit codes. No other method of the protocol is
+  served yet beyond the library's own (`subscribe`, `ide.get`, `wait.*`).
+- **Added**: exit 3 from `ide`, with `--automation` only: a failure before `ready`.
+- `--control`, `--script` and every other verb are unchanged. **tblaunch is 59.0**, and `contractVersion` is 59.
 
 ### Version 58 (2026-12-26)
 
