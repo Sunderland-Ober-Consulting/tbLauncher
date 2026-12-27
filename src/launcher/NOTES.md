@@ -2892,4 +2892,4 @@ file, so `tBLaunch.json` is as it was and tblaunch's `Implements` still hold.
 
 **Checked:** `jobs/automation.job.json` (`20261227-163137-85848-6749`), 10 of 10; the conformance suite 41 tests, 38 passed
 and 3 skipped, the private clipboard's cases, which skip by design on an IDE without the token; its new case "an IDE without
-clipboard.private refuses it with unsupported" passed. Not installed: 60.1 carries 0.15.0.
+clipboard.private refuses it with unsupported" passed. Installed as 60.2 (`9f6a272`).

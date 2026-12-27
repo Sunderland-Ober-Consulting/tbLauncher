@@ -9,7 +9,7 @@
   the documentation repository's `impexp` and `broker` modules ([Docs-Repo.md](Docs-Repo.md)). A module renamed there must
   arrive together with the include lines here.
 - **The IDE automation library** (tbIDEAutomation, from 58.2) is the submodule `modules/tbIDEAutomation`, at a tag of
-  the library's (0.14.0 in 59.0, 0.15.0 in 60.0 and 60.1, 0.17.0 in the sources since). `tBLaunch.json` includes its 19 sources as `Sources/tbIDEAutomation/`. A fresh checkout runs
+  the library's (0.14.0 in 59.0, 0.15.0 in 60.0 and 60.1, 0.17.0 from 60.2). `tBLaunch.json` includes its 19 sources as `Sources/tbIDEAutomation/`. A fresh checkout runs
   `git submodule update --init` once (not `--recursive`: the library's own submodules, `ext/PicoLanes` and
   `ext/tbLauncher`, are not needed). `build.mjs` refuses to build (exit 2) when the library is missing, or when its
   `IaLibraryVersion` is not the version tblaunch is written against (`Sources/Automation/AutomationLib.twin`'s

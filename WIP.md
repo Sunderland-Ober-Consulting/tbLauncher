@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 60.1, contract 60**, installed in `out/launcher/` from `7e790e7` (2026-12-27; tagged `60.1`, as every version
-  from 57.1 is), with tbIDEAutomation 0.15.0 (`6c4f62d`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 60.2, contract 60**, installed in `out/launcher/` from `9f6a272` (2026-12-27; tagged `60.2`, as every version
+  from 57.1 is), with tbIDEAutomation 0.17.0 (`787eb63`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -54,9 +54,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
   `ide.setClipboard` are answered unsupported, and `clipboard.get`/`set` are served only if the backend serves them. The
   conformance suite's new case "an IDE without clipboard.private refuses it with unsupported" applies to tblaunch, which
-  lists no such token. **The pin is at 0.17.0 in the sources** (`automation` 10 of 10, conformance 38 of 41 with the
-  private clipboard's 3 skipped, `20261227-163137-85848-6749`; NOTES.md, "tbIDEAutomation pinned at 0.17.0"); 60.1, the
-  install, still carries 0.15.0 until the next install.
+  lists no such token. **60.2 is built with 0.17.0** (`automation` 10 of 10, conformance 38 of 41 with the private
+  clipboard's 3 skipped, `20261227-163137-85848-6749`; NOTES.md, "tbIDEAutomation pinned at 0.17.0").
   0.16.0 also brought `badLine` for a line that is not a JSON object or is over 64 MB, id null as invalidParams, menu
   paths free of case and `&`, `wait.idle`/`wait.change`'s `except` (`IaIdleExcept`), and SPEC.md decision 22. Later, at a
   time the owner sets: tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token.
