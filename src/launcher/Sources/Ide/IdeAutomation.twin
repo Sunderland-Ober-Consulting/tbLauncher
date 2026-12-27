@@ -16,8 +16,8 @@
 '              the command line, the only line after hello (AutCommandLine, contract 60)
 '
 ' From contract 61 the compiler link (RelayFeed) is given to the server before it starts: the compile events, the tap and
-' wait.idle's compiler condition are the library's from the relay's traffic, and the backend serves test.holdResponse
-' and test.releaseResponses through it. From contract 63 the backend is the library's IaCompilerModel too
+' wait.idle's compiler condition are the library's from the relay's traffic, and so, from tbIDEAutomation 0.29.0 (IaTests),
+' are test.holdResponse and test.releaseResponses. From contract 63 the backend is the library's IaCompilerModel too
 ' (plan/PLAN-compiler-model.md): problems.get from ProblemStore, and compiler.get served by the library from the model;
 ' the events compiler.crashed, compiler.restarted and compiler.safeMode from HostState, and test.killCompiler.
 '
@@ -606,12 +606,6 @@ Class IdeWebViewBackend
         For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler")
             a.AddItem IaJson.NewString(CStr(life))
         Next
-        If Not RelayFeed.FeedLink() Is Nothing Then
-            Dim own As Variant
-            For Each own In Array("test.holdResponse", "test.releaseResponses", "test.responseHeld")
-                a.AddItem IaJson.NewString(CStr(own))
-            Next
-        End If
         Return a
     End Function
 
@@ -1022,60 +1016,6 @@ Class IdeWebViewBackend
         c.Fail IaWire.ErrCompilerDown, why, d
     End Sub
 
-    ' test.holdResponse {channel, method, count?} and test.releaseResponses (contract 61), through the link.
-    Private Sub HoldResponse(ByVal c As IaCall, ByVal link As IaCompilerLink)
-        Dim ch As IaValue = c.Params.Member("channel")
-        Dim m As IaValue = c.Params.Member("method")
-        Dim n As IaValue = c.Params.Member("count")
-        Dim why As String
-        Dim bad As String
-        Dim chan As Long = -1
-        If ch Is Nothing Then
-            bad = "channel"
-        ElseIf ch.Kind <> iaString Then
-            bad = "channel"
-        Else
-            chan = IaCompiler.IaChannelOf(ch.StrValue)
-            If chan < 0 Or chan > iaChLanguage Then bad = "channel"
-        End If
-        If Len(bad) = 0 Then
-            If m Is Nothing Then
-                bad = "method"
-            ElseIf m.Kind <> iaString Or Len(m.StrValue) = 0 Then
-                bad = "method"
-            End If
-        End If
-        Dim count As Long = 1
-        If Len(bad) = 0 And Not n Is Nothing Then
-            If n.Kind <> iaNumber Or Not n.IsInteger Then
-                bad = "count"
-            ElseIf n.IntValue < 1 Or n.IntValue > 1000000 Then
-                bad = "count"
-            Else
-                count = CLng(n.IntValue)
-            End If
-        End If
-        If Len(bad) > 0 Then
-            Dim d As IaValue = IaJson.NewObject()
-            d.SetMember "member", IaJson.NewString(bad)
-            Select Case bad
-                Case "channel": why = "channel must be root, fs, debugger or language"
-                Case "method": why = "method must be a non-empty string"
-                Case Else: why = "count must be an integer of 1 or more"
-            End Select
-            c.Fail IaWire.ErrInvalidParams, why, d
-            Exit Sub
-        End If
-        If Not link.HoldMethod(chan, m.StrValue, count) Then
-            Dim du As IaValue = IaJson.NewObject()
-            du.SetMember "capability", IaJson.NewString("test.holdResponse")
-            c.Fail IaWire.ErrUnsupported, "the relay cannot hold on " & ch.StrValue, du
-            Exit Sub
-        End If
-        HostOpts.LogLine "automation: the next " & CStr(count) & " answer(s) of " & ch.StrValue & " " & m.StrValue & " are held"
-        c.Respond IaJson.NewObject()
-    End Sub
-
     ' configure: the library has checked its members and keeps them (IaServer.Config); IaRegistry checks registry and
     ' licence. This backend applies onDisconnect, which Ended honours; registry, which IdeSettings reads and writes from
     ' now on, with no passThrough of its own (the licence key is read from the real registry as without a tree, and
@@ -1107,22 +1047,6 @@ Class IdeWebViewBackend
         If c.Method = "test.killCompiler" Then
             KillCompiler c
             Exit Sub
-        End If
-        Dim link As IaCompilerLink = RelayFeed.FeedLink()
-        If Not link Is Nothing Then
-            Select Case c.Method
-                Case "test.holdResponse"
-                    HoldResponse c, link
-                    Exit Sub
-                Case "test.releaseResponses"
-                    Dim parked As Long = Relay.RelayHeldCount()
-                    Dim released As Long = link.ReleaseAll()
-                    HostOpts.LogLine "automation: " & CStr(released) & " held answer(s) released; the relay held " & CStr(parked) & " message(s) before, " & CStr(Relay.RelayHeldCount()) & " after"
-                    Dim rr As IaValue = IaJson.NewObject()
-                    rr.SetMember "released", IaJson.NewInt(released)
-                    c.Respond rr
-                    Exit Sub
-            End Select
         End If
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "capability", IaJson.NewString(c.Method)

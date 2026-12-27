@@ -2,8 +2,8 @@
 ' IaCompiler.twin, whose header has the feed and threading contract) told what passes through tblaunch's relay, under
 ' ide --automation only. Relay calls the Feed* entries beside the event model's (RelayEvents); the link raises
 ' compile.started and compile.ended, the tap and test.responseHeld through the server, and adds its half to wait.idle's
-' compiler condition. The backend (IdeWebViewBackend) serves compiler.get, test.holdResponse and test.releaseResponses
-' through FeedLink.
+' compiler condition. From tbIDEAutomation 0.29.0 the library serves test.holdResponse and test.releaseResponses over
+' the link itself (IaTests); the backend (IdeWebViewBackend) serves compiler.get through FeedLink.
 '
 ' Threads: Relay runs on the form's loop, and so does the pipe (IdeAutomation): the link is called on the thread that
 ' serves it, as it requires, and nothing here waits.

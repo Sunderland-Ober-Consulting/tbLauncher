@@ -466,8 +466,11 @@ async function hold() {
     check("hold: test.releaseResponses released 1", rel.result?.released === 1, rel);
     const idle = await c.request("wait.idle", { for: ["compiler"], timeout: 30000 }, 40000);
     check("hold: the compile settles after the release (wait.idle for compiler)", idle.result?.idle === true, idle);
-    const said = /held answer\(s\) released; the relay held (\d+) message\(s\) before, (\d+) after/.exec(readFileSync(log, "utf8"));
-    check("hold: the log says the relay held 1 message before the release and none after", !!said && said[1] === "1" && said[2] === "0", said?.[0]);
+    // From tbIDEAutomation 0.29.0 the library serves the holds itself (IaTests), so the relay's own lines say it
+    const text = readFileSync(log, "utf8");
+    const heldN = (text.match(/relay: fs connection \d+: a message held \(handle/g) || []).length;
+    const goneN = (text.match(/relay: fs connection \d+: a held message let go \(handle/g) || []).length;
+    check("hold: the relay's log says it held 1 message and let go of it", heldN === 1 && goneN === 1, { held: heldN, letGo: goneN });
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
     check("hold: exit 0", code === 0, code);

@@ -3018,3 +3018,28 @@ its Version 63). Not installed until the owner says so.
   (`20261227-210742-40284-172f`); step 3, 17 of 17 (`20261227-212633-48972-8a06`); step 4, 19 of 19
   (`20261227-214234-70904-8af6`), `crash` and `crash-load` going to Safe Mode at the third kill; 63.0, 19 of 19
   (`20261227-221418-79648-5fea`). Conformance each time 88 tests, 38 passed (the same 38), 50 skipped, none failed.
+
+## tbIDEAutomation pinned at 0.31.0 (2026-12-27, after tblaunch 63.0, BETA 1064)
+
+The owner's word, on the library's session's message of 0.31.0 (`0703375`, protocol 1.0). Between 0.25.0 and 0.31.0
+the library adds six sources (`IaPreferences`, `IaDesigner`, `IaRegex`, `IaSubstitute`, `IaTest`, `IaWeb`), which
+`tBLaunch.json` takes because `IaServer` names their classes; `IA_LIBRARY_WANTED` is 0.31.0. tblaunch implements none of
+the new models. 0.31.0's one breaking change, `IaProjectModel.CloseProject`'s `IaCloseAnswer`, does not reach tblaunch,
+which implements no `IaProjectModel`.
+
+**The holds are the library's.** From 0.29.0 `IaTests` serves `test.holdResponse` and `test.releaseResponses` over the
+compiler link whenever the host sets one, and lists them and `test.responseHeld` in hello; the backend never sees them.
+So the backend's own handlers (contract 61) went, with the names it listed. What a client sees change is the
+library's: a channel the relay cannot hold (formImage, liveBackup) is answered `refused`, where tblaunch answered
+`invalidParams`; a count has no upper bound. `hold` checked the line the backend wrote at the release, which went
+with it; it now counts the relay's own lines (one message held, one let go). Also the library's: configure refuses a
+substitution or forbidden pattern meant as a regular expression that does not compile.
+
+**Checked:**
+- `jobs/automation.job.json` before the handlers went (`20261227-234402-84060-518a`): 18 of 19, `hold` failing on the
+  missing line only (held 1, released 1, the compile settled).
+- After (`20261227-235114-92052-81ec`): 19 of 19. Conformance: 124 tests, 42 passed, 82 skipped, none failed. The four
+  new passes are `test.holdResponse`'s checks, `test.killCompiler`, the lifecycle's "the real registry and the user's
+  profile are the same after a run" and the waits' "each view read twice between two wait.idle is identical".
+  `modal`, `input` and `isolation` skip on what tblaunch does not serve (`project.get`, `options.get` and the rest).
+- `jobs/relay-hold.job.json` (`20261227-235701-21304-cee1`): 3 of 3.
