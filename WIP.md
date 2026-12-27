@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 58.4, contract 58**, installed in `out/launcher/` from `8fc1ab2` (2026-12-27; tagged `58.4`, as every version
-  from 57.1 is), with tbIDEAutomation 0.6.0 (`ddd2dc8`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 59.0, contract 59**, installed in `out/launcher/` from `5b5d0fc` (2026-12-27; tagged `59.0`, as every version
+  from 57.1 is), with tbIDEAutomation 0.14.0 (`4de4e7e`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -48,9 +48,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **58.4:** a `build` whose compiler goes away after the exe was written is still exit 0,
   with a note that names the lost compiler's exit code (NOTES.md, "A compiler lost after the exe";
   `jobs/lost-after-exe.job.json`, 2 of 2 on 32 and 64 bits).
-- **Contract 59, built and checked, not installed: `ide --automation <name> --profile <dir>`**, the IDE automation protocol's
+- **Contract 59 is `ide --automation <name> --profile <dir>`**, the IDE automation protocol's
   lifecycle served by tbIDEAutomation 0.14.0, whose conformance suite passes 11 of 11 against it (WIP Next 2; NOTES.md,
-  "Contract 59"). Its install is the owner's word.
+  "Contract 59").
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
 - **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.1`** (`b6ecaa7`, the owner, 2026-12-27; 0.29.0 was
