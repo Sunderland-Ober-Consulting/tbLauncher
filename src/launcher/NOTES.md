@@ -2977,12 +2977,18 @@ two things: a place for the project, and a way for a backend to serve only part 
   other capture names, and the private clipboard's.
 - `jobs/relay-hold.job.json` on 0.25.0 (`20261227-194223-81484-5fcf`): 3 of 3.
 
-## Contract 63, being built: the compiler model (2026-12-27, after tblaunch 62.0, tbIDEAutomation 0.25.0, BETA 1064)
+## Contract 63: the compiler model (2026-12-27, after tblaunch 62.0, tbIDEAutomation 0.25.0, BETA 1064)
 
 The plan is plan/PLAN-compiler-model.md (step 2 of plan/PLAN-pin-0.25.md), the owner's word with its four decisions as
 recommended. Its facts are plan/PLAN-pin-0.25.md's "Measured for the compiler model" (`jobs/automation-facts.job.json`).
-Steps 1 to 3 are built (`8eec1a0`, `b1f2804`, `bb2a880`), and step 4 (the crash events and `test.killCompiler`); step 5
-(the contract's text) is not, and nothing is installed. This section is completed with step 5.
+Built in five steps: the rows (`8eec1a0`), the page hook (`b1f2804`), the actions (`bb2a880`), the crash events and
+`test.killCompiler` (`d8d814e`), and the contract's text and version 63.0 (CONTRACT.md 2.8, "The compiler model", and
+its Version 63). Not installed until the owner says so.
+
+- **Left for later.** What `compiler.crashed`'s `restarts` counts (the plan's open point 2: crashes in a row) is to be
+  put to the library's session, whose answer may change SPEC.md's wording. Whether File > Close Project empties the
+  rows at the close itself (open point 3) matters for the project model. The problems and compiler cases of the
+  conformance suite that need `project.get` skip until the project model is served.
 
 - **The rows from the relay.** `ProblemStore` keeps each file's latest publish of the followed compiler and gives them
   in the panel's order; the library orders files of one base name by full name. On `projects/problems-facts` the 12
@@ -3010,5 +3016,5 @@ Steps 1 to 3 are built (`8eec1a0`, `b1f2804`, `bb2a880`), and step 4 (the crash 
   alone, not its job, as `facts.mjs`'s outside kill did: ending the job would be the page's own end, and hide the crash.
 - **Checked** (each `jobs/automation.job.json`): step 1, 14 of 14 (`20261227-203729-61824-6dce`); step 2, 15 of 15
   (`20261227-210742-40284-172f`); step 3, 17 of 17 (`20261227-212633-48972-8a06`); step 4, 19 of 19
-  (`20261227-214234-70904-8af6`), `crash` and `crash-load` going to Safe Mode at the third kill. Conformance each time 88
-  tests, 38 passed (the same 38), 50 skipped, none failed.
+  (`20261227-214234-70904-8af6`), `crash` and `crash-load` going to Safe Mode at the third kill; 63.0, 19 of 19
+  (`20261227-221418-79648-5fea`). Conformance each time 88 tests, 38 passed (the same 38), 50 skipped, none failed.

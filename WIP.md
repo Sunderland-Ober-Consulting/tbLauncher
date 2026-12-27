@@ -72,17 +72,17 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
   "Measured for the compiler model"). tbIDEAutomation 0.26.0 is tagged (options, keymap and theme); its suite against
   62.0 is 38 passed and none failed on both arches, as ours. Moving the pin to it is the owner's word.
-- **Contract 63, the compiler model, is being built: steps 1 to 4 of 5 done, step 5 next** (plan/PLAN-compiler-model.md:
-  its "Built so far" and "The work, in steps"; NOTES.md, "Contract 63, being built"). The owner took the plan and its four
-  decisions as recommended (2026-12-27). Committed: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's
-  rows from the relay; `compiler.get` from `IaCompilerModel`), step 2 `b1f2804` (a page hook for the services and
-  licence badges, the filters and the add-ins; `compiler.services`, `compiler.licence`), step 3 `bb2a880`
-  (`problems.setFilters`, `compiler.restart`, `compiler.setTarget`). Built, not committed yet: step 4
-  (`compiler.crashed`, `compiler.restarted`, `compiler.safeMode` from `HostState.MainLost` and `StartCompiler`;
-  `test.killCompiler`). `jobs/automation.job.json` has 19 units and passed 19 of 19 (`20261227-214234-70904-8af6`), the
-  new `crash` and `crash-load` reaching Safe Mode at the third kill; conformance 38 passed and none failed. Left: step
-  5, the contract's text and version; and open point 2 (what `restarts` counts) put to the library's session. Not
-  installed: `out/launcher/` is 62.0.
+- **Contract 63 is the compiler model, tblaunch 63.0, built and not installed** (CONTRACT.md 2.8, "The compiler model";
+  plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
+  as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
+  the relay; `compiler.get` from `IaCompilerModel`), step 2 `b1f2804` (a page hook for the services and licence badges,
+  the filters and the add-ins; `compiler.services`, `compiler.licence`), step 3 `bb2a880` (`problems.setFilters`,
+  `compiler.restart`, `compiler.setTarget`), step 4 `d8d814e` (`compiler.crashed`, `compiler.restarted`,
+  `compiler.safeMode`, `test.killCompiler`), step 5 the contract's text and the version. **The services rule changed**:
+  `compiler.get`'s services are the page's badge, `operational` in Safe Mode. On 63.0 `jobs/automation.job.json` passed
+  19 of 19 (`20261227-221418-79648-5fea`), `crash` and `crash-load` reaching Safe Mode at the third kill; conformance 88
+  tests, 38 passed, 50 skipped, none failed. Left: the install and its tag, the owner's word; what `restarts` counts
+  (open point 2), to be put to the library's session. `out/launcher/` is 62.0.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -202,8 +202,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62").
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
-     (`IaWithheld`). First the compiler model, contract 63, being built: **continue with its step 5**
-     (plan/PLAN-compiler-model.md, "The work, in steps"), the contract's text. Then the console, build, project, editor,
+     (`IaWithheld`). First the compiler model, contract 63, built as 63.0 (Status): **its install is the owner's
+     word**. Then the console, build, project, editor,
      debugger and capture models;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the

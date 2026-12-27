@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 63.0 (contract 63), 2026-12-27
+
+### Added
+
+- `ide --automation` serves the compiler model: `problems.get` (the Problems panel's rows, counts and filters) and
+  `problems.setFilters`; `compiler.restart` and `compiler.setTarget`, each answered once the new compiler has compiled
+  the project; the events `compiler.services`, `compiler.licence`, `compiler.restarted`, `compiler.crashed` and
+  `compiler.safeMode`; and `test.killCompiler`, which ends the compiler as a crash would.
+
+### Changed
+
+- `compiler.get`'s services, licence and add-ins are the IDE's own: its services and licence badges (only the edition,
+  never the key), and the add-ins the compiler reports. A Safe Mode compiler's services now read `operational` once
+  its connections are open, as the IDE's badge says; before, `unavailable`.
+
 ## 62.0 (contract 62), 2026-12-27
 
 ### Changed

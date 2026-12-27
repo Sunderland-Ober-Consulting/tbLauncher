@@ -1,8 +1,8 @@
 # The compiler model (step 2 of plan/PLAN-pin-0.25.md)
 
 A plan, written 2026-12-27. The owner took it, and its four decisions as recommended, the same day. **Steps 1 to 3 are
-built and committed** (`8eec1a0`, `b1f2804`, `bb2a880`), **step 4 is built** ("Built so far", below); **step 5 is
-next**, which lands contract 63. Nothing of it is installed: `out/launcher/` is still 62.0. It rests on plan/PLAN-pin-0.25.md,
+built and committed** (`8eec1a0`, `b1f2804`, `bb2a880`), step 4 too (`d8d814e`; "Built so far", below), and **step 5
+lands contract 63** as tblaunch 63.0 (CONTRACT.md 2.8, "The compiler model"; CHANGELOG.md). Nothing of it is installed: `out/launcher/` is still 62.0. It rests on plan/PLAN-pin-0.25.md,
 "Measured for the compiler model" (`jobs/automation-facts.job.json`, BETA 1064), and on tbIDEAutomation 0.25.0's
 `IaProblems.twin` (`IaCompilerModel`, `IaCompilerViews`) and SPEC.md sections 3.6 and 5.9. It is a contract change
 (proposed as **contract 63**): `ide --automation` serves more names, `compiler.get` fills members it left empty, and
@@ -148,7 +148,7 @@ Each step's commit, its check, and what building it found. The source is `src/la
   Check: `problems` (setFilters three ways), `restart` and `target` units; automation 17 of 17
   (`20261227-212633-48972-8a06`), conformance 38 passed, 50 skipped, none failed. **Found:** the completion rules above
   ("Completion, as built").
-- **Step 4**: `HostState.MainLost` reports a main compiler gone without the page ending it, once per pid, from
+- **Step 4** (`d8d814e`): `HostState.MainLost` reports a main compiler gone without the page ending it, once per pid, from
   whichever sees it first: the page starting the next (`StartCompiler` with `mainPid <> 0`), the page ending one already
   gone (`EndCompiler`), or `RelayFeed`'s `GoneTick` (in the facts the exit check sees it 0.6 s after the kill, before
   the page's restart; at the third crash the Safe Mode compiler starts first). `StartCompiler` works out
@@ -210,7 +210,7 @@ Each step builds, keeps `automation` passing, and is committed at the owner's wo
    `test.killCompiler`), CHANGELOG, the NOTES.md section "Contract 63" completed, the version (topics/Building.md has
    the rules), WIP.md. Then the install and its tag, each the owner's word.
 
-Steps 1 to 4 are done (above, "Built so far").
+Steps 1 to 4 are done (above, "Built so far"); step 5 is the commit of tblaunch 63.0.
 
 ## How it is checked
 

@@ -856,7 +856,8 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
-version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0:
+version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; version 63 serves the compiler model
+(`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook):
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -866,7 +867,9 @@ version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0:
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
   From version 61 the compiler link's too: `compiler.get`, `compile.started`, `compile.ended`, `compiler.tap`,
   `compiler.tapDetail`, `compiler.request`, `compiler.response`, `test.holdResponse`, `test.releaseResponses` and
-  `test.responseHeld`.
+  `test.responseHeld`. From version 63 the compiler model's: `problems.get`, `problems.setFilters`, `compiler.restart`,
+  `compiler.setTarget`, `compiler.licence`, `compiler.services`, `compiler.crashed`, `compiler.restarted`,
+  `compiler.safeMode` and `test.killCompiler`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -891,17 +894,52 @@ version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0:
   - `wait.idle` holds for `compiler` when the main compiler runs and is not a Safe Mode one, no compile is in flight, and the
     last `compile.ended` is 300 ms old; down or in Safe Mode, the wait ends at once with `idle: false`.
   - `compiler.get` gives `state` (`starting` before the first main compiler; `down` when the page ended the last or it is
-    not running; `safeMode`; `compiling`; `idle`), `pid`, `arch`, `lastCompile` and `version`. `services.state` is
-    `operational` once the compiler's file tree has been read, `limited` before, `unavailable` when down or in Safe Mode;
-    `services.text` and `tooltip` are empty, `licence` is `{set: false, edition: null}`, `addins` empty and `addinsRoot`
-    empty: not read yet.
+    not running; `safeMode`; `compiling`; `idle`), `pid`, `arch`, `lastCompile` and `version`. In version 61 and 62
+    `services.state` is `operational` once the compiler's file tree has been read, `limited` before, `unavailable` when
+    down or in Safe Mode; `services.text` and `tooltip` are empty, `licence` is `{set: false, edition: null}`, `addins`
+    empty and `addinsRoot` empty. From version 63 these are the page's own (the compiler model, below).
   - The tap (`compiler.request`, `compiler.response`, `compiler.tapDetail`) is the library's, for the followed compiler.
   - `test.holdResponse {channel, method, count?}` holds the next answers of that method from the compiler on root, fs,
     debugger or language before the page sees them, each raising `test.responseHeld {channel, id, method}`;
     `test.releaseResponses` gives `{released}` and sends them in order. A request sent before `ready` takes effect as
     `ready` goes. A hold asked while a message is already on its way holds the next one.
-  - Not served yet: `problems.get`, `compiler.crashed`, `compiler.restarted` and `compiler.safeMode`, `compiler.restart` and
-    `setTarget`, `language.*`.
+  - Not served yet: `language.*`.
+- **The compiler model** (version 63; plan/PLAN-compiler-model.md): SPEC.md section 5.9's views, served by the library from
+  what tblaunch knows, each the page's own state, learned from an event and never by asking the page on a timer.
+  - `problems.get` gives the Problems panel's rows in its order, `counts` (every row by severity, whatever the filters),
+    `filters {hints, infos}`, `seq` (the latest `compile.ended`'s, 0 before any) and `version`. The rows are the latest
+    diagnostics the followed compiler published for each file of the project's tree, files by lower-cased base name and
+    files of one base name by full name, each file's rows in the compiler's order, less the severities the filters hide;
+    a row's `file` is the project's path (`/<project>/Sources/Zulu.twin`). The rows are emptied when a main compiler
+    that is not a Safe Mode one starts, as the panel is; into Safe Mode they are kept. Before the page's first resync the
+    panel hides nothing, so both filters read `true`; then they are what the project's saved state says.
+  - `problems.setFilters {hints?, infos?}` runs the panel's own commands, each only where it changes something, and is
+    answered once `problems.get` shows them.
+  - `compiler.get`'s `services {text, state, tooltip}` are the page's services badge (`operational`, `limited` or
+    `unavailable`, from its classes; `unavailable` with empty text before the page has shown one). **This changes the
+    rule of version 61 and 62: a Safe Mode compiler reads `operational`** once its four connections are open, as the
+    badge says. `licence {set, edition}` is the page's licence badge, `edition` its text ("ULTIMATE EDITION") when set;
+    the key is never read. `addins` are the names the compiler gives the page's add-ins request (`root.getAddinsList`),
+    asked once per main compiler after its services first read operational, each `{name, file: "", loaded: true}`;
+    `addinsRoot` is the page's common folder and `addins\<arch>` below it. `compiler.services {state, text}` and
+    `compiler.licence {set, edition}` come when the badges change.
+  - `compiler.restart {}` restarts the compiler as the page's Compiler > Restart does, which never counts toward Safe
+    Mode. `compiler.setTarget {target}` (`win32`, `win64` or `nocompile`) sets the toolbar's list, as the page's own
+    commands do; a target already in force is answered at once with the running compiler's pid. Each answers `{pid}` of
+    the new compiler once it has compiled the project and the link has ended that compile's round (so `compile.ended`
+    comes first and `compiler.get` says idle), or, where the new compiler is a Safe Mode one, once its services badge
+    reads operational. Each fails with `noProject` when no project is open, `busy` while another runs, and
+    `compilerDown {state: "safeMode"}` when the page goes to Safe Mode after crashes before the new compiler settles. The
+    request's own `timeout` is the only limit.
+  - `compiler.restarted {pid, arch, why}` comes at each main compiler's start: `why` is `start` for the first, `crash`
+    when the one before was lost, `target` when its arch or Safe Mode differs from the one before, else `request`.
+  - `compiler.crashed {pid, file: null, restarts}` comes once for each main compiler that ends without the page ending it,
+    before the next one's `compiler.restarted`; `restarts` counts the crashes in a row since a main compiler that was not
+    started after a crash. `compiler.safeMode {}` comes when the page goes to Safe Mode after a crash (on BETA 1064 at the
+    third crash within 60 s), not for `nocompile` asked for.
+  - `test.killCompiler {}` ends the main compiler's process as a crash ends it, and answers `{pid}` once it has ended; the
+    page sees the compiler lost, restarts it, and goes to Safe Mode at its own count. With no main compiler running it
+    fails with `compilerDown {state}`.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1518,7 +1556,25 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 62.
+A build that reports none is version 1. The newest is 63.
+
+### Version 63 (2026-12-27)
+
+The compiler model (plan/PLAN-compiler-model.md, step 2 of plan/PLAN-pin-0.25.md): tbIDEAutomation's `IaCompilerModel`
+served from the relay, a hook in the IDE's page and the page's own commands. Asked for by the owner on 2026-12-27, who took
+the plan's four decisions as recommended (the licence from the page's badge; the add-ins asked once per compiler;
+`test.killCompiler`; the services rule). Changes from version 62:
+
+- **Added** (section 2.8, the automation channel, "The compiler model"): `problems.get`, `problems.setFilters`,
+  `compiler.restart`, `compiler.setTarget`, the events `compiler.licence`, `compiler.services`, `compiler.crashed`,
+  `compiler.restarted` and `compiler.safeMode`, and `test.killCompiler`, each listed in `hello`.
+- **Changed** (section 2.8, `compiler.get`): `services`, `licence`, `addins` and `addinsRoot` are filled, from the page's
+  badges and the compiler's add-ins, where version 62 gave their empty values. **`services` follows the page's badge**:
+  a Safe Mode compiler reads `operational` once its connections are open, where version 62 said `unavailable`, and
+  before the page shows a badge it is `unavailable` with empty text, where version 62 said `limited` until the file tree
+  was read.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 63.0**, and
+  `contractVersion` is 63.
 
 ### Version 62 (2026-12-27)
 
