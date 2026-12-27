@@ -175,7 +175,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
      stays, and so does `tools/tb-control.mjs`'s `--control` client.
 3. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
    then takes tbLauncher as a submodule; until then nothing is vendored. The broker goes to PicoLanes, which the owner
-   coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here".
+   coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here". **What tblaunch
+   lacks before tbdocs can move** is [plan/facts-tbdocs-needs.md](plan/facts-tbdocs-needs.md) (60.2): without the IDE,
+   a runtime error's file and line, `--beside` and the reaping of COM servers; with it, every protocol domain past the
+   lifecycle and the registry, the RelayFeed first.
 4. Open from the private repository's notes, each in its topic: the pipe's cost to the page and the relay's
    forwarding thread, deferred to 2027 ([topics/Protocol.md](topics/Protocol.md)); `tblaunch decode` reading a capture's
    request 30 in its pre-1045 layout, a contract change ([topics/Protocol.md](topics/Protocol.md)).
