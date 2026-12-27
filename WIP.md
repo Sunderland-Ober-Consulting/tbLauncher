@@ -53,11 +53,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   "Contract 59").
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.1`** (`b6ecaa7`, the owner, 2026-12-27; 0.29.0 was
-  `6015c69`), which changes no job file; the job files declare its
-  services at `broker-hold-4` and `lease-v6-t2-2`. On it, with 58.4's sources, `landing` passed 31 of 31
-  (`20261227-000601-31032-c923`): it builds `handshake`'s stand-in itself, with the tblaunch it built
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.2`** (`d14d794`, the owner, 2026-12-27; 0.29.1 was
+  `b6ecaa7`), which changes no job file; the job files declare its
+  services at `broker-hold-4` and `lease-v6-t2-2`. On it, with 59.0's sources and tbIDEAutomation 0.15.0, `landing` passed
+  31 of 31 (`20261227-152741-84052-1784`): it builds `handshake`'s stand-in itself, with the tblaunch it built
   ([topics/Lanes.md](topics/Lanes.md)).
+- **The sources are pinned at tbIDEAutomation 0.15.0** (`6c4f62d`, the owner, 2026-12-27), which changes no member
+  tblaunch calls; no install carries it yet.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts. The private repository keeps the protocol probe, its
@@ -144,8 +146,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `--backend <name>`. Its session (tbIDEAutomation) has this session's answers: the layout (`Sources/Automation/` for
    the front end and the feeds, `Sources/Backends/WebView/` and `Sources/Backends/Scripted/`), what the relay can give
    its `IaCompilerFeed`, and a review of the feed and threading contract, all taken into its `IaCompiler.twin` header.
-   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` (at tag 0.14.0 from
-   59.0), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md)). **Done (59.0, the owner's word):
+   **Done (58.2, the owner's word): the library compiled in**, the submodule `modules/tbIDEAutomation` (at tag 0.14.0 in
+   59.0, 0.15.0 in the sources since), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md)). **Done (59.0, the owner's word):
    the lifecycle**, `ide --automation <name> --profile <dir>` (CONTRACT.md 2.8, "The automation channel";
    `Sources/Ide/IdeAutomation.twin`; NOTES.md, "Contract 59"; `jobs/automation.job.json`, 7 of 7, the library's
    conformance suite 11 of 11 among them). Left of it: `exiting` for a command-line mistake, configure's other members,
