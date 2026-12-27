@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 61.0, contract 61**, installed in `out/launcher/` from `68e984e` (2026-12-27; tagged `61.0`, as every version
-  from 57.1 is), with tbIDEAutomation 0.17.0 (`787eb63`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 62.0, contract 62**, installed in `out/launcher/` from `8a60993` (2026-12-27; tagged `62.0`, as every version
+  from 57.1 is), with tbIDEAutomation 0.25.0 (`5bc6c1d`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -61,14 +61,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `diag-proj`, `repro-r1/proj-form/src`, and others) and the `--script` files of its `ck-*` units
   (`experiments/webview-ide/s6/bootstrap-dump.js`, `console-probe.js`, `drop-check.js`, and others), which stayed in the
   private repository. To bring them over or retire those units is the owner's word.
-- **tbIDEAutomation is at 0.20.0 on its origin** (its session, 2026-12-27; the pin stays at 0.17.0 until the owner's word):
-  0.18.0 adds `IaProjectModel` (`project.*`, `explorer.*`, projectOpens "hold") and `IaEditorModel` (`editor.*`,
-  `language.*`) with two new files, `IaProject.twin` and `IaEditor.twin`, for `tBLaunch.json`; 0.19.0 their 15 conformance
-  cases, which skip on tblaunch until it implements the models; 0.19.1 decision 26 (an editor text's version is the file's
-  own) and the conformance fixture packed with `tblaunch pack`; 0.20.0 `IaCompilerModel` (`IaProblems.twin`), over which
-  the library serves `problems.get`, `compiler.get`, `compiler.restart` and `setTarget`, and lists `compile.started` and
-  `compile.ended` itself when a link is set: on that pin the backend's `compiler.get` becomes an `IaCompilerModel`, and
-  those two names leave its own capabilities.
+- **Contract 62 is tbIDEAutomation pinned at 0.25.0, installed as 62.0** (plan/PLAN-pin-0.25.md, step 1; NOTES.md,
+  "Contract 62"). The library's seven new domains (project and explorer, editor and language, problems and compiler,
+  capture, build and run, console, debugger) are compiled in, and none of their models is implemented yet. hello lists
+  the same names. `configure {projectOpens: "hold"}` is answered unsupported, and `ide.get` has `version`.
+  `jobs/automation.job.json` passed 13 of 13 (`20261227-193836-68916-9103`), conformance 88 tests with 38 passed (the same
+  38 as on 61.0), 50 skipped and none failed; `relay-hold` 3 of 3. The library answered tblaunch's two asks in 0.25.0:
+  `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
+  (`experiments/automation/conformance.mjs`). The next step is the compiler model, after its facts are measured
+  (plan/PLAN-pin-0.25.md, step 2).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -181,10 +182,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    its `IaCompilerFeed`, and a review of the feed and threading contract, all taken into its `IaCompiler.twin` header.
    **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
-   the RelayFeed (61.0; Status, "Contract 61").
+   the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62").
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
-   - the pin moved to tbIDEAutomation 0.20.0 (Status), and with it `compiler.get` as an `IaCompilerModel`, `problems.get`,
-     and the compiler's crash, restart and Safe Mode events;
+   - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
+     (`IaWithheld`). First the compiler model: `compiler.get` as an `IaCompilerModel`, `problems.get`, and the compiler's
+     crash, restart and Safe Mode events, after its facts are measured. Then the console, build, project, editor,
+     debugger and capture models;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
      owner sets; Status, "The clipboard"); `network`,
