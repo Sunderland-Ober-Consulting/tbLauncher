@@ -115,16 +115,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.4`** (`fa3023a`, the owner, 2026-12-27), which
-  changes no job file; the job files declare its services at `broker-hold-4` and `lease-v6-t2-2`, which it leaves as
-  they were. `landing` builds `handshake`'s stand-in itself, with the tblaunch it built
-  ([topics/Lanes.md](topics/Lanes.md)). From 0.29.3 Drover and Warden need Python 3.12 (this machine's is 3.14). 0.29.4
-  keeps every try of a retried process in its log, and judges `--list` and `drover try` as a run does. On it every job
-  file passes `tools/check-jobs.mjs`, and `landing` passed 30 of 31 (`20261227-201836-58060-2212`), its `3-run` failing on
-  contract 60's VBFlexGrid sample and passing again alone (`20261227-202222-90984-e2ca`). **The tag is not on GitHub
-  yet**: it was fetched from the Lanes session's checkout, and a fresh checkout's `git submodule update` finds the
-  commit once the owner pushes PicoLanes. Warden 0.29.4 is installed; the machine's Warden runs 0.29.3 until it is
-  swapped in, which is the owner's word.
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.5`** (`4602cb1`, the owner, 2026-12-28), on
+  PicoLanes' GitHub; the machine's Warden runs 0.29.5. From 0.29.4 it changes Drover's and Warden's Python and their
+  tests, not the services, so the job files declare them at `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
+  Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On it every job file passes `tools/check-jobs.mjs`, and
+  `landing` passed 30 of 31 (`20261228-121825-75920-e03e`), its `3-run` failing on contract 60's VBFlexGrid sample (as
+  on 0.29.4) and passing again alone (`20261228-122303-27592-7f81`).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
