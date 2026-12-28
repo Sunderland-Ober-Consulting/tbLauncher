@@ -164,6 +164,19 @@ Class HostForm
         WebView.AddScriptToExecuteOnDocumentCreated FileDrop.HookSource()
         ' --automation (contract 63): the badges, the filters and the add-ins the compiler model reports (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.AutomationHookSource()
+        ' a test's own document script, after tblaunch's: the text of the file TBLAUNCH_TEST_PAGE_SCRIPT names, for a
+        ' measurement of a page hook before it is built (jobs/addins-facts.job.json, plan/PLAN-addins.md step 1). Never
+        ' set outside a test; not a contract
+        Dim testScript As String = Environ$("TBLAUNCH_TEST_PAGE_SCRIPT")
+        If Len(testScript) > 0 Then
+            Dim testText As String = HostFiles.ReadText(testScript)
+            If Len(testText) > 0 Then
+                WebView.AddScriptToExecuteOnDocumentCreated testText
+                HostOpts.LogLine "test page script: " & testScript & " (" & CStr(Len(testText)) & " characters)"
+            Else
+                HostOpts.LogLine "test page script: " & testScript & " could not be read, or is empty: not added"
+            End If
+        End If
         ready = True
         ' a control client has the page loaded itself (load), once it has put its scripts in and subscribed
         If IdeControl.CtrActive() Then
