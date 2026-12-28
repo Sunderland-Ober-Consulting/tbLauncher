@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.2 from contract 69, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.3 from the console model's tbIDEAutomation 0.35.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -61,7 +61,8 @@
 //              Markup, ?1+1 and ClsTwice, each answered with the echo, the lines as the page shows them and the time
 //              taken, the appends as console.appended, Debug.Cls's clears by program and "last" lost; console.wait for a
 //              held line and for quiet; console.clear by command; setTimestamps both ways; Flood 20000's lines;
-//              Fails paused at its error answered timeout, and another console.execute then busy
+//              Hello ended (paused false, reason null); Fails answered at its error, paused, reason error, with its line
+//              before the error (protocol 1.3)
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -169,8 +170,8 @@ async function lifecycle() {
     const hello = await c.event("hello", 10000);
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
-    // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69)
-    check("hello: protocol 1.2", p.protocol?.major === 1 && p.protocol?.minor === 2, p.protocol);
+    // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0
+    check("hello: protocol 1.3", p.protocol?.major === 1 && p.protocol?.minor === 3, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -1101,6 +1102,7 @@ async function consoleCase() {
       const x = await exec("Hello");
       check("console: Hello: the echo, the print, the time taken", x.got[0]?.[0] === "input" && x.got[0]?.[1] === "Hello" && JSON.stringify(body(x.got)) === JSON.stringify([["print", "Hello"]]) && tail(x.got), x.r);
       check("console: Hello: each line raised as console.line", x.ids.every((id) => x.raised.includes(id)), { ids: x.ids, raised: x.raised });
+      check("console: Hello: ended, not paused (protocol 1.3)", x.r.result?.paused === false && x.r.result?.reason === null, { paused: x.r.result?.paused, reason: x.r.result?.reason });
       const ls = x.r.result?.lines ?? [];
       check("console: Hello: ids grow by one, each with a time", ls.every((l, i) => i === 0 || l.id === ls[i - 1].id + 1) && ls.every((l) => typeof l.time === "string" && l.time.length > 0), ls);
     }
@@ -1169,12 +1171,12 @@ async function consoleCase() {
         { error: r.error, lines: got.length, prints: prints.length, last: prints.at(-1), ms: Date.now() - t });
     }
     {
-      // a run paused at its error is not ended (the stand-in's reading): the request has its timeout, and the run holds
-      // console.execute (busy) until it is stopped, which tblaunch cannot yet ask for: so this is the last run
-      const r = await c.request("console.execute", { text: "Fails", timeout: 3000 }, 10000);
-      check("console: Fails: paused at the error, the request has its timeout", r.error?.code === "timeout", r);
-      const b = await c.request("console.execute", { text: "Hello" }, 10000);
-      check("console: while Fails is paused, another console.execute is busy", b.error?.code === "busy", b);
+      // protocol 1.3: a run answers at its first pause, paused with debugger.stopped's reason, and stays paused; tblaunch
+      // cannot yet ask for a stop, so this is the last run
+      const x = await exec("Fails");
+      const res = x.r.result ?? {};
+      check("console: Fails: answered at the error, paused, reason error", res.paused === true && res.reason === "error", { paused: res.paused, reason: res.reason, error: x.r.error });
+      check("console: Fails: the echo and the line before the error, no time taken", JSON.stringify(x.got) === JSON.stringify([["input", "Fails"], ["print", "failing next"]]), x.got);
     }
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");

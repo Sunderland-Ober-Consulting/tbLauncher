@@ -773,6 +773,14 @@ Class IdeWebViewBackend
                             Set m = op.Member("t")
                             If Not m Is Nothing Then
                                 If m.Kind = iaBool Then tsShown = m.BoolValue
+                            Else
+                                Set m = op.Member("p")
+                                If Not m Is Nothing Then
+                                    If m.Kind = iaString Then RunPaused m.StrValue
+                                Else
+                                    Set m = op.Member("n")
+                                    If Not m Is Nothing Then HostOpts.LogLine "automation: the page's debugger stops: " & IaJson.Serialize(m)
+                                End If
                             End If
                         End If
                     End If
@@ -803,11 +811,11 @@ Class IdeWebViewBackend
     ' console.execute (Measured, fact 6): the text put in the console's input by Runtime.evaluate, and Enter pressed by
     ' Input.dispatchKeyEvent, which the page takes where a KeyboardEvent dispatched from script does nothing; one
     ' DevTools session runs them in order. The run is the hook's input line with the text, then the "time taken" line
-    ' the page writes once the debugger channel's stopped_execution has come: op completes there. A run paused at an
-    ' error stays open until it ends (tbDebug_Stop, or the error panel's buttons), by the stand-in's reading
-    ' (tbIDEAutomation's test/standin/Sources/Debugger.twin, Finish) until SPEC.md settles it. The page's "ERROR:
+    ' the page writes once the debugger channel's stopped_execution has come: op completes there. At the run's first
+    ' pause (a runtime error, a breakpoint) op completes paused instead, and the run stays paused (RunPaused; SPEC.md
+    ' 5.11 from protocol 1.3, the owner's pick, 2026-12-28). The page's "ERROR:
     ' DEBUGGER IS NOT CONNECTED." fails it compilerDown. One run at a time: the library answers a second busy while the
-    ' first is open, its request's timeout passed or not (a run paused at an error holds it until it is stopped).
+    ' first is open, its request's timeout passed or not.
     Private runOp As IaOperation
     Private runText As String
     Private runEchoed As Boolean
@@ -835,6 +843,30 @@ Class IdeWebViewBackend
         Dim key As String = """key"":""Enter"",""code"":""Enter"",""windowsVirtualKeyCode"":13,""nativeVirtualKeyCode"":13,""modifiers"":0"
         HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""rawKeyDown""," & key & "}", "aut-console"
         HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""keyUp""," & key & "}", "aut-console"
+    End Sub
+
+    ' The page's debugger paused (the hook's {p: name}, DAPSocket's event_<name>), after the lines before it: the run
+    ' that is open completes paused (protocol 1.3, tbIDEAutomation 0.35.0), with debugger.stopped's reason. Measured:
+    ' stopped_at_error, a runtime error (error). The others are taken by their names (breakpoint, step, a pause as
+    ' break) until they are measured.
+    Private Sub RunPaused(ByVal name As String)
+        HostOpts.LogLine "automation: the debugger paused (" & name & ")"
+        If runOp Is Nothing Or Not runEchoed Then Exit Sub
+        Dim reason As String = name
+        If InStr(1, name, "error", vbTextCompare) > 0 Then
+            reason = "error"
+        ElseIf InStr(1, name, "breakpoint", vbTextCompare) > 0 Then
+            reason = "breakpoint"
+        ElseIf InStr(1, name, "step", vbTextCompare) > 0 Then
+            reason = "step"
+        ElseIf InStr(1, name, "pause", vbTextCompare) > 0 Or InStr(1, name, "break", vbTextCompare) > 0 Then
+            reason = "break"
+        End If
+        Dim op As IaOperation = runOp
+        Set runOp = Nothing
+        op.Paused = True
+        op.Reason = reason
+        op.Complete
     End Sub
 
     ' A line the hook reported, for the run that is open.

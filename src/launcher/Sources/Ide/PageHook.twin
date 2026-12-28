@@ -180,6 +180,8 @@ Module PageHook
     '                            false by then
     '   {t: on}                  the console shows its times, or not (debugPanelOptions.showTimestamps), after each
     '                            resyncDebugPanelOptions
+    '   {p: name}                the debugger paused: DAPSocket's event_<name> ran (stopped_at_error measured), after
+    '                            the lines before it; {n: [name, ...]} once, the stop handlers the page has
     ' debugConsoleContent becomes an accessor on window before main.js runs (its `var` keeps it, and its `=` is the
     ' setter), as the docs repo's console-cleared-at-open fix makes it (scripts/lib/tb-defaults.mjs, pageHook). The
     ' setter sets the list's useCachedItemHeights false, which is that fix: BETA 1042 to 1064 empty the console again from
@@ -235,9 +237,25 @@ Module PageHook
         s = s & "  };" & vbLf
         s = s & "  let openIndex = -1;" & vbLf
         s = s & "  let openText = '';" & vbLf
+        ' the debugger socket's pauses, in the page's order after the lines before them: each event_stopped* handler
+        ' of DAPSocket but stopped_execution (a run's end) sends {p: name}, and the names found are sent once,
+        ' {n: [...]}. Wrapped once there is a debugSocket, at the first entry added (a run's echo is one)
+        s = s & "  let stopsWrapped = false;" & vbLf
+        s = s & "  const wrapStops = () => {" & vbLf
+        s = s & "    if (stopsWrapped || typeof debugSocket === 'undefined' || !debugSocket) return;" & vbLf
+        s = s & "    stopsWrapped = true;" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(debugSocket);" & vbLf
+        s = s & "    const names = Object.getOwnPropertyNames(proto).filter((n) => /^event_stopped/.test(n) && n !== 'event_stopped_execution' && typeof proto[n] === 'function');" & vbLf
+        s = s & "    for (const n of names) {" & vbLf
+        s = s & "      const f = proto[n];" & vbLf
+        s = s & "      proto[n] = function () { try { push({ p: n.slice(6) }); } catch (e) {} return f.apply(this, arguments); };" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    push({ n: names.map((n) => n.slice(6)) });" & vbLf
+        s = s & "  };" & vbLf
         s = s & "  const wrapList = (list) => {" & vbLf
         s = s & "    const add = list.addItem, upd = list.updateItem, clr = list.clear;" & vbLf
         s = s & "    if (typeof add === 'function') list.addItem = function (html) {" & vbLf
+        s = s & "      try { wrapStops(); } catch (e) {}" & vbLf
         s = s & "      const r = add.apply(this, arguments);" & vbLf
         s = s & "      try {" & vbLf
         s = s & "        const p = parts(html);" & vbLf
