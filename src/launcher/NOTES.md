@@ -3214,3 +3214,37 @@ protocol 1.2 and product `twinBASIC IDE in tblaunch 69.0`, the same names; `comp
 Conformance 129 tests, 43 passed, 86 skipped, none failed: the new "compiler.get's addinsRoots names the --addins
 folder, and addinsRoot its subfolder of the arch" passes; the add-in shortcut case still skips (`console.wait`,
 `input.key`). `jobs/relay-hold.job.json` 3 of 3 (`20261228-222513-61500-05bd`).
+
+## Contract 70: the console model (2026-12-28, after tblaunch 69.0, BETA 1064)
+
+The owner chose the console model next, and took plan/PLAN-console-model.md's five decisions as recommended: the lines
+from the page, one contract built in steps, the kinds by the page's classes, BETA 1042's second clear undone, and the
+library's suite to wait on `ready.project` instead of `project.get`. The library's session made that last change.
+The plan's facts were measured by `jobs/console-facts.job.json` (its "Measured").
+
+**Why the page and not the relay.** The relay sees the debugger channel's `output` and `clearDebugConsole`. The page
+also writes about forty lines of its own through `debugOutputLine` (the input's echo, the "time taken" line,
+`[PROJECT]`, `[COMPILER]`, `[PACKAGES]`). Two of the three clears never reach the wire: the Clear command, and a
+project's close. The time a line shows is the page's too. The documentation repository's tooling reads the console from
+the page's list for the same reasons (`scripts/lib/tb-ide-console.mjs`).
+
+**As built**: `PageHook.ConsoleHookSource`, a document script under `--automation`, makes `debugConsoleContent` an
+accessor on `window` before `main.js` runs. Its setter sets the list's `useCachedItemHeights` false, which is the
+documentation repository's `console-cleared-at-open` fix. It also wraps the list's `addItem`, `updateItem` and `clear`,
+and the global `resyncDebugPanelOptions`. At the first entry it wraps DAPSocket's `event_stopped*` handlers, all but
+`stopped_execution`. It sends `{console: [...]}` batches through `AutomationView`, at most every 100 ms or at once at
+5000 ops. A clear's `by` comes from its stack: inside `event_clearDebugConsole` it is `program`, inside
+`restartCompiler` it is `projectClose`, and anywhere else `command`. The page's `isClosingProject` is already false by
+the time a close clears the console. `IdeWebViewBackend` implements `IaConsoleModel` and feeds `IaServer.Console`.
+`Execute` sets the input by `Runtime.evaluate` and presses Enter by `Input.dispatchKeyEvent`, both through
+`HostForm.PageCdp`. A `KeyboardEvent` dispatched from script does nothing (fact 6). The run completes at the "time
+taken" line after its own echo, or paused at the hook's first stop (protocol 1.3, tbIDEAutomation 0.35.0, the owner's
+pick). `console.input` is withheld.
+
+**A flood's cost is the library's.** `Flood 200000` took 35.9 s end to end (`20261228-231919-82036-aa6e`). tblaunch
+parses the page's batches in about 0.01 ms a line, and `IaConsole.AddLine` with a `console.*` subscriber takes about
+0.1 ms a line. The answer for 200,000 lines took 3.8 s. The check floods 20,000 lines, within the library's own
+timeout. The numbers are with the library's session, and whether to batch `AddLine` is the owner's call there.
+
+**Checked by** `jobs/automation.job.json`: its `console` and `console-64` units through `lifecycle-check.mjs`'s
+`console` case, and the conformance suite, whose console cases ran against tblaunch for the first time.

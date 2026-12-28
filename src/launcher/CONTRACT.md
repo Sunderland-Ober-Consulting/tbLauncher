@@ -864,18 +864,19 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
 version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; version 63 serves the compiler model
 (`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook); version 64 is built with
 tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compilers' add-ins (`--addins`,
-`Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0:
+`Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0; version 70
+serves the console model (`PageHook`'s console hook), built with 0.35.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 2}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 3}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -883,7 +884,9 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compi
   `compiler.tapDetail`, `compiler.request`, `compiler.response`, `test.holdResponse`, `test.releaseResponses` and
   `test.responseHeld`. From version 63 the compiler model's: `problems.get`, `problems.setFilters`, `compiler.restart`,
   `compiler.setTarget`, `compiler.licence`, `compiler.services`, `compiler.crashed`, `compiler.restarted`,
-  `compiler.safeMode` and `test.killCompiler`.
+  `compiler.safeMode` and `test.killCompiler`. From version 70 the console model's: `console.lines`, `console.clear`,
+  `console.execute`, `console.setTimestamps`, `console.wait`, `console.line`, `console.appended` and `console.cleared`
+  (not `console.input`).
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -986,6 +989,30 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compi
   - `test.killCompiler {}` ends the main compiler's process as a crash ends it, and answers `{pid}` once it has ended; the
     page sees the compiler lost, restarts it, and goes to Safe Mode at its own count. With no main compiler running it
     fails with `compilerDown {state}`.
+- **The console model** (version 70; plan/PLAN-console-model.md): SPEC.md section 5.11, the DEBUG CONSOLE, served by the
+  library from what the page shows, as `PageHook`'s console hook reports it (measured on BETA 1064, the plan's
+  "Measured"). The library keeps the lines, gives the ids and answers `console.lines` and `console.wait`.
+  - Every line is an entry the page added, in its order, reported at most 100 ms after it. `text` is the entry's text
+    decoded as the page's own Copy All decodes it: exactly what was printed, white space, markup and character
+    references kept. `time` is what its stamp shows. `kind` is from the entry's class: `input` for the echo of what was
+    entered; `print` for a program's output, a `?` result among them; `link` for a program output the page shows as
+    HTML (the build's links); `error` for the page's alert and error classes; `ide` for the page's own lines, the "time
+    taken" line among them; and `other` for any other, among them the empty row a `Debug.Cls` leaves (text `""`). A line
+    continued (`Debug.Print x;`) raises `console.appended` with the text appended. Text the page loses (a line left open
+    before a `Debug.Cls`) is not a line.
+  - `console.cleared`'s `by` is `program` for a `Debug.Cls`, `projectClose` as a project closes, and `command` for any
+    other clear: the console's Clear command, an add-in's. tblaunch undoes the page's second clear as the first project
+    opens (BETA 1042 to 1064, from `restoreProjectState`), which would erase what an add-in printed as it loaded.
+  - `console.clear {}` and `console.setTimestamps {on}` run the console's own commands and are answered once the change
+    shows.
+  - `console.execute {text}` puts the text in the console's input and presses Enter as a key press does. It answers
+    `{lines, paused, reason}` once the run has ended, at the "time taken" line the page writes, with `paused` false and
+    `reason` null; or at the run's first pause, with `paused` true and `reason` `error` for a runtime error (`breakpoint`,
+    `step` and `break` by the page's stop handlers' names, not yet measured), and the run stays paused. It fails
+    `compilerDown {state}` while the compiler is starting, down or in Safe Mode, and when the page says its debugger is
+    not connected; and `busy` while another runs. A run of "Debugger: Console Log Time Taken" off has no "time taken"
+    line and is not answered at its end.
+  - `console.input` is not served (withheld: not in `hello`).
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1606,7 +1633,25 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 69.
+A build that reports none is version 1. The newest is 70.
+
+### Version 70 (2026-12-28)
+
+The console model (plan/PLAN-console-model.md), tbIDEAutomation's `IaConsoleModel`, built with tbIDEAutomation 0.35.0
+(protocol 1.3), where version 69 had 0.34.0. The owner chose the console model next and took the plan's five decisions
+as recommended on 2026-12-28. The library's session, on the owner's word, settled `console.execute` at a pause and the
+empty row after a `Debug.Cls`. Changes from version 69:
+
+- **Changed** (section 2.8, the automation channel): `hello`'s `protocol` is `{major: 1, minor: 3}`, where version 69
+  gave `{major: 1, minor: 2}`.
+- **Added** (section 2.8, the automation channel, "The console model"): `console.lines`, `console.clear`,
+  `console.execute`, `console.setTimestamps`, `console.wait`, and the events `console.line`, `console.appended` and
+  `console.cleared`, each listed in `hello`. The lines are the page's DEBUG CONSOLE as it shows it. `console.execute`
+  answers at the run's end or its first pause. `console.input` is not served.
+- **Changed** (section 2.8, the automation channel): under `--automation` the page's second clear of the console as the
+  first project opens (BETA 1042 to 1064) is undone, so what an add-in prints as it loads stays.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 70.0**, and
+  `contractVersion` is 70.
 
 ### Version 69 (2026-12-28)
 

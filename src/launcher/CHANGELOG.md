@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 70.0 (contract 70), 2026-12-28
+
+### Added
+
+- `ide --automation`: the console model. `console.lines`, `console.clear`, `console.execute`,
+  `console.setTimestamps`, `console.wait`, and the events `console.line`, `console.appended` and `console.cleared`,
+  from the DEBUG CONSOLE as the page shows it. `console.execute` answers at the run's end or its first pause, with
+  `paused` and `reason`. `console.input` is not served yet.
+
+### Changed
+
+- `ide --automation`: `hello` says protocol 1.3. Built with tbIDEAutomation 0.35.0.
+- `ide --automation`: the page's second clear of the console as the first project opens (BETA 1042 to 1064) is
+  undone, so an add-in's lines from its load stay.
+
 ## 69.0 (contract 69), 2026-12-28
 
 ### Added
