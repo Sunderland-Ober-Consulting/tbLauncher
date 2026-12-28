@@ -70,7 +70,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -255,8 +255,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   which unblocks the documentation's tbbuild, probe_build_twice, tbrun and bug_repro with the console; the console
   model's `console.input` (plan/PLAN-console-model.md, "Left"); and the pin at tbIDEAutomation 0.35.1 once it is tagged,
   with the backend's `State()` made cheap, for a flood's cost.
-- **Pushing**: whatever `git log origin/main..main` shows, and the tag `70.0`. Tags `67.0` to `69.0` are pushed. A tag
-  push starts its release (topics/Building.md, "Releasing").
+- **Pushing**: whatever `git log origin/main..main` shows (the PicoLanes pin and this file's resume), and the tag
+  `70.0`, whose commit `67e8dd5` is on origin. `jobs/release-check.job.json` passed 4 of 4 on that commit
+  (`20261228-235005-61952-223f`). Tags `67.0` to `69.0` are pushed. A tag push starts its release (topics/Building.md,
+  "Releasing"). Once 70.0's release is made, check that its `.twinproj` is the install's, byte for byte, as 69.0's was.
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started
@@ -271,12 +273,17 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
-   (63.0; Status, "Contract 63").
-   `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"); the library's add-in case also
-   needs the console, project and input models. A project folder's work folder in `--profile` and `ready.project` the
-   folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's session recommends (2026-12-28, its
-   `out/next-domain.md`): build and console next, then a read-only project, then the editor and the UI; the order is the
-   owner's.
+   (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70").
+   `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
+   now waits on `input.key` alone: the console model serves its `console.wait`. A project folder's work folder in
+   `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
+   session recommends (2026-12-28, its `out/next-domain.md`): build next, now that the console is served, then a
+   read-only project, then the editor and the UI; the order is the owner's.
+   **Left by 70** (plan/PLAN-console-model.md, "Built so far", "Left"): `console.input`; a run with "Debugger: Console
+   Log Time Taken" off, which has no "time taken" line, so its end is the debugger channel's `stopped_execution`; the
+   pauses other than a runtime error (breakpoint, step, break), mapped by the page's stop handlers' names until a case
+   measures them; and a flood's cost. tbIDEAutomation 0.35.1 (not tagged yet) makes `AddLine` cheaper, and the
+   backend's `State()`, which the pipe's `Publish` runs on every line, is to be made cheap with it.
    **Left by 67 and 68** (plan/PLAN-addins.md, "Open points"; plan/PLAN-tree-profile.md, "Related, and not in this
    plan"): `addins[].file`, empty until names can be paired with the DLLs loaded; the `--export` half of the `tree` check,
    which needs a save a client can ask for (the project model); and two things a run under `--automation` keeps outside
