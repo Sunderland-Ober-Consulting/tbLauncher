@@ -68,7 +68,15 @@
   CHANGELOG.md's section of the version (`repack.py notes`). A tag whose tblaunch is unchanged (`<contract>.<n>.<k>`)
   gets a release too, of the same version's project. **A tag push that started no run** (63.0.1's, pushed with the
   commit that first added the workflow) is released by hand: `gh workflow run release -f tag=<tag>`, or Actions >
-  release > Run workflow; the run takes the workflow from main and packs the tag with the tag's own `repack.py`.
+  release > Run workflow; the run takes the workflow from main and packs the tag with the tag's own `repack.py`. A
+  re-run of a tag push's run (Actions > the run > Re-run) takes the workflow and `repack.py` as the tag has them.
+- **Runs go one at a time** (`concurrency: release`, from `2724c07`, 2026-12-28): 65.0 and 66.0, pushed together,
+  started 3 s apart, and 66.0's failed downloading a docs file, GitHub answering 503 "Backend.max_conn reached"; its
+  re-run passed. GitHub keeps one waiting run per group and cancels an older waiting one, so of three or more tags
+  pushed together one may be cancelled, to be released by hand. From `92c8231` `repack.py` also tries a 503 or 429
+  download again after 2, 4 and 8 s. The workflow's actions are `actions/checkout@v7` and `actions/setup-python@v7`,
+  on Node 24 (`0657083`; v4 and v5 ran on Node 20, which GitHub deprecated). None of the three has run on GitHub yet:
+  the next tag pushed is their first run.
 - **Before a tag is pushed**, on its commit: `python tools/repack.py lock --write` when the docs repository's included
   files have moved (it refuses uncommitted changes in them, and a commit on no branch of the lock's remote, where CI
   could not fetch it), committed; then `jobs/release-check.job.json`, which builds (both arches compile), checks the

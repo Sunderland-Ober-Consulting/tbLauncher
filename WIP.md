@@ -245,7 +245,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `jobs/release-check.job.json` to run before a tag ([topics/Building.md](topics/Building.md), "Releasing"). Released
    so far: `63.0.1` (`b1c7836`, by a manual run: its tag came in the push that first added the workflow, and started
    none) and `63.0.2` (`90af72f`, by its tag push), each `tblaunch-63.0.twinproj`, 3,351,759 bytes, the size of the
-   build release-check compiled. Every tag pushed from now on is released the same way.
+   build release-check compiled; then `64.0`, `65.0` and `66.0` by their tag pushes, 66.0's at a re-run (the first
+   failed on a 503 from GitHub while 65.0's ran beside it). Every tag pushed from now on is released the same way. From
+   2026-12-28 the runs go one at a time, `repack.py` retries a 503 or 429, and the actions run on Node 24 (Building.md,
+   "Releasing", "Runs go one at a time"); **not run on GitHub yet**, so the next tag's run is to be checked: that it
+   passes, and that its log has no Node 20 warning.
 4. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
    then takes tbLauncher as a submodule; until then nothing is vendored. The broker goes to PicoLanes, which the owner
    coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here". **What tblaunch
