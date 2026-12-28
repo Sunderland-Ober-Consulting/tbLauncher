@@ -3161,3 +3161,34 @@ Conformance 128 tests, 42 passed, 86 skipped, none failed, as on 66.0: its add-i
 add-in for the suite; it also needs the console and input models. On the 67.0 sources (the contract's text and the
 version) again 21 of 21 (`20261228-213645-77492-46c8`), `hello`'s product `twinBASIC IDE in tblaunch 67.0`, conformance
 the same.
+
+## Contract 68: a project folder's work folder in the profile (2026-12-28, after tblaunch 67.0, BETA 1064)
+
+The library's session found, in a run against 66.0, that `ide <folder> --automation` kept the folder's work folder in
+`%LOCALAPPDATA%\tblaunch\trees\` and told the client the packed file in `ready.project`, where SPEC.md section 1 puts
+every piece of file state in `--profile` and a client expects back the folder it gave. The owner took
+plan/PLAN-tree-profile.md and its four decisions as recommended the same day.
+
+**As built** (`8c4ea11`): `IdeTree.TreeBegin` first takes the named mutex `Local\tblaunch-tree-<key>` (`CreateMutexW`, not
+owned, then `WaitForSingleObject` 0: `WAIT_OBJECT_0` or `WAIT_ABANDONED` own it, anything else is the refusal it gave
+before), in every mode, beside the lock file a run without `--automation` keeps. Under `--automation` the work folder
+is `<profile>\tblaunch\trees\<key>`, so the lock file, `state.json` and the left-over check are there too. `TreeShown` is
+the folder for a tree, `HostOpts.Project` otherwise, and is what `ready` and `ide.get` give; `HostOpts.Project` still
+names the packed file for the page and the compiler. `TreeEnd` releases the mutex.
+
+**What building it found.** `IdeTree` removed its work folder, `staged` and `conflict` with the documentation
+repository's `FileSys.RemovePath`, which enters any entry with the directory attribute, a junction among them: contract
+67's text, which said anything tblaunch removes is removed without following one, was wrong there. They are now removed
+with `IdeAddins.RemoveTreeSafely`; `FileSys.RemovePath` is left for the single files of a tree it deletes. `FileSys` is
+the documentation repository's code, which this repository does not change or vendor.
+
+**Checked by** the new `tree` unit of `jobs/automation.job.json` (a private `LOCALAPPDATA`), on `8c4ea11`: 22 of 22
+(`20261228-215759-72328-f25b`). `ready` and `ide.get` name the folder; the counts are the project's; a second run with
+another profile is refused, exit 2, `exiting {why: "commandLine"}`; the work folder in the profile holds
+`ProblemsFacts.twinproj` and `state.json`, and the private `LOCALAPPDATA` has no `tblaunch\trees`; a run ended by its pid
+(`taskkill /F`) leaves the mutex to the next, which reaches `ready`. Conformance 128 tests, 42 passed, 86 skipped, none
+failed. `jobs/ide-tree.job.json` 15 of 15 (`20261228-220349-14384-0d78`): `ide <folder>` without `--automation` as before,
+its second-run refusal by the lock file and the mutex both. Not checked: the `--export` half under `--automation`, which
+needs a save a client can ask for (the project model). On the 68.0 sources (the contract's text and the version) the
+automation job again 22 of 22 (`20261228-220630-2812-7a07`), `hello`'s product `twinBASIC IDE in tblaunch 68.0`,
+conformance the same.

@@ -514,7 +514,7 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59, its registry, window and io from version 60, its add-ins from version 67)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59, its registry, window and io from version 60, its add-ins from version 67, a project folder's work folder in its profile from version 68)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
@@ -612,10 +612,15 @@ shows it.
   `compile` takes one (section 2). It is opened as a project of tblaunch's own, and each save is written back into the
   folder. Source: `Sources/Ide/IdeTree.twin`; the plan and its measurements: `plan/PLAN-ide-tree.md`.
   - **The work folder** is `%LOCALAPPDATA%\tblaunch\trees\<key>`, `<key>` the first 16 hex digits of the SHA-1 of the
-    folder's full path in lower case. It holds `<folder name>.twinproj`, which the page opens (the compiler's variant,
-    the log and every other use of `<project>` follow it), `state.json`, and `lock`, held open without sharing for the
-    run. The folder is removed at the end when every save was written back; else it is kept, and named on standard
-    error.
+    folder's full path in lower case; from version 68, under `--automation`, `<profile>\tblaunch\trees\<key>` (below).
+    It holds `<folder name>.twinproj`, which the page opens (the compiler's variant, the log and every other use of
+    `<project>` follow it), `state.json`, and `lock`, held open without sharing for the run. The folder is removed at
+    the end when every save was written back; else it is kept, and named on standard error. From version 68 it is
+    removed without following a junction, as the other work folders are.
+  - **The tree's lock** (version 68): every run on a folder also holds the named mutex `Local\tblaunch-tree-<key>` for
+    the run, taken before anything else, so that two runs on one folder exclude each other whatever their work folders
+    (a run under `--automation` and one without, or two with different profiles). The system releases it when the run
+    ends; one left by a run that was killed is taken by the next as free.
   - **Packed** as `compile` packs the folder (`tBLaunch.json`'s includes at their paths), and then the folder's
     `.links` applied as `tblaunch import` applies it: each file it names is a link again, to the file it names, by its
     full path (a path with a leading backslash is against the folder's parent, where its project file would lie). A
@@ -644,6 +649,13 @@ shows it.
     `--buildAndExit32/64` (`build <folder>` builds it), and `--export` with no folder.
   - **With `--script` or `--control`** the folder is written only with `--export`: without it, each save is exported
     into `<work>\staged` only, so that a test does not write into a checkout.
+  - **With `--automation`** (from version 68; plan/PLAN-tree-profile.md) the work folder is in the profile,
+    `<profile>\tblaunch\trees\<key>`, and nothing of the tree is written outside the profile and the folder itself. The
+    left-over check looks there only: a run whose profile is new does not see an earlier run's unexported save. The
+    folder is written back only with `--export`, as with `--script`; without it the work folder stays, with
+    `staged\`, for the client. `ready`'s and `ide.get`'s `project` name the folder given (its full path, no trailing
+    separator), not the packed file. A refusal of the folder is `exiting {code: 2, why: "commandLine"}` to a client of a
+    good pipe, as for any mistake.
   - A Save As (root `SaveProjectAs`) ends the following: the saves made until then are written back, the later ones are
     not. A save of another project that the IDE opened changes nothing.
   - Checked by `experiments/ide-tree/tree.mjs` (`jobs/ide-tree.job.json`): a save with nothing changed, an edit (CRLF,
@@ -886,7 +898,8 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compi
   condition). A project whose compiler cannot be started ends the run before `ready` (exit 3). `wait.idle` holds for `ui` from
   the page's load and, from version 60, for `io` from the latest file tree (from the page's load with no project); a save, an
   import or an export is not seen yet.
-  `project` is the command line's, or null; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
+  `project` is the command line's, or null (from version 68, for a project folder, the folder given, where 58 to 67 named
+  the packed file in the work folder; `ide.get`'s `project` the same); `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
   in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
 - **The add-ins** (version 67; SPEC.md section 1's `--addins`; plan/PLAN-addins.md). Under `--automation` the compilers load
   **no add-in but those of the `--addins` folders**: for each folder, in the order given, the DLLs in its `win32\` or
@@ -1592,7 +1605,25 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 67.
+A build that reports none is version 1. The newest is 68.
+
+### Version 68 (2026-12-28)
+
+A project folder under `--automation` keeps its work folder in the profile, and the client is told the folder, as
+tbIDEAutomation's SPEC.md sections 1 and 3.4 ask. Reported by the library's session from a run against 66.0; the owner
+took plan/PLAN-tree-profile.md and its four decisions as recommended on 2026-12-28. Changes from version 67:
+
+- **Changed** (section 2.8, a project folder, "With `--automation`"): the work folder is `<profile>\tblaunch\trees\<key>`,
+  where version 67 used `%LOCALAPPDATA%\tblaunch\trees\<key>` in every mode; the left-over check looks there only.
+  Without `--automation` it is where it was.
+- **Changed** (section 2.8, the automation channel): `ready`'s and `ide.get`'s `project` are, for a project folder, the
+  folder given (its full path), where version 67 named the packed `<folder name>.twinproj` in the work folder.
+- **Added** (section 2.8, "The tree's lock"): every run on a project folder, in every mode, holds the named mutex
+  `Local\tblaunch-tree-<key>`; a second run on the folder is refused as before, now whatever its work folder.
+- **Fixed**: a project folder's work folder, its `staged` and its `conflict` are removed without following a junction,
+  where version 67 (whose text said otherwise) removed them with a walk that enters one.
+- `hello` lists the same names. Every other verb and option is unchanged. **tblaunch is 68.0**, and `contractVersion` is
+  68.
 
 ### Version 67 (2026-12-28)
 
@@ -1610,8 +1641,9 @@ under `--automation` without it; the page's LoadAddins caught at its own moment.
   `win64`, `""` without `--addins`, where version 66 gave the page's common folder and `addins\<arch>` below it; `addins` is
   asked again once the compiler's add-ins have loaded, so that it lists them.
 - Anything tblaunch removes, it removes without following a junction (`compile`'s, `build`'s and `run`'s work folder too),
-  as the owner set on 2026-12-28. `hello` lists the same names. Every other verb and option is unchanged.
-  **tblaunch is 67.0**, and `contractVersion` is 67.
+  as the owner set on 2026-12-28. (Not so of `ide <folder>`'s work folder in this version, which version 68 put
+  right.) `hello` lists the same names. Every other verb and option is unchanged. **tblaunch is 67.0**, and
+  `contractVersion` is 67.
 
 ### Version 66 (2026-12-28)
 

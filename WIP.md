@@ -107,9 +107,17 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   a page hook that sends LoadAddins for each folder's root. **Junctions are removed without recursing into them** (the
   owner, 2026-12-28), `Session.RemoveTree` included. Measured by `jobs/addins-facts.job.json`; on `426fdd8`
   `jobs/automation.job.json` passed 21 of 21 (`20261228-212143-11312-7033`), and on the 67.0 sources again
-  (`20261228-213645-77492-46c8`), conformance as on 66.0. Open: `addinsRoot`
-  for several folders, put to the library's session (tbIDEAutomation-10). Installed by `jobs/install.job.json`
-  (`20261228-214709-92288-fd88`).
+  (`20261228-213645-77492-46c8`), conformance as on 66.0. Installed by `jobs/install.job.json`
+  (`20261228-214709-92288-fd88`). `addinsRoot` for several folders is answered by tbIDEAutomation 0.34.0 (protocol
+  1.2, on its origin, tag `0.34.0`, `7f47adb`): `compiler.get`'s `addinsRoots`, the backend's
+  `IaCompilerModel.AddinsRoots() As Collection` in place of `AddinsRoot`. Moving the pin to it is the owner's word.
+- **Contract 68: a project folder's work folder in `--profile`, built and not installed** (plan/PLAN-tree-profile.md;
+  CONTRACT.md 2.8, "With `--automation`" and "The tree's lock"; NOTES.md, "Contract 68"). Under `--automation`,
+  `ide <folder>`'s work folder is `<profile>\tblaunch\trees\<key>`, and `ready`/`ide.get` name the folder given; every
+  run on a folder holds the mutex `Local\tblaunch-tree-<key>`; the tree's work folders are removed without following a
+  junction (67.0 used `FileSys.RemovePath`, which follows one). On `8c4ea11` `jobs/automation.job.json` passed 22 of 22
+  (`20261228-215759-72328-f25b`) and `jobs/ide-tree.job.json` 15 of 15 (`20261228-220349-14384-0d78`); on the 68.0
+  sources the automation job again 22 of 22 (`20261228-220630-2812-7a07`). Not installed.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and

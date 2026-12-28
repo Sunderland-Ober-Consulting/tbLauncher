@@ -3,7 +3,8 @@
 A plan, written 2026-12-28. The owner asked for it the same day, on the library session's report (tbIDEAutomation-10,
 from a run against 66.0), and **took it and its four decisions as recommended** (2026-12-28). It is a contract change
 (**contract 68**): what `ready` and `ide.get` name, and where a run under `--automation` writes. **Step 1 is built**
-("Built so far", below); step 2, the contract's text and the version, is next.
+(`8c4ea11`; "Built so far", below). **Step 2 lands contract 68** as tblaunch 68.0 (CONTRACT.md 2.8, "With
+`--automation`" and "The tree's lock"; CHANGELOG.md; NOTES.md, "Contract 68"). Not installed: `out/launcher/` is 67.0.
 
 ## What is asked
 
@@ -92,7 +93,7 @@ Nothing of the compiler or the page changes, so there is little to measure; what
 
 ## Built so far
 
-- **Step 1** (not committed when written): `IdeTree.TreeBegin` takes `Local\tblaunch-tree-<key>` before anything else
+- **Step 1** (`8c4ea11`): `IdeTree.TreeBegin` takes `Local\tblaunch-tree-<key>` before anything else
   (`WAIT_ABANDONED` taken as owned), in every mode, and under `--automation` makes the work folder in
   `<profile>\tblaunch\trees\<key>`; `TreeEnd` releases it; `IdeTree.TreeShown` gives `ready`'s and `ide.get`'s
   `project` (`IdeAutomation.twin`). Check: `jobs/automation.job.json` with the new unit `tree`, 22 of 22

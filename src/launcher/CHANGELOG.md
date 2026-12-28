@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 68.0 (contract 68), 2026-12-28
+
+### Changed
+
+- `ide <folder> --automation`: the folder's work folder is in the profile, `<profile>\tblaunch\trees\<key>`, where
+  before it was `%LOCALAPPDATA%\tblaunch\trees\<key>`. `ready` and `ide.get` name the folder given, where before they
+  named the packed project file. `ide <folder>` without `--automation` is as before.
+- Two runs on one project folder exclude each other whatever their work folders (a named mutex): a second is refused
+  as before.
+
+### Fixed
+
+- `ide <folder>` removes its work folder, `staged` and `conflict` without following a junction, as 67.0 already did
+  for its other work folders.
+
 ## 67.0 (contract 67), 2026-12-28
 
 ### Added
