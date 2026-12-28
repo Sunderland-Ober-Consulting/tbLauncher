@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 65.0, contract 65**, installed in `out/launcher/` from `6bd19ae` (2026-12-28; tagged `65.0`, as every version
-  from 57.1 is), with tbIDEAutomation 0.32.0 (`65dd840`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 66.0, contract 66**, installed in `out/launcher/` from `8237150` (2026-12-28; tagged `66.0`, as every version
+  from 57.1 is), with tbIDEAutomation 0.33.0 (`3f08894`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -82,7 +82,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `compiler.get`'s services are the page's badge, `operational` in Safe Mode. On 63.0 `jobs/automation.job.json` passed
   19 of 19 (`20261227-221418-79648-5fea`), `crash` and `crash-load` reaching Safe Mode at the third kill; conformance 88
   tests, 38 passed, 50 skipped, none failed. Installed by `jobs/install.job.json` (`20261227-221916-92612-2d6c`). What
-  `restarts` counts (open point 2) is answered (below, "`compiler.crashed`'s `restarts`").
+  `restarts` counts (open point 2) is answered and built in 66.0 (below, "Contract 66").
 - **Contract 64 is tbIDEAutomation pinned at 0.31.0, installed as 64.0** (NOTES.md, "Contract 64"; CONTRACT.md's
   Version 64). The library's six new sources are compiled in, and none of their models is implemented. From 0.29.0 the
   library serves `test.holdResponse` and `test.releaseResponses` itself, so the backend's handlers went. `hello` lists the
@@ -93,11 +93,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   Version 65): `hello` gives protocol 1.1 and the same names. On 65.0 `jobs/automation.job.json` passed 19 of 19
   (`20261228-121115-66336-9ac6`), conformance 128 tests, 42 passed, 86 skipped, none failed. Installed by
   `jobs/install.job.json` (`20261228-121656-28480-6ebd`).
-- **`compiler.crashed`'s `restarts` is the IDE's Safe Mode count** (the library's answer, the owner's, 2026-12-28;
-  SPEC.md 3.6, "Crashes and health", in tbIDEAutomation 0.33.0): the crashes the IDE counts towards Safe Mode, this one
-  included, by the IDE's own rule (on BETA 1064 crashes within 60 s). tblaunch 63.0 to 65.0 count crashes in a row,
-  which agree for quick crashes and not after a gap of more than 60 s. To follow it is a contract change, the owner's
-  word (plan/PLAN-compiler-model.md, open point 2).
+- **Contract 66, installed as 66.0** (NOTES.md, "Contract 66"; CONTRACT.md's Version 66), the owner's two decisions
+  of 2026-12-28 and tbIDEAutomation pinned at 0.33.0: `build`, `run` and `serve`'s `open` make every missing folder of
+  `--out` (`Session.PrepareOut`; `jobs/build-out.job.json`); `compiler.crashed`'s `restarts` is the crashes the page
+  counts towards Safe Mode (SPEC.md 3.6), by the page's rule in `main.js` (each crash counts for 60 s), where 63.0 to
+  65.0 counted crashes in a row. On 66.0 `jobs/automation.job.json` (0.27, with the new `crash-gap`) passed 20 of 20
+  (`20261228-195811-41392-237d`), conformance 128 tests, 42 passed, 86 skipped, none failed. Installed by
+  `jobs/install.job.json` (`20261228-200337-59924-7c38`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -213,13 +215,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63").
-   **Taken by the owner, 2026-12-28, each a contract change still to build:**
+   **Taken by the owner, 2026-12-28, a contract change still to build** (the other two, `--out` and `restarts`, are
+   66.0):
    - `ide --addins <dir>` (repeatable; the add-ins of the compiler's arch from `<dir>\win32` or `<dir>\win64`, in place of
      the install's and the user's folders), for the library's add-in case: **a plan first**, with how the compiler is
-     pointed at another add-ins folder measured on BETA 1064. The case also needs the console, project and input models;
-   - `tblaunch build --out <path>` makes every missing folder of the path, not only the last;
-   - `compiler.crashed`'s `restarts` follows SPEC.md 3.6: the page's own Safe Mode count, not crashes in a row (Status,
-     "`compiler.crashed`'s `restarts`"), with a unit that kills the compiler after a gap of more than 60 s.
+     pointed at another add-ins folder measured on BETA 1064. The case also needs the console, project and input models.
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"). **Next the console model**, then the
