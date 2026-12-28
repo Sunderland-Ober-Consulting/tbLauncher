@@ -1,0 +1,58 @@
+' jobs/console-facts.job.json: each procedure is run from the DEBUG CONSOLE's input, and the facts are what the
+' console shows for it (plan/PLAN-console-model.md, "Facts to measure first").
+Module Startup
+
+    Public Sub Main()
+    End Sub
+
+    ' one line, as the library's conformance suite prints it
+    Public Sub Hello()
+        Debug.Print "Hello"
+    End Sub
+
+    ' a line continued: Debug.Print x; then more
+    Public Sub Partial()
+        Debug.Print "a";
+        Debug.Print "b";
+        Debug.Print "c"
+        Debug.Print "d"
+    End Sub
+
+    ' a line, a clear, a line; and a clear with a line left open before it
+    Public Sub ClsTwice()
+        Debug.Print "before"
+        Debug.Cls
+        Debug.Print "after"
+        Debug.Print "open";
+        Debug.Cls
+        Debug.Print "last"
+    End Sub
+
+    ' white space kept, an empty line among them
+    Public Sub Padded()
+        Debug.Print "  two before, three after   "
+        Debug.Print ""
+        Debug.Print vbTab & "a tab"
+    End Sub
+
+    ' markup and character references printed as text
+    Public Sub Markup()
+        Debug.Print "<b>&amp; <r/> &copy;"
+    End Sub
+
+    ' a runtime error the console reports
+    Public Sub Fails()
+        Debug.Print "failing next"
+        Err.Raise 5, "ConsoleFacts", "the error ConsoleFacts raises"
+    End Sub
+
+    ' many lines at once
+    Public Sub Flood(ByVal n As Long)
+        Dim i As Long
+        For i = 1 To n
+            Debug.Print "line " & CStr(i)
+        Next
+        Debug.Print "flood done"
+    End Sub
+
+End Module
