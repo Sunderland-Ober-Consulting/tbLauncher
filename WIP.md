@@ -213,6 +213,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63").
+   **Taken by the owner, 2026-12-28, each a contract change still to build:**
+   - `ide --addins <dir>` (repeatable; the add-ins of the compiler's arch from `<dir>\win32` or `<dir>\win64`, in place of
+     the install's and the user's folders), for the library's add-in case: **a plan first**, with how the compiler is
+     pointed at another add-ins folder measured on BETA 1064. The case also needs the console, project and input models;
+   - `tblaunch build --out <path>` makes every missing folder of the path, not only the last;
+   - `compiler.crashed`'s `restarts` follows SPEC.md 3.6: the page's own Safe Mode count, not crashes in a row (Status,
+     "`compiler.crashed`'s `restarts`"), with a unit that kills the compiler after a gap of more than 60 s.
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"). **Next the console model**, then the
