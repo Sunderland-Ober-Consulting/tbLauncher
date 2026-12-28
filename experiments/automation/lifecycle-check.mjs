@@ -60,8 +60,8 @@
 //              lists section 5.11's names but console.input (withheld); console.execute of Hello, Partial, Padded,
 //              Markup, ?1+1 and ClsTwice, each answered with the echo, the lines as the page shows them and the time
 //              taken, the appends as console.appended, Debug.Cls's clears by program and "last" lost; console.wait for a
-//              held line and for quiet; console.clear by command; setTimestamps both ways; Fails paused at its error
-//              answered timeout; Flood 200000's lines in 60 s
+//              held line and for quiet; console.clear by command; setTimestamps both ways; Flood 200000's lines in 60 s;
+//              Fails paused at its error answered timeout, and another console.execute then busy
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -1058,7 +1058,9 @@ const CONSOLE_SERVED = ["console.lines", "console.clear", "console.execute", "co
 const TAKEN = /^\(time taken: [\d.]+s\)$/;
 async function consoleCase() {
   const from = bad;
-  const dir = path.join(OUT, "console");
+  // a folder of its own for each exe: the job's console and console-64 units share LR_AUT_OUT
+  const caseName = `console-${path.basename(exe, ".exe")}`;
+  const dir = path.join(OUT, caseName);
   const tree = path.join(dir, "ConsoleFacts");
   cpSync(path.resolve("projects/console-facts/src"), tree, { recursive: true });
   const file = path.join(dir, "console-facts.twinproj");
@@ -1068,7 +1070,7 @@ async function consoleCase() {
     return;
   }
   const log = path.join(dir, "ide.log");
-  const { run, name } = await start("console", [file, "--log", log]);
+  const { run, name } = await start(caseName, [file, "--log", log]);
   try {
     const c = await connect(name, run);
     const hello = await c.event("hello", 10000);
@@ -1154,17 +1156,20 @@ async function consoleCase() {
       check(`console: setTimestamps ${on} answered`, r.result !== undefined && !r.error, r);
     }
     {
-      // a run paused at its error is not ended (the stand-in's reading): the request has its timeout
-      const r = await c.request("console.execute", { text: "Fails", timeout: 3000 }, 10000);
-      check("console: Fails: paused at the error, the request has its timeout", r.error?.code === "timeout", r);
-    }
-    {
       const t = Date.now();
       const r = await c.request("console.execute", { text: "Flood 200000" }, 120000);
       const got = r.result?.lines ?? [];
       const prints = got.filter((l) => l.kind === "print");
       check("console: Flood 200000: every line, flood done last, in 60 s", prints.length === 200001 && prints.at(-1)?.text === "flood done" && Date.now() - t < 60000,
         { error: r.error, lines: got.length, prints: prints.length, last: prints.at(-1), ms: Date.now() - t });
+    }
+    {
+      // a run paused at its error is not ended (the stand-in's reading): the request has its timeout, and the run holds
+      // console.execute (busy) until it is stopped, which tblaunch cannot yet ask for: so this is the last run
+      const r = await c.request("console.execute", { text: "Fails", timeout: 3000 }, 10000);
+      check("console: Fails: paused at the error, the request has its timeout", r.error?.code === "timeout", r);
+      const b = await c.request("console.execute", { text: "Hello" }, 10000);
+      check("console: while Fails is paused, another console.execute is busy", b.error?.code === "busy", b);
     }
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
