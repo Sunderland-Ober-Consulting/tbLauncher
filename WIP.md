@@ -109,7 +109,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261228-213645-77492-46c8`), conformance as on 66.0. Installed by `jobs/install.job.json`
   (`20261228-214709-92288-fd88`). `addinsRoot` for several folders is answered by tbIDEAutomation 0.34.0 (protocol
   1.2, on its origin, tag `0.34.0`, `7f47adb`): `compiler.get`'s `addinsRoots`, the backend's
-  `IaCompilerModel.AddinsRoots() As Collection` in place of `AddinsRoot`; planned as contract 69 (Next, 1).
+  `IaCompilerModel.AddinsRoots() As Collection` in place of `AddinsRoot`; contract 69 (below).
 - **Contract 68: a project folder's work folder in `--profile`, installed as 68.0** (plan/PLAN-tree-profile.md;
   CONTRACT.md 2.8, "With `--automation`" and "The tree's lock"; NOTES.md, "Contract 68"). Under `--automation`,
   `ide <folder>`'s work folder is `<profile>\tblaunch\trees\<key>`, and `ready`/`ide.get` name the folder given; every
@@ -118,6 +118,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261228-215759-72328-f25b`) and `jobs/ide-tree.job.json` 15 of 15 (`20261228-220349-14384-0d78`); on the 68.0
   sources the automation job again 22 of 22 (`20261228-220630-2812-7a07`). Installed by `jobs/install.job.json`
   (`20261228-221308-10480-c310`).
+- **Contract 69 is tbIDEAutomation pinned at 0.34.0, built and not installed** (plan/PLAN-pin-0.34.md, its two
+  decisions taken by the owner on 2026-12-28; CONTRACT.md's Version 69; NOTES.md, "Contract 69"): `hello` gives protocol
+  1.2, `compiler.get` has `addinsRoots` (the `--addins` folders, `[]` without). The conformance unit builds the suite's
+  ConformanceAddin and gives it `--addins`. On the 69.0 sources `jobs/automation.job.json` (0.28) passed 22 of 22
+  (`20261228-222512-60328-aa81`), conformance 129 tests, 43 passed, 86 skipped, none failed; `relay-hold` 3 of 3
+  (`20261228-222513-61500-05bd`). Not committed yet; the install and the `69.0` tag wait for the owner's word.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -236,9 +242,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Waiting on the owner (2026-12-28, after 68.0):**
-- **The pin at tbIDEAutomation 0.34.0, as contract 69**: [plan/PLAN-pin-0.34.md](plan/PLAN-pin-0.34.md), written and
-  committed (`dc52f54`), its two decisions not yet taken (69 its own contract; the conformance unit given `--addins`
-  with ConformanceAddin built). The submodule is still at 0.33.0; its tags are fetched. Once taken: the plan's steps.
+- **Contract 69, the pin at tbIDEAutomation 0.34.0**: built and checked (Status, "Contract 69"); the commits, then the
+  install, the `69.0` tag and the IDE copies' `twinBASIC.exe` (the plan's step 3).
 - **Which library model comes next** (item 2): the library's session recommends build and console, then a read-only
   project, then the editor and the UI (its `out/next-domain.md`); plan/PLAN-pin-0.25.md's order has the console model
   next.

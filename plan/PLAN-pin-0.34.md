@@ -1,5 +1,8 @@
 # tbIDEAutomation pinned at 0.34.0 (protocol 1.2)
 
+**Taken and built** (2026-12-28): the owner took both decisions as recommended; steps 1 and 2 are built and checked
+(src/launcher/NOTES.md, "Contract 69"); step 3, the install, waits for the owner's word.
+
 A plan, written 2026-12-28, for the owner's word. The library's session told this one on 2026-12-28 that 0.34.0 is on
 its origin (tag `0.34.0`, commit `7f47adb`), the answer to the open point contract 67 left: `addinsRoot` is one string,
 and `--addins` may be given more than once. The owner chose a list (the library's DESIGN.md decision 27). It is a

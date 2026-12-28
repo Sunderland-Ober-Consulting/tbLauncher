@@ -3192,3 +3192,25 @@ its second-run refusal by the lock file and the mutex both. Not checked: the `--
 needs a save a client can ask for (the project model). On the 68.0 sources (the contract's text and the version) the
 automation job again 22 of 22 (`20261228-220630-2812-7a07`), `hello`'s product `twinBASIC IDE in tblaunch 68.0`,
 conformance the same.
+
+## Contract 69: tbIDEAutomation pinned at 0.34.0 (2026-12-28, after tblaunch 68.0, BETA 1064)
+
+The library's answer to contract 67's open point (one `addinsRoot` for several `--addins` folders): 0.34.0 (tag
+`0.34.0`, `7f47adb`, protocol 1.2) replaces `IaCompilerModel.AddinsRoot() As String` with `AddinsRoots() As Collection`
+and writes `compiler.get`'s `addinsRoots` from it, and `addinsRoot` itself, as the first folder followed by `\<arch>`: the
+value 67.0 and 68.0 built. The owner took plan/PLAN-pin-0.34.md and its two decisions as recommended the same day: its
+own contract, and the conformance unit given `--addins`.
+
+**As built**: the submodule at `0.34.0` and `IA_LIBRARY_WANTED` with it; `IdeWebViewBackend.IaCompilerModel_AddinsRoots`
+gives a new Collection of `HostOpts.AddinsDirs`' Strings (full paths, no trailing separator but a drive's root, in
+order: `HostOpts`' `--addins`); `IdeAddins.FirstRoot` went, since the library builds `addinsRoot`. No source was added
+to the library, so `tBLaunch.json`'s includes stay. `experiments/automation/conformance.mjs` takes `--addins <dir>`:
+it builds the suite's `test/conformance/addin/ConformanceAddin` with the job's tblaunch into `<dir>\win32` and
+`<dir>\win64` and hands the suite `--addins <dir>`; `jobs/automation.job.json` (0.28) passes `{jobdir}\addins`.
+
+**Checked by** `jobs/automation.job.json` on the 69.0 sources: 22 of 22 (`20261228-222512-60328-aa81`). `hello` gives
+protocol 1.2 and product `twinBASIC IDE in tblaunch 69.0`, the same names; `compiler` and `addins-none` see
+`addinsRoots` `[]`; `addins-two` sees `[A, B]` in that order for win32, after `compiler.restart` and for win64.
+Conformance 129 tests, 43 passed, 86 skipped, none failed: the new "compiler.get's addinsRoots names the --addins
+folder, and addinsRoot its subfolder of the arch" passes; the add-in shortcut case still skips (`console.wait`,
+`input.key`). `jobs/relay-hold.job.json` 3 of 3 (`20261228-222513-61500-05bd`).

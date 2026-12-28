@@ -7,6 +7,17 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 69.0 (contract 69), 2026-12-28
+
+### Added
+
+- `ide --automation`: `compiler.get` has `addinsRoots`, every `--addins` folder in the order given (`[]` without
+  `--addins`). `addinsRoot` is as before.
+
+### Changed
+
+- `ide --automation`: `hello` says protocol 1.2. Built with tbIDEAutomation 0.34.0; `hello` lists the same names.
+
 ## 68.0 (contract 68), 2026-12-28
 
 ### Changed

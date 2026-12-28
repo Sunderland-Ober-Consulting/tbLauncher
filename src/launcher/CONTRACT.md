@@ -864,18 +864,18 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
 version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; version 63 serves the compiler model
 (`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook); version 64 is built with
 tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compilers' add-ins (`--addins`,
-`Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook):
+`Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 0}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 2}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -958,10 +958,11 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compi
     badge says. `licence {set, edition}` is the page's licence badge, `edition` its text ("ULTIMATE EDITION") when set;
     the key is never read. `addins` are the names the compiler gives the page's add-ins request (`root.getAddinsList`),
     asked once per main compiler after its services first read operational and, from version 67, again once its
-    add-ins have loaded (the later answer is kept), each `{name, file: "", loaded: true}`. `addinsRoot`, from version 67,
-    is the first `--addins` folder's `win32` or `win64` folder, for the compiler's arch, and `""` with no `--addins`
-    (SPEC.md gives one string for several folders: open, section 8); in versions 63 to 66 it was the page's common folder
-    and `addins\<arch>` below it. `compiler.services {state, text}` and
+    add-ins have loaded (the later answer is kept), each `{name, file: "", loaded: true}`. `addinsRoots`, from version 69,
+    is the `--addins` folders, each its full path with no trailing separator, in the order given, and `[]` with no
+    `--addins`. `addinsRoot`, from version 67, is the first `--addins` folder's `win32` or `win64` folder, for the
+    compiler's arch, and `""` with no `--addins`; in versions 63 to 66 it was the page's common folder and `addins\<arch>`
+    below it. `compiler.services {state, text}` and
     `compiler.licence {set, edition}` come when the badges change.
   - `compiler.restart {}` restarts the compiler as the page's Compiler > Restart does, which never counts toward Safe
     Mode. `compiler.setTarget {target}` (`win32`, `win64` or `nocompile`) sets the toolbar's list, as the page's own
@@ -1573,9 +1574,9 @@ Each is to be settled by reading or by the owner; none is chosen here.
 - `errtest` and `versiontest`: described only from their usage lines.
 - The `load` clock starts when the root socket connects, which follows the handshake at once; the
   docs repo's page says "the handshake". The two are the same event for a caller.
-- `compiler.get`'s `addinsRoot` with more than one `--addins` folder (version 67): SPEC.md gives one string, and
-  tblaunch gives the first folder's; put to the library's session. Its `addins[].file` stays `""`, since the compiler
-  names its add-ins without their files.
+- `compiler.get`'s `addins[].file` stays `""` (version 67), since the compiler names its add-ins without their files.
+  (Its `addinsRoot` with more than one `--addins` folder, open from version 67, is answered by version 69's
+  `addinsRoots`.)
 
 ## 9. Editing rule
 
@@ -1605,7 +1606,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 68.
+A build that reports none is version 1. The newest is 69.
+
+### Version 69 (2026-12-28)
+
+tbIDEAutomation 0.34.0 compiled in (protocol 1.2), where version 68 had 0.33.0: the library's answer to version 67's
+open point, one `addinsRoot` for several `--addins` folders (its DESIGN.md decision 27). The owner took
+plan/PLAN-pin-0.34.md and its two decisions as recommended on 2026-12-28. Changes from version 68:
+
+- **Changed** (section 2.8, the automation channel): `hello`'s `protocol` is `{major: 1, minor: 2}`, where version 68
+  gave `{major: 1, minor: 1}`.
+- **Added** (section 2.8, the compiler model): `compiler.get`'s `addinsRoots`, the `--addins` folders in the order
+  given, full paths with no trailing separator, `[]` without `--addins`. `addinsRoot` is unchanged.
+- `hello` lists the same names. Every other verb and option, and `ide` without `--automation`, is unchanged.
+  **tblaunch is 69.0**, and `contractVersion` is 69.
 
 ### Version 68 (2026-12-28)
 
