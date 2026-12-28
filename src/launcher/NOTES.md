@@ -3044,7 +3044,7 @@ substitution or forbidden pattern meant as a regular expression that does not co
   `modal`, `input` and `isolation` skip on what tblaunch does not serve (`project.get`, `options.get` and the rest).
 - `jobs/relay-hold.job.json` (`20261227-235701-21304-cee1`): 3 of 3.
 
-## tbIDEAutomation pinned at 0.32.0 (2026-12-28, after tblaunch 64.0, BETA 1064; not installed)
+## Contract 65: tbIDEAutomation pinned at 0.32.0 (2026-12-28, tblaunch 65.0, BETA 1064)
 
 The owner's word, on the library's session's message of 0.32.0 (`65dd840`, protocol 1.1). Between 0.31.0 and 0.32.0 the
 library adds `test.requestPackageList` and `test.openLink` to `IaTestModel` and to its catalogue, and no source. tblaunch
