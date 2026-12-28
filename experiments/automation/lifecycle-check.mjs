@@ -1126,14 +1126,16 @@ async function consoleCase() {
       const before = (await lines()).cleared;
       const x = await exec("ClsTwice");
       const cl = x.events.filter((m) => m.event === "console.cleared");
-      // after the first clear "after" and "open"; the second erases them; "last", which went into the open line, the page
-      // loses (Measured, fact 4); no empty line for the entry a Debug.Cls leaves
+      // each Debug.Cls leaves an empty row, a line of kind other; after the first clear that row, "after" and "open"; the
+      // second erases them; "last", which went into the open line, the page loses (Measured, fact 4)
+      const erased2 = (cl[1]?.params?.lines ?? []).map((l) => [l.kind, l.text]);
       check("console: ClsTwice: two clears by program, the first erasing before", cl.length === 2 && cl.every((m) => m.params.by === "program") &&
         (cl[0].params.lines ?? []).some((l) => l.text === "before"), cl.map((m) => m.params));
-      check("console: ClsTwice: the answer holds the time taken alone", x.got.length === 1 && tail(x.got), x.got);
+      check("console: ClsTwice: the second clear erases the empty row, after and open", JSON.stringify(erased2) === JSON.stringify([["other", ""], ["print", "after"], ["print", "open"]]), erased2);
+      check("console: ClsTwice: the answer holds the empty row and the time taken", x.got.length === 2 && JSON.stringify(x.got[0]) === JSON.stringify(["other", ""]) && tail(x.got), x.got);
       const after = await lines();
       check("console: ClsTwice: cleared counts both", after.cleared === before + 2, { before, after: after.cleared });
-      check("console: ClsTwice: last is not shown", !(after.lines ?? []).some((l) => l.text === "last" || l.text === ""), after.lines);
+      check("console: ClsTwice: last is not shown", !(after.lines ?? []).some((l) => l.text === "last"), after.lines);
     }
     {
       const v = await lines();
@@ -1157,7 +1159,7 @@ async function consoleCase() {
     }
     {
       const t = Date.now();
-      const r = await c.request("console.execute", { text: "Flood 200000" }, 120000);
+      const r = await c.request("console.execute", { text: "Flood 200000", timeout: 60000 }, 70000);
       const got = r.result?.lines ?? [];
       const prints = got.filter((l) => l.kind === "print");
       check("console: Flood 200000: every line, flood done last, in 60 s", prints.length === 200001 && prints.at(-1)?.text === "flood done" && Date.now() - t < 60000,
