@@ -947,11 +947,17 @@ Class IdeWebViewBackend
         Return out
     End Function
 
-    ' From contract 67 the compilers load the add-ins of --addins alone (IdeAddins; plan/PLAN-addins.md): the first
-    ' --addins folder's <arch> folder, "" with none, since then no add-in is loaded (open point 3: one string for
-    ' several folders, put to the library's session). Before 67 it was the page's common folder and addins\<arch> below.
-    Private Function IaCompilerModel_AddinsRoot() As String
-        Return IdeAddins.FirstRoot(IaCompilerModel_CompilerArch())
+    ' From contract 67 the compilers load the add-ins of --addins alone (IdeAddins; plan/PLAN-addins.md). From 69
+    ' (tbIDEAutomation 0.34.0, protocol 1.2) the folders themselves, full paths in the order given with no trailing
+    ' separator, empty without --addins; the library writes addinsRoots from them, and addinsRoot as the first with
+    ' "\<arch>" after it.
+    Private Function IaCompilerModel_AddinsRoots() As Collection
+        Dim out As New Collection
+        Dim d As Variant
+        For Each d In HostOpts.AddinsDirs
+            out.Add CStr(d)
+        Next
+        Return out
     End Function
 
     ' Read only without a link: none then.

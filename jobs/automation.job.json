@@ -1,7 +1,7 @@
 {
   "project": "tbLauncher",
   "job": "tblaunch-automation",
-  "version": "0.27",
+  "version": "0.28",
   "params": { "beta": "1064" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_AUT_OUT": "{jobdir}\\aut" },
   "logs": "../out/drover/automation",
@@ -56,6 +56,6 @@
     { "name": "crash-gap", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "crash-gap"] },
     { "name": "conformance", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
-      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--addins", "{jobdir}\\addins"] }
   ]
 }

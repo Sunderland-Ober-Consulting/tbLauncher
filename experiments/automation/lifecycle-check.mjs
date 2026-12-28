@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.1, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.2 from contract 69, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -51,7 +51,8 @@
 //   compiler   (contract 63, step 2) the same project: the page's services badge (operational, its text, its tooltip's
 //              four lines) in compiler.get and compiler.services; the licence set with the badge's edition, in
 //              compiler.get and compiler.licence (a machine with a licence key; only the edition is printed); the
-//              add-ins by name; from contract 67 addinsRoot empty, since no add-in loads without --addins
+//              add-ins by name; from contract 67 addinsRoot empty, since no add-in loads without --addins, and from 69
+//              addinsRoots []
 //   addins     (contract 67, plan/PLAN-addins.md step 2) with no --addins, no add-in (the private APPDATA's included);
 //              with two, exactly their add-ins for each compiler, win32 and win64, across compiler.restart; nothing
 //              left in the private TEMP (addins, above); refusals has --addins' mistakes
@@ -162,8 +163,8 @@ async function lifecycle() {
     const hello = await c.event("hello", 10000);
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
-    // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0
-    check("hello: protocol 1.1", p.protocol?.major === 1 && p.protocol?.minor === 1, p.protocol);
+    // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69)
+    check("hello: protocol 1.2", p.protocol?.major === 1 && p.protocol?.minor === 2, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -635,6 +636,7 @@ async function compiler() {
     const ad = g.addins ?? [];
     check("compiler: the add-ins by name, no file, loaded", Array.isArray(ad) && ad.every((a) => typeof a.name === "string" && a.file === "" && a.loaded === true && a.error === undefined), ad);
     check("compiler: addinsRoot is empty without --addins (contract 67)", g.addinsRoot === "", g.addinsRoot);
+    check("compiler: addinsRoots is [] without --addins (contract 69)", Array.isArray(g.addinsRoots) && g.addinsRoots.length === 0, g.addinsRoots);
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
     check("compiler: exit 0", code === 0, code);
@@ -841,11 +843,13 @@ function reparsePoints(dir) {
 
 // (contract 67, plan/PLAN-addins.md step 2) projects/problems-facts with a private APPDATA whose twinBASIC\addins\win32
 // holds an add-in (the install's Diff Compare, copied), and a private TEMP:
-//   none  no --addins: compiler.get lists no add-in, addinsRoot ""; every compiler's report in the log is empty
+//   none  no --addins: compiler.get lists no add-in, addinsRoot "", addinsRoots [] (contract 69); every compiler's
+//         report in the log is empty
 //   two   --addins A --addins B, A holding the install's Hex Editor and B its ICO Editor (copies, win32\ and win64\):
-//         compiler.get lists exactly those two, addinsRoot A\win32; after compiler.restart and after compiler.setTarget
-//         win64 the same two (addinsRoot A\win64), each new compiler's report in the log the same two; after quit, no
-//         tblaunch-addins-* folder and no reparse point left in the private TEMP, and the install's addins as before
+//         compiler.get lists exactly those two, addinsRoot A\win32, addinsRoots [A, B]; after compiler.restart and after
+//         compiler.setTarget win64 the same two (addinsRoot A\win64, addinsRoots [A, B]), each new compiler's report
+//         in the log the same two; after quit, no tblaunch-addins-* folder and no reparse point left in the private
+//         TEMP, and the install's addins as before
 async function addins() {
   const from = bad;
   const install = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
@@ -901,17 +905,22 @@ async function addins() {
       pids.push(g.pid);
       check(`${caseName}: compiler.get lists ${JSON.stringify(want)}`, same(names(g)), g.addins);
       check(`${caseName}: addinsRoot ${kind === "two" ? "A\\win32" : "empty"}`, g.addinsRoot === (kind === "two" ? path.join(A, "win32") : ""), g.addinsRoot);
+      const wantRoots = JSON.stringify(kind === "two" ? [A, B] : []);
+      const rootsOk = (g) => JSON.stringify(g.addinsRoots) === wantRoots;
+      check(`${caseName}: addinsRoots ${kind === "two" ? "[A, B]" : "[]"} (contract 69)`, rootsOk(g), g.addinsRoots);
       if (kind === "two") {
         const r = await c.request("compiler.restart", {}, 30000);
         const np = r.result?.pid;
         g = await compilerGetUntil(c, (g) => g.pid === np && g.state === "idle" && same(names(g)), 30000);
         pids.push(np);
         check(`${caseName}: after compiler.restart, the new compiler lists the same two`, g.pid === np && same(names(g)), { pid: g.pid, np, addins: g.addins });
+        check(`${caseName}: after compiler.restart, addinsRoots [A, B]`, rootsOk(g), g.addinsRoots);
         const t = await c.request("compiler.setTarget", { target: "win64" }, 30000);
         const tp = t.result?.pid;
         g = await compilerGetUntil(c, (g) => g.pid === tp && g.arch === "win64" && g.state === "idle" && same(names(g)), 30000);
         pids.push(tp);
         check(`${caseName}: win64: the same two, addinsRoot A\\win64`, g.pid === tp && same(names(g)) && g.addinsRoot === path.join(A, "win64"), { pid: g.pid, tp, addins: g.addins, root: g.addinsRoot });
+        check(`${caseName}: win64: addinsRoots [A, B]`, rootsOk(g), g.addinsRoots);
       }
       await c.request("quit", { code: 0 });
       const code = await within(run.exited, 15000, "tblaunch's end");
