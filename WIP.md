@@ -70,8 +70,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). tbIDEAutomation 0.26.0 is tagged (options, keymap and theme); its suite against
-  62.0 is 38 passed and none failed on both arches, as ours. Moving the pin to it is the owner's word.
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -110,7 +109,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261228-213645-77492-46c8`), conformance as on 66.0. Installed by `jobs/install.job.json`
   (`20261228-214709-92288-fd88`). `addinsRoot` for several folders is answered by tbIDEAutomation 0.34.0 (protocol
   1.2, on its origin, tag `0.34.0`, `7f47adb`): `compiler.get`'s `addinsRoots`, the backend's
-  `IaCompilerModel.AddinsRoots() As Collection` in place of `AddinsRoot`. Moving the pin to it is the owner's word.
+  `IaCompilerModel.AddinsRoots() As Collection` in place of `AddinsRoot`; planned as contract 69 (Next, 1).
 - **Contract 68: a project folder's work folder in `--profile`, installed as 68.0** (plan/PLAN-tree-profile.md;
   CONTRACT.md 2.8, "With `--automation`" and "The tree's lock"; NOTES.md, "Contract 68"). Under `--automation`,
   `ide <folder>`'s work folder is `<profile>\tblaunch\trees\<key>`, and `ready`/`ide.get` name the folder given; every
@@ -142,7 +141,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
   tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On it every job file passes `tools/check-jobs.mjs`, and
   `landing` passed 30 of 31 (`20261228-121825-75920-e03e`), its `3-run` failing on contract 60's VBFlexGrid sample (as
-  on 0.29.4) and passing again alone (`20261228-122303-27592-7f81`).
+  on 0.29.4) and passing again alone (`20261228-122303-27592-7f81`). **PicoLanes 0.30.0 is tagged** (`spec-0.30.0`,
+  commit `b0d509e`, the Lanes session's message of 2026-12-28; not on GitHub until the owner pushes it): job-file text
+  0.30 adds the placeholder `{python}`, and nothing here needs it. Moving the pin is the owner's word, once it is on
+  GitHub.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -214,6 +216,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - An install, a release and a change of a baseline are the owner's word each time. **Every installed version is tagged**
   `<contract>.<n>` on its commit, by the session that installs it ([topics/Building.md](topics/Building.md), "Versions").
 
+**Removing files**
+- **A junction is removed without recursing into it** (the owner, 2026-12-28): every walk that removes a folder checks
+  each entry for `FILE_ATTRIBUTE_REPARSE_POINT` first, and removes one as the link it is (`RemoveDirectoryW` on the link;
+  in Node, `rmdirSync` on it after `lstatSync(...).isSymbolicLink()`), never entering it. tblaunch's walks are
+  `IdeAddins.RemoveTreeSafely` and `Session.RemoveTree`; the documentation repository's `FileSys.RemovePath` enters
+  junctions, so tblaunch does not use it on a folder that could hold one. A shared step that empties a folder with a
+  recursive remove (as `wv-job.mjs prepare` does) is not used for one that may hold junctions
+  (`experiments/addins-facts/prepare.mjs` is the safe one).
+
 **Commits and files**
 - Commit at the owner's word: a one-line message, no `Co-Authored-By` or other trailer, one step each, explicit paths only.
 - Write files with the file tools, never a heredoc or `sed -i`.
@@ -223,6 +234,16 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   a session says what is ready to go up, and the owner pushes it.
 
 ## Next
+
+**Waiting on the owner (2026-12-28, after 68.0):**
+- **The pin at tbIDEAutomation 0.34.0, as contract 69**: [plan/PLAN-pin-0.34.md](plan/PLAN-pin-0.34.md), written and
+  committed (`dc52f54`), its two decisions not yet taken (69 its own contract; the conformance unit given `--addins`
+  with ConformanceAddin built). The submodule is still at 0.33.0; its tags are fetched. Once taken: the plan's steps.
+- **Which library model comes next** (item 2): the library's session recommends build and console, then a read-only
+  project, then the editor and the UI (its `out/next-domain.md`); plan/PLAN-pin-0.25.md's order has the console model
+  next.
+- **PicoLanes 0.30.0** (Status, Lanes): the pin, once its tag is on GitHub.
+- **Pushing**: whatever `git log origin/main..main` shows; tags `67.0` and `68.0` are pushed.
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started
@@ -239,9 +260,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"); the library's add-in case also
-   needs the console, project and input models. The library's session recommends (2026-12-28, its
+   needs the console, project and input models. A project folder's work folder in `--profile` and `ready.project` the
+   folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's session recommends (2026-12-28, its
    `out/next-domain.md`): build and console next, then a read-only project, then the editor and the UI; the order is the
    owner's.
+   **Left by 67 and 68** (plan/PLAN-addins.md, "Open points"; plan/PLAN-tree-profile.md, "Related, and not in this
+   plan"): `addins[].file`, empty until names can be paired with the DLLs loaded; the `--export` half of the `tree` check,
+   which needs a save a client can ask for (the project model); and two things a run under `--automation` keeps outside
+   `--profile`, each a plan of its own if wanted: the page's common folder (`%APPDATA%\twinBASIC`, made and read for user
+   packages, themes and locale) and the add-ins' work folder in `%TEMP%` (kept out of the profile on purpose).
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"). **Next the console model**, then the
