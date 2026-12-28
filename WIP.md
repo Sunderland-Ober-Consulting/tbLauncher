@@ -177,6 +177,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   with no job file gets one, committed, before it runs.
 
 **Starting twinBASIC**
+- **Before working out how to start or drive the IDE or its compiler, look at how the documentation repository's
+  tooling does it** (the owner, 2026-12-28): `scripts/lib/tb-ide.mjs`, `tb-session.mjs`, `tb-defaults.mjs` and their
+  neighbours. It is not perfect, but it has a long history and mostly does its job; its kinks are mostly worked out
+  (as `Page.enable` before a new-document script, and opening a project by the page's own `openProject()`, were).
 - Only through the job files and the tools here: a private desktop and a job. **Never run `tblaunch ide` from a shell**
   except on a private desktop and with `--no-save` or `--settings <app>`: it opens a window and writes the user's IDE state.
 - End a process by its pid, never by image name.
