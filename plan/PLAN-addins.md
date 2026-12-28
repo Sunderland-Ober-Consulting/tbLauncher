@@ -6,7 +6,8 @@ measurement is `jobs/addins-facts.job.json` ("Measured", below). **The owner too
 recommended (2026-12-28)**, with the rule: **junctions are removed without recursing into them** ("Removal", below).
 **Step 1 is done**: the hook of decision 3 (a) works ("Measured: the hook", below). **Step 2 is built** (`426fdd8`;
 "Built so far", below). **Step 3 lands contract 67** as tblaunch 67.0 (CONTRACT.md 2.8, "The add-ins"; CHANGELOG.md;
-NOTES.md, "Contract 67"). Nothing of it is installed: `out/launcher/` is still 66.0.
+NOTES.md, "Contract 67"), **installed** from `6939574` and tagged `67.0` (`jobs/install.job.json`,
+`20261228-214709-92288-fd88`).
 
 ## What the library asks
 
