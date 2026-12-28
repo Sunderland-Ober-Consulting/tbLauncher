@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 69.0, contract 69**, installed in `out/launcher/` from `f23060d` (2026-12-28; tagged `69.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261228-223400-76604-dd70`), with tbIDEAutomation 0.34.0 (`7f47adb`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 70.0, contract 70**, installed in `out/launcher/` from `67e8dd5` (2026-12-28; tagged `70.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261228-234507-54968-206d`), with tbIDEAutomation 0.35.0 (`ecd19af`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -124,6 +124,17 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   ConformanceAddin and gives it `--addins`. On the 69.0 sources `jobs/automation.job.json` (0.28) passed 22 of 22
   (`20261228-222512-60328-aa81`), conformance 129 tests, 43 passed, 86 skipped, none failed; `relay-hold` 3 of 3
   (`20261228-222513-61500-05bd`). Installed by `jobs/install.job.json` (`20261228-223400-76604-dd70`).
+- **Contract 70 is the console model, installed as 70.0** (plan/PLAN-console-model.md, its five decisions taken by the
+  owner as recommended on 2026-12-28; CONTRACT.md 2.8, "The console model"; NOTES.md, "Contract 70";
+  `PageHook.ConsoleHookSource`). SPEC.md 5.11 from the page's DEBUG CONSOLE, as `jobs/console-facts.job.json` measured it
+  on BETA 1064: the lines in batches with their kind and time, `console.appended`, the clears' `by`, `console.clear`,
+  `console.setTimestamps`, and `console.execute` answering at the run's end or its first pause (protocol 1.3,
+  tbIDEAutomation 0.35.0, the owner's pick). BETA 1042's second clear at open is undone. `console.input` is withheld.
+  On the 70.0 sources `jobs/automation.job.json` (with the new `console` and `console-64`) passed 24 of 24
+  (`20261228-233832-6800-edd3`): conformance had 130 tests, 48 passed, 82 skipped, none failed, the library's five
+  console cases that tblaunch serves among the passes. A flood of 200,000 lines took 35.9 s, most of it in the library's
+  `AddLine`. Its session has made `AddLine` cheaper for 0.35.1 (not tagged), and named the backend's `State()`, which
+  `Publish` runs on every line, as the rest.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -141,14 +152,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.30.0`** (`b0d509e`, the owner, 2026-12-28; before,
-  `spec-0.29.5`, `4602cb1`), on PicoLanes' GitHub; Warden 0.30.0 is installed beside the running 0.29.5 and replaces it
-  when it next finds it idle. 0.30.0 adds job-file text 0.30 and its placeholder `{python}`, which no job file here uses,
-  and changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3 Drover
-  and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.30.0 every job file passes `tools/check-jobs.mjs`, and
-  `landing` passed 31 of 31 (`20261228-224345-14940-b4c5`), its `3-run` included (on 0.29.5 it failed on contract 60's
-  VBFlexGrid sample and passed again alone).
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.31.0`** (`6081705`, the owner, 2026-12-28; before,
+  `spec-0.30.0`, `b0d509e`), on PicoLanes' GitHub. Warden 0.31.0 is installed beside the running 0.30.0 and replaces it
+  when it next finds it idle. 0.31.0 adds `drover run --progress SECONDS` and `DROVER_PROGRESS`, no field of the job
+  file, and changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
+  Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.31.0 every job file passes `tools/check-jobs.mjs`, and
+  `landing` passed 31 of 31 (`20261228-234620-72380-047d`). `jobs/release-check.job.json` passed 4 of 4 on 70.0's
+  commit (`20261228-235005-61952-223f`).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -239,13 +250,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Waiting on the owner (2026-12-28, after 69.0):**
-- **Which library model comes next** (item 2): the library's session recommends build and console, then a read-only
-  project, then the editor and the UI (its `out/next-domain.md`); plan/PLAN-pin-0.25.md's order has the console model
-  next.
-- **Pushing**: whatever `git log origin/main..main` shows. Tags `67.0`, `68.0` and `69.0` are pushed; 69.0's release
-  (run `52391037212`) is the install's `.twinproj` byte for byte, and `jobs/release-check.job.json` passed 4 of 4 on the
-  tag (`20261228-224015-30648-2079`), run after the push.
+**Waiting on the owner (2026-12-28, after 70.0):**
+- **What comes next** (item 2). Three candidates: the build model, which the library's session recommends next and
+  which unblocks the documentation's tbbuild, probe_build_twice, tbrun and bug_repro with the console; the console
+  model's `console.input` (plan/PLAN-console-model.md, "Left"); and the pin at tbIDEAutomation 0.35.1 once it is tagged,
+  with the backend's `State()` made cheap, for a flood's cost.
+- **Pushing**: whatever `git log origin/main..main` shows, and the tag `70.0`. Tags `67.0` to `69.0` are pushed. A tag
+  push starts its release (topics/Building.md, "Releasing").
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started
@@ -273,9 +284,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    packages, themes and locale) and the add-ins' work folder in `%TEMP%` (kept out of the profile on purpose).
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
-     (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"). **Next the console model**, then the
-     build, project, editor,
-     debugger and capture models;
+     (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"), and the console model but its input (70.0;
+     Status, "Contract 70"). **Next the build model**, then the project, editor, debugger and capture models;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
      owner sets; Status, "The clipboard"); `network`,

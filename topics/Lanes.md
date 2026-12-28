@@ -39,9 +39,10 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.30.0` now (commit `b0d509e`, the owner, 2026-12-28;
-before, `spec-0.29.5`, `4602cb1`). 0.30.0 adds job-file text 0.30 and its `{python}` placeholder, which no job file here
-uses, and changes no service;
+The Lanes release the job files are written for is a pin, `spec-0.31.0` now (commit `6081705`, the owner, 2026-12-28;
+before, `spec-0.30.0`, `b0d509e`). 0.31.0 adds `drover run --progress SECONDS` and `DROVER_PROGRESS`, no field of the
+job file, and changes no service; 0.30.0 added job-file text 0.30 and its `{python}` placeholder, which no job file here
+uses;
 Drover and Warden need Python 3.12 or later from 0.29.3;
 moving it is the owner's word. A tag the Lanes session has made and the owner has not pushed yet can be fetched from
 its checkout instead (`git fetch --no-tags <its folder> refs/tags/<tag>:refs/tags/<tag>`); a fresh checkout's
