@@ -141,16 +141,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.29.5`** (`4602cb1`, the owner, 2026-12-28), on
-  PicoLanes' GitHub; the machine's Warden runs 0.29.5. From 0.29.4 it changes Drover's and Warden's Python and their
-  tests, not the services, so the job files declare them at `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
-  Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On it every job file passes `tools/check-jobs.mjs`, and
-  `landing` passed 30 of 31 (`20261228-121825-75920-e03e`), its `3-run` failing on contract 60's VBFlexGrid sample (as
-  on 0.29.4) and passing again alone (`20261228-122303-27592-7f81`). **PicoLanes 0.30.0 is tagged** (`spec-0.30.0`,
-  commit `b0d509e`, the Lanes session's message of 2026-12-28) **and on GitHub** (the test-resources session's message,
-  later that day): job-file text 0.30 adds the placeholder `{python}`, and nothing here needs it. Moving the pin is the
-  owner's word.
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.30.0`** (`b0d509e`, the owner, 2026-12-28; before,
+  `spec-0.29.5`, `4602cb1`), on PicoLanes' GitHub; Warden 0.30.0 is installed beside the running 0.29.5 and replaces it
+  when it next finds it idle. 0.30.0 adds job-file text 0.30 and its placeholder `{python}`, which no job file here uses,
+  and changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3 Drover
+  and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.30.0 every job file passes `tools/check-jobs.mjs`, and
+  `landing` passed 31 of 31 (`20261228-224345-14940-b4c5`), its `3-run` included (on 0.29.5 it failed on contract 60's
+  VBFlexGrid sample and passed again alone).
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -245,9 +243,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **Which library model comes next** (item 2): the library's session recommends build and console, then a read-only
   project, then the editor and the UI (its `out/next-domain.md`); plan/PLAN-pin-0.25.md's order has the console model
   next.
-- **PicoLanes 0.30.0** (Status, Lanes): its tag is on GitHub; moving the pin is the owner's word.
-- **Pushing**: whatever `git log origin/main..main` shows, then the tag `69.0` on its own (`67.0` and `68.0` are pushed).
-  Before the tag, `jobs/release-check.job.json` on its commit ([topics/Building.md](topics/Building.md), "Releasing").
+- **Pushing**: whatever `git log origin/main..main` shows. Tags `67.0`, `68.0` and `69.0` are pushed; 69.0's release
+  (run `52391037212`) is the install's `.twinproj` byte for byte, and `jobs/release-check.job.json` passed 4 of 4 on the
+  tag (`20261228-224015-30648-2079`), run after the push.
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started
