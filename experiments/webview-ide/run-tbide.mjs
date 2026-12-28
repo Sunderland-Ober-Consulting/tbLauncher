@@ -2,7 +2,7 @@
 // TEMP and WebView2 profile under experiments/webview-ide/out/<run>/ (or $LR_WV_OUT/<run>/), IDE state read from the shared store
 // but never written (--settings tbide-test --no-save), and the page's dialogs answered into the log.
 //
-//   node experiments/webview-ide/run-tbide.mjs <run> [--secs N] [--keep-appdata] [--window-shot <s>] [--close-at <s>] [--real-dialogs] [--packages <dir>] [--eval <s> <js>] [--tblaunch <exe>] [-- <tblaunch ide arguments>]
+//   node experiments/webview-ide/run-tbide.mjs <run> [--secs N] [--keep-appdata] [--window-shot <s>] [--close-at <s>] [--real-dialogs] [--packages <dir>] [--addins <dir>] [--eval <s> <js>] [--tblaunch <exe>] [-- <tblaunch ide arguments>]
 //
 // --secs is tbide's --exit-after (default 15); the runner's hard cap is that plus 10 s. The page is written to
 // out/<run>/shot.png at the end (not with --script, which captures what it needs). --keep-appdata uses the real %APPDATA% (the user packages there) instead.
@@ -34,6 +34,19 @@ if (pi >= 0) {
   const to = path.join(out, "appdata", "twinBASIC", "packages");
   mkdirSync(to, { recursive: true });
   for (const n of readdirSync(own[pi + 1])) if (/\.twinpack$/i.test(n)) copyFileSync(path.join(own[pi + 1], n), path.join(to, n));
+}
+
+// --addins <dir> copies the DLLs of the folder's win32\ and win64\ into the private APPDATA's twinBASIC\addins\<arch>,
+// as the user's add-ins the page names to the compiler (jobs/addins-facts.job.json)
+const ai = own.indexOf("--addins");
+if (ai >= 0) {
+  for (const arch of ["win32", "win64"]) {
+    const from = path.join(own[ai + 1], arch);
+    if (!existsSync(from)) continue;
+    const to = path.join(out, "appdata", "twinBASIC", "addins", arch);
+    mkdirSync(to, { recursive: true });
+    for (const n of readdirSync(from)) if (/\.dll$/i.test(n)) copyFileSync(path.join(from, n), path.join(to, n));
+  }
 }
 
 const ti = own.indexOf("--tblaunch");
