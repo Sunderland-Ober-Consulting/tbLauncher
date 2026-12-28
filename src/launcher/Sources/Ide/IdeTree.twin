@@ -29,7 +29,15 @@
 ' Without --export the tree is written only for a person: with --script or --control the exports stay in <work>\staged.
 '
 ' Every public name starts with Tree (TB5134).
+' Contract 68 (plan/PLAN-tree-profile.md): every run on a tree also holds a named mutex, Local\tblaunch-tree-<key>, taken
+' before anything else, so that two runs on one tree exclude each other whatever their work folders; one a killed run
+' abandoned is taken as free. Under --automation the work folder is <profile>\tblaunch\trees\<key>, the left-over check
+' looks there only, and the client is told the folder given (TreeShown) in ready and ide.get, not the packed file.
 Module IdeTree
+
+    Private Declare PtrSafe Function TrCreateMutexW Lib "kernel32" Alias "CreateMutexW" (ByVal lpMutexAttributes As LongPtr, ByVal bInitialOwner As Long, ByVal lpName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function TrReleaseMutex Lib "kernel32" Alias "ReleaseMutex" (ByVal hMutex As LongPtr) As Long
+    Private Const TR_WAIT_ABANDONED As Long = &H80
 
     Private Const CODE_EXTENSIONS As String = "|.twin|.bas|.cls|"
     Private Const LINKS_NAME As String = ".links"
@@ -46,6 +54,7 @@ Module IdeTree
     Private workDir As String
     Private projFile As String
     Private lockHandle As LongPtr = -1
+    Private mutexHandle As LongPtr       ' the tree's named mutex, held for the run; 0 when none
     Private known As Object              ' lower-case rel -> Array(rel, sha1 of the tree's file as last read or written)
     Private included As Object           ' lower-case rel -> sha1 of the packed include
     Private linksBytes() As Byte         ' the tree's .links as read; linksLen -1 when there is none
@@ -62,6 +71,13 @@ Module IdeTree
         Return active
     End Function
 
+    ' The project a client is told of (contract 68: ready's and ide.get's project): the folder given, for a tree, as
+    ' TreeBegin resolved it (its full path, no trailing separator); else HostOpts.Project.
+    Public Function TreeShown() As String
+        If Len(treeDir) > 0 Then Return treeDir
+        Return HostOpts.Project
+    End Function
+
     ' Packs the tree HostOpts.Project names into the work folder's project file, which HostOpts.Project names after
     ' it. "" when done, else why not (exit 2, before any window).
     Public Function TreeBegin() As String
@@ -70,7 +86,22 @@ Module IdeTree
             treeDir = Left$(treeDir, Len(treeDir) - 1)
         Loop
         writeBack = HostOpts.ExportGiven Or (Len(HostOpts.ScriptFile) = 0 And Len(HostOpts.ControlName) = 0 And Len(HostOpts.AutomationName) = 0)
-        workDir = Environ$("LOCALAPPDATA") & "\tblaunch\trees\" & Left$(Sha1Text(LCase$(treeDir)), 16)
+        Dim key As String = Left$(Sha1Text(LCase$(treeDir)), 16)
+        ' the tree's mutex first, in every mode (contract 68): a run elsewhere on the tree, whatever its work folder
+        mutexHandle = TrCreateMutexW(0, 0, StrPtr("Local\tblaunch-tree-" & key))
+        If mutexHandle = 0 Then Return "the project folder " & treeDir & ": its lock (a mutex) could not be made"
+        Dim w As Long = WaitForSingleObject(mutexHandle, 0)
+        If w <> WAIT_OBJECT_0 And w <> TR_WAIT_ABANDONED Then
+            CloseHandle mutexHandle
+            mutexHandle = 0
+            Return "another tblaunch ide has the project folder " & treeDir & " open"
+        End If
+        ' under --automation in the profile (contract 68; SPEC.md section 1: every piece of file state in --profile)
+        If Len(HostOpts.AutomationName) > 0 And Len(HostOpts.ProfileDir) > 0 Then
+            workDir = HostFiles.WithSlash(HostOpts.ProfileDir) & "tblaunch\trees\" & key
+        Else
+            workDir = Environ$("LOCALAPPDATA") & "\tblaunch\trees\" & key
+        End If
         projFile = workDir & "\" & FileSys.BaseName(treeDir) & ".twinproj"
         Dim why As String
         On Error GoTo Failed
@@ -269,8 +300,14 @@ Module IdeTree
         On Error Resume Next
         If lockHandle <> INVALID_HANDLE_VALUE Then CloseHandle lockHandle
         lockHandle = INVALID_HANDLE_VALUE
+        If mutexHandle <> 0 Then
+            TrReleaseMutex mutexHandle
+            CloseHandle mutexHandle
+            mutexHandle = 0
+        End If
         ' after a Save As too (active then False): every save until it was written back, the later ones went elsewhere
-        If begun And notWritten.Count = 0 And writeBack Then FileSys.RemovePath workDir
+        ' a folder is removed without following a junction (the owner, 2026-12-28): IdeAddins' walk, not FileSys's
+        If begun And notWritten.Count = 0 And writeBack Then IdeAddins.RemoveTreeSafely workDir, 0
         On Error GoTo 0
         Dim line As Variant
         For Each line In notWritten
@@ -289,7 +326,8 @@ Module IdeTree
     ' The saved project exported into <work>\staged, and what changed written into the tree.
     Private Sub ExportNow()
         Dim staged As String = workDir & "\staged"
-        FileSys.RemovePath staged
+        IdeAddins.RemoveTreeSafely staged, 0
+        If FileSys.KindOf(staged) <> FileSys.KIND_NONE Then Err.Raise vbObjectError + 1, , "cannot empty " & staged
         On Error GoTo Refused
         Impexp.ExportProject projFile, staged, True
         On Error GoTo 0
@@ -425,7 +463,7 @@ Module IdeTree
     ' The export kept where a later run asks about it, in place of the last.
     Private Sub KeepConflict(ByVal Staged As String)
         Dim keep As String = workDir & "\conflict"
-        FileSys.RemovePath keep
+        IdeAddins.RemoveTreeSafely keep, 0
         FileSys.MoveReplacing Staged, keep
         WriteState True
     End Sub

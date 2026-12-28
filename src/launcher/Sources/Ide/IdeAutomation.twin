@@ -342,8 +342,9 @@ Module IdeAutomation
         End If
         backend.ReadyNow
         Dim p As IaValue = IaJson.NewObject()
+        ' contract 68: for a project folder (a tree), the folder given, not the packed file the page opens
         If Len(HostOpts.Project) > 0 Then
-            p.SetMember "project", IaJson.NewString(HostOpts.Project)
+            p.SetMember "project", IaJson.NewString(IdeTree.TreeShown())
         Else
             p.SetMember "project", IaJson.NewNull()
         End If
@@ -1056,7 +1057,7 @@ Class IdeWebViewBackend
         s.SetMember "ready", IaJson.NewBool(isReady)
         s.SetMember "pid", IaJson.NewInt(GetCurrentProcessId())
         If Len(HostOpts.Project) > 0 Then
-            s.SetMember "project", IaJson.NewString(HostOpts.Project)
+            s.SetMember "project", IaJson.NewString(IdeTree.TreeShown())
         Else
             s.SetMember "project", IaJson.NewNull()
         End If

@@ -55,6 +55,9 @@
 //   addins     (contract 67, plan/PLAN-addins.md step 2) with no --addins, no add-in (the private APPDATA's included);
 //              with two, exactly their add-ins for each compiler, win32 and win64, across compiler.restart; nothing
 //              left in the private TEMP (addins, above); refusals has --addins' mistakes
+//   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
+//              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
+//              (tree, above)
 // Exit 0 every check passed, 1 not, 2 a mistake in the command line.
 //
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
@@ -949,7 +952,92 @@ async function addins() {
   logLines(path.join(OUT, "addins-two", "ide.log"), from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins,
+// (contract 68, plan/PLAN-tree-profile.md) a project folder, a tree: a copy of projects/problems-facts/src, with a
+// private LOCALAPPDATA so that what is written there is seen:
+//   ready's and ide.get's project are the folder, not the packed file; the first compile's counts are the project's
+//   a second run on the tree with another profile, while the first holds it: exit 2, exiting {why commandLine}
+//   after quit, the work folder is <profile>\tblaunch\trees\<key> with the packed project and state.json, and the
+//   private LOCALAPPDATA has no tblaunch\trees
+//   a run ended by its pid, then another with another profile: not refused (the dead run's mutex is taken as free)
+async function tree() {
+  const from = bad;
+  const dir = path.join(OUT, "tree");
+  const src = path.join(dir, "ProblemsFacts");
+  cpSync(path.resolve("projects/problems-facts/src"), src, { recursive: true });
+  const local = path.join(dir, "localappdata");
+  mkdirSync(local, { recursive: true });
+  const env = { LOCALAPPDATA: local };
+  const log = path.join(dir, "ide.log");
+  // a run on the tree up to ready: {run, c, ready, pid}
+  const open = async (caseName, extra = []) => {
+    const s = await start(caseName, [src, ...extra], env);
+    const c = await connect(s.name, s.run);
+    const hello = await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended"] });
+    const ready = await c.event("ready", 60000);
+    return { ...s, c, ready, pid: hello.params?.pid };
+  };
+  let first = null;
+  try {
+    first = await open("tree", ["--log", log]);
+    check("tree: ready names the folder given", first.ready.params?.project === src, first.ready.params?.project);
+    const ig = await first.c.request("ide.get", {});
+    check("tree: ide.get names the folder given", ig.result?.project === src, ig.result?.project);
+    await first.c.event("compile.ended", 60000);
+    const p = (await first.c.request("problems.get")).result ?? {};
+    check("tree: the first compile's counts are the project's", JSON.stringify(p.counts) === JSON.stringify({ errors: 7, warnings: 3, infos: 1, hints: 1 }), p.counts);
+    // a second run on the same tree, with a profile of its own, while the first holds it
+    const second = await start("tree-second", [src], env);
+    try {
+      const c2 = await connect(second.name, second.run, 10000);
+      await c2.event("hello", 10000);
+      const ex = await c2.event("exiting", 15000);
+      check("tree: a second run on the tree: exiting {code 2, why commandLine}, the folder open elsewhere",
+        ex.params?.code === 2 && ex.params?.why === "commandLine" && /another tblaunch ide has the project folder/.test(ex.params?.message ?? ""), ex.params);
+      const code2 = await within(second.run.exited, 15000, "the second run's end");
+      check("tree: the second run: exit 2", code2 === 2, code2);
+    } catch (e) {
+      check("tree: the second run ran", false, e.message);
+      second.run.launcher.kill();
+    }
+    await first.c.request("quit", { code: 0 });
+    const code = await within(first.run.exited, 15000, "tblaunch's end");
+    check("tree: exit 0", code === 0, code);
+  } catch (e) {
+    check("tree ran", false, e.message);
+    first?.run.launcher.kill();
+  }
+  // where the work folder is
+  const trees = path.join(OUT, "tree", "profile", "tblaunch", "trees");
+  let keys = [];
+  try { keys = readdirSync(trees); } catch {}
+  const work = keys.length === 1 ? path.join(trees, keys[0]) : null;
+  let held = [];
+  try { held = work ? readdirSync(work) : []; } catch {}
+  check("tree: the work folder is <profile>\\tblaunch\\trees\\<key>, with the packed project and state.json",
+    keys.length === 1 && held.includes("ProblemsFacts.twinproj") && held.includes("state.json"), { keys, held });
+  let localTrees = false;
+  try { localTrees = readdirSync(path.join(local, "tblaunch")).includes("trees"); } catch {}
+  check("tree: nothing in LOCALAPPDATA\\tblaunch\\trees", !localTrees, local);
+  // a run ended by its pid: the next run on the tree takes the mutex it left
+  try {
+    const killed = await open("tree-killed");
+    const k = spawnSync("taskkill", ["/PID", String(killed.pid), "/F"], { encoding: "utf8", windowsHide: true });
+    check("tree: the run to end was ended by its pid", k.status === 0, (k.stdout || "") + (k.stderr || ""));
+    await within(killed.run.exited, 15000, "the ended run's end");
+    const after = await open("tree-after");
+    check("tree: after a run ended by its pid, the next is not refused, ready names the folder", after.ready.params?.project === src, after.ready.params);
+    await after.c.request("quit", { code: 0 });
+    const code = await within(after.run.exited, 15000, "tblaunch's end");
+    check("tree: the run after: exit 0", code === 0, code);
+  } catch (e) {
+    check("tree: the run after an ended one ran", false, e.message);
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {
