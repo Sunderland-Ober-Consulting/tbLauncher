@@ -1,0 +1,155 @@
+' jobs/build-facts.job.json: what a build and a run look like in the IDE's page (plan/PLAN-build-model.md, "Facts to
+' measure first"). As it stands it compiles, builds and runs clean. A line ' @NAME text is code left out: facts.mjs
+' makes it "text" in the copy it packs, for the variants that name it.
+Module Startup
+
+    Public Type Pair
+        X As Long
+        Y As Long
+
+        ' a codegen error once it is called, with no diagnostic (projects/llvm-refused)
+        Function Copy() As Pair
+            ' @GEN Copy = Me
+        End Function
+    End Type
+
+    Public Type Buffers
+        Active As Integer
+        Buffer(0 To 1) As String
+    End Type
+
+    Public Sub Main()
+        Debug.Print "main ran " & CStr(Work())
+        ' @MAINGEN UseCopy
+        ' @MAINMID UseMid
+        ' @MAINDIAG UseDiag
+    End Sub
+
+    Public Sub Hello()
+        Debug.Print "Hello"
+    End Sub
+
+    ' ---- the errors
+
+    Public Sub UseCopy()
+        Dim a As Pair, b As Pair
+        a.X = 7
+        b = a.Copy()
+        Debug.Print "copied " & CStr(b.X)
+    End Sub
+
+    ' tbRegExp's StaticRegex.AppendStr in small: the statement LLVM is thought to refuse
+    Private Sub PutText(ByRef b As Buffers, ByRef s As String)
+        With b
+            ' @MID Mid$(.Buffer(.Active), 1, Len(s)) = s
+        End With
+    End Sub
+
+    Public Sub UseMid()
+        Dim b As Buffers
+        b.Buffer(0) = String$(8, "x")
+        PutText b, "abc"
+        Debug.Print "put " & b.Buffer(0)
+    End Sub
+
+    Public Sub UseDiag()
+        ' @DIAG Debug.Print NoSuchName
+    End Sub
+
+    ' ---- the procedures run after the build
+
+    ' @RABPRINT [RunAfterBuild]
+    Public Sub AfterPrint()
+        Debug.Print "after: first"
+        Pause 1
+        Debug.Print "after: last"
+    End Sub
+
+    ' @RABCLS [RunAfterBuild]
+    Public Sub AfterCls()
+        Debug.Print "after: before the clear"
+        Debug.Cls
+        Debug.Print "after: past the clear"
+    End Sub
+
+    ' @RABERROR [RunAfterBuild]
+    Public Sub AfterError()
+        Debug.Print "after: failing next"
+        Err.Raise 5, "BuildFacts", "the error BuildFacts raises"
+    End Sub
+
+    ' prints nothing and never ends
+    ' @RABENDLESS [RunAfterBuild]
+    Public Sub AfterEndless()
+        Do
+            DoEvents
+        Loop
+    End Sub
+
+    ' code the compiler refuses, reached at once
+    ' @RABGEN [RunAfterBuild]
+    Public Sub AfterGen()
+        UseCopy
+        Debug.Print "after: last"
+    End Sub
+
+    ' and reached a second after the first line
+    ' @RABGENLATE [RunAfterBuild]
+    Public Sub AfterGenLate()
+        Debug.Print "after: first"
+        Pause 1
+        UseCopy
+        Debug.Print "after: last"
+    End Sub
+
+    ' @RABMID [RunAfterBuild]
+    Public Sub AfterMid()
+        UseMid
+        Debug.Print "after: last"
+    End Sub
+
+    ' @RABMIDLATE [RunAfterBuild]
+    Public Sub AfterMidLate()
+        Debug.Print "after: first"
+        Pause 1
+        UseMid
+        Debug.Print "after: last"
+    End Sub
+
+    Private Sub Pause(ByVal seconds As Double)
+        Dim t As Double = Timer
+        Do While Abs(Timer - t) < seconds
+            DoEvents
+        Loop
+    End Sub
+
+    ' ---- something for LLVM to compile
+
+    Private Function Work() As Double
+        Return Squares(20) + Waves(20) + Digits(20)
+    End Function
+
+    Private Function Squares(ByVal n As Long) As Double
+        Dim i As Long
+        For i = 1 To n
+            Squares = Squares + Sqr(i)
+        Next
+    End Function
+
+    Private Function Waves(ByVal n As Long) As Double
+        Dim i As Long
+        For i = 1 To n
+            Waves = Waves + Sin(i) * Cos(i)
+        Next
+    End Function
+
+    Private Function Digits(ByVal n As Long) As Double
+        Dim s As String
+        Dim i As Long
+        For i = 1 To n
+            s = s & CStr(i)
+        Next
+        Digits = Len(s)
+    End Function
+
+End Module

@@ -1,0 +1,71 @@
+{
+  "project": "tbLauncher",
+  "job": "build-facts",
+  "version": "0.11",
+  "params": {
+    "beta": "1064",
+    "out": "out/build-facts"
+  },
+  "env": {
+    "TB_BETA": "{beta}",
+    "NODE_NO_WARNINGS": "1",
+    "LR_WV_OUT": "{root}\\..\\{out}"
+  },
+  "logs": "../out/drover/build-facts",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/PicoLanes/services/llvm-cache/hold.py",
+        "2"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t2-2",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 2,
+      "busy": "start"
+    }
+  ],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"plain-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","plain-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"plain-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","plain-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"errors-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","errors-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"errors-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","errors-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"rab-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","rab-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"rab-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","rab-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"refused-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","refused-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"refused-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","refused-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"llvm-32","plain":true,"cwd":"..","uses":["tbbroker","llvm-cache"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","llvm-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"llvm-64","plain":true,"cwd":"..","uses":["tbbroker","llvm-cache"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","llvm-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"paths-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","paths-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"paths-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","paths-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"folder-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","folder-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"folder-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","folder-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]}
+  ]
+}
