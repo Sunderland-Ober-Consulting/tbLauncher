@@ -1,0 +1,17 @@
+{
+  "project": "tbLauncher",
+  "job": "tblaunch-build-out",
+  "version": "0.10",
+  "params": { "beta": "1064" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/build-out",
+  "needs": [ { "tree": ".." } ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "out-check-32", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "experiments/build-out/out-check.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch.exe", "--arch", "win32"] },
+    { "name": "out-check-64", "plain": true, "after": ["build"], "cwd": "..",
+      "run": ["node", "experiments/build-out/out-check.mjs", "--exe", "{jobdir}\\build\\launcher\\tblaunch64.exe", "--arch", "win64"] }
+  ]
+}
