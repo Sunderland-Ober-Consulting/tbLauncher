@@ -13,7 +13,8 @@
 //   rab       [RunAfterBuild]: a procedure that prints, one that calls Debug.Cls, one that raises an error, and one that
 //             prints nothing and never ends (built again meanwhile, then stopped)
 //   refused   [RunAfterBuild] with code generation's error in what only the procedure reaches, at once and a second on
-//   llvm      an LLVM build; a refusal in the exe; one that only the [RunAfterBuild] procedure reaches, at once and late
+//   llvm      an LLVM build; a refusal in the exe; one that only the [RunAfterBuild] procedure reaches, at once and late;
+//             and a run that is not refused, one that prints and one that never ends
 //   paths     the default project.buildPath, and none at all
 //   folder    the default project.buildPath, the IDE on the exported folder itself (`ide <folder>`)
 // Each fact is a `fact:` line with the step's log below it; everything is in <work>/facts.json. Exit 0 when every step
@@ -55,6 +56,8 @@ const UNITS = {
     { name: "llvm-refused", settings: LLVM_EXE, on: ["MID", "MAINMID"], steps: ["build"] },
     { name: "llvm-rab", settings: LLVM_RUN, on: ["MID", "RABMID"], steps: ["rab"] },
     { name: "llvm-rab-late", settings: LLVM_RUN, on: ["MID", "RABMIDLATE"], steps: ["rab"] },
+    { name: "llvm-rab-print", settings: LLVM_RUN, on: ["RABPRINT"], steps: ["rab", "rab"] },
+    { name: "llvm-rab-endless", settings: LLVM_RUN, on: ["RABENDLESS"], steps: ["rab3", "stop"] },
   ],
   paths: [
     { name: "template", path: "keep", steps: ["build"] },
