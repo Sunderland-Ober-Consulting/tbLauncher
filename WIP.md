@@ -100,6 +100,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   65.0 counted crashes in a row. On 66.0 `jobs/automation.job.json` (0.27, with the new `crash-gap`) passed 20 of 20
   (`20261228-195811-41392-237d`), conformance 128 tests, 42 passed, 86 skipped, none failed. Installed by
   `jobs/install.job.json` (`20261228-200337-59924-7c38`).
+- **Contract 67 is `ide --addins <dir>`, built and not installed** (plan/PLAN-addins.md; CONTRACT.md 2.8, "The add-ins";
+  NOTES.md, "Contract 67"; `Sources/Ide/IdeAddins.twin`). Under `--automation` the compilers load only the `--addins`
+  folders' add-ins (`win32\` or `win64\` by arch), and none without it, where 59 to 66 loaded the install's and the
+  user's: a linked install of junctions in `%TEMP%\tblaunch-addins-<pid>-<n>\`, its compilers started from its `bin\`, and
+  a page hook that sends LoadAddins for each folder's root. **Junctions are removed without recursing into them** (the
+  owner, 2026-12-28), `Session.RemoveTree` included. Measured by `jobs/addins-facts.job.json`; on `426fdd8`
+  `jobs/automation.job.json` passed 21 of 21 (`20261228-212143-11312-7033`), and on the 67.0 sources again
+  (`20261228-213645-77492-46c8`), conformance as on 66.0. Open: `addinsRoot`
+  for several folders, put to the library's session (tbIDEAutomation-10). The install is the owner's word.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -219,11 +228,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63").
-   **Taken by the owner, 2026-12-28, a contract change still to build** (the other two, `--out` and `restarts`, are
-   66.0):
-   - `ide --addins <dir>` (repeatable; the add-ins of the compiler's arch from `<dir>\win32` or `<dir>\win64`, in place of
-     the install's and the user's folders), for the library's add-in case: **a plan first**, with how the compiler is
-     pointed at another add-ins folder measured on BETA 1064. The case also needs the console, project and input models.
+   `ide --addins <dir>` is built as contract 67 (Status, "Contract 67"), not installed; the library's add-in case also
+   needs the console, project and input models. The library's session recommends (2026-12-28, its
+   `out/next-domain.md`): build and console next, then a read-only project, then the editor and the UI; the order is the
+   owner's.
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"). **Next the console model**, then the

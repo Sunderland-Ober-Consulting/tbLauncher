@@ -7,6 +7,23 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 67.0 (contract 67), 2026-12-28
+
+### Added
+
+- `ide --automation ... --addins <dir>`, repeatable: the compilers load the add-ins in each folder's `win32\` or `win64\`,
+  for their arch, and no others, for every compiler the page starts (after a restart, a crash or a change of target
+  too). The folders are used where they are. A folder that does not exist, a file, the same folder twice, or `--addins`
+  without `--automation` is refused (exit 2).
+
+### Changed
+
+- `ide --automation` without `--addins` loads no add-in, where before the compilers loaded the install's and the
+  user's (`%APPDATA%\twinBASIC\addins`). `ide` without `--automation` loads them as before.
+- `ide --automation`: `compiler.get`'s `addinsRoot` is the first `--addins` folder's `win32` or `win64`, empty without
+  `--addins`; `addins` lists the add-ins once they have loaded.
+- What tblaunch removes (its work folders), it removes without following a junction.
+
 ## 66.0 (contract 66), 2026-12-28
 
 ### Changed

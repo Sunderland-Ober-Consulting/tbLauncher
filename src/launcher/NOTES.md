@@ -3116,3 +3116,48 @@ then kills until Safe Mode. `automation` 20 of 20 (`20261228-195103-69628-72ea`)
 4 after the gap and Safe Mode at the fifth kill, the page's own count agreeing with the rule; `crash` and `crash-load` 1,
 2, 3 and Safe Mode at the third, as before. Conformance (tbIDEAutomation 0.33.0) 128 tests, 42 passed, 86 skipped, none
 failed.
+
+## Contract 67: `ide --addins <dir>` (2026-12-28, after tblaunch 66.0, BETA 1064)
+
+The owner took `--addins` on 2026-12-28 as a contract change, a plan first; then plan/PLAN-addins.md and its three
+decisions as recommended, with the rule that a junction is removed without recursing into it. The plan holds the facts
+(`jobs/addins-facts.job.json`: units `install`, `junction`, `no31`, `hook`) and the design; this section says what the
+build added to them.
+
+**How the compiler finds its add-ins** (the plan's "Measured", facts 1 to 8): the page sends StartCompiler (40) and
+LoadAddins (31) with its `commonFolderRootPath` for every compiler; 40 alone loads none; 31 loads
+`<install>\addins\<arch>\`, the install found from the compiler's own path as given, and `<root>addins\<arch>\`, the root
+needing its trailing backslash; each 31 adds, the same root twice lists its add-ins twice; a root whose `addins` is a
+junction loads through it.
+
+**As built** (`426fdd8`): `Sources/Ide/IdeAddins.twin` makes `%TEMP%\tblaunch-addins-<pid>-<n>\` with the linked install
+and a root per folder; the junctions are mount points made with `FSCTL_SET_REPARSE_POINT` (no privilege needed), and
+`RemoveTreeSafely` unlinks each reparse point with `RemoveDirectoryW` and never enters it. `HostState.StartCompiler`
+starts the stub from the linked install's `bin\` (the page server still from the install's). `PageHook.AddinsHookSource`
+makes `RequestStartCompiler` and `RequestLoadAddins` accessors before `main.js` runs; the first getter with the page's
+socket there wraps the socket class's `request1`, which turns 31 into one 31 per root, or 32 with none. The
+StartCompiler getter is needed because the method in `this.webSocket.request1(RequestLoadAddins, ...)` is found before
+the argument's getter runs (the hook unit's run before the last: the first compiler got the page's own 31).
+`Session.RemoveTree` got the junction rule too: it read only the attributes' first byte, so it entered a junction as a
+folder, which no work folder of `compile`'s held, but a later one might have.
+
+**What building it found.** The automation hook asks the compiler for its add-ins once the services read operational,
+and on the first compiler that request went out about 3 ms after 40, before the hook's 31s were answered: the wire had
+the right 31s and every report was empty (the `addins` check's first runs, `20261228-210740-71132-0ed6`,
+`20261228-211710-31260-f7f5`). The add-ins hook now reports itself once its last 31 (or the 32) is answered; the
+compiler answers in order, so its report comes last and is the one the backend keeps.
+
+**Measured while it was built, and not to be relied on by a hook in tblaunch** (the plan's fact 12): a script put in by
+CDP's `Page.addScriptToEvaluateOnNewDocument` runs only after `Page.enable`, as the documentation repository's
+`tb-defaults.mjs` does, and a start page reloaded that way is not a started IDE. From this the rule in WIP.md: before
+working out how to start or drive the IDE, look at the documentation repository's tooling first.
+
+**Checked by** `jobs/automation.job.json` with the new `addins` unit and four more refusals, on `426fdd8`: 21 of 21
+(`20261228-212143-11312-7033`). `addins-none`: no add-in listed, `addinsRoot` empty, the wire with no 31 at all, though
+the private APPDATA held one. `addins-two`: exactly the two folders' add-ins for the first compiler, after
+`compiler.restart` and on win64, each compiler's wire a 31 for root 1 and then root 2 and no other; after quit no
+`tblaunch-addins-*` folder and no reparse point in the private TEMP, and the install's 10 add-in DLLs where they were.
+Conformance 128 tests, 42 passed, 86 skipped, none failed, as on 66.0: its add-in case skips, since this job builds no
+add-in for the suite; it also needs the console and input models. On the 67.0 sources (the contract's text and the
+version) again 21 of 21 (`20261228-213645-77492-46c8`), `hello`'s product `twinBASIC IDE in tblaunch 67.0`, conformance
+the same.

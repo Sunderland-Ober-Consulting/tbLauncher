@@ -4,8 +4,9 @@ A plan, written 2026-12-28. The owner took `--addins` the same day as a contract
 "with how the compiler is pointed at another add-ins folder measured on BETA 1064" (WIP.md, "Next", 2). The
 measurement is `jobs/addins-facts.job.json` ("Measured", below). **The owner took the plan and its three decisions as
 recommended (2026-12-28)**, with the rule: **junctions are removed without recursing into them** ("Removal", below).
-**Step 1 is done**: the hook of decision 3 (a) works ("Measured: the hook", below). **Step 2 is built** ("Built so
-far", below); step 3, the contract's text and the version, is next.
+**Step 1 is done**: the hook of decision 3 (a) works ("Measured: the hook", below). **Step 2 is built** (`426fdd8`;
+"Built so far", below). **Step 3 lands contract 67** as tblaunch 67.0 (CONTRACT.md 2.8, "The add-ins"; CHANGELOG.md;
+NOTES.md, "Contract 67"). Nothing of it is installed: `out/launcher/` is still 66.0.
 
 ## What the library asks
 
@@ -162,7 +163,7 @@ point, with the install's `addins` intact (10 DLLs).
 
 ## Built so far
 
-- **Step 2** (not committed yet when written): `Sources/Ide/IdeAddins.twin` (the work folder
+- **Step 2** (`426fdd8`): `Sources/Ide/IdeAddins.twin` (the work folder
   `%TEMP%\tblaunch-addins-<pid>-<n>\`, its linked install and roots, the junctions made with
   `FSCTL_SET_REPARSE_POINT`, `RemoveTreeSafely`, and `Sweep` of a folder whose pid no longer runs);
   `HostOpts` (`--addins`, and its refusals); `HostForm` (`IdeAddins.Prepare` before the page server,

@@ -514,11 +514,11 @@ impexp's own `Sub Main`); it is not a copy, so a change to impexp reaches tblaun
   sample.twinpack` (tblaunch's usage and unknown command).
 - `tblaunch compile --import` (2.1) is unrelated: it writes the packed copy of a project folder before a compile.
 
-### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59, its registry, window and io from version 60)
+### 2.8 `ide [<project>]` (version 9; the relay from version 11; the runner from version 13; the control channel from version 47; the automation channel from version 59, its registry, window and io from version 60, its add-ins from version 67)
 
 `tblaunch ide [<project>] [--ide <twinBASIC.exe>] [--settings <app>] [--no-save] [--default-settings] [--udf <dir>] [--log <file>]
 [--answer-dialogs] [--exit-after <s>] [--shot <png>] [--size <w>x<h>] [--no-relay] [--wire <file>]
-[--script <file.js> [--out <dir>] [--read <dir>]...] [--control <name> | --automation <name> --profile <dir>]
+[--script <file.js> [--out <dir>] [--read <dir>]...] [--control <name> | --automation <name> --profile <dir> [--addins <dir>]...]
 [--buildAndExit32 | --buildAndExit64] [--no-save-ide-settings] [--no-update-recent-files]`
 
 **It opens a window on the desktop it runs on.** Run from a shell, it opens the IDE on the user's own desktop. Tests
@@ -858,7 +858,8 @@ backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecyc
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
 version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; version 63 serves the compiler model
 (`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook); version 64 is built with
-tbIDEAutomation 0.31.0, and version 65 with 0.32.0:
+tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compilers' add-ins (`--addins`,
+`Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook):
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -887,6 +888,26 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0:
   import or an export is not seen yet.
   `project` is the command line's, or null; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
   in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
+- **The add-ins** (version 67; SPEC.md section 1's `--addins`; plan/PLAN-addins.md). Under `--automation` the compilers load
+  **no add-in but those of the `--addins` folders**: for each folder, in the order given, the DLLs in its `win32\` or
+  `win64\`, for the compiler's arch. With no `--addins` no add-in is loaded, neither the install's (`<install>\addins`) nor
+  the user's (`%APPDATA%\twinBASIC\addins`), where versions 59 to 66 loaded both. The rule holds for every compiler the
+  page starts: the first, after a restart, a crash or Safe Mode, and after a change of target. The folders are loaded where
+  they are, not copied: an add-in's DLL is loaded through a junction, at a path under tblaunch's work folder.
+  - `--addins <dir>` is repeatable, and given only with `--automation`. Each must be a folder that exists, taken as its full
+    path; the same folder twice, a path that does not exist, a file, and `--addins` without `--automation` are mistakes in
+    the command line (exit 2; with a good `--automation` pipe, its client gets `exiting {code: 2, why: "commandLine",
+    message}`, as for any mistake from version 60). A folder needs neither `win32\` nor `win64\`: one it lacks loads nothing.
+  - With `--addins`, tblaunch makes a work folder, `%TEMP%\tblaunch-addins-<pid>-<n>\`, before the page server starts: a
+    linked install (a junction to each of the install's folders but `addins` and `projects`, and an empty `addins\` of its
+    own), from whose `bin\` the compilers start, and a root for each folder, holding one junction, `addins`, to it. The
+    page's LoadAddins request (root request 31) is sent for each root in its place, through the page's own socket. A work
+    folder that cannot be made ends the run before `ready` (exit 3, `exiting {why: "failure"}`).
+  - **No junction is followed when anything is removed.** The work folder is removed when the IDE ends, after its
+    compilers, each junction unlinked as the link it is and never entered; a work folder whose pid no longer runs (a
+    tblaunch that was killed) is removed the same way when the next `ide --automation` starts. Nothing is written in the
+    `--addins` folders, the install, `--profile`'s folder, or the user's `%APPDATA%\twinBASIC\addins`.
+  - `ide` without `--automation` loads the install's and the user's add-ins, as the shipped IDE does.
 - **The compiler link** (version 61): the library's `IaCompilerLink`, told by the relay of every compiler the page starts,
   every connection to it and every whole message both ways, follows the newest main compiler as SPEC.md section 5.9 says.
   - `compile.started {seq, pid}` and `compile.ended {seq, pid, counts, rows, ms, files}` come for each compile, `seq` from 1
@@ -923,8 +944,11 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0:
     rule of version 61 and 62: a Safe Mode compiler reads `operational`** once its four connections are open, as the
     badge says. `licence {set, edition}` is the page's licence badge, `edition` its text ("ULTIMATE EDITION") when set;
     the key is never read. `addins` are the names the compiler gives the page's add-ins request (`root.getAddinsList`),
-    asked once per main compiler after its services first read operational, each `{name, file: "", loaded: true}`;
-    `addinsRoot` is the page's common folder and `addins\<arch>` below it. `compiler.services {state, text}` and
+    asked once per main compiler after its services first read operational and, from version 67, again once its
+    add-ins have loaded (the later answer is kept), each `{name, file: "", loaded: true}`. `addinsRoot`, from version 67,
+    is the first `--addins` folder's `win32` or `win64` folder, for the compiler's arch, and `""` with no `--addins`
+    (SPEC.md gives one string for several folders: open, section 8); in versions 63 to 66 it was the page's common folder
+    and `addins\<arch>` below it. `compiler.services {state, text}` and
     `compiler.licence {set, edition}` come when the badges change.
   - `compiler.restart {}` restarts the compiler as the page's Compiler > Restart does, which never counts toward Safe
     Mode. `compiler.setTarget {target}` (`win32`, `win64` or `nocompile`) sets the toolbar's list, as the page's own
@@ -999,6 +1023,7 @@ The exit codes, with `--automation` (SPEC.md section 1):
 | `--control <name>` | (version 47) A tool operates the IDE over the pipe `\\.\pipe\<name>` (above). `<name>` is 1 to 200 letters, digits, `-`, `_` and `.`, not starting with `-`; the tool should put a random part in it. Anything else, and a name in use, is refused (exit 2) |
 | `--automation <name>` | (version 59) A client operates the IDE over the pipe `\\.\pipe\<name>` in the automation protocol (above). `<name>` as for `--control`. Needs `--profile` |
 | `--profile <dir>` | (version 59) With `--automation` only: the folder of the WebView2's user data; the IDE state reads as a fresh install's and is never written. A path that is a file is refused (exit 2) |
+| `--addins <dir>` | (version 67) With `--automation` only, repeatable: a folder whose `win32\` and `win64\` hold add-ins the compilers load, in place of the install's and the user's ("The add-ins", above). A path that does not exist, a file, or the same folder twice is refused (exit 2) |
 | `--export` | (version 58) With a project folder: each save is written back into the folder under `--script`, `--control` or `--automation` too (without any of them it always is). Refused without a folder (exit 2) |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
@@ -1535,6 +1560,9 @@ Each is to be settled by reading or by the owner; none is chosen here.
 - `errtest` and `versiontest`: described only from their usage lines.
 - The `load` clock starts when the root socket connects, which follows the handshake at once; the
   docs repo's page says "the handshake". The two are the same event for a caller.
+- `compiler.get`'s `addinsRoot` with more than one `--addins` folder (version 67): SPEC.md gives one string, and
+  tblaunch gives the first folder's; put to the library's session. Its `addins[].file` stays `""`, since the compiler
+  names its add-ins without their files.
 
 ## 9. Editing rule
 
@@ -1564,7 +1592,26 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 66.
+A build that reports none is version 1. The newest is 67.
+
+### Version 67 (2026-12-28)
+
+`ide --addins <dir>`, for tbIDEAutomation's add-in case (its SPEC.md section 1). The owner took it on 2026-12-28, and the
+same day plan/PLAN-addins.md and its three decisions as recommended: `--addins` with `--automation` only; no add-in at all
+under `--automation` without it; the page's LoadAddins caught at its own moment. Its facts are `jobs/addins-facts.job.json`'s
+(BETA 1064). Changes from version 66:
+
+- **Added** (section 2.8, "The add-ins"): `--addins <dir>`, repeatable, with `--automation` only. The compilers load the
+  DLLs of each folder's `win32\` or `win64\`, for their arch, and no others, for every compiler the page starts. Its
+  mistakes (a path that does not exist, a file, the same folder twice, `--addins` without `--automation`) are exit 2.
+- **Changed** (section 2.8, "The add-ins"): under `--automation` without `--addins` **no add-in is loaded**, where version 66
+  loaded the install's and the user's (`%APPDATA%\twinBASIC\addins`). `ide` without `--automation` is as before.
+- **Changed** (section 2.8, the compiler model): `compiler.get`'s `addinsRoot` is the first `--addins` folder's `win32` or
+  `win64`, `""` without `--addins`, where version 66 gave the page's common folder and `addins\<arch>` below it; `addins` is
+  asked again once the compiler's add-ins have loaded, so that it lists them.
+- Anything tblaunch removes, it removes without following a junction (`compile`'s, `build`'s and `run`'s work folder too),
+  as the owner set on 2026-12-28. `hello` lists the same names. Every other verb and option is unchanged.
+  **tblaunch is 67.0**, and `contractVersion` is 67.
 
 ### Version 66 (2026-12-28)
 
