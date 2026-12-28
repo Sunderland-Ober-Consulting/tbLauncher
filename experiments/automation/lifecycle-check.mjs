@@ -56,6 +56,12 @@
 //   addins     (contract 67, plan/PLAN-addins.md step 2) with no --addins, no add-in (the private APPDATA's included);
 //              with two, exactly their add-ins for each compiler, win32 and win64, across compiler.restart; nothing
 //              left in the private TEMP (addins, above); refusals has --addins' mistakes
+//   console    (the console model, plan/PLAN-console-model.md) projects/console-facts, packed by `tblaunch import`: hello
+//              lists section 5.11's names but console.input (withheld); console.execute of Hello, Partial, Padded,
+//              Markup, ?1+1 and ClsTwice, each answered with the echo, the lines as the page shows them and the time
+//              taken, the appends as console.appended, Debug.Cls's clears by program and "last" lost; console.wait for a
+//              held line and for quiet; console.clear by command; setTimestamps both ways; Fails paused at its error
+//              answered timeout; Flood 200000's lines in 60 s
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -1046,7 +1052,132 @@ async function tree() {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree,
+// The console model (plan/PLAN-console-model.md, step 1): projects/console-facts, packed by `tblaunch import`, each
+// procedure run by console.execute; the lines, appends and clears as the page shows them (its "Measured").
+const CONSOLE_SERVED = ["console.lines", "console.clear", "console.execute", "console.setTimestamps", "console.wait", "console.line", "console.appended", "console.cleared"];
+const TAKEN = /^\(time taken: [\d.]+s\)$/;
+async function consoleCase() {
+  const from = bad;
+  const dir = path.join(OUT, "console");
+  const tree = path.join(dir, "ConsoleFacts");
+  cpSync(path.resolve("projects/console-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "console-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check("console: tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start("console", [file, "--log", log]);
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    const caps = hello.params?.capabilities ?? [];
+    check("console: hello lists the console's names", CONSOLE_SERVED.every((n) => caps.includes(n)), CONSOLE_SERVED.filter((n) => !caps.includes(n)));
+    check("console: hello does not list console.input (withheld)", !caps.includes("console.input"), caps.filter((n) => n.startsWith("console.")));
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended", "console.*"] });
+    const ready = await c.event("ready", 60000);
+    check("console: ready names the project", typeof ready.params?.project === "string" && ready.params.project.length > 0, ready.params);
+    await c.event("compile.ended", 60000);
+    const idle = await c.request("wait.idle", { for: ["compiler"], timeout: 10000 });
+    check("console: wait.idle for compiler holds", idle.result?.idle === true, idle);
+    const lines = async (p = {}) => (await c.request("console.lines", p)).result ?? {};
+    const v0 = await lines();
+    check("console: console.lines has first, last, cleared and version", ["first", "last", "cleared", "version"].every((k) => Number.isInteger(v0[k])) && Array.isArray(v0.lines), v0);
+    // runs a procedure: its answer's lines, as [kind, text], and the console.line events it raised
+    const exec = async (text, ms = 15000) => {
+      const at = c.lines.length;
+      const r = await c.request("console.execute", { text }, ms);
+      const got = (r.result?.lines ?? []).map((l) => [l.kind, l.text]);
+      const raised = c.lines.slice(at).filter((m) => m.event === "console.line").map((m) => m.params.line.id);
+      return { r, got, ids: (r.result?.lines ?? []).map((l) => l.id), raised, events: c.lines.slice(at).filter((m) => m.event && m.event.startsWith("console.")) };
+    };
+    const tail = (got) => got.length && got[got.length - 1][0] === "ide" && TAKEN.test(got[got.length - 1][1]);
+    const body = (got) => got.slice(1, -1);
+    {
+      const x = await exec("Hello");
+      check("console: Hello: the echo, the print, the time taken", x.got[0]?.[0] === "input" && x.got[0]?.[1] === "Hello" && JSON.stringify(body(x.got)) === JSON.stringify([["print", "Hello"]]) && tail(x.got), x.r);
+      check("console: Hello: each line raised as console.line", x.ids.every((id) => x.raised.includes(id)), { ids: x.ids, raised: x.raised });
+      const ls = x.r.result?.lines ?? [];
+      check("console: Hello: ids grow by one, each with a time", ls.every((l, i) => i === 0 || l.id === ls[i - 1].id + 1) && ls.every((l) => typeof l.time === "string" && l.time.length > 0), ls);
+    }
+    {
+      const x = await exec("Partial");
+      const app = x.events.filter((m) => m.event === "console.appended").map((m) => m.params.text);
+      check("console: Partial: a, b and c on one line, then d", JSON.stringify(body(x.got)) === JSON.stringify([["print", "abc"], ["print", "d"]]) && tail(x.got), x.got);
+      check("console: Partial: b and c raised as console.appended", JSON.stringify(app) === JSON.stringify(["b", "c"]), app);
+    }
+    {
+      const x = await exec("Padded");
+      check("console: Padded: white space kept, the empty line a line", JSON.stringify(body(x.got)) === JSON.stringify([["print", "  two before, three after   "], ["print", ""], ["print", "    a tab"]]), x.got);
+    }
+    {
+      const x = await exec("Markup");
+      check("console: Markup: markup and references as printed", JSON.stringify(body(x.got)) === JSON.stringify([["print", "<b>&amp; <r/> &copy;"]]), x.got);
+    }
+    {
+      const x = await exec("?1+1");
+      check("console: ?1+1: its result printed", JSON.stringify(body(x.got)) === JSON.stringify([["print", " 2 "]]) && x.got[0]?.[0] === "input", x.got);
+    }
+    {
+      const before = (await lines()).cleared;
+      const x = await exec("ClsTwice");
+      const cl = x.events.filter((m) => m.event === "console.cleared");
+      // after the first clear "after" and "open"; the second erases them; "last", which went into the open line, the page
+      // loses (Measured, fact 4); no empty line for the entry a Debug.Cls leaves
+      check("console: ClsTwice: two clears by program, the first erasing before", cl.length === 2 && cl.every((m) => m.params.by === "program") &&
+        (cl[0].params.lines ?? []).some((l) => l.text === "before"), cl.map((m) => m.params));
+      check("console: ClsTwice: the answer holds the time taken alone", x.got.length === 1 && tail(x.got), x.got);
+      const after = await lines();
+      check("console: ClsTwice: cleared counts both", after.cleared === before + 2, { before, after: after.cleared });
+      check("console: ClsTwice: last is not shown", !(after.lines ?? []).some((l) => l.text === "last" || l.text === ""), after.lines);
+    }
+    {
+      const v = await lines();
+      const w = await c.request("console.wait", { since: v.first - 1, pattern: "time taken" }, 10000);
+      check("console: console.wait answers a held line", TAKEN.test(w.result?.line?.text ?? "") && w.result?.quiet === false, w);
+      const q = await c.request("console.wait", { since: v.last, quietMs: 300, timeout: 5000 }, 10000);
+      check("console: console.wait is quiet once no line comes", q.result?.line === null && q.result?.quiet === true, q);
+    }
+    {
+      const v = await lines();
+      const at = c.lines.length;
+      const r = await c.request("console.clear", {});
+      const cl = c.lines.slice(at).find((m) => m.event === "console.cleared");
+      const after = await lines();
+      check("console: console.clear: cleared by command, nothing held, first is last + 1", !r.error && cl?.params?.by === "command" &&
+        (after.lines ?? []).length === 0 && after.first === after.last + 1 && after.last === v.last && after.cleared === v.cleared + 1, { r, cleared: cl?.params, after });
+    }
+    for (const on of [false, true]) {
+      const r = await c.request("console.setTimestamps", { on }, 10000);
+      check(`console: setTimestamps ${on} answered`, r.result !== undefined && !r.error, r);
+    }
+    {
+      // a run paused at its error is not ended (the stand-in's reading): the request has its timeout
+      const r = await c.request("console.execute", { text: "Fails", timeout: 3000 }, 10000);
+      check("console: Fails: paused at the error, the request has its timeout", r.error?.code === "timeout", r);
+    }
+    {
+      const t = Date.now();
+      const r = await c.request("console.execute", { text: "Flood 200000" }, 120000);
+      const got = r.result?.lines ?? [];
+      const prints = got.filter((l) => l.kind === "print");
+      check("console: Flood 200000: every line, flood done last, in 60 s", prints.length === 200001 && prints.at(-1)?.text === "flood done" && Date.now() - t < 60000,
+        { error: r.error, lines: got.length, prints: prints.length, last: prints.at(-1), ms: Date.now() - t });
+    }
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("console: exit 0", code === 0, code);
+  } catch (e) {
+    check("console ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {
