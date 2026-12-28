@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 68.0, contract 68**, installed in `out/launcher/` from `2636d58` (2026-12-28; tagged `68.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261228-221308-10480-c310`), with tbIDEAutomation 0.33.0 (`3f08894`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 69.0, contract 69**, installed in `out/launcher/` from `f23060d` (2026-12-28; tagged `69.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261228-223400-76604-dd70`), with tbIDEAutomation 0.34.0 (`7f47adb`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -118,12 +118,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261228-215759-72328-f25b`) and `jobs/ide-tree.job.json` 15 of 15 (`20261228-220349-14384-0d78`); on the 68.0
   sources the automation job again 22 of 22 (`20261228-220630-2812-7a07`). Installed by `jobs/install.job.json`
   (`20261228-221308-10480-c310`).
-- **Contract 69 is tbIDEAutomation pinned at 0.34.0, built and not installed** (plan/PLAN-pin-0.34.md, its two
+- **Contract 69 is tbIDEAutomation pinned at 0.34.0, installed as 69.0** (plan/PLAN-pin-0.34.md, its two
   decisions taken by the owner on 2026-12-28; CONTRACT.md's Version 69; NOTES.md, "Contract 69"): `hello` gives protocol
   1.2, `compiler.get` has `addinsRoots` (the `--addins` folders, `[]` without). The conformance unit builds the suite's
   ConformanceAddin and gives it `--addins`. On the 69.0 sources `jobs/automation.job.json` (0.28) passed 22 of 22
   (`20261228-222512-60328-aa81`), conformance 129 tests, 43 passed, 86 skipped, none failed; `relay-hold` 3 of 3
-  (`20261228-222513-61500-05bd`). Not committed yet; the install and the `69.0` tag wait for the owner's word.
+  (`20261228-222513-61500-05bd`). Installed by `jobs/install.job.json` (`20261228-223400-76604-dd70`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -148,9 +148,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On it every job file passes `tools/check-jobs.mjs`, and
   `landing` passed 30 of 31 (`20261228-121825-75920-e03e`), its `3-run` failing on contract 60's VBFlexGrid sample (as
   on 0.29.4) and passing again alone (`20261228-122303-27592-7f81`). **PicoLanes 0.30.0 is tagged** (`spec-0.30.0`,
-  commit `b0d509e`, the Lanes session's message of 2026-12-28; not on GitHub until the owner pushes it): job-file text
-  0.30 adds the placeholder `{python}`, and nothing here needs it. Moving the pin is the owner's word, once it is on
-  GitHub.
+  commit `b0d509e`, the Lanes session's message of 2026-12-28) **and on GitHub** (the test-resources session's message,
+  later that day): job-file text 0.30 adds the placeholder `{python}`, and nothing here needs it. Moving the pin is the
+  owner's word.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -241,14 +241,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Waiting on the owner (2026-12-28, after 68.0):**
-- **Contract 69, the pin at tbIDEAutomation 0.34.0**: built and checked (Status, "Contract 69"); the commits, then the
-  install, the `69.0` tag and the IDE copies' `twinBASIC.exe` (the plan's step 3).
+**Waiting on the owner (2026-12-28, after 69.0):**
 - **Which library model comes next** (item 2): the library's session recommends build and console, then a read-only
   project, then the editor and the UI (its `out/next-domain.md`); plan/PLAN-pin-0.25.md's order has the console model
   next.
-- **PicoLanes 0.30.0** (Status, Lanes): the pin, once its tag is on GitHub.
-- **Pushing**: whatever `git log origin/main..main` shows; tags `67.0` and `68.0` are pushed.
+- **PicoLanes 0.30.0** (Status, Lanes): its tag is on GitHub; moving the pin is the owner's word.
+- **Pushing**: whatever `git log origin/main..main` shows, then the tag `69.0` on its own (`67.0` and `68.0` are pushed).
+  Before the tag, `jobs/release-check.job.json` on its commit ([topics/Building.md](topics/Building.md), "Releasing").
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started

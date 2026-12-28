@@ -1,7 +1,8 @@
 # tbIDEAutomation pinned at 0.34.0 (protocol 1.2)
 
 **Taken and built** (2026-12-28): the owner took both decisions as recommended; steps 1 and 2 are built and checked
-(src/launcher/NOTES.md, "Contract 69"); step 3, the install, waits for the owner's word.
+(src/launcher/NOTES.md, "Contract 69"); step 3 done: installed as 69.0 from `f23060d` (`jobs/install.job.json`,
+`20261228-223400-76604-dd70`), tagged `69.0`, its `twinBASIC.exe` in the IDE copies.
 
 A plan, written 2026-12-28, for the owner's word. The library's session told this one on 2026-12-28 that 0.34.0 is on
 its origin (tag `0.34.0`, commit `7f47adb`), the answer to the open point contract 67 left: `addinsRoot` is one string,
