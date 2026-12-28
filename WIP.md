@@ -270,8 +270,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    build release-check compiled; then `64.0`, `65.0` and `66.0` by their tag pushes, 66.0's at a re-run (the first
    failed on a 503 from GitHub while 65.0's ran beside it). Every tag pushed from now on is released the same way. From
    2026-12-28 the runs go one at a time, `repack.py` retries a 503 or 429, and the actions run on Node 24 (Building.md,
-   "Releasing", "Runs go one at a time"); **not run on GitHub yet**, so the next tag's run is to be checked: that it
-   passes, and that its log has no Node 20 warning.
+   "Releasing", "Runs go one at a time"). **Checked on GitHub** by `67.0` and `68.0`'s tag pushes (runs `52383012995`,
+   `52386934189`): both passed, no Node 20 warning or annotation, each release's `.twinproj` the install's bytes. The
+   one-at-a-time group and the retry were not needed in them.
 4. **What tblaunch takes from the documentation repository moves here when tbdocs moves to the launcher**, and tbdocs
    then takes tbLauncher as a submodule; until then nothing is vendored. The broker goes to PicoLanes, which the owner
    coordinates. What moves is listed in [topics/Docs-Repo.md](topics/Docs-Repo.md), "Moving here". **What tblaunch

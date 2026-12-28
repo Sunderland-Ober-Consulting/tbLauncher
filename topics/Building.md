@@ -75,8 +75,12 @@
   re-run passed. GitHub keeps one waiting run per group and cancels an older waiting one, so of three or more tags
   pushed together one may be cancelled, to be released by hand. From `92c8231` `repack.py` also tries a 503 or 429
   download again after 2, 4 and 8 s. The workflow's actions are `actions/checkout@v7` and `actions/setup-python@v7`,
-  on Node 24 (`0657083`; v4 and v5 ran on Node 20, which GitHub deprecated). None of the three has run on GitHub yet:
-  the next tag pushed is their first run.
+  on Node 24 (`0657083`; v4 and v5 ran on Node 20, which GitHub deprecated). **First run on GitHub** by the tag pushes
+  of 67.0 (run `52383012995`) and 68.0 (`52386934189`), 2026-12-28: both passed, with v7 of both actions, no Node 20 or
+  deprecation line in either log and no annotation on either job; each release's `tblaunch-<v>.twinproj` is
+  byte for byte the one the install built (67.0 3,525,025 bytes, 68.0 3,534,481). The two were pushed 23 minutes apart,
+  so neither waited on the other, and GitHub answered no 503 or 429: the concurrency group and `repack.py`'s retry
+  have still not been needed.
 - **Before a tag is pushed**, on its commit: `python tools/repack.py lock --write` when the docs repository's included
   files have moved (it refuses uncommitted changes in them, and a commit on no branch of the lock's remote, where CI
   could not fetch it), committed; then `jobs/release-check.job.json`, which builds (both arches compile), checks the
