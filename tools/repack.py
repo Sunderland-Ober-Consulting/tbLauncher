@@ -40,6 +40,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -167,11 +169,19 @@ class DocsSource:
             return blob(self.local, self.commit, path)
         owner, repo = github_slug(self.remote)
         url = f"https://raw.githubusercontent.com/{owner}/{repo}/{self.commit}/{path}"
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                return r.read()
-        except Exception as e:
-            raise Refused(f"cannot download {url}: {e}")
+        # GitHub answers a busy moment with 503 ("Backend.max_conn reached", as when two tags' runs start together) or
+        # 429: that is tried again after 2, 4 and 8 s; any other failure, or a fourth busy answer, refuses the pack
+        for wait in (2, 4, 8, None):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    return r.read()
+            except urllib.error.HTTPError as e:
+                if wait is None or not (e.code == 429 or e.code >= 500):
+                    raise Refused(f"cannot download {url}: {e}")
+                print(f"repack: {url}: {e}, again in {wait} s")
+                time.sleep(wait)
+            except Exception as e:
+                raise Refused(f"cannot download {url}: {e}")
 
 
 # ---- pack -----------------------------------------------------------------------------------------------------------
