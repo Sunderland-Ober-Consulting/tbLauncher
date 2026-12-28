@@ -46,7 +46,8 @@
 //   crash      (contract 63, step 4) test.killCompiler until Safe Mode: each {pid} the main compiler's, then
 //              compiler.crashed {pid, file null, restarts n} and compiler.restarted {why crash}; compiler.safeMode once,
 //              at the third kill (the page's count); compiler.get then safeMode. crash-load is the same, its unit
-//              holding system-load
+//              holding system-load. crash-gap (contract 66): one kill, then 65 s, then kills with restarts 1, 2, 3, 4,
+//              Safe Mode at the fourth after the gap
 //   compiler   (contract 63, step 2) the same project: the page's services badge (operational, its text, its tooltip's
 //              four lines) in compiler.get and compiler.services; the licence set with the badge's edition, in
 //              compiler.get and compiler.licence (a machine with a licence key; only the edition is printed); the
@@ -726,11 +727,21 @@ async function target() {
   logLines(log, from);
 }
 
-// The page's count: it goes to Safe Mode at the third crash (plan/PLAN-pin-0.25.md, "Measured": its history holds the
-// first connection's entry too); more kills than that are a failure, not a wait.
-const SAFE_AT = 3;
+// The page's count (main.js, autoRestartHistory, BETA 1064): each crash counts for 60 s, and Safe Mode comes when four
+// entries fall within 60 s, its own start's one among them while that is recent. So quick kills give restarts 1, 2, 3
+// and Safe Mode at the third (plan/PLAN-pin-0.25.md, "Measured"); a kill more than 60 s after the last gives 1 again
+// (contract 66, SPEC.md 3.6), and Safe Mode then comes at the fourth kill after the gap. Each plan lists the restarts of
+// each kill, a gap before one marked; more kills than the plan's are a failure, not a wait.
+const GAP_MS = 65000;
+const CRASH_PLANS = {
+  crash: [{ restarts: 1 }, { restarts: 2 }, { restarts: 3 }],
+  "crash-load": [{ restarts: 1 }, { restarts: 2 }, { restarts: 3 }],
+  "crash-gap": [{ restarts: 1 }, { restarts: 1, gap: true }, { restarts: 2 }, { restarts: 3 }, { restarts: 4 }],
+};
 
 async function crashCase(caseName) {
+  const plan = CRASH_PLANS[caseName];
+  const SAFE_AT = plan.length;
   const from = bad;
   let s;
   try {
@@ -752,10 +763,13 @@ async function crashCase(caseName) {
     let pid = (await c.request("compiler.get")).result?.pid;
     let safeAt = 0;
     for (let n = 1; n <= SAFE_AT + 1 && !safeAt; n++) {
+      const want = plan[n - 1]?.restarts ?? n;
+      // the time passing is what this kill measures, so a timer and not an event
+      if (plan[n - 1]?.gap) await new Promise((r) => setTimeout(r, GAP_MS));
       const k = await c.request("test.killCompiler", {}, 10000);
       check(`${caseName} kill ${n}: {pid} the main compiler's`, k.result?.pid === pid, { answer: k, main: pid });
       const cr = await c.when((l) => l.event === "compiler.crashed" && l.params?.pid === pid, 20000, `compiler.crashed for ${pid}`);
-      check(`${caseName} kill ${n}: compiler.crashed {pid, file null, restarts ${n}}`, cr.params?.file === null && cr.params?.restarts === n, cr.params);
+      check(`${caseName} kill ${n}${plan[n - 1]?.gap ? `, ${GAP_MS / 1000} s after the last` : ""}: compiler.crashed {pid, file null, restarts ${want}}`, cr.params?.file === null && cr.params?.restarts === want, cr.params);
       const rs = await c.when((l) => l.event === "compiler.restarted" && c.lines.indexOf(l) > c.lines.indexOf(cr), 20000, "the next compiler.restarted");
       check(`${caseName} kill ${n}: then compiler.restarted {why crash}, a new pid`, rs.params?.why === "crash" && Number.isInteger(rs.params?.pid) && rs.params.pid !== pid, rs.params);
       const np = rs.params?.pid;
@@ -784,7 +798,7 @@ async function crashCase(caseName) {
 }
 
 const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target,
-  crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load") };
+  crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {
     console.error(`no such case: ${w}`);
