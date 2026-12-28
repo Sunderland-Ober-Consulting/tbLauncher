@@ -63,6 +63,8 @@
     {"name":"refused-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","refused-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
     {"name":"llvm-32","plain":true,"cwd":"..","uses":["tbbroker","llvm-cache"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","llvm-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
     {"name":"llvm-64","plain":true,"cwd":"..","uses":["tbbroker","llvm-cache"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","llvm-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"llvm2-32","plain":true,"cwd":"..","uses":["tbbroker","llvm-cache"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","llvm2-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"llvm2-64","plain":true,"cwd":"..","uses":["tbbroker","llvm-cache"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","llvm2-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
     {"name":"paths-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","paths-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
     {"name":"paths-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","paths-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
     {"name":"folder-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/build-facts/facts.mjs","folder-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},

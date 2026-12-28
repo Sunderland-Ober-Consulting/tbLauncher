@@ -15,6 +15,8 @@
 //   refused   [RunAfterBuild] with code generation's error in what only the procedure reaches, at once and a second on
 //   llvm      an LLVM build; a refusal in the exe; one that only the [RunAfterBuild] procedure reaches, at once and late;
 //             and a run that is not refused, one that prints and one that never ends
+//   llvm2     LLVM's other refusal ("codegen error occurred when compiling") in the exe, and in what only the procedure
+//             reaches, at once and late; and LLVM asked for by an attribute alone, refused and not
 //   paths     the default project.buildPath, and none at all
 //   folder    the default project.buildPath, the IDE on the exported folder itself (`ide <folder>`)
 // Each fact is a `fact:` line with the step's log below it; everything is in <work>/facts.json. Exit 0 when every step
@@ -58,6 +60,13 @@ const UNITS = {
     { name: "llvm-rab-late", settings: LLVM_RUN, on: ["MID", "RABMIDLATE"], steps: ["rab"] },
     { name: "llvm-rab-print", settings: LLVM_RUN, on: ["RABPRINT"], steps: ["rab", "rab"] },
     { name: "llvm-rab-endless", settings: LLVM_RUN, on: ["RABENDLESS"], steps: ["rab3", "stop"] },
+  ],
+  llvm2: [
+    { name: "byte-exe", settings: LLVM_EXE, on: ["BYTE", "MAINBYTE"], steps: ["build"] },
+    { name: "byte-rab", settings: LLVM_RUN, on: ["BYTE", "RABBYTE"], steps: ["rab"] },
+    { name: "byte-rab-late", settings: LLVM_RUN, on: ["BYTE", "RABBYTELATE"], steps: ["rab"] },
+    { name: "attr-rab-late", on: ["ATTR", "MID", "RABMIDLATE"], steps: ["rab"] },
+    { name: "attr-rab-clean", on: ["ATTR", "RABMIDLATE"], steps: ["rab"] },
   ],
   paths: [
     { name: "template", path: "keep", steps: ["build"] },

@@ -22,6 +22,7 @@ Module Startup
         Debug.Print "main ran " & CStr(Work())
         ' @MAINGEN UseCopy
         ' @MAINMID UseMid
+        ' @MAINBYTE UseByte
         ' @MAINDIAG UseDiag
     End Sub
 
@@ -39,6 +40,7 @@ Module Startup
     End Sub
 
     ' tbRegExp's StaticRegex.AppendStr in small: the statement LLVM is thought to refuse
+    ' @ATTR [CompilerOptions("+llvm")]
     Private Sub PutText(ByRef b As Buffers, ByRef s As String)
         With b
             ' @MID Mid$(.Buffer(.Active), 1, Len(s)) = s
@@ -50,6 +52,15 @@ Module Startup
         b.Buffer(0) = String$(8, "x")
         PutText b, "abc"
         Debug.Print "put " & b.Buffer(0)
+    End Sub
+
+    ' the other refusal, "codegen error occurred when compiling" (twinbasic/twinbasic#2513): ByVal 0 for a ByRef Byte
+    Private Sub TakeByte(ByRef b As Byte)
+    End Sub
+
+    Public Sub UseByte()
+        ' @BYTE TakeByte ByVal 0
+        Debug.Print "took the byte"
     End Sub
 
     Public Sub UseDiag()
@@ -113,6 +124,20 @@ Module Startup
         Debug.Print "after: first"
         Pause 1
         UseMid
+        Debug.Print "after: last"
+    End Sub
+
+    ' @RABBYTE [RunAfterBuild]
+    Public Sub AfterByte()
+        UseByte
+        Debug.Print "after: last"
+    End Sub
+
+    ' @RABBYTELATE [RunAfterBuild]
+    Public Sub AfterByteLate()
+        Debug.Print "after: first"
+        Pause 1
+        UseByte
         Debug.Print "after: last"
     End Sub
 
