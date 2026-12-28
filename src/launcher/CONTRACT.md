@@ -178,7 +178,7 @@ It takes every `compile` option, and:
 
 | Option | Value | Default | Meaning |
 |---|---|---|---|
-| `--out` | folder | the project's settings | sets `project.buildPath` to `<folder>\${ProjectName}_${Architecture}.${FileExtension}` in the settings the compiler hands over (root push 243, answered with request 24). The folder is created when missing (its parent must exist). The project file is never written. A package keeps this path in the settings of its built file, as the IDE keeps its own build path there |
+| `--out` | folder | the project's settings | sets `project.buildPath` to `<folder>\${ProjectName}_${Architecture}.${FileExtension}` in the settings the compiler hands over (root push 243, answered with request 24). The folder is created when missing, with every missing folder above it (from version 66; before, its parent had to exist). The project file is never written. A package keeps this path in the settings of its built file, as the IDE keeps its own build path there |
 | `--register` | none | off | the build registers an ActiveX project as its settings say (`project.dllRegisterAfterBuild`). **Without it, `build` and `run` set `project.dllRegisterAfterBuild` false the same way, so no build registers anything** (version 21; before it, only with `--no-register`) |
 | `--no-register` | none | on | the default since version 21: accepted, and changes nothing. Given together with `--register`: exit 2, `--register and --no-register cannot be given together`, before anything starts |
 | `--llvm` | none | off | shorthand for `--compiler-options +llvm`. Given together with `--compiler-options`: exit 2, `--llvm and --compiler-options cannot be given together` (tbrun's wording), before anything starts |

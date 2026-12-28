@@ -52,6 +52,7 @@ Module Session
     ' push 236's wait after a successful doBuild reply, at most this long and inside the build limit (Harness.BuildMs)
     Private Const PUSH_WAIT_MS As Long = 3000
     Private Const SS_ERROR_ALREADY_EXISTS As Long = 183
+    Private Const SS_ERROR_PATH_NOT_FOUND As Long = 3
 
     Private oBuild As Boolean            ' set by SetBuild: build after a clean compile
     Private oOutDir As String            ' --out: a full path, or ""
@@ -2478,14 +2479,32 @@ Oops:
         Return "this IDE has a " & tier & " licence, which does not compile user code with LLVM, so " & Asked & " would build with the default compiler. " & Asked & " needs a Professional or Ultimate licence."
     End Function
 
-    ' Makes the --out folder when it is missing (its parent must exist): the compiler is not asked to.
+    ' Makes the --out folder when it is missing, with every missing folder above it (contract 66; before, only the last):
+    ' the compiler is not asked to.
     Public Function PrepareOut(ByRef Why As String) As Boolean
         If Len(oOutDir) = 0 Then Return True
-        If CreateDirectoryW(StrPtr(oOutDir), 0) <> 0 Then Return True
-        Dim e As Long = Err.LastDllError
-        If e = SS_ERROR_ALREADY_EXISTS Then Return True
+        Dim e As Long = MakeFolder(oOutDir)
+        If e = 0 Then Return True
         Why = "cannot create the --out folder " & oOutDir & " (error " & CStr(e) & ")"
         Return False
+    End Function
+
+    ' Makes Path, a full path, and each missing folder above it: 0 when it is there after, else the Win32 error of the
+    ' folder that could not be made. A folder made here stays when one below it fails.
+    Private Function MakeFolder(ByVal Path As String) As Long
+        If CreateDirectoryW(StrPtr(Path), 0) <> 0 Then Return 0
+        Dim e As Long = Err.LastDllError
+        If e = SS_ERROR_ALREADY_EXISTS Then Return 0
+        If e <> SS_ERROR_PATH_NOT_FOUND Then Return e
+        Dim cut As Long = InStrRev(Path, "\")
+        ' no parent left to make (a drive or share root that is not there)
+        If cut <= 3 Or cut = Len(Path) Then Return e
+        Dim upper As Long = MakeFolder(Left$(Path, cut - 1))
+        If upper <> 0 Then Return upper
+        If CreateDirectoryW(StrPtr(Path), 0) <> 0 Then Return 0
+        e = Err.LastDllError
+        If e = SS_ERROR_ALREADY_EXISTS Then Return 0
+        Return e
     End Function
 
     ' The answer to push 243 (MassageSettings: [i32 flags][settings JSON]). For a compile, and for a build or run

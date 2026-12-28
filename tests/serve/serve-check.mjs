@@ -206,6 +206,9 @@ async function groupOps() {
   const s = await start();
   check("hello is the first line", s.events()[0].event === "hello" && s.hello.contractVersion >= 48 && new RegExp(`^${s.hello.contractVersion}\\.\\d+$`).test(s.hello.version) && s.hello.mode === "serve" && s.hello.pid === s.child.pid, s.hello);
   check("status of nothing", same(await s.status(), { state: "closed" }), await s.status());
+  // from contract 66 every missing folder of out is made, so the one that cannot be is below a file
+  const notAFolder = path.join(lane.tmp, "not-a-folder");
+  writeFileSync(notAFolder, "a file\r\n");
   for (const [what, p, code] of [
     ["no op", () => s.request(undefined), "badRequest"],
     ["an op that is no string", () => s.request(7), "badRequest"],
@@ -217,7 +220,7 @@ async function groupOps() {
     ["open for win16", () => s.open("x", { arch: "win16" }), "badRequest"],
     ["open with register as text", () => s.open("x", { register: "yes" }), "badRequest"],
     ["open with an empty out", () => s.open("x", { out: "" }), "badRequest"],
-    ["open with an out that cannot be made", () => s.open("x", { out: path.join(lane.tmp, "no", "such", "folder") }), "badRequest"],
+    ["open with an out that cannot be made", () => s.open("x", { out: path.join(notAFolder, "below") }), "badRequest"],
     ["open with a projectId that is none", () => s.open("x", { projectId: "7" }), "badRequest"],
     ["open with a package and no --harness", () => s.open("x", { package: "GdiPlus" }), "badRequest"],
     ["quit with a text for a code", () => s.request("quit", { code: "7" }), "badRequest"],

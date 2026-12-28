@@ -3063,3 +3063,26 @@ path is a contract question.
 - After (`20261228-002415-84316-abcd`): 19 of 19. Conformance: 128 tests, 42 passed (the same 42 as on 0.31.0), 86
   skipped, none failed.
 - `jobs/relay-hold.job.json` (`20261228-002350-87176-ace1`): 3 of 3.
+
+## Contract 66, being built: `--out` makes the whole path (2026-12-28, after tblaunch 65.0, BETA 1064)
+
+The owner's word (2026-12-28), on the library's session's report that its job makes both folders of `tblaunch build
+--out {jobdir}\addins\<arch>` because tblaunch made only the last. `Session.PrepareOut`, which `build`, `run` and
+`serve`'s `open` share, now makes the folder with every missing folder above it (`MakeFolder`): `CreateDirectoryW`,
+and on `ERROR_PATH_NOT_FOUND` the parent first, then the folder again. It stops at a drive or share root, and a folder
+made above one that fails stays. A path that exists, as a folder or as a file, is taken as before; a folder below a
+file fails with the error of the last try (3), and the refusal's wording is as before. Not `SHCreateDirectoryExW`,
+which `HostFiles.EnsureFolder` uses: it refuses a path over 248 characters and says nothing of which folder failed.
+Only a call that failed before now works, so no tool that works today sees a change.
+
+**Checked by** `jobs/build-out.job.json` (`experiments/build-out/out-check.mjs`, on win32 and win64): `deep` (three
+missing folders), `existing`, and `blocked` (a folder below a file, exit 2).
+- `build-out` 3 of 3 (`20261228-173226-27488-962f`); `lost-after-exe` 3 of 3 (`20261228-173236-4824-e85a`).
+- `serve` (`20261228-173248-46396-11d4`): 38 of 44. `ops-32` and `ops-64` failed "open with an out that cannot be made",
+  whose `no\such\folder` is now made; the check's folder is now below a file (`tests/serve/serve-check.mjs`).
+- `serve` again (`20261228-173626-75788-f560`): 39 of 44, `ops` passing, `big-64`'s "Session.twin, an error" failing
+  once. That check compares the rows after an edit with a fresh compile's; it passed in every earlier serve run kept, in
+  the run before this one, and in three more tries alone (`20261228-174008-72000-6927`). The log cuts the line at
+  3,000 characters, so where the rows differed is not known.
+- The four `load-*` units, not run behind those failures, with what they follow: 35 of 35
+  (`20261228-174109-61620-3dae`).
