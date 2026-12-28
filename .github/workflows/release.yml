@@ -21,6 +21,13 @@ on:
 permissions:
   contents: write
 
+# One release run at a time, so tags pushed together do not download the documentation repository's files at once
+# (GitHub answered two such runs with 503). A run waits for the one running; GitHub keeps one waiting run per group and
+# cancels an older waiting one, so of three or more tags pushed together one may be cancelled: release it by hand.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
