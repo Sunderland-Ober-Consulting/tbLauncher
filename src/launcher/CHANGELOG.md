@@ -7,6 +7,16 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 66.0 (contract 66), 2026-12-28
+
+### Changed
+
+- `build --out`, `run --out` and `serve`'s `open` with an out folder make every missing folder of the path, where before
+  only the last one was made and a path whose parent was missing was refused.
+- `ide --automation`: `compiler.crashed`'s `restarts` is the number of crashes the IDE counts towards Safe Mode, by its
+  own rule (on BETA 1064 each crash counts for 60 s). A crash more than 60 s after the last gives 1, where before it
+  gave the next number. Built with tbIDEAutomation 0.33.0; `hello` lists the same names.
+
 ## 65.0 (contract 65), 2026-12-28
 
 ### Changed

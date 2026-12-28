@@ -937,9 +937,14 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0:
   - `compiler.restarted {pid, arch, why}` comes at each main compiler's start: `why` is `start` for the first, `crash`
     when the one before was lost, `target` when its arch or Safe Mode differs from the one before, else `request`.
   - `compiler.crashed {pid, file: null, restarts}` comes once for each main compiler that ends without the page ending it,
-    before the next one's `compiler.restarted`; `restarts` counts the crashes in a row since a main compiler that was not
-    started after a crash. `compiler.safeMode {}` comes when the page goes to Safe Mode after a crash (on BETA 1064 at the
-    third crash within 60 s), not for `nocompile` asked for.
+    before the next one's `compiler.restarted`. From version 66 `restarts` is the number of crashes the page counts
+    towards Safe Mode, this one included (tbIDEAutomation's SPEC.md 3.6), by the page's own rule: on BETA 1064 each crash
+    counts for 60 s, and the count starts again when the page restarts or retargets the compiler itself or goes to Safe
+    Mode. Quick crashes give 1, 2, 3; a crash more than 60 s after the last gives 1. Versions 63 to 65 counted the crashes
+    in a row since a main compiler that was not started after a crash, which gave the next number after a gap.
+    `compiler.safeMode {}` comes when the page goes to Safe Mode after a crash, not for `nocompile` asked for: on BETA
+    1064 when four of its entries fall within 60 s, one for its own start among them, so at the third quick crash, and at
+    the fourth crash after a gap of more than 60 s.
   - `test.killCompiler {}` ends the main compiler's process as a crash ends it, and answers `{pid}` once it has ended; the
     page sees the compiler lost, restarts it, and goes to Safe Mode at its own count. With no main compiler running it
     fails with `compilerDown {state}`.
@@ -1559,7 +1564,22 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 65.
+A build that reports none is version 1. The newest is 66.
+
+### Version 66 (2026-12-28)
+
+Two changes the owner took on 2026-12-28, and tbIDEAutomation 0.33.0 compiled in (protocol 1.1), where version 65 had
+0.32.0. Changes from version 65:
+
+- **Changed** (section 2.2, `--out`): `build`, `run` and `serve`'s `open` make every missing folder of the `--out` path,
+  where version 65 made only the last and refused a path whose parent was missing. A path that cannot be made (a folder
+  below a file, say) is refused as before, exit 2 with the same message.
+- **Changed** (section 2.8, the compiler model): `compiler.crashed`'s `restarts` is the number of crashes the page counts
+  towards Safe Mode, this one included, by the page's own rule (on BETA 1064 each crash counts for 60 s), where version
+  65 counted the crashes in a row. Quick crashes give the same 1, 2, 3; a crash more than 60 s after the last gives 1,
+  where version 65 gave the next number.
+- `hello` lists the same names. Every other verb and option is unchanged. **tblaunch is 66.0**, and `contractVersion` is
+  66.
 
 ### Version 65 (2026-12-28)
 
