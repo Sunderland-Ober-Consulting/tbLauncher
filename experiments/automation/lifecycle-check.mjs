@@ -51,13 +51,16 @@
 //   compiler   (contract 63, step 2) the same project: the page's services badge (operational, its text, its tooltip's
 //              four lines) in compiler.get and compiler.services; the licence set with the badge's edition, in
 //              compiler.get and compiler.licence (a machine with a licence key; only the edition is printed); the
-//              add-ins by name, and addinsRoot the common folder's addins\win32
+//              add-ins by name; from contract 67 addinsRoot empty, since no add-in loads without --addins
+//   addins     (contract 67, plan/PLAN-addins.md step 2) with no --addins, no add-in (the private APPDATA's included);
+//              with two, exactly their add-ins for each compiler, win32 and win64, across compiler.restart; nothing
+//              left in the private TEMP (addins, above); refusals has --addins' mistakes
 // Exit 0 every check passed, 1 not, 2 a mistake in the command line.
 //
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
 // event to wait on (tools/tb-control.mjs does the same).
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -82,7 +85,7 @@ function check(what, ok, o) {
 const within = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what}: nothing in ${ms} ms`)), ms))]);
 
 // Starts `ide --automation` on a private desktop, standard error to a file of the case's folder.
-async function start(caseName, extra = []) {
+async function start(caseName, extra = [], env = {}) {
   const dir = path.join(OUT, caseName);
   const profile = path.join(dir, "profile");
   mkdirSync(profile, { recursive: true });
@@ -90,7 +93,7 @@ async function start(caseName, extra = []) {
   const stderr = path.join(dir, "stderr.txt");
   const run = await launchOnDesktop({
     exe, args: ["ide", "--automation", name, "--profile", profile, ...extra], tag: "tblaunch-automation",
-    env: { ...process.env }, stdout: path.join(dir, "stdout.txt"), stderr,
+    env: { ...process.env, ...env }, stdout: path.join(dir, "stdout.txt"), stderr,
   });
   return { run, name, dir, err: () => { try { return readFileSync(stderr, "utf8"); } catch { return ""; } } };
 }
@@ -257,6 +260,10 @@ async function refusals() {
     ["with --script", (n) => ["--automation", n, "--profile", profile, "--script", script], "not used with --script"],
     ["a project with --no-relay", (n) => [path.join(dir, "p.twinproj"), "--automation", n, "--profile", profile, "--no-relay"], "needs the relay"],
     ["--profile a file", (n) => ["--automation", n, "--profile", file], "a file, not a folder"],
+    // contract 67
+    ["--addins no such folder", (n) => ["--automation", n, "--profile", profile, "--addins", path.join(dir, "no-such")], "--addins: no such folder"],
+    ["--addins a file", (n) => ["--automation", n, "--profile", profile, "--addins", file], "--addins: a file, not a folder"],
+    ["--addins a folder twice", (n) => ["--automation", n, "--profile", profile, "--addins", profile, "--addins", profile + "\\"], "--addins: a folder given twice"],
   ];
   for (const [what, args, says] of cases) {
     const name = pipeName();
@@ -281,6 +288,8 @@ async function refusals() {
   }
   const r = spawnSync(exe, ["ide", "--profile", profile, "--no-save"], { encoding: "utf8", timeout: 10000 });
   check(`refusals: --profile alone: exit 2 at once, "--profile needs --automation"`, r.status === 2 && (r.stderr ?? "").includes("--profile needs --automation"), { code: r.status, stderr: r.stderr });
+  const ra = spawnSync(exe, ["ide", "--addins", profile, "--no-save"], { encoding: "utf8", timeout: 10000 });
+  check(`refusals: --addins alone: exit 2 at once, "--addins needs --automation"`, ra.status === 2 && (ra.stderr ?? "").includes("--addins needs --automation"), { code: ra.status, stderr: ra.stderr });
 }
 
 // The window's rectangle as the shipped shell keeps it, in physical pixels (IdeSettings, the GetSetting store).
@@ -389,7 +398,7 @@ function logLines(log, from) {
   if (bad === from) return;
   let text = "";
   try { text = readFileSync(log, "utf8"); } catch { return; }
-  const keep = text.split(/\r?\n/).filter((l) => /automation:|compile settled|fs tree|relay: .*reply hold|compile not done|call (CreateCompilerInstance|StartCompiler|AutomationView)|compiler twinBASIC|error|exception|failed/i.test(l));
+  const keep = text.split(/\r?\n/).filter((l) => /automation:|add-ins:|page hook:|compile settled|fs tree|relay: .*reply hold|compile not done|call (CreateCompilerInstance|StartCompiler|AutomationView)|compiler twinBASIC|error|exception|failed/i.test(l));
   console.log(`  log ${path.basename(path.dirname(log))}: ${keep.length} line(s)`);
   for (const l of keep.slice(0, 80)) console.log(`  | ${l.trim().slice(0, 300)}`);
   const all = text.split(/\r?\n/).filter((l) => l.trim());
@@ -566,7 +575,7 @@ async function problems() {
 }
 
 // projects/problems-facts packed by `tblaunch import` under the case's folder, and `ide --automation` on it with a log.
-async function startFacts(caseName) {
+async function startFacts(caseName, extra = [], env = {}) {
   const dir = path.join(OUT, caseName);
   const tree = path.join(dir, "ProblemsFacts");
   cpSync(path.resolve("projects/problems-facts/src"), tree, { recursive: true });
@@ -574,7 +583,7 @@ async function startFacts(caseName) {
   const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
   if (imp.status !== 0) throw new Error(`tblaunch import exited ${imp.status}: ${(imp.stdout || "") + (imp.stderr || "")}`);
   const log = path.join(dir, "ide.log");
-  return { ...(await start(caseName, [file, "--log", log])), log };
+  return { ...(await start(caseName, [file, "--log", log, ...extra], env)), log };
 }
 
 // compiler.get until test(it) holds, each wait a wait.change on its version (no polling), or the deadline
@@ -607,8 +616,9 @@ async function compiler() {
     await c.request("configure", {});
     await c.request("subscribe", { events: ["compile.ended", "compiler.services", "compiler.licence"] });
     await c.event("compile.ended", 60000);
-    // the licence comes 0.5 to 5 s after the first settle, the add-ins once the services read operational
-    const g = await compilerGetUntil(c, (g) => g.services?.state === "operational" && g.licence?.set && g.addinsRoot, 20000);
+    // the licence comes 0.5 to 5 s after the first settle; from contract 67 no add-in loads without --addins (the
+    // addins case checks them)
+    const g = await compilerGetUntil(c, (g) => g.services?.state === "operational" && g.licence?.set, 20000);
     const sv = g.services ?? {};
     const lines = String(sv.tooltip ?? "").split("\n");
     check("compiler: services operational, the badge's text and its four lines", sv.state === "operational" && sv.text === "tB Services: OPERATIONAL" &&
@@ -621,7 +631,7 @@ async function compiler() {
     check("compiler: compiler.licence says the same", lev.length > 0 && lev[lev.length - 1].set === true && lev[lev.length - 1].edition === g.licence?.edition, lev);
     const ad = g.addins ?? [];
     check("compiler: the add-ins by name, no file, loaded", Array.isArray(ad) && ad.every((a) => typeof a.name === "string" && a.file === "" && a.loaded === true && a.error === undefined), ad);
-    check("compiler: addinsRoot is the common folder's addins\\win32", /\\addins\\win32$/.test(g.addinsRoot ?? ""), g.addinsRoot);
+    check("compiler: addinsRoot is empty without --addins (contract 67)", g.addinsRoot === "", g.addinsRoot);
     await c.request("quit", { code: 0 });
     const code = await within(run.exited, 15000, "tblaunch's end");
     check("compiler: exit 0", code === 0, code);
@@ -797,7 +807,149 @@ async function crashCase(caseName) {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target,
+// The add-ins each compiler reported, from the IDE log's AutomationView lines (the page hook asks the compiler once its
+// services read operational): [{pid, names}], in the log's order. The log was written by the IDE that has ended.
+function reportedAddins(log) {
+  let text = "";
+  try { text = readFileSync(log, "utf8"); } catch { return []; }
+  const out = [];
+  for (const l of text.split(/\r?\n/)) {
+    const m = /call AutomationView\("\{"addins":\{"pid":(\d+),"names":(\[[^\]]*\])/.exec(l.replace(/""/g, '"'));
+    if (m) out.push({ pid: Number(m[1]), names: JSON.parse(m[2]) });
+  }
+  return out;
+}
+
+// every reparse point under dir, entered never: the walk stops at each
+function reparsePoints(dir) {
+  const found = [];
+  const walk = (d) => {
+    let es = [];
+    try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (lstatSync(p).isSymbolicLink()) found.push(p);
+      else if (e.isDirectory()) walk(p);
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+// (contract 67, plan/PLAN-addins.md step 2) projects/problems-facts with a private APPDATA whose twinBASIC\addins\win32
+// holds an add-in (the install's Diff Compare, copied), and a private TEMP:
+//   none  no --addins: compiler.get lists no add-in, addinsRoot ""; every compiler's report in the log is empty
+//   two   --addins A --addins B, A holding the install's Hex Editor and B its ICO Editor (copies, win32\ and win64\):
+//         compiler.get lists exactly those two, addinsRoot A\win32; after compiler.restart and after compiler.setTarget
+//         win64 the same two (addinsRoot A\win64), each new compiler's report in the log the same two; after quit, no
+//         tblaunch-addins-* folder and no reparse point left in the private TEMP, and the install's addins as before
+async function addins() {
+  const from = bad;
+  const install = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
+  if (!install) {
+    check("addins: the install of TB_BETA", false, process.env.TB_BETA);
+    return;
+  }
+  const shipped = path.join(path.dirname(install.exe), "addins");
+  const shippedCount = () => ["win32", "win64"].reduce((n, a) => n + readdirSync(path.join(shipped, a)).length, 0);
+  const before = shippedCount();
+  const put = (dir, name) => {
+    for (const arch of ["win32", "win64"]) {
+      mkdirSync(path.join(dir, arch), { recursive: true });
+      copyFileSync(path.join(shipped, arch, name), path.join(dir, arch, name));
+    }
+  };
+  for (const kind of ["none", "two"]) {
+    const caseName = `addins-${kind}`;
+    const dir = path.join(OUT, caseName);
+    const appdata = path.join(dir, "appdata");
+    const temp = path.join(dir, "temp");
+    mkdirSync(path.join(appdata, "twinBASIC", "addins", "win32"), { recursive: true });
+    mkdirSync(temp, { recursive: true });
+    copyFileSync(path.join(shipped, "win32", "tbDiffCompareAddin.dll"), path.join(appdata, "twinBASIC", "addins", "win32", "tbDiffCompareAddin.dll"));
+    const A = path.join(dir, "A");
+    const B = path.join(dir, "B");
+    const extra = [];
+    if (kind === "two") {
+      put(A, "tbHexEditorAddin.dll");
+      put(B, "tbIcoDesignerAddIn.dll");
+      extra.push("--addins", A, "--addins", B);
+    }
+    extra.push("--wire", path.join(dir, "wire.txt"));
+    const want = kind === "two" ? ["Hex Editor", "ICO Editor"] : [];
+    const same = (names) => JSON.stringify([...(names ?? [])].sort()) === JSON.stringify(want);
+    let s;
+    try {
+      s = await startFacts(caseName, extra, { APPDATA: appdata, TEMP: temp, TMP: temp });
+    } catch (e) {
+      check(`${caseName}: set up`, false, e.message);
+      continue;
+    }
+    const { run, name, log } = s;
+    const pids = [];
+    try {
+      const c = await connect(name, run);
+      await c.event("hello", 10000);
+      await c.request("configure", {});
+      await c.request("subscribe", { events: ["compile.ended"] });
+      await c.event("compile.ended", 60000);
+      const names = (g) => (g.addins ?? []).map((a) => a.name);
+      let g = await compilerGetUntil(c, (g) => g.services?.state === "operational" && (kind === "none" || same(names(g))), 20000);
+      pids.push(g.pid);
+      check(`${caseName}: compiler.get lists ${JSON.stringify(want)}`, same(names(g)), g.addins);
+      check(`${caseName}: addinsRoot ${kind === "two" ? "A\\win32" : "empty"}`, g.addinsRoot === (kind === "two" ? path.join(A, "win32") : ""), g.addinsRoot);
+      if (kind === "two") {
+        const r = await c.request("compiler.restart", {}, 30000);
+        const np = r.result?.pid;
+        g = await compilerGetUntil(c, (g) => g.pid === np && g.state === "idle" && same(names(g)), 30000);
+        pids.push(np);
+        check(`${caseName}: after compiler.restart, the new compiler lists the same two`, g.pid === np && same(names(g)), { pid: g.pid, np, addins: g.addins });
+        const t = await c.request("compiler.setTarget", { target: "win64" }, 30000);
+        const tp = t.result?.pid;
+        g = await compilerGetUntil(c, (g) => g.pid === tp && g.arch === "win64" && g.state === "idle" && same(names(g)), 30000);
+        pids.push(tp);
+        check(`${caseName}: win64: the same two, addinsRoot A\\win64`, g.pid === tp && same(names(g)) && g.addinsRoot === path.join(A, "win64"), { pid: g.pid, tp, addins: g.addins, root: g.addinsRoot });
+      }
+      await c.request("quit", { code: 0 });
+      const code = await within(run.exited, 15000, "tblaunch's end");
+      check(`${caseName}: exit 0`, code === 0, code);
+    } catch (e) {
+      check(`${caseName} ran`, false, e.message);
+      run.launcher.kill();
+      await run.exited;
+    }
+    // the root requests 40 and 31 the page sent, from the run's --wire capture (keys masked; no other line is read):
+    // for each compiler's connection, its LoadAddins folders in order
+    const d = spawnSync(exe, ["decode", path.join(dir, "wire.txt"), "--channel", "root", "--full"], { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 28 });
+    const byConn = new Map();
+    for (const l of (d.stdout || "").split(/\r?\n/)) {
+      const m = /^\S+\s+#(\d+)\s+C->S\s+root\s+REQUEST (StartCompiler|LoadAddins)\(\d+\)[^"]*(?:body="(.*)")?\s*$/.exec(l.trim());
+      if (!m) continue;
+      if (!byConn.has(m[1])) byConn.set(m[1], { start: 0, loads: [] });
+      const e = byConn.get(m[1]);
+      if (m[2] === "StartCompiler") e.start++;
+      else e.loads.push((m[3] ?? "").replace(/\\\\/g, "\\"));
+    }
+    const conns = [...byConn.values()].filter((e) => e.start > 0);
+    const rootsWanted = kind === "two" ? ["1", "2"] : [];
+    const loadsRight = (e) => e.loads.length === rootsWanted.length && e.loads.every((f, i) => /\\tblaunch-addins-\d+-\d+\\roots\\(\d+)\\$/.exec(f)?.[1] === rootsWanted[i]);
+    check(`${caseName}: the wire: each compiler (${kind === "two" ? 3 : 1}) sent ${kind === "two" ? "a 31 for root 1 and then root 2" : "no 31"}, and no other`,
+      conns.length === (kind === "two" ? 3 : 1) && conns.every(loadsRight), conns);
+    const reports = reportedAddins(log);
+    const each = pids.filter(Boolean).map((pid) => ({ pid, reports: reports.filter((r) => r.pid === pid) }));
+    // the last report is the one kept: AutomationHookSource's own can go before the 31s are answered (empty), and the
+    // add-ins hook's after them
+    check(`${caseName}: each compiler's last add-ins report in the log is ${JSON.stringify(want)}`,
+      each.length > 0 && each.every((e) => e.reports.length > 0 && same(e.reports[e.reports.length - 1].names)), each);
+    const leftDirs = readdirSync(temp).filter((n) => /^tblaunch-addins-/i.test(n));
+    const links = reparsePoints(temp);
+    check(`${caseName}: nothing of the add-ins left in TEMP: no tblaunch-addins-* folder, no reparse point`, leftDirs.length === 0 && links.length === 0, { leftDirs, links });
+  }
+  check("addins: the install's addins folders hold what they held", shippedCount() === before, { before, after: shippedCount() });
+  logLines(path.join(OUT, "addins-two", "ide.log"), from);
+}
+
+const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {

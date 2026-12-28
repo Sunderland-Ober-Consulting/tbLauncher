@@ -391,7 +391,8 @@ goes. CONTRACT.md section 2.8 has the operations and events.
 --automation serves the IDE automation library's protocol (tbIDEAutomation, its SPEC.md) on the named pipe
 \\.\pipe\<name> instead: hello, then the client's configure, before which no window exists; ready once the page has
 loaded; quit; exiting last. It needs --profile <dir>, which holds the WebView2's data; the IDE's state then reads as a
-fresh install's and is never written.
+fresh install's and is never written. Under it the compilers load no add-in but those of each --addins <dir>: the
+add-ins in its win32\ or win64\, for the compiler's arch.
 
 Options:
 
@@ -434,6 +435,9 @@ Options:
   --shot, --buildAndExit32/64, --exit-after, --settings or --udf
 - --profile <dir>
   with --automation: the folder of the WebView2's data
+- --addins <dir>
+  with --automation: a folder whose win32\ and win64\ hold add-ins to load, in place of the install's and the
+  user's; may be given more than once, never the same folder twice
 - --export
   with a folder, under --script or --control: writes each save back into the folder too
 - --buildAndExit32

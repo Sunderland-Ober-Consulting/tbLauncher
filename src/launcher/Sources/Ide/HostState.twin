@@ -175,10 +175,13 @@ Module HostState
         If NoCompile Then args = "--nocompile " & args
         Dim c As Proc.CompilerProcess
         Dim t As Double = HostOpts.NowMs()
+        ' with --addins (contract 67), from the linked install's bin, so that the install's add-ins folder the compiler
+        ' finds from its own path is the linked install's empty one (IdeAddins; plan/PLAN-addins.md, fact 4)
+        Dim bin As String = IdeAddins.CompilerBinDir()
         ' a hidden console of its own, as the shipped IDE gives its compilers: a program run in it (F5) may use it
         Dim i As Long
         For i = 1 To BrowserPorts.PORT_TRIES
-            If Not Proc.StartChild(c, stub, IdeBinDir & "\" & stub & ".exe", args, IdeBinDir, True, why, True) Then
+            If Not Proc.StartChild(c, stub, bin & "\" & stub & ".exe", args, bin, True, why, True) Then
                 Return NoCompiler("failed", why, "", IsMain)
             End If
             If Not HostOpts.NoRelay Then Exit For

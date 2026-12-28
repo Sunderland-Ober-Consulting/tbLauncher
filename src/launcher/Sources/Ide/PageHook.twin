@@ -108,4 +108,64 @@ Module PageHook
         Return s
     End Function
 
+    ' Under --automation (contract 67; plan/PLAN-addins.md, decision 3 (a), measured in jobs/addins-facts.job.json's
+    ' hook unit, facts 9 to 11): in main.htm, the page's LoadAddins (root request 31, which it sends with its
+    ' commonFolderRootPath just after StartCompiler, for every compiler) becomes a 31 for each of Roots (a JSON array of
+    ' folders, each ending in a backslash; IdeAddins.RootsJson), each sent once the last is answered, and the page's
+    ' callback runs after the last. With no roots the page's request goes as 32 (AddinsStateList, which it ignores), and
+    ' no add-in loads. RequestStartCompiler and RequestLoadAddins become accessors on window before main.js runs (its
+    ' `var`s keep them, and their `=` are the setters); the first getter read with the page's socket there wraps the
+    ' socket class's request1, on its prototype, so every compiler's socket has it. StartCompiler's getter is the one
+    ' that matters: in this.webSocket.request1(RequestLoadAddins, ...) the method is found before the argument's getter
+    ' runs, and 40 goes on the same socket just before 31. While nothing could be wrapped, RequestLoadAddins answers 32:
+    ' a hook that failed loads nothing rather than the install's and the user's add-ins. Once the last 31 (or the 32) is
+    ' answered, it reports the compiler's add-ins to the host as AutomationHookSource does ({addins: {pid, names, root}}).
+    Public Function AddinsHookSource(ByVal Roots As String) As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const roots = " & Roots & ";" & vbLf
+        s = s & "  let wrapped = false;" & vbLf
+        ' once the last of them is answered, the compiler's add-ins as AutomationHookSource reports them: its own report
+        ' (asked once the services read operational) can go before the 31s are answered, and the compiler answers in
+        ' order, so this one comes after it and is the one kept (the first run of the addins check: every report empty)
+        s = s & "  const report = () => {" & vbLf
+        s = s & "    try {" & vbLf
+        s = s & "      if (typeof root === 'undefined' || !root || !root.compilerProcessId) return;" & vbLf
+        s = s & "      const pid = root.compilerProcessId;" & vbLf
+        s = s & "      root.getAddinsList((list) => {" & vbLf
+        s = s & "        try {" & vbLf
+        s = s & "          const host = window.hostAppObject;" & vbLf
+        s = s & "          if (host) host.AutomationView(JSON.stringify({ addins: { pid, names: (Array.isArray(list) ? list : []).map((a) => String(a && a.name))," & vbLf
+        s = s & "            root: typeof commonFolderRootPath === 'string' ? commonFolderRootPath : '' } }));" & vbLf
+        s = s & "        } catch (e) {}" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const wrap = () => {" & vbLf
+        s = s & "    if (wrapped || typeof root === 'undefined' || !root || !root.webSocket) return;" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(root.webSocket);" & vbLf
+        s = s & "    const orig = proto.request1;" & vbLf
+        s = s & "    if (typeof orig !== 'function') return;" & vbLf
+        s = s & "    proto.request1 = function (op, text, done) {" & vbLf
+        s = s & "      if (op !== 31) return orig.apply(this, arguments);" & vbLf
+        s = s & "      const ws = this;" & vbLf
+        s = s & "      if (!roots.length) return orig.call(ws, 32, text, (e, t) => { if (typeof done === 'function') done(e, t); report(); });" & vbLf
+        s = s & "      let i = 0;" & vbLf
+        s = s & "      const next = (e, t) => {" & vbLf
+        s = s & "        if (i >= roots.length) { if (typeof done === 'function') done(e, t); report(); return; }" & vbLf
+        s = s & "        orig.call(ws, 31, roots[i++], next);" & vbLf
+        s = s & "      };" & vbLf
+        s = s & "      next();" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    wrapped = true;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let start = 40;" & vbLf
+        s = s & "  Object.defineProperty(window, 'RequestStartCompiler', { configurable: true, get() { wrap(); return start; }, set(v) { start = v; } });" & vbLf
+        s = s & "  let load = 31;" & vbLf
+        s = s & "  Object.defineProperty(window, 'RequestLoadAddins', { configurable: true, get() { wrap(); return wrapped ? load : 32; }, set(v) { load = v; } });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
 End Module

@@ -4,8 +4,8 @@ A plan, written 2026-12-28. The owner took `--addins` the same day as a contract
 "with how the compiler is pointed at another add-ins folder measured on BETA 1064" (WIP.md, "Next", 2). The
 measurement is `jobs/addins-facts.job.json` ("Measured", below). **The owner took the plan and its three decisions as
 recommended (2026-12-28)**, with the rule: **junctions are removed without recursing into them** ("Removal", below).
-**Step 1 is done**: the hook of decision 3 (a) works ("Measured: the hook", below). Of tblaunch only a test hook is
-changed (`TBLAUNCH_TEST_PAGE_SCRIPT`, `HostForm`, not a contract); step 2 is next.
+**Step 1 is done**: the hook of decision 3 (a) works ("Measured: the hook", below). **Step 2 is built** ("Built so
+far", below); step 3, the contract's text and the version, is next.
 
 ## What the library asks
 
@@ -90,9 +90,10 @@ Under `--automation` only (open decision 1).
 32, which the compiler answers with its list and the page ignores. Then nothing loads, from the install or the user's
 folder, as SPEC.md section 1 says (decision 2: this changes what 59 to 66 do).
 
-**With `--addins <d1> ... <dn>`**, at the IDE's start, in the IDE's work folder `%TEMP%\tblaunch-<pid>-<n>\`:
-- `install\twinBASIC_IDE_BETA_<n>\`: the linked install of fact 4 (the install's folder name kept, a copy of its
-  `twinBASIC.exe`, a junction to each folder but `addins` and `projects`, an empty `addins\win32` and `addins\win64`).
+**With `--addins <d1> ... <dn>`**, at the IDE's start, in a work folder of its own, `%TEMP%\tblaunch-addins-<pid>-<n>\`:
+- `install\twinBASIC_IDE_BETA_<n>\`: the linked install of fact 4 (the install's folder name kept, a junction to each
+  folder but `addins` and `projects`, an empty `addins\win32` and `addins\win64`; no `twinBASIC.exe`, which the
+  measurement's copy held only for `--ide` and no compiler reads).
   **The compilers start from its `bin\`**; the page server and everything else read the real install as now.
 - `roots\<i>\`, for each `--addins` folder in the order given, holding one junction, `addins`, to the folder (fact 6).
 
@@ -158,6 +159,24 @@ point, with the install's `addins` intact (10 DLLs).
    is left in `%TEMP%` once the IDE has ended. The lifecycle check's "addinsRoot is the common folder's addins\win32"
    changes with decision 2. Conformance as before (the add-in case skips until the console and input models are built).
 3. **The contract**: CONTRACT.md 2.8 (`--addins`, and no add-in without it), the version (67), CHANGELOG.md, NOTES.md.
+
+## Built so far
+
+- **Step 2** (not committed yet when written): `Sources/Ide/IdeAddins.twin` (the work folder
+  `%TEMP%\tblaunch-addins-<pid>-<n>\`, its linked install and roots, the junctions made with
+  `FSCTL_SET_REPARSE_POINT`, `RemoveTreeSafely`, and `Sweep` of a folder whose pid no longer runs);
+  `HostOpts` (`--addins`, and its refusals); `HostForm` (`IdeAddins.Prepare` before the page server,
+  `IdeAddins.Remove` after `HostState.EndAll`, the hook under `--automation`); `HostState.StartCompiler` (the stub from
+  `IdeAddins.CompilerBinDir`); `PageHook.AddinsHookSource`; `IdeWebViewBackend`'s `AddinsRoot` (`IdeAddins.FirstRoot`);
+  `Session.RemoveTree` (the junction rule); the usage text. Check: `jobs/automation.job.json` with the new unit
+  `addins` and four more refusals, 21 of 21 (`20261228-212143-11312-7033`); conformance 128 tests, 42 passed, 86
+  skipped, none failed, as on 66.0 (its add-in case skips: the job builds no add-in for it).
+- **What building it found.** The automation hook asks the compiler for its add-ins once the services read
+  operational, and on the first compiler that request went out before the hook's 31s were answered: every report was
+  empty while the wire had the right 31s (the first two runs of `addins`). So the add-ins hook reports the compiler's
+  add-ins itself once its last 31 (or the 32) is answered; the compiler answers in order, so that report comes after
+  the early one and is the one the backend keeps. The check reads each compiler's last report, and the wire (`--wire`)
+  for each compiler's 31s: none without `--addins`, root 1 and then root 2 with two.
 
 ## Decisions (the owner, 2026-12-28: each as recommended)
 

@@ -1,0 +1,272 @@
+' tblaunch ide --automation ... --addins <dir>... (contract 67; plan/PLAN-addins.md, "The design"): the folders the
+' compilers load their add-ins from.
+'
+' The compiler loads the DLLs of <install>\addins\<arch>\, the install found from the compiler's own path as given, and
+' of <root>addins\<arch>\ for each root a LoadAddins request (root 31) names (plan/PLAN-addins.md, facts 3 and 4). So,
+' when --addins is given, at the IDE's start, in a work folder of its own, %TEMP%\tblaunch-addins-<pid>-<n>\:
+'   install\twinBASIC_IDE_BETA_<n>\   a linked install: a junction to each folder of the install but addins and
+'                                     projects, and an addins\win32 and addins\win64 of its own, empty. The compilers
+'                                     start from its bin\ (CompilerBinDir); nothing else reads it.
+'   roots\<i>\addins                  a junction to the i-th --addins folder, in the order given (fact 6)
+' The page hook (PageHook.AddinsHookSource) sends a 31 for each root (RootsJson) in place of the page's own, for every
+' compiler; with no --addins it sends none, and nothing loads (fact 2).
+'
+' **A junction is removed without recursing into it** (the owner, 2026-12-28): RemoveTreeSafely removes an entry with
+' FILE_ATTRIBUTE_REPARSE_POINT as the link it is and never enters it, whatever it points at. The work folder is removed
+' at the IDE's end (Remove, from HostForm.Quit, after the compilers have ended); one a tblaunch left when it was killed
+' is removed at the next start of this (Sweep), when its pid no longer runs.
+Module IdeAddins
+
+    Private Declare PtrSafe Function AdDeviceIoControl Lib "kernel32" Alias "DeviceIoControl" (ByVal hDevice As LongPtr, ByVal dwIoControlCode As Long, ByVal lpInBuffer As LongPtr, ByVal nInBufferSize As Long, ByVal lpOutBuffer As LongPtr, ByVal nOutBufferSize As Long, ByRef lpBytesReturned As Long, ByVal lpOverlapped As LongPtr) As Long
+
+    Private Const AD_FSCTL_SET_REPARSE_POINT As Long = &H900A4
+    Private Const AD_FILE_ATTRIBUTE_REPARSE_POINT As Long = &H400
+    Private Const AD_FILE_FLAG_BACKUP_SEMANTICS As Long = &H2000000
+    Private Const AD_FILE_FLAG_OPEN_REPARSE_POINT As Long = &H200000
+    Private Const AD_SYNCHRONIZE As Long = &H100000
+    Private Const AD_PREFIX As String = "tblaunch-addins-"
+
+    Private workDir As String         ' the work folder; "" when none was made
+    Private linkedDir As String       ' the linked install's folder; "" without one
+    Private roots As New Collection   ' each root's folder, with its trailing backslash
+
+    ' Whether the compilers' add-ins are tblaunch's to choose: under --automation (decision 2: no add-in without --addins).
+    Public Function Active() As Boolean
+        Return IdeAutomation.AutActive()
+    End Function
+
+    ' Lays out the work folder when --addins is given; "" when that is done or there is nothing to do, else why not.
+    Public Function Prepare() As String
+        If Not Active() Then Return ""
+        Sweep
+        If HostOpts.AddinsDirs.Count = 0 Then Return ""
+        Dim tmp As String = Environ$("TEMP")
+        If Len(tmp) = 0 Then tmp = Environ$("TMP")
+        If Len(tmp) = 0 Then Return "--addins: no TEMP folder for the add-ins' roots"
+        If Right$(tmp, 1) = "\" Then tmp = Left$(tmp, Len(tmp) - 1)
+        workDir = tmp & "\" & AD_PREFIX & CStr(GetCurrentProcessId()) & "-" & CStr(CLng(Proc.NowTicks() Mod 1000000))
+        Dim why As String
+        If Not MakeFolder(workDir, why) Then Return Fail(why)
+        ' the linked install, named as the install is, so that its folder name still gives the beta
+        Dim inst As String = HostState.IdeInstallDir
+        If Right$(inst, 1) = "\" Then inst = Left$(inst, Len(inst) - 1)
+        If Not MakeFolder(workDir & "\install", why) Then Return Fail(why)
+        linkedDir = workDir & "\install\" & Mid$(inst, InStrRev(inst, "\") + 1)
+        If Not MakeFolder(linkedDir, why) Then Return Fail(why)
+        Dim names As Collection = FolderNames(inst)
+        Dim n As Variant
+        For Each n In names
+            Select Case LCase$(CStr(n))
+                Case "addins", "projects"
+                Case Else
+                    If Not MakeJunction(linkedDir & "\" & CStr(n), inst & "\" & CStr(n), why) Then Return Fail(why)
+            End Select
+        Next
+        If Not MakeFolder(linkedDir & "\addins", why) Then Return Fail(why)
+        If Not MakeFolder(linkedDir & "\addins\win32", why) Then Return Fail(why)
+        If Not MakeFolder(linkedDir & "\addins\win64", why) Then Return Fail(why)
+        ' a root for each --addins folder, its addins a junction to the folder
+        If Not MakeFolder(workDir & "\roots", why) Then Return Fail(why)
+        Dim i As Long = 0
+        Dim d As Variant
+        Dim r As String
+        For Each d In HostOpts.AddinsDirs
+            i += 1
+            r = workDir & "\roots\" & CStr(i)
+            If Not MakeFolder(r, why) Then Return Fail(why)
+            If Not MakeJunction(r & "\addins", CStr(d), why) Then Return Fail(why)
+            roots.Add r & "\"
+        Next
+        HostOpts.LogLine "add-ins: the compilers start from " & linkedDir & "\bin; roots " & RootsJson()
+        Return ""
+    End Function
+
+    ' The folder a compiler's stub is started from: the linked install's bin\ with --addins, else the install's own.
+    Public Function CompilerBinDir() As String
+        If Len(linkedDir) > 0 Then Return linkedDir & "\bin"
+        Return HostState.IdeBinDir
+    End Function
+
+    ' The roots, as a JSON array of strings, each with its trailing backslash (fact 3); [] without --addins.
+    Public Function RootsJson() As String
+        Dim s As String = "["
+        Dim r As Variant
+        For Each r In roots
+            If Len(s) > 1 Then s = s & ","
+            s = s & Fmt.JsonQuote(CStr(r))
+        Next
+        Return s & "]"
+    End Function
+
+    ' compiler.get's addinsRoot (plan/PLAN-addins.md, open point 3): the first --addins folder's <arch> folder; "" with
+    ' none, since then nothing is loaded.
+    Public Function FirstRoot(ByVal Arch As String) As String
+        If HostOpts.AddinsDirs.Count = 0 Then Return ""
+        Return CStr(HostOpts.AddinsDirs(1)) & "\" & Arch
+    End Function
+
+    ' The work folder removed, every junction in it unlinked and none entered. After the compilers have ended.
+    Public Sub Remove()
+        If Len(workDir) = 0 Then Exit Sub
+        RemoveTreeSafely workDir, 0
+        If GetFileAttributesW(StrPtr(workDir)) <> -1 Then HostOpts.LogLine "add-ins: " & workDir & " was not all removed"
+        workDir = ""
+        linkedDir = ""
+    End Sub
+
+    ' What a failed Prepare leaves: nothing (what was made is removed), and why.
+    Private Function Fail(ByVal Why As String) As String
+        Remove
+        Set roots = New Collection
+        Return Why
+    End Function
+
+    ' Every %TEMP%\tblaunch-addins-<pid>-<n> whose pid runs no process: a tblaunch that was killed left it.
+    Private Sub Sweep()
+        Dim tmp As String = Environ$("TEMP")
+        If Len(tmp) = 0 Then tmp = Environ$("TMP")
+        If Len(tmp) = 0 Then Exit Sub
+        If Right$(tmp, 1) = "\" Then tmp = Left$(tmp, Len(tmp) - 1)
+        Dim n As Variant
+        Dim name As String
+        Dim rest As String
+        Dim dash As Long
+        Dim pidText As String
+        Dim pid As Long
+        For Each n In FolderNames(tmp)
+            name = CStr(n)
+            If LCase$(Left$(name, Len(AD_PREFIX))) = AD_PREFIX Then
+                rest = Mid$(name, Len(AD_PREFIX) + 1)
+                dash = InStr(rest, "-")
+                If dash > 1 Then
+                    pidText = Left$(rest, dash - 1)
+                    If IsNumeric(pidText) Then
+                        pid = CLng(pidText)
+                        If pid <> GetCurrentProcessId() And Not Running(pid) Then
+                            HostOpts.LogLine "add-ins: removing " & tmp & "\" & name & ", left by pid " & CStr(pid)
+                            RemoveTreeSafely tmp & "\" & name, 0
+                        End If
+                    End If
+                End If
+            End If
+        Next
+    End Sub
+
+    ' Whether a process of this pid runs; one that will not be opened (access denied) counts as running, so that its
+    ' folder is left alone.
+    Private Function Running(ByVal Pid As Long) As Boolean
+        Dim h As LongPtr = OpenProcess(AD_SYNCHRONIZE, 0, Pid)
+        If h = 0 Then Return Err.LastDllError = 5
+        Dim r As Long = WaitForSingleObject(h, 0)
+        CloseHandle h
+        Return r = WAIT_TIMEOUT
+    End Function
+
+    Private Function MakeFolder(ByVal Path As String, ByRef Why As String) As Boolean
+        If CreateDirectoryW(StrPtr(Path), 0) <> 0 Then Return True
+        Why = "--addins: could not make the folder " & Path
+        Return False
+    End Function
+
+    ' A junction at Link (a new, empty folder) to Target, a full path: a mount point, which needs no privilege.
+    Private Function MakeJunction(ByVal Link As String, ByVal Target As String, ByRef Why As String) As Boolean
+        If Not MakeFolder(Link, Why) Then Return False
+        Dim h As LongPtr = CreateFileW(StrPtr(Link), GENERIC_WRITE, 0, 0, OPEN_EXISTING, AD_FILE_FLAG_BACKUP_SEMANTICS Or AD_FILE_FLAG_OPEN_REPARSE_POINT, 0)
+        If h = INVALID_HANDLE_VALUE Then
+            RemoveDirectoryW StrPtr(Link)
+            Why = "--addins: could not open " & Link & " to make it a junction"
+            Return False
+        End If
+        ' REPARSE_DATA_BUFFER for IO_REPARSE_TAG_MOUNT_POINT: the tag, the data's length, 0; the substitute name's
+        ' offset and length, the print name's offset and length (bytes); then "\??\<target>" and "<target>", each ending
+        ' in a 0 character
+        Dim subName As String = "\??\" & Target
+        Dim subBytes As Long = Len(subName) * 2
+        Dim printBytes As Long = Len(Target) * 2
+        Dim dataLen As Long = 8 + subBytes + 2 + printBytes + 2
+        Dim b() As Byte
+        ReDim b(0 To 8 + dataLen - 1)
+        b(0) = &H3: b(1) = 0: b(2) = 0: b(3) = &HA0
+        PutWord b, 4, dataLen
+        PutWord b, 8, 0
+        PutWord b, 10, subBytes
+        PutWord b, 12, subBytes + 2
+        PutWord b, 14, printBytes
+        RtlMoveMemory VarPtr(b(16)), StrPtr(subName), subBytes
+        RtlMoveMemory VarPtr(b(16 + subBytes + 2)), StrPtr(Target), printBytes
+        Dim got As Long
+        Dim ok As Long = AdDeviceIoControl(h, AD_FSCTL_SET_REPARSE_POINT, VarPtr(b(0)), 8 + dataLen, 0, 0, got, 0)
+        CloseHandle h
+        If ok = 0 Then
+            RemoveDirectoryW StrPtr(Link)
+            Why = "--addins: could not make " & Link & " a junction to " & Target
+            Return False
+        End If
+        Return True
+    End Function
+
+    Private Sub PutWord(ByRef b() As Byte, ByVal At As Long, ByVal V As Long)
+        b(At) = V And &HFF
+        b(At + 1) = (V \ 256) And &HFF
+    End Sub
+
+    ' The names of the folders in Dir (not . or ..), junctions among them.
+    Private Function FolderNames(ByVal Dir As String) As Collection
+        Dim out As New Collection
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(Dir & "\*"), VarPtr(data(0)))
+        If h = INVALID_HANDLE_VALUE Then Return out
+        Dim found As String
+        Dim attrs As Long
+        Do
+            found = WStr(VarPtr(data(44)))
+            attrs = CLng(data(0)) Or (CLng(data(1)) * 256&)
+            If found <> "." And found <> ".." And (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then out.Add found
+        Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+        FindClose h
+        Return out
+    End Function
+
+    ' Removes Dir and everything in it, never through a reparse point: one is removed as the link it is
+    ' (RemoveDirectoryW for a folder's, DeleteFileW for a file's) and not entered.
+    Public Sub RemoveTreeSafely(ByVal Dir As String, ByVal Depth As Long)
+        If Len(Dir) = 0 Or Depth > 16 Then Exit Sub
+        Dim own As Long = GetFileAttributesW(StrPtr(Dir))
+        If own = -1 Then Exit Sub
+        If (own And AD_FILE_ATTRIBUTE_REPARSE_POINT) <> 0 Then
+            If (own And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then RemoveDirectoryW StrPtr(Dir) Else DeleteFileW StrPtr(Dir)
+            Exit Sub
+        End If
+        Dim data(0 To 591) As Byte
+        Dim h As LongPtr = FindFirstFileW(StrPtr(Dir & "\*"), VarPtr(data(0)))
+        If h <> INVALID_HANDLE_VALUE Then
+            Dim kids As New Collection
+            Dim kidAttrs As New Collection
+            Dim found As String
+            Do
+                found = WStr(VarPtr(data(44)))
+                If found <> "." And found <> ".." Then
+                    kids.Add found
+                    kidAttrs.Add CLng(data(0)) Or (CLng(data(1)) * 256&)
+                End If
+            Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
+            FindClose h
+            Dim i As Long
+            Dim child As String
+            Dim a As Long
+            For i = 1 To kids.Count
+                child = Dir & "\" & kids(i)
+                a = kidAttrs(i)
+                If (a And AD_FILE_ATTRIBUTE_REPARSE_POINT) <> 0 Then
+                    If (a And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then RemoveDirectoryW StrPtr(child) Else DeleteFileW StrPtr(child)
+                ElseIf (a And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then
+                    RemoveTreeSafely child, Depth + 1
+                Else
+                    DeleteFileW StrPtr(child)
+                End If
+            Next
+        End If
+        RemoveDirectoryW StrPtr(Dir)
+    End Sub
+
+End Module

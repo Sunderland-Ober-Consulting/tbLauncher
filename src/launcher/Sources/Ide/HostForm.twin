@@ -41,6 +41,8 @@ Class HostForm
             rel = HostState.MissingForStart()
             If Len(rel) > 0 Then why = "no such file: " & HostState.IdeInstallDir & rel
         End If
+        ' --addins (contract 67): the linked install and the roots, before any compiler
+        If Len(why) = 0 Then why = IdeAddins.Prepare()
         If Len(why) = 0 Then why = HostState.StartPageServer()
         If Len(why) > 0 Then
             ' the box runs a message loop, in which the WebView2 may become ready: nothing is done with it then
@@ -164,6 +166,11 @@ Class HostForm
         WebView.AddScriptToExecuteOnDocumentCreated FileDrop.HookSource()
         ' --automation (contract 63): the badges, the filters and the add-ins the compiler model reports (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.AutomationHookSource()
+        ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
+        If IdeAddins.Active() Then
+            WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())
+            HostOpts.LogLine "page hook: LoadAddins sends the roots " & IdeAddins.RootsJson()
+        End If
         ' a test's own document script, after tblaunch's: the text of the file TBLAUNCH_TEST_PAGE_SCRIPT names, for a
         ' measurement of a page hook before it is built (jobs/addins-facts.job.json, plan/PLAN-addins.md step 1). Never
         ' set outside a test; not a contract
@@ -481,6 +488,8 @@ Class HostForm
         HostOpts.LogLine "exit " & CStr(Code)
         SaveWindow
         HostState.EndAll
+        ' the add-ins' work folder, its junctions unlinked and never entered, once no compiler has a DLL of it open
+        IdeAddins.Remove
         ' a tree gets its last export, and 9 when it was not written back (contract 58)
         Code = IdeTree.TreeEnd(Code)
         IdeControl.CtrLast Code

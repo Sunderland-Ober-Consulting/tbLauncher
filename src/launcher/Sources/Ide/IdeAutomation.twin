@@ -946,13 +946,11 @@ Class IdeWebViewBackend
         Return out
     End Function
 
-    ' The page's common folder and addins\<arch> below it, where the compiler is told to load them from (root request
-    ' 31 names the folder; plan/PLAN-compiler-model.md, open point 1); "" before the hook has reported it.
+    ' From contract 67 the compilers load the add-ins of --addins alone (IdeAddins; plan/PLAN-addins.md): the first
+    ' --addins folder's <arch> folder, "" with none, since then no add-in is loaded (open point 3: one string for
+    ' several folders, put to the library's session). Before 67 it was the page's common folder and addins\<arch> below.
     Private Function IaCompilerModel_AddinsRoot() As String
-        If Len(addinsFolder) = 0 Then Return ""
-        Dim f As String = addinsFolder
-        If Right$(f, 1) <> "\" Then f = f & "\"
-        Return f & "addins\" & IaCompilerModel_CompilerArch()
+        Return IdeAddins.FirstRoot(IaCompilerModel_CompilerArch())
     End Function
 
     ' Read only without a link: none then.

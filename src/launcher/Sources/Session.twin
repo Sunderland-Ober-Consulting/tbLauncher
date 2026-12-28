@@ -977,7 +977,9 @@ Module Session
         Return True
     End Function
 
-    ' Removes a folder and everything in it: the work folder, which this module made.
+    ' Removes a folder and everything in it: the work folder, which this module made. A junction is removed without
+    ' recursing into it (the owner, 2026-12-28; plan/PLAN-addins.md, "Removal"): an entry with
+    ' FILE_ATTRIBUTE_REPARSE_POINT is removed as the link it is and never entered.
     Private Sub RemoveTree(ByVal Dir As String, ByVal Depth As Long)
         If Len(Dir) = 0 Or Depth > 12 Then Exit Sub
         Dim pattern As String = Dir & "\*"
@@ -986,6 +988,7 @@ Module Session
         If h <> INVALID_HANDLE_VALUE Then
             Dim kids() As String
             Dim isDir() As Boolean
+            Dim isLink() As Boolean
             Dim n As Long = 0
             Dim found As String
             Do
@@ -994,12 +997,16 @@ Module Session
                     If n = 0 Then
                         ReDim kids(15)
                         ReDim isDir(15)
+                        ReDim isLink(15)
                     ElseIf n > UBound(kids) Then
                         ReDim Preserve kids(n * 2 - 1)
                         ReDim Preserve isDir(n * 2 - 1)
+                        ReDim Preserve isLink(n * 2 - 1)
                     End If
                     kids(n) = found
                     isDir(n) = ((CLng(data(0)) And FILE_ATTRIBUTE_DIR) <> 0)
+                    ' FILE_ATTRIBUTE_REPARSE_POINT, &H400: the second byte of the attributes
+                    isLink(n) = ((CLng(data(1)) And &H4) <> 0)
                     n += 1
                 End If
             Loop While FindNextFileW(h, VarPtr(data(0))) <> 0
@@ -1008,7 +1015,9 @@ Module Session
             Dim child As String
             For i = 0 To n - 1
                 child = Dir & "\" & kids(i)
-                If isDir(i) Then
+                If isLink(i) And isDir(i) Then
+                    RemoveDirectoryW StrPtr(child)
+                ElseIf isDir(i) And Not isLink(i) Then
                     RemoveTree child, Depth + 1
                 Else
                     DeleteFileW StrPtr(child)
