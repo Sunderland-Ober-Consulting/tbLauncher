@@ -235,7 +235,7 @@ Module IdeAutomation
     End Sub
 
     ' The compiler's lifecycle events (contract 63), from HostState: compiler.crashed {pid, file: null, restarts} when the
-    ' main compiler went without the page ending it (restarts: the crashes in a row); compiler.restarted {pid, arch, why}
+    ' main compiler went without the page ending it (restarts: the crashes the page counts towards Safe Mode, contract 66); compiler.restarted {pid, arch, why}
     ' at each main compiler's start; compiler.safeMode {} when the page goes to Safe Mode after a crash. Each may come from
     ' inside a call of the page's; Emit only writes the line.
     Public Sub AutCompilerCrashed(ByVal Pid As Long, ByVal Restarts As Long)

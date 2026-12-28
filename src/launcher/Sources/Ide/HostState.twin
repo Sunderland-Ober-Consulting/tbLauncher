@@ -23,7 +23,9 @@ Module HostState
     Private givenLaa As Boolean
     Private lostPid As Long               ' the main compiler last reported lost (MainLost), so each is reported once
     Private lostNotStarted As Boolean     ' a main compiler was lost and the next has not started yet
-    Private crashRun As Long              ' crashes in a row since a main compiler not started after a crash
+    Private crashAt() As Double           ' when each main compiler the page still counts was lost (MainLost), oldest first
+    Private crashCount As Long            ' how many of crashAt are in use
+    Private crashCap As Long              ' crashAt's size
 
     ' The page counts a compiler it lost for this long (main.js, autoRestartHistory).
     Private Const LOST_MS As Double = 60000
@@ -207,7 +209,8 @@ Module HostState
             Else
                 restartWhy = "request"
             End If
-            If restartWhy <> "crash" Then crashRun = 0
+            ' the page empties its count when it restarts or retargets the compiler itself, and when it goes to Safe Mode
+            If restartWhy <> "crash" Or NoCompile Then crashCount = 0
             lostNotStarted = False
             mainPid = c.Pid
             mainArch = newArch
@@ -273,13 +276,31 @@ Module HostState
     ' The main compiler with that pid has gone without the page ending it (contract 63: compiler.crashed). Whichever
     ' sees it first tells: the page starting the next one (StartCompiler), the page ending one already gone
     ' (EndCompiler), or RelayFeed's exit check; each lost compiler once. Nothing for a pid that is not the main one.
+    ' Its restarts (contract 66, SPEC.md 3.6) is the crashes the page counts towards Safe Mode, this one included, by the
+    ' page's own rule (main.js, autoRestartHistory, BETA 1064): each lost compiler counts for LOST_MS, and the count
+    ' starts again when the page restarts or retargets the compiler itself (StartCompiler) or goes to Safe Mode. The
+    ' page also counts one disconnect of its own start, which is not a crash, so quick crashes give 1, 2, 3 and Safe Mode
+    ' at the third, and after a gap the fourth.
     Public Sub MainLost(ByVal Pid As Long)
         If Pid = 0 Or Pid <> mainPid Or Pid = lostPid Then Exit Sub
         lostPid = Pid
         lostNotStarted = True
-        crashRun += 1
-        HostOpts.LogLine "  the main compiler pid " & CStr(Pid) & " was lost (" & CStr(crashRun) & " in a row)"
-        IdeAutomation.AutCompilerCrashed Pid, crashRun
+        Dim t As Double = HostOpts.NowMs()
+        Dim i As Long, kept As Long
+        For i = 0 To crashCount - 1
+            If t - crashAt(i) < LOST_MS Then
+                crashAt(kept) = crashAt(i)
+                kept += 1
+            End If
+        Next
+        If kept >= crashCap Then
+            crashCap = kept + 8
+            ReDim Preserve crashAt(0 To crashCap - 1)
+        End If
+        crashAt(kept) = t
+        crashCount = kept + 1
+        HostOpts.LogLine "  the main compiler pid " & CStr(Pid) & " was lost (" & CStr(crashCount) & " counted in " & CStr(LOST_MS / 1000) & " s)"
+        IdeAutomation.AutCompilerCrashed Pid, crashCount
     End Sub
 
     ' test.killCompiler (contract 63): ends the main compiler's process as a crash, or an outside kill, ends it, and not

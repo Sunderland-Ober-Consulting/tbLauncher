@@ -3064,7 +3064,9 @@ path is a contract question.
   skipped, none failed.
 - `jobs/relay-hold.job.json` (`20261228-002350-87176-ace1`): 3 of 3.
 
-## Contract 66, being built: `--out` makes the whole path (2026-12-28, after tblaunch 65.0, BETA 1064)
+## Contract 66: `--out` makes the whole path, and `restarts` is the page's count (2026-12-28, after tblaunch 65.0, BETA 1064)
+
+### `--out` makes the whole path
 
 The owner's word (2026-12-28), on the library's session's report that its job makes both folders of `tblaunch build
 --out {jobdir}\addins\<arch>` because tblaunch made only the last. `Session.PrepareOut`, which `build`, `run` and
@@ -3086,3 +3088,31 @@ missing folders), `existing`, and `blocked` (a folder below a file, exit 2).
   3,000 characters, so where the rows differed is not known.
 - The four `load-*` units, not run behind those failures, with what they follow: 35 of 35
   (`20261228-174109-61620-3dae`).
+
+### `compiler.crashed`'s `restarts` is the page's count
+
+The owner's word (2026-12-28), on the library's answer (SPEC.md 3.6, "Crashes and health", tbIDEAutomation 0.33.0):
+`restarts` is the number of crashes the IDE counts towards Safe Mode, this one included, by the IDE's own rule.
+
+**The page's rule** (BETA 1064, `ide/main.js`, `connectionStateChanged` and `autoRestartHistory`): when all four
+connections of the main compiler are down, and not because the page ended it, the page pushes `performance.now()` onto
+`autoRestartHistory` and restarts the compiler; when the history holds more than three entries and the fourth from the
+end is less than 60 s old, it sets the target to `nocompile`, says "Compiler crash loop detected", empties the history
+and restarts in Safe Mode. It also empties the history in `restartCompilerSafely` (its own restart and retarget), in
+`closeProjectNow`, and on a socket's error. The history holds one entry from the page's own start (the facts' crash
+rounds read 1, 2, 3 before each kill: `automation-facts`, `20261227-200429-19548-09b8`, `crash-32`), so quick crashes reach Safe Mode
+at the third, and a crash more than 60 s after the last needs three more within 60 s.
+
+**As built** (`HostState.MainLost`): the times of the lost main compilers the page still counts (`crashAt`); at each one
+those 60 s old or more go, this one is added, and `restarts` is how many are left. `StartCompiler` empties the list at
+a main start that is not after a crash (the page's own restart or retarget, as `crashRun` was reset before) and at a Safe
+Mode start. It follows the page's rule rather than reading the page's history: tblaunch can learn of the crash
+(`RelayFeed`'s exit check) before the page has pushed its entry, and at Safe Mode the page has emptied it before it asks
+for the next compiler. tblaunch's time of the crash is within a second of the page's, which matters only for a crash
+almost exactly 60 s after another. A beta that changes the rule changes the count, and `crash-gap` fails.
+
+**Checked by** the new `crash-gap` unit of `jobs/automation.job.json` (0.27, committed before it ran): one kill, 65 s,
+then kills until Safe Mode. `automation` 20 of 20 (`20261228-195103-69628-72ea`): `crash-gap` restarts 1, then 1, 2, 3,
+4 after the gap and Safe Mode at the fifth kill, the page's own count agreeing with the rule; `crash` and `crash-load` 1,
+2, 3 and Safe Mode at the third, as before. Conformance (tbIDEAutomation 0.33.0) 128 tests, 42 passed, 86 skipped, none
+failed.
