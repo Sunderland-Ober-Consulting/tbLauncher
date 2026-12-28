@@ -615,7 +615,8 @@ shows it.
     folder's full path in lower case; from version 68, under `--automation`, `<profile>\tblaunch\trees\<key>` (below).
     It holds `<folder name>.twinproj`, which the page opens (the compiler's variant, the log and every other use of
     `<project>` follow it), `state.json`, and `lock`, held open without sharing for the run. The folder is removed at
-    the end when every save was written back; else it is kept, and named on standard error. From version 68 it is
+    the end when every save was written back and, from version 71, it holds no build; else it is kept, and named on
+    standard error. From version 68 it is
     removed without following a junction, as the other work folders are.
   - **The tree's lock** (version 68): every run on a folder also holds the named mutex `Local\tblaunch-tree-<key>` for
     the run, taken before anything else, so that two runs on one folder exclude each other whatever their work folders
@@ -626,6 +627,19 @@ shows it.
     full path (a path with a leading backslash is against the folder's parent, where its project file would lie). A
     link whose file cannot be read, or differs from the folder's copy, is refused. `--no-update-recent-files` is given
     to the page, so no recent entry names the work folder.
+  - **A build goes beside the folder** (version 71; plan/PLAN-tree-build.md) in a run that writes back: `${SourcePath}` in
+    `project.buildPath` and `project.fusionBuildPath` is the folder's parent, as it is for `tblaunch build <folder>`,
+    where before it was the work folder, which is removed at the end. A folder whose `Settings` have no
+    `project.buildPath` builds to `<parent>\Build\${ProjectName}_${Architecture}.${FileExtension}`.
+    - The packed settings have the parent's full path in `${SourcePath}`'s place, so Project Settings shows it. The
+      folder's own `Settings` never get it: each export has the folder's own text again, byte for byte. A value
+      changed in the IDE is written as it is; `${SourcePath}` typed there means the work folder until the next run.
+    - A Save As writes the packed settings as they are, the full path among them.
+    - Not changed: a package (`Package TWINPACK`), since its file carries its settings; `project.exportPath`, whose
+      folder the IDE empties; `Settings` that are a linked file; and a run that does not write back.
+    - **A work folder that still holds a built file** (`.exe`, `.dll`, `.ocx`, `.twinpack` or `.tlb`, outside `staged` and
+      `conflict`) at the end of a run that writes back is kept, and standard error names the file. The exit code is
+      the same.
   - **Written back** after each save (fs `SaveProject` answered with code 1: the file is whole then) and once more at the
     end: the project is exported as `tblaunch export` exports it into `<work>\staged`, and
     - a file is written only when its bytes differ from the folder's, the folder's taken through CRLF in `.twin`,
@@ -650,7 +664,8 @@ shows it.
   - **With `--script` or `--control`** the folder is written only with `--export`: without it, each save is exported
     into `<work>\staged` only, so that a test does not write into a checkout.
   - **With `--automation`** (from version 68; plan/PLAN-tree-profile.md) the work folder is in the profile,
-    `<profile>\tblaunch\trees\<key>`, and nothing of the tree is written outside the profile and the folder itself. The
+    `<profile>\tblaunch\trees\<key>`, and nothing of the tree is written outside the profile and the folder itself, but
+    for a build in a run with `--export`, which goes beside the folder (above, from version 71). The
     left-over check looks there only: a run whose profile is new does not see an earlier run's unexported save. The
     folder is written back only with `--export`, as with `--script`; without it the work folder stays, with
     `staged\`, for the client. `ready`'s and `ide.get`'s `project` name the folder given (its full path, no trailing
@@ -660,7 +675,7 @@ shows it.
     not. A save of another project that the IDE opened changes nothing.
   - Checked by `experiments/ide-tree/tree.mjs` (`jobs/ide-tree.job.json`): a save with nothing changed, an edit (CRLF,
     LF, under load, 32 and 64 bits), a link, an include, a change from outside, a second IDE, a run left over, a file
-    added and one deleted in the IDE, and a Save As.
+    added and one deleted in the IDE, a Save As, and from version 71 where a build goes.
 - **`--buildAndExit32/64` without `--script` ends when the build cannot succeed** (version 41). The page calls `Exit`
   only after a build that worked, and otherwise waits for ever. tblaunch ends the run then, with one line on standard
   error that starts `tblaunch ide: `:
@@ -1633,7 +1648,27 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 70.
+A build that reports none is version 1. The newest is 71.
+
+### Version 71 (2026-12-29)
+
+A build of `ide <folder>` goes beside the folder. Until now it went into the work folder with the default
+`project.buildPath`, and was removed with it when the run ended. Found by `jobs/build-facts.job.json`; the owner took
+plan/PLAN-tree-build.md and its three decisions as recommended on 2026-12-29. Changes from version 70:
+
+- **Changed** (section 2.8, a project folder, "A build goes beside the folder"): in a run that writes back,
+  `${SourcePath}` in the build paths is the folder's parent, where version 70 had the work folder. So with `--automation
+  --export` a build is written outside the profile and the folder.
+- **Added** (the same place): a work folder that still holds a build at the end is kept, and named on standard error,
+  where version 70 removed it.
+- **Fixed** (section 2.8, "The console model"): `console.execute` presses Enter once the console's input has the text, where
+  version 70 could enter an empty line, or none, with the page busy, and leave the request unanswered. A text the input
+  does not take is `refused`.
+- **Fixed** (section 2.8, "The compiler model"): `problems.setFilters` asked for before the page has restored the project's
+  saved state waits for it, and is answered with the filters asked for in force. Version 70 could answer at once, and
+  the restore then set the saved filters. `problems.get` before the restore still shows every row.
+- Every other verb and option is unchanged, and so is `ide` on a project file. `hello` lists the same names.
+  **tblaunch is 71.0**, and `contractVersion` is 71.
 
 ### Version 70 (2026-12-28)
 

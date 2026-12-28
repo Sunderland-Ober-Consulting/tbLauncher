@@ -48,6 +48,17 @@
     {"name":"locked","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","locked","{jobdir}\\build\\launcher\\tblaunch.exe","locked"]},
     {"name":"leftover","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","leftover","{jobdir}\\build\\launcher\\tblaunch.exe","leftover"]},
     {"name":"adddel","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","adddel","{jobdir}\\build\\launcher\\tblaunch.exe","adddel"]},
-    {"name":"saveas","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","saveas","{jobdir}\\build\\launcher\\tblaunch.exe","saveas"]}
+    {"name":"saveas","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","saveas","{jobdir}\\build\\launcher\\tblaunch.exe","saveas"]},
+    {"name":"build-32","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","build-32","{jobdir}\\build\\launcher\\tblaunch.exe","build"]},
+    {"name":"build-64","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","build-64","{jobdir}\\build\\launcher\\tblaunch64.exe","build"]},
+    {"name":"nopath","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","nopath","{jobdir}\\build\\launcher\\tblaunch.exe","nopath"]},
+    {"name":"fixed","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","fixed","{jobdir}\\build\\launcher\\tblaunch.exe","fixed"]},
+    {"name":"clean","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","clean","{jobdir}\\build\\launcher\\tblaunch.exe","clean"]},
+    {"name":"setting","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","setting","{jobdir}\\build\\launcher\\tblaunch.exe","setting"]},
+    {"name":"nopathset","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","nopathset","{jobdir}\\build\\launcher\\tblaunch.exe","nopathset"]},
+    {"name":"pathset","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","pathset","{jobdir}\\build\\launcher\\tblaunch.exe","pathset"]},
+    {"name":"package","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","package","{jobdir}\\build\\launcher\\tblaunch.exe","package"]},
+    {"name":"typed","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","typed","{jobdir}\\build\\launcher\\tblaunch.exe","typed"]},
+    {"name":"noexport","plain":true,"cwd":"..","after":["prepare","build"],"run":["node","experiments/ide-tree/tree.mjs","noexport","{jobdir}\\build\\launcher\\tblaunch.exe","noexport"]}
   ]
 }

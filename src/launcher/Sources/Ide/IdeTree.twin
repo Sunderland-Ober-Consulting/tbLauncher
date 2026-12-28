@@ -28,6 +28,10 @@
 '
 ' Without --export the tree is written only for a person: with --script or --control the exports stay in <work>\staged.
 '
+' From contract 71 (plan/PLAN-tree-build.md) a run that writes back builds beside the tree: ${SourcePath} in the packed
+' build paths is the tree's parent, and each export has the tree's own values again (TreeBuildPath). A work folder that
+' still holds a built file at the end is kept and named, not removed.
+'
 ' Every public name starts with Tree (TB5134).
 ' Contract 68 (plan/PLAN-tree-profile.md): every run on a tree also holds a named mutex, Local\tblaunch-tree-<key>, taken
 ' before anything else, so that two runs on one tree exclude each other whatever their work folders; one a killed run
@@ -41,6 +45,8 @@ Module IdeTree
 
     Private Const CODE_EXTENSIONS As String = "|.twin|.bas|.cls|"
     Private Const LINKS_NAME As String = ".links"
+    Private Const SETTINGS_NAME As String = "Settings"
+    Private Const BUILT_EXTENSIONS As String = "|.exe|.dll|.ocx|.twinpack|.tlb|"
     Private Const OPEN_ALWAYS As Long = 4
     Private Const FILE_FLAG_DELETE_ON_CLOSE As Long = &H4000000
     Public Const TREE_NOT_WRITTEN As Long = 9
@@ -60,6 +66,7 @@ Module IdeTree
     Private linksBytes() As Byte         ' the tree's .links as read; linksLen -1 when there is none
     Private linksLen As Long = -1
     Private linkLines As Object          ' lower-case rel -> the tree's .links line for it
+    Private treeSettings As Boolean      ' the packed Settings have build paths of BuildBeside's
     Private lastProject As String        ' sha1 of the project file at the last export
 
     ' True when Path is a folder: ide's project is then a tree.
@@ -125,11 +132,13 @@ Module IdeTree
         Set root = Impexp.ReadProject(projFile)
         why = ApplyLinks(root)
         If Len(why) > 0 Then Return why
+        ' what the tree holds, before the packed settings are changed: an included Settings is compared with its own bytes
+        Set known = CreateObject("Scripting.Dictionary")
+        Remember root, ""
+        If writeBack Then BuildBeside root
         Dim b() As Byte
         Dim n As Long = ProjectFormat.Serialize(root, b)
         FileSys.WriteAllBytes projFile, b, n
-        Set known = CreateObject("Scripting.Dictionary")
-        Remember root, ""
         lastProject = FileSha1(projFile)
         WriteState True
         active = True
@@ -144,6 +153,63 @@ Module IdeTree
         why = Err.Description
         If Err.Number = Impexp.REFUSED Then why = Impexp.LastMessage
         Return "the project folder " & treeDir & " could not be packed: " & why
+    End Function
+
+    ' ${SourcePath} in the packed build paths made the tree's parent (contract 71). Settings that are a link, or are not
+    ' UTF-8 that comes back the same, are left as they are.
+    Private Sub BuildBeside(ByVal Root As Entry)
+        Dim e As Entry
+        Set e = FindFile(Root, SETTINGS_NAME)
+        If e Is Nothing Then Exit Sub
+        If (e.Flags And ProjectFormat.FLAG_LINKED) <> 0 Then Exit Sub
+        Dim b() As Byte
+        Dim n As Long = e.GetContent(b)
+        If n = 0 Then Exit Sub
+        Dim text As String = TextKit.Utf8Decode(b, 0, n)
+        Dim c() As Byte
+        Dim cn As Long = TextKit.Utf8Encode(text, c)
+        If Not SameBytes(b, n, c, cn) Then Exit Sub
+        cn = TextKit.Utf8Encode(TreeBuildPath.TbpPut(text, FileSys.ParentOf(treeDir)), c)
+        If SameBytes(b, n, c, cn) Then Exit Sub
+        e.SetContent c, 0, cn
+        treeSettings = True
+        HostOpts.LogLine "tree: a build goes beside the folder: " & TreeBuildPath.TbpShown()
+    End Sub
+
+    ' An export's Settings with the tree's own build paths again.
+    Private Sub OwnBuildPaths(ByVal Staged As String)
+        If Not treeSettings Then Exit Sub
+        Dim path As String = Staged & "\" & SETTINGS_NAME
+        If FileSys.KindOf(path) <> FileSys.KIND_FILE Then Exit Sub
+        Dim b() As Byte
+        Dim n As Long = FileSys.ReadAllBytes(path, b)
+        If n = 0 Then Exit Sub
+        Dim c() As Byte
+        Dim cn As Long = TextKit.Utf8Encode(TreeBuildPath.TbpTakeOut(TextKit.Utf8Decode(b, 0, n)), c)
+        If Not SameBytes(b, n, c, cn) Then FileSys.WriteAllBytes path, c, cn
+    End Sub
+
+    ' The first built file under Dir, "" when there is none. The exports are not looked at, nor a link entered.
+    Private Function BuiltFile(ByVal Dir As String, ByVal Depth As Long) As String
+        If Depth > 16 Then Return ""
+        Dim names() As String
+        Dim n As Long = FileSys.ListNames(Dir, names)
+        Dim i As Long
+        For i = 0 To n - 1
+            Dim path As String = Dir & "\" & names(i)
+            Dim attrs As Long = GetFileAttributesW(StrPtr(path))
+            If attrs = -1 Or (attrs And &H400) <> 0 Then GoTo NextName       ' &H400: FILE_ATTRIBUTE_REPARSE_POINT
+            If (attrs And FILE_ATTRIBUTE_DIRECTORY) <> 0 Then
+                If Depth = 0 And (LCase$(names(i)) = "staged" Or LCase$(names(i)) = "conflict") Then GoTo NextName
+                Dim inner As String = BuiltFile(path, Depth + 1)
+                If Len(inner) > 0 Then Return inner
+            Else
+                Dim ext As String = LCase$(FileSys.ExtName(names(i)))
+                If Len(ext) > 0 And InStr(BUILT_EXTENSIONS, "|" & ext & "|") > 0 Then Return path
+            End If
+    NextName:
+        Next
+        Return ""
     End Function
 
     ' A work folder that a run left with a save it did not export, or a conflict kept: refused, so that nothing is lost.
@@ -307,7 +373,16 @@ Module IdeTree
         End If
         ' after a Save As too (active then False): every save until it was written back, the later ones went elsewhere
         ' a folder is removed without following a junction (the owner, 2026-12-28): IdeAddins' walk, not FileSys's
-        If begun And notWritten.Count = 0 And writeBack Then IdeAddins.RemoveTreeSafely workDir, 0
+        ' nor is one that holds a build (contract 71): the user's file, which nothing else has
+        If begun And notWritten.Count = 0 And writeBack Then
+            Dim built As String = BuiltFile(workDir, 0)
+            If Len(built) = 0 Then
+                IdeAddins.RemoveTreeSafely workDir, 0
+            Else
+                HostOpts.LogLine "tree: the work folder holds a build, " & built & ": kept"
+                ErrOut "tblaunch ide: a build of the project folder " & treeDir & " is in tblaunch's work folder, which is kept for it: " & built & "; take it, then remove " & workDir
+            End If
+        End If
         On Error GoTo 0
         Dim line As Variant
         For Each line In notWritten
@@ -332,6 +407,7 @@ Module IdeTree
         Impexp.ExportProject projFile, staged, True
         On Error GoTo 0
         lastProject = FileSha1(projFile)
+        OwnBuildPaths staged
         If stopped Then
             KeepConflict staged
             Exit Sub

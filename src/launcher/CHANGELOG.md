@@ -7,6 +7,23 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 71.0 (contract 71), 2026-12-29
+
+### Fixed
+
+- `ide <folder>`: with the default build path a build went into tblaunch's own work folder and was deleted when the IDE
+  closed. It now goes into `Build\` beside the folder, where `tblaunch build <folder>` puts it. Project Settings shows
+  the full path during the run; the folder's `Settings` file keeps its own. A package still builds into the work folder.
+- `ide --automation`: `console.execute` on a busy machine could enter an empty line, or none, and not answer. Enter is
+  now pressed once the console has the text.
+- `ide --automation`: `problems.setFilters` sent just after a project's first compile could be answered and then undone
+  when the IDE put back the project's saved state. It now waits for that, and is answered after it.
+
+### Changed
+
+- `ide <folder>`: a work folder that holds a build when the IDE closes is kept, and standard error says where the build
+  is.
+
 ## 70.0 (contract 70), 2026-12-28
 
 ### Added

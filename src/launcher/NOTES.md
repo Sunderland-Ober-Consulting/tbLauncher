@@ -3248,3 +3248,43 @@ timeout. The numbers are with the library's session, and whether to batch `AddLi
 
 **Checked by** `jobs/automation.job.json`: its `console` and `console-64` units through `lifecycle-check.mjs`'s
 `console` case, and the conformance suite, whose console cases ran against tblaunch for the first time.
+
+## Contract 71: a build of `ide <folder>` beside the folder (2026-12-29, after tblaunch 70.0, BETA 1064)
+
+plan/PLAN-tree-build.md, its three decisions taken by the owner as recommended. The fault was seen before the fix: the
+new cases of `jobs/ide-tree.job.json` on 70.0's `IdeTree` (`20261229-001905-21568-5b79`) had `build`, `nopath` and `package` built, exit 0,
+and no built file left anywhere.
+
+**As built**: `TreeBuildPath` (`Sources/Ide/TreeBuildPath.twin`) edits the text of the packed `Settings`, and
+`IdeTree.BuildBeside` and `OwnBuildPaths` call it at the pack and at each export. It works on the text because a parsed
+document written out again would differ from the tree's bytes, and a save with nothing changed would rewrite `Settings`.
+A value is put back when it decodes to the one put in, so it is found again after the page has written the settings
+out anew (the `setting` and `nopathset` cases). `Remember` now runs before the settings are changed, since an included
+`Settings` is compared with its own packed bytes.
+
+**Facts, BETA 1064.** A change of `project.description` or `project.buildPath` through the page's own
+`fileHandler_config.saveSettings` is applied with no restart (push 235, SettingsFileChangedHot), and the next build
+goes by it. A clean sends no push 236, only `doBuild`'s reply.
+
+**Not looked at**: whether the compiler takes `${SourcePath}` in other letter cases (only the exact spelling is
+replaced; any other builds where it did before, and the kept work folder covers it); `project.fusionBuildPath`, which
+is changed by the same code and built by no check; what a package's file holds of its build path, since packages are
+left alone.
+
+**`console.execute`'s Enter could overtake its text** (70.0's fault, found by `automation`'s `console` failing once,
+`20261229-002554-43216-6f0b`: the echo was an empty line, the compiler answered "bad request", and the request had no
+answer). The text went in by `Runtime.evaluate` and the Enter by `Input.dispatchKeyEvent`, sent one after the other in the
+belief that a DevTools session runs them in order. It does not keep a script and an input event in order. The new case
+`consolebusy` of `lifecycle-check.mjs` spins the page's thread 120 ms in each 140: on the old code the first run got no
+answer, on both arches (`20261229-003418-40948-96bc`), and with the Enter sent from the evaluate's answer
+(`IdeWebViewBackend.CdpResult`) 40 runs of 40 passed on each (`20261229-003514-93092-586b`).
+
+**`problems.setFilters` could be undone by the page's restore** (63.0's fault, found by `automation`'s `problems` failing
+once, `20261229-003659-73700-a93c`). The panel shows every row until the page restores the project's saved state, some
+0.5 s after the first compile there. Filters asked for in between that matched the panel were answered with nothing
+sent, and the restore then set the saved ones. The page hook now reports `restored`, from the page's
+`doneLoadingMetaState` for the compiler it has (Safe Mode calls it too). The backend keeps the filters until then, and
+its `ui` condition is not held meanwhile, which is what the library's answer waits for. The case `filterslate` starts the
+restore 3 s late: on the old code the filters went back (`20261229-004441-19176-20f4`), and now they stay
+(`20261229-004534-60740-48f6`). A request that names one filter alone, sent before the restore, takes the other as the
+panel shows it then, which is on: the library fills it in.

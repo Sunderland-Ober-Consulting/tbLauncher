@@ -279,6 +279,7 @@ Class HostForm
 
     Private Sub WebView_DevToolsProtocolResult(ByVal CustomEventId As Variant, ByVal ErrorCode As Long, ByVal JsonResponse As String) Handles WebView.DevToolsProtocolResult
         IdeOps.OpsCdpResult CStr(CustomEventId), ErrorCode, JsonResponse
+        IdeAutomation.AutCdpResult CStr(CustomEventId), ErrorCode, JsonResponse
     End Sub
 
     Private Sub WebView_DevToolsProtocolEvent(ByVal EventName As String, ByVal JsonParams As String) Handles WebView.DevToolsProtocolEvent
@@ -288,6 +289,7 @@ Class HostForm
     Public Sub PageCdp(ByVal Method As String, ByVal ParamsJson As String, ByVal Tag As String)
         If Not ready Then
             IdeOps.OpsCdpResult Tag, -1, "{""message"":""the IDE's WebView2 is not ready""}"
+            IdeAutomation.AutCdpResult Tag, -1, "the IDE's WebView2 is not ready"
             Exit Sub
         End If
         WebView.CallDevToolsProtocolMethod Method, ParamsJson, Tag

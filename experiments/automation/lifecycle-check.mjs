@@ -56,6 +56,12 @@
 //   addins     (contract 67, plan/PLAN-addins.md step 2) with no --addins, no add-in (the private APPDATA's included);
 //              with two, exactly their add-ins for each compiler, win32 and win64, across compiler.restart; nothing
 //              left in the private TEMP (addins, above); refusals has --addins' mistakes
+//   filterslate problems.setFilters asked for before the page has restored the project's state (a document script,
+//              TBLAUNCH_TEST_PAGE_SCRIPT, starts the restore 3 s late): the filters asked for hold after it. Up to
+//              71.0's fix the request was answered at once, and the restore undid it
+//   consolebusy console.execute 40 times with the page's thread kept busy (a document script, TBLAUNCH_TEST_PAGE_SCRIPT,
+//              spinning 120 ms in each 140): each echoes its own text. Up to 71.0's fix the Enter could overtake the text
+//              and an empty line went in
 //   console    (the console model, plan/PLAN-console-model.md) projects/console-facts, packed by `tblaunch import`: hello
 //              lists section 5.11's names but console.input (withheld); console.execute of Hello, Partial, Padded,
 //              Markup, ?1+1 and ClsTwice, each answered with the echo, the lines as the page shows them and the time
@@ -1189,7 +1195,93 @@ async function consoleCase() {
   logLines(log, from);
 }
 
-const CASES = { lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
+async function filtersLateCase() {
+  const from = bad;
+  const dir = path.join(OUT, "filterslate");
+  const tree = path.join(dir, "ProblemsFacts");
+  cpSync(path.resolve("projects/problems-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "problems-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check("filterslate: tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const script = path.join(dir, "late.js");
+  writeFileSync(script, "if (/main\\.htm$/i.test(location.pathname)) document.addEventListener('DOMContentLoaded', () => { const f = window.loadProjectMetaState; window.loadProjectMetaState = function () { setTimeout(() => f.apply(this, arguments), 3000); }; });");
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start("filterslate", [file, "--log", log], { TBLAUNCH_TEST_PAGE_SCRIPT: script });
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["compile.ended"] });
+    await c.event("compile.ended", 60000);
+    const filters = async () => (await c.request("problems.get")).result?.filters;
+    const early = await filters();
+    check("filterslate: before the restore the panel shows every row", early?.hints === true && early?.infos === true, early);
+    const t = Date.now();
+    const sf = await c.request("problems.setFilters", { hints: true, infos: true }, 15000);
+    const ms = Date.now() - t;
+    const now = await filters();
+    check("filterslate: setFilters answered, and the filters are those asked for", sf.result !== undefined && now?.hints === true && now?.infos === true, { answer: sf, ms, now });
+    // past the late restore, wherever the answer came
+    await sleep(4000);
+    const later = await filters();
+    check("filterslate: they still are 4 s on, the project's state restored", later?.hints === true && later?.infos === true, later);
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("filterslate: exit 0", code === 0, code);
+  } catch (e) {
+    check("filterslate ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+async function consoleBusyCase() {
+  const from = bad;
+  const caseName = `consolebusy-${path.basename(exe, ".exe")}`;
+  const dir = path.join(OUT, caseName);
+  const tree = path.join(dir, "ConsoleFacts");
+  cpSync(path.resolve("projects/console-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "console-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check("consolebusy: tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const script = path.join(dir, "busy.js");
+  writeFileSync(script, "if (/main\\.htm$/i.test(location.pathname)) setInterval(() => { const t = performance.now(); while (performance.now() - t < 120); }, 140);");
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start(caseName, [file, "--log", log], { TBLAUNCH_TEST_PAGE_SCRIPT: script });
+  try {
+    const c = await connect(name, run, 30000);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.event("ready", 60000);
+    await c.request("wait.idle", { for: ["compiler"], timeout: 30000 }, 35000);
+    const RUNS = 40;
+    let ran = 0;
+    let wrong = null;
+    for (; ran < RUNS && !wrong; ran++) {
+      const text = ran % 2 ? `?${ran}+1` : "Hello";
+      const r = await c.request("console.execute", { text }, 15000).catch((e) => ({ error: { message: e.message } }));
+      const first = (r.result?.lines ?? [])[0];
+      if (r.error || first?.kind !== "input" || first.text !== text) wrong = { run: ran + 1, text, first, error: r.error };
+    }
+    check(`consolebusy: ${RUNS} runs with the page busy, each its own text`, !wrong, wrong ?? { ran });
+    run.launcher.kill();
+    await run.exited;
+  } catch (e) {
+    check("consolebusy ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
+const CASES = { filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {

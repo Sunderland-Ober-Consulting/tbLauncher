@@ -1,0 +1,165 @@
+' Where a build of `ide <folder>` goes (contract 71, plan/PLAN-tree-build.md): the tree's project file lies in a work
+' folder, so ${SourcePath} there is a folder that is removed when the run ends. In the packed Settings, TbpPut has
+' ${SourcePath} in project.buildPath and project.fusionBuildPath replaced by the folder a project file beside the tree
+' would lie in, and adds the default project.buildPath when there is none; TbpTakeOut, on an export's Settings, has
+' each value that is still the one put in made the tree's own again, and takes the added one out. A value changed in the
+' IDE stays as it is.
+'
+' Both work on the text, not on a parsed document written out again, so that a save with nothing changed exports the
+' tree's own bytes. A key is found as "<key>" and a colon: inside a JSON string its quotes would be escaped.
+' project.exportPath is never touched: the IDE empties that folder before it exports, and beside the tree it can be the
+' tree itself. A package is not changed either: its file carries its settings, and with them the user's path.
+'
+' Every public name starts with Tbp (TB5134).
+Module TreeBuildPath
+
+    Private Const SOURCE_PATH As String = "${SourcePath}"
+    Private Const BUILD_KEY As String = "project.buildPath"
+    Private Const FUSION_KEY As String = "project.fusionBuildPath"
+    Private Const TYPE_KEY As String = "project.buildType"
+    Private Const PACKAGE_TYPE As String = "Package TWINPACK"
+    Private Const DEFAULT_REST As String = "\Build\${ProjectName}_${Architecture}.${FileExtension}"
+
+    Private tbKeys(0 To 1) As String     ' BUILD_KEY, FUSION_KEY
+    Private tbPut(0 To 1) As String      ' the value put in, decoded; "" when the key was left alone
+    Private tbWas(0 To 1) As String      ' the tree's own value as its JSON text, quotes included; "" when it was added
+
+    ' The settings to pack: Text with the build paths in Beside. Text itself when nothing is to change.
+    Public Function TbpPut(ByVal Text As String, ByVal Beside As String) As String
+        tbKeys(0) = BUILD_KEY
+        tbKeys(1) = FUSION_KEY
+        tbPut(0) = ""
+        tbPut(1) = ""
+        If ValueOf(Text, TYPE_KEY) = PACKAGE_TYPE Then Return Text
+        ' a drive's root has its separator, and the paths have one after ${SourcePath}
+        Dim folder As String = Beside
+        If Right$(folder, 1) = "\" Then folder = Left$(folder, Len(folder) - 1)
+        Dim i As Long
+        Dim keyAt As Long
+        Dim a As Long
+        Dim z As Long
+        For i = 0 To 1
+            If FindValue(Text, tbKeys(i), keyAt, a, z) Then
+                Dim raw As String = Mid$(Text, a, z - a + 1)
+                Dim value As String = Decoded(raw)
+                If InStr(value, SOURCE_PATH) > 0 Then
+                    tbWas(i) = raw
+                    tbPut(i) = Replace(value, SOURCE_PATH, folder)
+                    Text = Left$(Text, a - 1) & Json.Quote(tbPut(i)) & Mid$(Text, z + 1)
+                End If
+            ElseIf i = 0 And keyAt = 0 Then
+                Dim brace As Long = InStr(Text, "{")
+                If brace > 0 Then
+                    tbWas(0) = ""
+                    tbPut(0) = folder & DEFAULT_REST
+                    Dim after As Long = SkipSpace(Text, brace + 1)
+                    Text = Left$(Text, brace) & """" & BUILD_KEY & """:" & Json.Quote(tbPut(0)) & _
+                        IIf(Mid$(Text, after, 1) = "}", "", ",") & Mid$(Text, brace + 1)
+                End If
+            End If
+        Next
+        Return Text
+    End Function
+
+    ' An export's settings with what TbpPut put in taken out again.
+    Public Function TbpTakeOut(ByVal Text As String) As String
+        Dim i As Long
+        Dim keyAt As Long
+        Dim a As Long
+        Dim z As Long
+        For i = 0 To 1
+            If Len(tbPut(i)) > 0 Then
+                If FindValue(Text, tbKeys(i), keyAt, a, z) Then
+                    If Decoded(Mid$(Text, a, z - a + 1)) = tbPut(i) Then
+                        If Len(tbWas(i)) > 0 Then
+                            Text = Left$(Text, a - 1) & tbWas(i) & Mid$(Text, z + 1)
+                        Else
+                            Text = WithoutMember(Text, keyAt, z)
+                        End If
+                    End If
+                End If
+            End If
+        Next
+        Return Text
+    End Function
+
+    ' What TbpPut put in, for the log; "" when it changed nothing.
+    Public Function TbpShown() As String
+        Return tbPut(0)
+    End Function
+
+    ' The member from KeyAt to its value's end Z, and one comma. As TbpPut added it, right after the brace, nothing else
+    ' goes; when the page has written the settings out again, the space before it goes with it.
+    Private Function WithoutMember(ByVal Text As String, ByVal KeyAt As Long, ByVal Z As Long) As String
+        Dim comma As Long = SkipSpace(Text, Z + 1)
+        Dim before As Long = KeyAt - 1
+        Do While before > 0
+            If Not IsSpace(Mid$(Text, before, 1)) Then Exit Do
+            before -= 1
+        Loop
+        If Mid$(Text, comma, 1) = "," Then Return Left$(Text, before) & Mid$(Text, comma + 1)
+        If before > 0 Then
+            If Mid$(Text, before, 1) = "," Then before -= 1
+        End If
+        Return Left$(Text, before) & Mid$(Text, Z + 1)
+    End Function
+
+    ' The string value of Key: KeyAt its quote's place (0: there is no such key), A and Z its quotes' places. False when
+    ' the key is not there or its value is no string.
+    Private Function FindValue(ByVal Text As String, ByVal Key As String, ByRef KeyAt As Long, ByRef A As Long, ByRef Z As Long) As Boolean
+        Dim quoted As String = """" & Key & """"
+        Dim p As Long = InStr(Text, quoted)
+        KeyAt = 0
+        Do While p > 0
+            Dim q As Long = SkipSpace(Text, p + Len(quoted))
+            If Mid$(Text, q, 1) = ":" Then
+                KeyAt = p
+                q = SkipSpace(Text, q + 1)
+                If Mid$(Text, q, 1) <> """" Then Return False
+                A = q
+                q += 1
+                Do While q <= Len(Text)
+                    Select Case Mid$(Text, q, 1)
+                        Case "\": q += 2
+                        Case """"
+                            Z = q
+                            Return True
+                        Case Else: q += 1
+                    End Select
+                Loop
+                Return False
+            End If
+            p = InStr(p + 1, Text, quoted)
+        Loop
+        Return False
+    End Function
+
+    Private Function ValueOf(ByVal Text As String, ByVal Key As String) As String
+        Dim keyAt As Long
+        Dim a As Long
+        Dim z As Long
+        If Not FindValue(Text, Key, keyAt, a, z) Then Return ""
+        Return Decoded(Mid$(Text, a, z - a + 1))
+    End Function
+
+    ' A JSON string's text; "" when it cannot be read.
+    Private Function Decoded(ByVal Raw As String) As String
+        Dim v As JsonValue
+        Dim why As String
+        If Not Json.TryParse(Raw, v, why) Then Return ""
+        Return v.StrValue
+    End Function
+
+    Private Function SkipSpace(ByVal Text As String, ByVal At As Long) As Long
+        Do While At <= Len(Text)
+            If Not IsSpace(Mid$(Text, At, 1)) Then Exit Do
+            At += 1
+        Loop
+        Return At
+    End Function
+
+    Private Function IsSpace(ByVal C As String) As Boolean
+        Return C = " " Or C = vbTab Or C = vbCr Or C = vbLf
+    End Function
+
+End Module

@@ -41,12 +41,14 @@ Module PageHook
     ' Under --automation (contract 63; plan/PLAN-compiler-model.md, "Where each part comes from", 2): in main.htm, the
     ' page's own state the compiler model reports, sent to the host (HostApp.AutomationView) each time it changes, from
     ' MutationObservers, never a timer:
-    '   {view: {services: {text, tooltip, state}, licence: {set, edition}, filters: {hints, infos}}}
+    '   {view: {services: {text, tooltip, state}, licence: {set, edition}, filters: {hints, infos}, restored}}
     '     services the badge #compilerStatus, its tooltip #compilerStatusOuter's title, state from its classes
     '              (servicesOK operational, servicesPARTIAL limited, neither unavailable); licence the page's licenceIsSet
     '              and, when set, the badge #compilerLicence's text (the edition); filters true unless the counter
     '              #statusHints or #statusInfos is statusUnselected, which resyncProblemsPanelOptions sets with the
-    '              panel's hide flags (before the first resync neither is set, and the panel shows every row)
+    '              panel's hide flags (before the first resync neither is set, and the panel shows every row); restored
+    '              true once the page has put back the project's saved state for the compiler it has, the filters
+    '              among it (its doneLoadingMetaState, wrapped), and while it has no compiler
     '   {addins: {pid, names, root}} once for each compiler, when its services first read operational: root request 32
     '     (root.getAddinsList) and the page's commonFolderRootPath
     ' The badges are in main.htm; the counters are made later by the page, so the document is watched until all four are
@@ -66,6 +68,8 @@ Module PageHook
         s = s & "  const send = (o) => { try { host().AutomationView(JSON.stringify(o)); } catch (e) {} };" & vbLf
         s = s & "  let last = '';" & vbLf
         s = s & "  let addinsPid = 0;" & vbLf
+        s = s & "  let restoredPid = 0;" & vbLf
+        s = s & "  const pidNow = () => (typeof root !== 'undefined' && root && root.compilerProcessId) || 0;" & vbLf
         s = s & "  const read = () => {" & vbLf
         s = s & "    const outer = el('compilerStatusOuter').classList;" & vbLf
         s = s & "    const state = outer.contains('servicesOK') ? 'operational' : outer.contains('servicesPARTIAL') ? 'limited' : 'unavailable';" & vbLf
@@ -74,6 +78,7 @@ Module PageHook
         s = s & "      services: { text: el('compilerStatus').innerText, tooltip: el('compilerStatusOuter').title, state }," & vbLf
         s = s & "      licence: { set, edition: set ? el('compilerLicence').innerText : null }," & vbLf
         s = s & "      filters: { hints: !el('statusHints').classList.contains('statusUnselected'), infos: !el('statusInfos').classList.contains('statusUnselected') }," & vbLf
+        s = s & "      restored: restoredPid === pidNow()," & vbLf
         s = s & "    };" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const note = () => {" & vbLf
@@ -95,6 +100,10 @@ Module PageHook
         s = s & "    for (const id of ['compilerStatusOuter', 'compilerLicenceOuter', 'statusHints', 'statusInfos']) {" & vbLf
         s = s & "      o.observe(el(id), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'class'] });" & vbLf
         s = s & "    }" & vbLf
+        s = s & "    const done = window.doneLoadingMetaState;" & vbLf
+        s = s & "    if (typeof done === 'function') window.doneLoadingMetaState = function () {" & vbLf
+        s = s & "      try { return done.apply(this, arguments); } finally { restoredPid = pidNow(); note(); }" & vbLf
+        s = s & "    };" & vbLf
         s = s & "    note();" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const all = () => ids.every((id) => el(id));" & vbLf

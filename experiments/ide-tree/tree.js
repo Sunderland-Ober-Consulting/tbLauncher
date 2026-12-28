@@ -8,6 +8,9 @@
 //             (fs CreateFileWithContent and Delete), then saves
 //   saveas    edits and saves as `edit` (' r1), types ' r2 after it, asks for Save As to `saveAs` (a path under --out;
 //             root SaveProjectAs, as the page sends it once its dialog is answered), and saves again
+//   build     `steps` in turn, the target set to `arch` first: ["save"]; ["build"] and ["clean"], the page's commands, to
+//             the build's end; ["set", key, value], a setting changed as Project Settings' Apply does it, to the
+//             compiler's word that it has it (push 235: no restart)
 // Then it returns: the exit code is the run's (0, or 9 when the tree was not written back). A step that cannot be
 // done throws (exit 1).
 const p = JSON.parse(await tb.readFile(tb.readDirs[0] + '/params.json', 'utf8'));
@@ -91,6 +94,37 @@ if (p.scenario === 'save') {
     }
   }, { timeout: 60000, interval: 250 });
   if (!seen) throw new Error(`${p.flag} did not come within 60 s`);
+} else if (p.scenario === 'build') {
+  const settled = async (since) => tb.ide.settled({ since, timeout: 45000 });
+  if ((await tb.ide.target()) !== p.arch) {
+    const since = tb.seq();
+    await tb.ide.setTarget(p.arch);
+    await settled(since);
+  }
+  for (const [what, key, value] of p.steps) {
+    const since = tb.seq();
+    if (what === 'save') {
+      await save();
+    } else if (what === 'set') {
+      await tb.evaluate(`new Promise((done) => {
+        const node = Object.values(fs.tree.rootFolder.entries)[0].entries['settings'];
+        fs.readFile(node, (code, data) => {
+          const s = JSON.parse(new TextDecoder().decode(data));
+          s[${JSON.stringify(key)}] = ${JSON.stringify(value)};
+          fileHandler_config.saveSettings(node, s);
+          done(true);
+        });
+      })`, { awaitPromise: true });
+      // applied with no restart: push 235
+      await tb.waitFor('ev', { since, timeout: 10000, test: (m) => /SettingsFileChangedHot/.test(m.text) });
+    } else {
+      if (!(await tb.poll(() => tb.evaluate('licenceIsSet && !lockUICount'), { timeout: 15000, interval: 100 }))) throw new Error('the page would not take a build');
+      await tb.ide.command(what === 'clean' ? 'tbBuild_Clean' : 'tbBuild_Start');
+      // push 236 comes at the end of a build, its [RunAfterBuild] procedure's run included; a clean has its reply alone
+      await tb.waitFor('ev', { since, timeout: 20000, test: (m) => (what === 'clean' ? /doBuild answered/ : /BuildCompleted/).test(m.text) });
+    }
+    await tb.log(`tree: ${what} done`);
+  }
 } else {
   throw new Error(`no scenario ${p.scenario}`);
 }

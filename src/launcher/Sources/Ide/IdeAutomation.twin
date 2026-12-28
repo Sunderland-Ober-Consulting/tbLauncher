@@ -216,6 +216,12 @@ Module IdeAutomation
         backend.PageView Line
     End Sub
 
+    ' The answer to a DevTools call of the page's (HostForm.PageCdp): console.execute waits for one.
+    Public Sub AutCdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+        backend.CdpResult Tag, ErrorCode, JsonText
+    End Sub
+
     ' The compiler link has ticked (RelayFeed, contract 63): it may have ended a round, which an action waits for.
     Public Sub AutLinkTicked()
         If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
@@ -625,6 +631,10 @@ Class IdeWebViewBackend
     Private licEdition As String
     Private showHints As Boolean = True
     Private showInfos As Boolean = True
+    Private stateRestored As Boolean     ' the page has put back the project's saved state, the filters among it
+    Private wantFilters As Boolean       ' filters asked for (wantHints, wantInfos), and not yet given to the page
+    Private wantHints As Boolean
+    Private wantInfos As Boolean
     Private addinNames As New Collection
     Private addinsFolder As String
 
@@ -696,6 +706,8 @@ Class IdeWebViewBackend
                     If live Then Server.Changed "problems.get"
                 End If
             End If
+            stateRestored = BoolOf(view, "restored")
+            GiveFilters
         End If
         Dim ad As IaValue = v.Member("addins")
         If Not ad Is Nothing Then
@@ -809,8 +821,10 @@ Class IdeWebViewBackend
     End Sub
 
     ' console.execute (Measured, fact 6): the text put in the console's input by Runtime.evaluate, and Enter pressed by
-    ' Input.dispatchKeyEvent, which the page takes where a KeyboardEvent dispatched from script does nothing; one
-    ' DevTools session runs them in order. The run is the hook's input line with the text, then the "time taken" line
+    ' Input.dispatchKeyEvent, which the page takes where a KeyboardEvent dispatched from script does nothing. The Enter
+    ' is sent once the text's evaluate has answered (ConsoleTextSet): input reaches the page by another way than a
+    ' script, and with the page busy an Enter sent straight after overtook the text and entered an empty line (up to
+    ' 71.0; lifecycle-check's consolebusy). The run is the hook's input line with the text, then the "time taken" line
     ' the page writes once the debugger channel's stopped_execution has come: op completes there. At the run's first
     ' pause (a runtime error, a breakpoint) op completes paused instead, and the run stays paused (RunPaused; SPEC.md
     ' 5.11 from protocol 1.3, the owner's pick, 2026-12-28). The page's "ERROR:
@@ -819,6 +833,8 @@ Class IdeWebViewBackend
     Private runOp As IaOperation
     Private runText As String
     Private runEchoed As Boolean
+    Private runSerial As Long            ' the run's number, in its evaluate's tag: an answer for an older run is not its
+    Private Const CONSOLE_TEXT_TAG As String = "aut-console-text "
 
     Private Sub IaConsoleModel_Execute(ByVal text As String, ByVal op As IaOperation)
         If Not runOp Is Nothing Then
@@ -839,7 +855,21 @@ Class IdeWebViewBackend
         runEchoed = False
         HostOpts.LogLine "automation: console.execute " & Fmt.JsonQuote(text)
         Dim js As String = "(() => { const i = debugConsoleEntry; i.focus(); i.value = " & Fmt.JsonQuote(text) & "; })()"
-        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & "}", "aut-console"
+        runSerial += 1
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & "}", CONSOLE_TEXT_TAG & CStr(runSerial)
+    End Sub
+
+    ' The answer to a DevTools call of the page's (AutCdpResult). For the open run's text: Enter, now that the input
+    ' has it.
+    Public Sub CdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If Tag <> CONSOLE_TEXT_TAG & CStr(runSerial) Or runOp Is Nothing Then Exit Sub
+        If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then
+            HostOpts.LogLine "automation: the console's input did not take the text: " & HostOpts.Brief(JsonText)
+            Dim op As IaOperation = runOp
+            Set runOp = Nothing
+            op.Fail IaWire.ErrRefused, "the page's console did not take the text"
+            Exit Sub
+        End If
         Dim key As String = """key"":""Enter"",""code"":""Enter"",""windowsVirtualKeyCode"":13,""nativeVirtualKeyCode"":13,""modifiers"":0"
         HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""rawKeyDown""," & key & "}", "aut-console"
         HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""keyUp""," & key & "}", "aut-console"
@@ -1078,10 +1108,22 @@ Class IdeWebViewBackend
     End Function
 
     ' The panel's own commands, each only where it changes something; the library answers once the page hook reports
-    ' the filters asked for and the ui condition has held 100 ms.
+    ' the filters asked for and the ui condition has held 100 ms. Before the page has restored the project's state they
+    ' wait for that, and the ui condition with them (IdleSince): the restore sets the filters to the saved ones, half a
+    ' second after the first compile, and up to 71.0 undid a request that had been answered (lifecycle-check's
+    ' filterslate).
     Private Sub IaCompilerModel_SetProblemFilters(ByVal hints As Boolean, ByVal infos As Boolean)
-        If hints <> showHints Then PageCommand IIf(hints, "tbProblems_TurnShowHintsOn", "tbProblems_TurnShowHintsOff")
-        If infos <> showInfos Then PageCommand IIf(infos, "tbProblems_TurnShowInfosOn", "tbProblems_TurnShowInfosOff")
+        wantFilters = True
+        wantHints = hints
+        wantInfos = infos
+        GiveFilters
+    End Sub
+
+    Private Sub GiveFilters()
+        If Not wantFilters Or Not stateRestored Then Exit Sub
+        wantFilters = False
+        If wantHints <> showHints Then PageCommand IIf(wantHints, "tbProblems_TurnShowHintsOn", "tbProblems_TurnShowHintsOff")
+        If wantInfos <> showInfos Then PageCommand IIf(wantInfos, "tbProblems_TurnShowInfosOn", "tbProblems_TurnShowInfosOff")
     End Sub
 
     ' starting before the first main compiler, down when the page ended the last one or it is not running, safeMode for a
@@ -1265,7 +1307,7 @@ Class IdeWebViewBackend
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
         Select Case condition
             Case "ui"
-                If uiMs < 0 Then Return IaSettle.iaHeldNot
+                If uiMs < 0 Or wantFilters Then Return IaSettle.iaHeldNot
                 Return uiMs
             Case "io"
                 If Len(HostOpts.Project) = 0 Then

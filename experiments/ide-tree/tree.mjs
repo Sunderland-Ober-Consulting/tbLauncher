@@ -21,6 +21,20 @@
 //              as the IDE made it (CRLF), Gen.twin gone, the work folder gone
 //   saveas     an edit saved, then a second edit saved after a Save As to <work>\saved-as.twinproj: exit 0, Helper.twin
 //              alone changed, with the first edit and not the second, the Save As's file written, the work folder gone
+// The build cases (contract 71, plan/PLAN-tree-build.md): a `beside` build is <work>\Build\ServeProbe_<arch>.exe, beside
+// the tree. Each but the last three also has: exit 0, the work folder gone.
+//   build      a build, and a save with nothing changed: the exe beside the tree, the tree byte for byte as it was
+//   nopath     the same with no project.buildPath in the tree's Settings
+//   fixed      the same with a project.buildPath that has no ${SourcePath}: the exe there, none beside the tree
+//   clean      a build, then a clean: no exe beside the tree
+//   setting    another setting changed as Project Settings does it, a save, a build: Settings alone changed, and in it
+//              that setting alone; the exe beside the tree
+//   nopathset  `setting` on a tree with no project.buildPath: the same, and no build path in Settings
+//   pathset    project.buildPath itself changed so: Settings has the new text, the exe is there
+//   package    a TWINPACK: the tree as it was, the package in the work folder, which is kept and named
+//   typed      project.buildPath changed to one with ${SourcePath}: Settings has it as typed, the exe in the work folder,
+//              which is kept and named
+//   noexport   no --export: the tree as it was, nothing beside it, the exe in the work folder
 // Exit 0 when the case held, 1 when it did not or could not be run.
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -89,6 +103,34 @@ if (kase === "outside") Object.assign(params, { outside: path.relative(work, at(
 const ADDED = "Sources/Added.twin";
 const ADDED_TEXT = "Module Added\r\n    Public Const Three As Long = 3\r\nEnd Module\r\n";
 if (kase === "adddel") Object.assign(params, { add: ADDED, addText: ADDED_TEXT, del: "Sources/Gen.twin" });
+const arch = /-64$/.test(unit) ? "win64" : "win32";
+const besideExe = path.join(work, "Build", `ServeProbe_${arch}.exe`);
+const workExe = path.join(treeWork, "Build", `ServeProbe_${arch}.exe`);
+const ownPath = path.join(work, "own", "mine.exe");
+const NEW_DESC = "changed in the IDE";
+const TYPED = "${SourcePath}\\Build\\typed.exe";
+const BUILDS = {
+  build: { steps: [["build"], ["save"]] },
+  nopath: { settings: (t) => t.replace(/^\t"project\.buildPath": .*\r?\n/m, ""), steps: [["build"], ["save"]] },
+  fixed: { settings: (t) => t.replace(/^(\t"project\.buildPath": ).*,(\r?)$/m, (m, a, z) => `${a}${JSON.stringify(ownPath)},${z}`), steps: [["build"], ["save"]] },
+  clean: { steps: [["build"], ["clean"]] },
+  setting: { steps: [["set", "project.description", NEW_DESC], ["save"], ["build"]] },
+  nopathset: { settings: (t) => t.replace(/^\t"project\.buildPath": .*\r?\n/m, ""), steps: [["set", "project.description", NEW_DESC], ["save"], ["build"]] },
+  pathset: { steps: [["set", "project.buildPath", ownPath], ["save"], ["build"]] },
+  package: { settings: (t) => t.replace('"Standard EXE"', '"Package TWINPACK"'), steps: [["build"], ["save"]] },
+  typed: { steps: [["set", "project.buildPath", TYPED], ["save"], ["build"]] },
+  noexport: { steps: [["build"], ["save"]] },
+};
+if (BUILDS[kase]) {
+  const { settings, steps } = BUILDS[kase];
+  if (settings) {
+    const was = readFileSync(at("Settings"), "utf8");
+    const now = settings(was);
+    if (now === was) die(`the case ${kase} did not change Settings`);
+    writeFileSync(at("Settings"), now);
+  }
+  Object.assign(params, { steps, arch });
+}
 const savedAs = path.join(work, "saved-as.twinproj");
 if (kase === "saveas") Object.assign(params, { saveAs: savedAs });
 if (kase === "leftover") {
@@ -123,7 +165,7 @@ function ideArgs(run, scenario) {
     readDir,
     args: [
       path.join(root, "experiments", "webview-ide", "run-tbide.mjs"), `${unit}-${run}`, "--tblaunch", exe, "--secs", "90", "--",
-      tree, "--ide", install.exe, "--export", "--script", path.join(here, "tree.js"), "--out", work, "--read", readDir,
+      tree, "--ide", install.exe, ...(kase === "noexport" ? [] : ["--export"]), "--script", path.join(here, "tree.js"), "--out", work, "--read", readDir,
     ],
   };
 }
@@ -143,7 +185,7 @@ function ide(run, scenario) {
   return result(run, (p.stdout || "") + (p.stderr || ""));
 }
 
-const scenario = { unchanged: "save", edit: "edit", lf: "edit", linked: "edit", include: "edit", outside: "outside", locked: "wait", leftover: "save", adddel: "adddel", saveas: "saveas" }[kase];
+const scenario = BUILDS[kase] ? "build" : { unchanged: "save", edit: "edit", lf: "edit", linked: "edit", include: "edit", outside: "outside", locked: "wait", leftover: "save", adddel: "adddel", saveas: "saveas" }[kase];
 if (!scenario) die(`no case ${kase}`);
 
 if (kase === "locked") {
@@ -223,6 +265,30 @@ if (kase === "locked") {
     check(existsSync(savedAs), "the Save As's file was written");
     check(/ tree: the page asked for Save As/.test(r.log), "the log says the page asked for Save As");
     check(!existsSync(treeWork), "the work folder is gone");
+  }
+  if (BUILDS[kase]) {
+    const setNow = JSON.parse(text("Settings"));
+    const setWas = JSON.parse(before.get("Settings").toString("utf8"));
+    check(r.exit === 0, `exit 0 (it gave ${r.exit})`);
+    if (["build", "nopath", "fixed", "clean", "package", "noexport"].includes(kase)) check(changed.length === 0, `the tree is as it was (changed: ${changed.join(", ") || "none"})`);
+    if (["setting", "nopathset", "pathset", "typed"].includes(kase)) {
+      const [, key, value] = BUILDS[kase].steps[0];
+      const diff = [...new Set([...Object.keys(setNow), ...Object.keys(setWas)])].filter((k) => JSON.stringify(setNow[k]) !== JSON.stringify(setWas[k]));
+      check(changed.join() === "Settings", `Settings alone changed (changed: ${changed.join(", ") || "none"})`);
+      check(diff.join() === key && setNow[key] === value, `in it ${key} alone, as set (changed: ${diff.join(", ") || "none"}; it is ${JSON.stringify(setNow[key])})`);
+    }
+    const beside = existsSync(path.join(work, "Build")) ? readdirSync(path.join(work, "Build")).join(", ") : "";
+    const kept = existsSync(path.join(treeWork, "Build")) ? readdirSync(path.join(treeWork, "Build")).join(", ") : "";
+    if (["build", "nopath", "setting", "nopathset"].includes(kase)) check(existsSync(besideExe), `the exe is beside the tree (there: ${beside || "nothing"}; in the work folder: ${kept || "nothing"})`);
+    else check(!beside, `nothing is beside the tree (there: ${beside || "nothing"})`);
+    if (["fixed", "pathset"].includes(kase)) check(existsSync(ownPath), "the exe is where the path says");
+    if (["package", "typed"].includes(kase)) {
+      check(!!kept, `the build is in the work folder (there: ${kept || "nothing"})`);
+      check(r.stderr.includes(treeWork) && /is kept for it/.test(r.stderr), "standard error names the folder kept");
+    } else if (kase === "noexport") {
+      check(existsSync(workExe), `the exe is in the work folder (there: ${kept || "nothing"})`);
+      check(!r.stderr.trim(), "standard error is empty");
+    } else check(!existsSync(treeWork), "the work folder is gone");
   }
   if (target) check(!readFileSync(target).equals(targetBefore) || kase !== "linked", "the target was written");
 }
