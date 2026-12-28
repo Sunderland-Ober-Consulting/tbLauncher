@@ -121,8 +121,11 @@ answers `{pid}` of the compiler it ended; with none running, `compilerDown`.
 
 1. `addinsRoot`: whether the compiler loads add-ins from `addins\<arch>` under the folder request 31 names, or from that
    folder itself. A unit added to `automation-facts` that lists the folder settles it.
-2. `compiler.crashed`'s `restarts`: SPEC.md does not say what it counts. The plan's reading (crashes in a row) is put to
-   the library's session; its answer decides, and may change SPEC.md's wording.
+2. `compiler.crashed`'s `restarts`: SPEC.md did not say what it counts. The plan's reading (crashes in a row) was put to
+   the library's session; **answered 2026-12-28** (the owner's word, SPEC.md 3.6, "Crashes and health", tbIDEAutomation
+   0.33.0): the crashes the IDE counts towards Safe Mode, this one included, by the IDE's own rule (on BETA 1064 crashes
+   within 60 s), taken from the page rather than computed. Quick crashes give the same 1, 2, 3; a crash more than 60 s
+   after the last gives 1, where tblaunch 63.0 to 65.0 give the next number. Following it is a contract change.
 3. File > Close Project and Open Project empty the panel; the store empties at the next main compiler's start, which a
    project change brings. Not measured: whether the rows go at the close itself. It matters for the project model.
 
