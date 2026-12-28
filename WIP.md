@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 67.0, contract 67**, installed in `out/launcher/` from `6939574` (2026-12-28; tagged `67.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261228-214709-92288-fd88`), with tbIDEAutomation 0.33.0 (`3f08894`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 68.0, contract 68**, installed in `out/launcher/` from `2636d58` (2026-12-28; tagged `68.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261228-221308-10480-c310`), with tbIDEAutomation 0.33.0 (`3f08894`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -111,13 +111,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261228-214709-92288-fd88`). `addinsRoot` for several folders is answered by tbIDEAutomation 0.34.0 (protocol
   1.2, on its origin, tag `0.34.0`, `7f47adb`): `compiler.get`'s `addinsRoots`, the backend's
   `IaCompilerModel.AddinsRoots() As Collection` in place of `AddinsRoot`. Moving the pin to it is the owner's word.
-- **Contract 68: a project folder's work folder in `--profile`, built and not installed** (plan/PLAN-tree-profile.md;
+- **Contract 68: a project folder's work folder in `--profile`, installed as 68.0** (plan/PLAN-tree-profile.md;
   CONTRACT.md 2.8, "With `--automation`" and "The tree's lock"; NOTES.md, "Contract 68"). Under `--automation`,
   `ide <folder>`'s work folder is `<profile>\tblaunch\trees\<key>`, and `ready`/`ide.get` name the folder given; every
   run on a folder holds the mutex `Local\tblaunch-tree-<key>`; the tree's work folders are removed without following a
   junction (67.0 used `FileSys.RemovePath`, which follows one). On `8c4ea11` `jobs/automation.job.json` passed 22 of 22
   (`20261228-215759-72328-f25b`) and `jobs/ide-tree.job.json` 15 of 15 (`20261228-220349-14384-0d78`); on the 68.0
-  sources the automation job again 22 of 22 (`20261228-220630-2812-7a07`). Not installed.
+  sources the automation job again 22 of 22 (`20261228-220630-2812-7a07`). Installed by `jobs/install.job.json`
+  (`20261228-221308-10480-c310`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and

@@ -4,7 +4,8 @@ A plan, written 2026-12-28. The owner asked for it the same day, on the library 
 from a run against 66.0), and **took it and its four decisions as recommended** (2026-12-28). It is a contract change
 (**contract 68**): what `ready` and `ide.get` name, and where a run under `--automation` writes. **Step 1 is built**
 (`8c4ea11`; "Built so far", below). **Step 2 lands contract 68** as tblaunch 68.0 (CONTRACT.md 2.8, "With
-`--automation`" and "The tree's lock"; CHANGELOG.md; NOTES.md, "Contract 68"). Not installed: `out/launcher/` is 67.0.
+`--automation`" and "The tree's lock"; CHANGELOG.md; NOTES.md, "Contract 68"), **installed** from `2636d58` and tagged
+`68.0` (`jobs/install.job.json`, `20261228-221308-10480-c310`).
 
 ## What is asked
 
