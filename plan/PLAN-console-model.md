@@ -166,11 +166,17 @@ library's default 30 s timeout. tblaunch parses the page's batches in about 0.01
 took 3.8 s. The check uses 20,000 lines (3.1 to 3.3 s) and stays within the library's own timeout. The cost is with the
 library's session.
 
+**Step 2: tbIDEAutomation pinned at 0.35.0 (`7e47799`).** `console.execute` answers at the run's first pause,
+protocol 1.3 (the owner's pick). The hook wraps DAPSocket's `event_stopped*` handlers, all but `stopped_execution`, so
+a pause reaches tblaunch in the page's order after the lines before it, and the op completes with `Paused` and
+`Reason`. Measured: `stopped_at_error`, reason `error`. The other handlers are mapped by name until they are measured.
+The hook logs the names it found. The whole `jobs/automation.job.json` passed 24 of 24 (`20261228-232935-57244-d1b1`):
+`Fails` answered paused, reason `error`, with `failing next`. Conformance had 130 tests, 48 passed, 82 skipped, none
+failed. The library's console cases ran against tblaunch for the first time, and its five that tblaunch can serve
+passed. `console.input`'s case skips (withheld), and so does the pause case, which needs `project.*`, `editor.*` and
+`debugger.*`.
+
 **Left:**
-- `console.execute` answering at the first pause (protocol 1.3, tbIDEAutomation 0.35.0, the owner's pick): `Paused` and
-  `Reason` set and the op completed at the debugger channel's `stopped_at_error` (reason `error`) or a breakpoint's
-  stop. That is the pin's move to 0.35.0, once it is tagged on origin. Until then a paused run holds `execute` (`busy`)
-  until it ends, and tblaunch cannot yet ask for a stop.
 - `console.input` (fact 8): the input's value, and the completion box's rows and selected index.
 - A run with "Debugger: Console Log Time Taken" off has no "time taken" line. The debugger channel's
   `stopped_execution` is the end that holds either way.
