@@ -81,6 +81,67 @@ fact names what the plan does with it.
    and whether the library's lines need the cap ConsoleStore has (`--max-output`). The busy-machine rule holds: the
    check waits on the last line, never on a quiet time.
 
+## Measured (BETA 1064, `jobs/console-facts.job.json`)
+
+Run twice on `88469b3`'s job file: `20261228-230256-93368-e25f`, then `20261228-230554-19936-574a` with the probe's
+own mistakes fixed (the key-press fallback, a "time taken" count that a clear upset, the close's clear lost past the
+log's cap, the completion list). Each run is 4 of 4, and win32 and win64 give the same facts once the times are masked.
+
+1. **One path for every entry.** `debugConsoleContent.addItem`, `updateItem` and `clear` exist on the instance, and
+   `debugConsoleOutput.contentDiv` is the same list. Every entry seen came through one of them, from
+   `debugOutputLine` or `debugOutputPartial`, and every clear through `clear`. Wrapping them on the instance once the
+   page is up sees everything after that point.
+2. **The classes.** The input echo is `debugConsoleEvaluateEnteredText`, an entry of its own. A program's print, and
+   `?1+1`'s result (`" 2 "`), are `debugConsoleOutputText`. The "time taken" line is `debugConsoleEvaluateResultText`,
+   written by the page's `debugOutputLine`. The map in fact 2 stands: `input`, `print`, and `ide` for the result line.
+3. **Appending.** `Debug.Print "a";` adds an entry, and each continuation is an `updateItem` of that index, ending at a
+   CR LF (`"abc"`, then `"d"` as a new entry). The text appended is the decoded text's growth.
+4. **Who cleared**, told by what the clear was called from, never by `isClosingProject` (false by then):
+   - `Debug.Cls` from `DAPSocket.event_clearDebugConsole` (`program`);
+   - the Clear command from `executeIdeCommand`, through the command's `internalAction` (`command`), as is an add-in's
+     `debugConsoleClear`;
+   - closing the project from `restartCompiler`, on the root socket's `onclose` (`projectClose`).
+   So the hook wraps `event_clearDebugConsole` on the socket's prototype and the global `restartCompiler`, and takes a
+   clear inside neither as `command`. After a `Debug.Cls` the page adds an empty entry of class `undefined` with a
+   stamp. Its open-entry test treats index 0 as false, so that entry is never filled and the next print starts a
+   new one. The page draws it as a row showing only the time. A line left open before a `Debug.Cls` loses what
+   follows it, up to its CR LF: the page `updateItem`s an index that is gone (`"last"` never shows).
+5. **The second clear at open is still in 1064.** About 2.5 s after the first settle, `list.clear` runs with nothing
+   held, from `setUseCachedItemHeights` < `resyncDebugPanelOptions` < `restoreProjectState` <
+   `loadProjectMetaStateFromFile`. It does not go through `clearDebugConsole`. The list's `useCachedItemHeights` was
+   `undefined` at the settle. Nothing had been printed yet in this fixture, so nothing was lost, but an add-in's lines
+   from its load would be.
+6. **console.execute.** A `KeyboardEvent` dispatched from script (keydown, keypress, keyup) does nothing: no echo, and
+   the input keeps its text. A real key press does (`tb.page.key('Enter')`, the protocol's `Input.dispatchKeyEvent`).
+   The run's end is the debugger channel's `stopped_execution`, with the "time taken" line just after it, for every
+   run here. A runtime error ends at `stopped_at_error`, paused, with no "time taken" line and no dialog.
+   `tbDebug_Stop` then gives `continued_at_error`, `stopped_execution`, and the "time taken" line. The setting
+   `debugger.consoleLogTimeTaken` was not found on a global of the page. Its default shows the line.
+7. **The timestamps.** `debugPanelOptions.showTimestamps` is true by default.
+   `tbDebugConsole_ToggleShowTimestamps` flips it and sets `--timestampsDisplay` to `none` or `inline-block`. Not
+   measured: whether the toggle writes the IDE's settings.
+8. **The input and its completion.** `debugConsoleEntry.value` is the text. Typing `Hel` opens no completion within
+   3 s, but Ctrl+Space does. The box is `debugConsoleEntryIntellisenseBox`, shown by `display: block`. Its list
+   `debugConsoleEntryIntellisenseList` gives `itemCount` (1, `Hello(...)`) and `currentWord`.
+   `debugConsoleEntryIntellisenseListItemSelectedIndex` is -1 with no row selected. Escape hides the box and keeps
+   the text.
+9. **A flood.** `Flood 200000`: 200,003 entries, every one an `addItem` (each print ends its line). From Enter to the
+   last line took 12 to 19 s, with the wrapping. So the hook sends batches, never one host call a line.
+
+What this changes in the design:
+- The hook is installed before `main.js`: `debugConsoleContent` becomes an accessor on `window`, as the documentation
+  repository's fix does, and its setter wraps the instance and sets `useCachedItemHeights` false. That one setter is
+  decision 4's fix and fact 1's hook together.
+- A clear's `by` is decided in the page, as fact 4 says. An `updateItem` of an index the list no longer holds is no
+  line.
+- `Execute` presses Enter through the WebView2's `CallDevToolsProtocolMethod` (`Input.dispatchKeyEvent`). The run
+  ends at the "time taken" line after `stopped_execution`. A pause at an error is not an end, by the stand-in's reading
+  (tbIDEAutomation's `test/standin/Sources/Debugger.twin`, `Finish`) until the owner decides the spec.
+- `Completion` reads the box's `display`, the list's rows through `onAsyncGetItemHTML(i)` for `i` below `itemCount`,
+  and the selected index.
+- Open: the empty entry after a `Debug.Cls` (a row with a time and no text) is a line, or is left out as the library's
+  session proposes.
+
 ## Decisions (the owner, 2026-12-28: each as recommended, 5 as (c))
 
 1. **The lines from the page** (recommended), as above. The other way, the relay's `output` and `clearDebugConsole`,

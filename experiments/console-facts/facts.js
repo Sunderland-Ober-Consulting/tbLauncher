@@ -42,7 +42,7 @@ const HOOK = `(() => {
     contentDivIsList: !!(debugConsoleOutput && debugConsoleOutput.contentDiv === list) };
   list.addItem = function (html) { const r = add.apply(this, arguments); push({ op: 'add', index: r, ...entry(html) }); return r; };
   if (typeof upd === 'function') list.updateItem = function (index, html) { push({ op: 'update', index, ...entry(html) }); return upd.apply(this, arguments); };
-  if (typeof clr === 'function') list.clear = function () { push({ op: 'listClear', held: list.dataNodes.length }); return clr.apply(this, arguments); };
+  if (typeof clr === 'function') list.clear = function () { push({ op: 'listClear', held: list.dataNodes.length, stack: via() ? undefined : String(new Error().stack).slice(0, 900) }); return clr.apply(this, arguments); };
   const wrapGlobal = (name, extra) => {
     const f = window[name];
     if (typeof f !== 'function') { cf.methods[name] = typeof f; return; }
@@ -74,12 +74,15 @@ const logSince = (n) => tb.evaluate(`window.__cf.log.slice(${n})`);
 const logLen = () => tb.evaluate('window.__cf.log.length');
 const evSince = (s) => tb.events(s).filter((m) => m.event === 'ev' && /debugger|clearDebugConsole|terminat|stopped|exited|output/i.test(m.text || '')).map((m) => m.text).slice(0, 200);
 const kindsSince = (s) => [...new Set(tb.events(s).map((m) => m.event))];
-const takenCount = () => tb.evaluate(`debugConsoleContent.dataNodes.filter((h) => window.__cf.entry(h).text.includes('time taken')).length`);
+// a "time taken" line added since log index n (the log, not the entries: a Debug.Cls empties them)
+const takenSince = (n) => tb.evaluate(`window.__cf.log.slice(${n}).some((e) => e.op === 'add' && e.text.includes('time taken'))`);
+const echoSince = (n) => tb.evaluate(`window.__cf.log.slice(${n}).some((e) => e.op === 'call' && e.cls === 'debugConsoleEvaluateEnteredText')`);
+const stopSince = (s) => (tb.events(s).find((m) => m.event === 'ev' && /debugger event (stopped_execution|stopped_at_error)/.test(m.text || '')) || {}).text || null;
 
 async function enter(text, how) {
   if (how === 'event') {
     await tb.evaluate(`(() => { const i = debugConsoleEntry; i.focus(); i.value = ${JSON.stringify(text)};
-      i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })); })()`);
+      for (const type of ['keydown', 'keypress', 'keyup']) i.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, charCode: type === 'keypress' ? 13 : 0, bubbles: true, cancelable: true })); })()`);
   } else {
     await tb.evaluate(`(() => { const i = debugConsoleEntry; i.focus(); i.value = ${JSON.stringify(text)}; })()`);
     await tb.page.key('Enter');
@@ -90,18 +93,20 @@ async function enter(text, how) {
 async function execute(text, how = 'key', limit = RUN_LIMIT, until = null) {
   const n0 = await count();
   const l0 = await logLen();
-  const taken0 = await takenCount();
   const s = tb.seq();
   const t = ms();
   await enter(text, how);
   let echoed = null;
+  let stopped = null;
   const done = await tb.poll(async () => {
-    if (echoed === null && (await logLen()) > l0) echoed = ms() - t;
-    if ((await takenCount()) > taken0) return 'timeTaken';
+    if (echoed === null && (await echoSince(l0))) echoed = ms() - t;
+    if (stopped === null && stopSince(s)) stopped = { ms: ms() - t, ev: stopSince(s) };
+    if (await takenSince(l0)) return 'timeTaken';
+    if (stopped && /stopped_at_error/.test(stopped.ev)) return 'stoppedAtError';
     if (until && (await tb.evaluate(`debugConsoleContent.dataNodes.some((h) => window.__cf.entry(h).text.includes(${JSON.stringify(until)}))`))) return 'until';
     return null;
   }, { timeout: limit, interval: 100 });
-  const r = { text, how, end: done || 'limit', ms: ms() - t, echoedMs: echoed, kinds: kindsSince(s), ev: evSince(s) };
+  const r = { text, how, end: done || 'limit', ms: ms() - t, echoedMs: echoed, stopped, inputAfter: await tb.evaluate('debugConsoleEntry.value'), kinds: kindsSince(s), ev: evSince(s) };
   if (!until) {
     await tb.page.frames(2);
     r.entries = await tb.evaluate(ENTRIES(0));
@@ -138,14 +143,22 @@ try {
   await tb.log(`facts: start ${JSON.stringify({ hook: results.start.hook, methods: results.start.methods, entries: results.start.entries.length })}`);
 
   results.execute = [];
-  const first = await execute('Hello', 'event', 5000);
-  results.execute.push(first);
-  if (first.echoedMs === null) results.execute.push(await execute('Hello', 'key'));
+  results.execute.push(await execute('Hello', 'event', 5000));
+  results.execute.push(await execute('Hello', 'key'));
   for (const line of ['Partial', 'ClsTwice', 'Padded', 'Markup', '?1+1', 'Fails']) {
     results.execute.push(await execute(line));
     await tb.ide.resetUi();
   }
   results.dialogsAfterFails = await tb.ide.dialogs();
+  // the run paused at the error: what the console shows as it is stopped
+  {
+    const l1 = await logLen();
+    const s = tb.seq();
+    await tb.ide.command('tbDebug_Stop');
+    await tb.poll(() => tb.events(s).some((m) => m.event === 'ev' && /debugger event (stopped_execution|terminated|exited)/.test(m.text || '')) || null, { timeout: RUN_LIMIT, interval: 100 });
+    await tb.page.frames(2);
+    results.afterStop = { log: await logSince(l1), ev: evSince(s) };
+  }
 
   let l0 = await logLen();
   const n0 = await count();
@@ -174,20 +187,31 @@ try {
       rows: l && Array.isArray(l.dataNodes) ? l.dataNodes.slice(0, 12).map((h) => window.__cf.entry(h).text) : null,
       selected: typeof debugConsoleEntryIntellisenseListItemSelectedIndex === 'undefined' ? null : debugConsoleEntryIntellisenseListItemSelectedIndex };
   })()`;
+  const boxEl = `(() => { const b = debugConsoleEntryIntellisenseBox; const l = debugConsoleEntryIntellisenseList;
+    return { cls: b.className, style: b.getAttribute('style'), connected: b.isConnected, display: getComputedStyle(b).display, visibility: getComputedStyle(b).visibility,
+      itemCount: l ? l.itemCount : null, word: l ? l.currentWord : null,
+      rowsShown: l && l.rowsContainer ? [...l.rowsContainer.children].slice(0, 12).map((c) => c.textContent) : null,
+      selected: debugConsoleEntryIntellisenseListItemSelectedIndex }; })()`;
   const shown = await tb.poll(async () => { const b = await tb.evaluate(box); return b.shown ? b : null; }, { timeout: 3000, interval: 100 });
-  results.input = { shown: !!shown, state: shown || (await tb.evaluate(box)) };
+  results.input = { shown: !!shown, state: shown || (await tb.evaluate(box)), el: await tb.evaluate(boxEl) };
+  if (!shown) {
+    await tb.page.key('Space', { ctrl: true });
+    const again = await tb.poll(async () => { const b = await tb.evaluate(box); return b.shown ? b : null; }, { timeout: 3000, interval: 100 });
+    results.input.ctrlSpace = { shown: !!again, el: await tb.evaluate(boxEl) };
+  }
   await tb.page.key('Escape');
   await tb.page.frames(2);
   results.input.afterEscape = await tb.evaluate(box);
   await tb.evaluate(`(() => { debugConsoleEntry.value = ''; })()`);
 
   results.flood = await execute(`Flood ${p.flood}`, 'key', LIMIT, 'flood done');
+  results.dropped = await tb.evaluate('window.__cf.dropped || 0');
 
-  l0 = await logLen();
+  await tb.evaluate('window.__cf.log = []; window.__cf.dropped = 0;');
+  l0 = 0;
   await tb.ide.closeProject({ timeout: LIMIT });
   await tb.page.frames(2);
   results.close = { log: await logSince(l0), after: await count() };
-  results.dropped = await tb.evaluate('window.__cf.dropped || 0');
 } catch (e) {
   failed = e.message;
 }

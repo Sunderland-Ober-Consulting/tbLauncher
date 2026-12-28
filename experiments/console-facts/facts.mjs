@@ -76,25 +76,35 @@ if (r.start) {
   console.log(`fact: setting debugger.consoleLogTimeTaken: ${q(r.start.timeTakenSetting)}; globals ${q(r.start.settingGlobals)}`);
 }
 for (const x of r.execute || []) {
-  console.log(`fact: execute ${q(x.text)} by ${x.how}: ${x.end} after ${x.ms} ms, first change at ${x.echoedMs} ms; relay kinds ${q(x.kinds)}`);
+  console.log(`fact: execute ${q(x.text)} by ${x.how}: ${x.end} after ${x.ms} ms, echoed at ${x.echoedMs} ms, ` +
+    `${x.stopped ? `${x.stopped.ev.replace(/^.*debugger event /, "")} at ${x.stopped.ms} ms` : "no stop"}; input after ${q(x.inputAfter)}; relay kinds ${q(x.kinds)}`);
   for (const l of x.log || []) console.log(`  ${logLine(l)}`);
   console.log(`  entries now:`);
   for (const y of (x.entries || []).slice(x.entriesBefore ? Math.max(0, x.entriesBefore - 1) : 0)) console.log(`    ${e(y)}`);
   for (const v of x.ev || []) console.log(`  ev ${v.slice(0, 200)}`);
 }
 if (r.dialogsAfterFails) console.log(`fact: dialogs after Fails: ${q(r.dialogsAfterFails.map((d) => d.title + ": " + d.text.slice(0, 120)))}`);
+if (r.afterStop) {
+  console.log(`fact: tbDebug_Stop after Fails:`);
+  for (const l of r.afterStop.log) console.log(`  ${logLine(l)}`);
+  for (const v of r.afterStop.ev) console.log(`  ev ${v.slice(0, 200)}`);
+}
 if (r.clear) {
   console.log(`fact: clear command: ${r.clear.held} entries, then ${r.clear.after}`);
   for (const l of r.clear.log) console.log(`  ${logLine(l)}${l.stack ? " stack " + stackNames(l.stack) : ""}`);
 }
 if (r.stamps) console.log(`fact: stamps: ${q(r.stamps)}`);
-if (r.input) console.log(`fact: input: completion shown ${r.input.shown}; ${q(r.input.state)}; after Escape ${q(r.input.afterEscape)}`);
+if (r.input) {
+  console.log(`fact: input: completion shown ${r.input.shown}; value ${q(r.input.state.value)}; box ${q(r.input.el)}`);
+  if (r.input.ctrlSpace) console.log(`fact: input after Ctrl+Space: shown ${r.input.ctrlSpace.shown}; box ${q(r.input.ctrlSpace.el)}`);
+  console.log(`fact: input after Escape: value ${q(r.input.afterEscape.value)}, shown ${r.input.afterEscape.shown}`);
+}
 if (r.flood) console.log(`fact: flood: ${r.flood.end} after ${r.flood.ms} ms; ${r.flood.entryCount} entries; calls ${q(r.flood.logCalls)}; last ${q(r.flood.lastEntries)}`);
 if (r.close) {
   console.log(`fact: close: ${r.close.after} entries after`);
   for (const l of r.close.log) console.log(`  ${logLine(l)}${l.stack ? " stack " + stackNames(l.stack) : ""}`);
 }
-for (const x of r.execute || []) for (const l of x.log || []) if (l.stack) console.log(`fact: clear in ${q(x.text)}: stack ${stackNames(l.stack)}`);
+for (const x of r.execute || []) for (const l of x.log || []) if (l.stack) console.log(`fact: ${l.op}${l.fn ? " " + l.fn : ""} in ${q(x.text)} by ${x.how}: stack ${stackNames(l.stack)}`);
 if (r.dropped) console.log(`fact: ${r.dropped} log entries dropped past 400000`);
 if (r.failed) die(`the script failed: ${r.failed}`);
 console.log(`facts: written to ${path.join(work, "facts.json")}`);
