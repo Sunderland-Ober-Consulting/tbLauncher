@@ -168,4 +168,139 @@ Module PageHook
         Return s
     End Function
 
+    ' Under --automation (the console model; plan/PLAN-console-model.md, "Measured" on BETA 1064): in main.htm, the DEBUG
+    ' CONSOLE's lines and clears as the page shows them, sent to the host (HostApp.AutomationView) in batches,
+    ' {console: [op, ...]}, at most every 100 ms and at once at 5000 ops:
+    '   {a: [kind, time, text]}  an entry added: its kind from its class, the time its stamp shows, its text decoded as
+    '                            the page's own Copy All decodes it (on a detached node, so white space is kept)
+    '   {u: text}                text appended to the last entry (Debug.Print x;), the decoded text's growth
+    '   {c: by}                  the console cleared: program (inside DAPSocket.event_clearDebugConsole), projectClose
+    '                            (inside restartCompiler, as a project closes), command (any other: the Clear command,
+    '                            an add-in's debugConsoleClear), told by the clear's stack, since isClosingProject is
+    '                            false by then
+    '   {t: on}                  the console shows its times, or not (debugPanelOptions.showTimestamps), after each
+    '                            resyncDebugPanelOptions
+    ' debugConsoleContent becomes an accessor on window before main.js runs (its `var` keeps it, and its `=` is the
+    ' setter), as the docs repo's console-cleared-at-open fix makes it (scripts/lib/tb-defaults.mjs, pageHook). The
+    ' setter sets the list's useCachedItemHeights false, which is that fix: BETA 1042 to 1064 empty the console again from
+    ' restoreProjectState, erasing what an add-in printed as it loaded (Measured, fact 5). It wraps the list's addItem,
+    ' updateItem and clear on the instance, the one path of every entry (fact 1), and the global
+    ' resyncDebugPanelOptions, which main.js has declared by then. Left out: an update of an entry the list no longer
+    ' holds (a line left open before a Debug.Cls, whose text the page loses, fact 4). The empty entry a Debug.Cls leaves
+    ' at index 0, which the page draws as a row with its time and never fills, is a line of kind other with no text
+    ' (tbIDEAutomation's session, on the owner's word, 2026-12-28).
+    Public Function ConsoleHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const host = () => window.hostAppObject || null;" & vbLf
+        s = s & "  let queue = [];" & vbLf
+        s = s & "  let due = false;" & vbLf
+        s = s & "  const flush = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    if (!queue.length) return;" & vbLf
+        ' before the page has its proxy, the batch waits for the next turn
+        s = s & "    if (!host()) { later(); return; }" & vbLf
+        s = s & "    const batch = queue;" & vbLf
+        s = s & "    queue = [];" & vbLf
+        s = s & "    try { host().AutomationView(JSON.stringify({ console: batch })); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; setTimeout(flush, 100); } };" & vbLf
+        s = s & "  const push = (op) => { queue.push(op); if (queue.length >= 5000) flush(); else later(); };" & vbLf
+        ' text with no markup and no reference is its own text, past the entry's closing tag; only the rest is parsed (a
+        ' flood's lines are the first kind, and a DOM parse a line cost the page seconds a hundred thousand lines)
+        s = s & "  const decode = (html) => {" & vbLf
+        s = s & "    const h = html.endsWith('</span>') ? html.slice(0, -7) : html;" & vbLf
+        s = s & "    if (!/[&<]/.test(h)) return h;" & vbLf
+        s = s & "    const d = document.createElement('div');" & vbLf
+        s = s & "    d.innerHTML = html;" & vbLf
+        s = s & "    return d.textContent;" & vbLf
+        s = s & "  };" & vbLf
+        ' an entry is <span class=CLS><span class=ts data-ts=..>TIME</span>TEXT</span>
+        s = s & "  const parts = (html) => {" & vbLf
+        s = s & "    const t = String(html);" & vbLf
+        s = s & "    const m = /^<span class='([^']*)'>/.exec(t);" & vbLf
+        s = s & "    const ts = /<span class='ts'[^>]*>([^<]*)<\/span>/.exec(t);" & vbLf
+        s = s & "    const i = t.indexOf('</span>');" & vbLf
+        s = s & "    return { cls: m ? m[1] : '', time: ts ? ts[1] : '', body: i < 0 ? t : t.substr(i + 7) };" & vbLf
+        s = s & "  };" & vbLf
+        ' the kinds (Measured, fact 2): the page's markup in a program output's text is the link line (a printed '<' is
+        ' escaped); a class the map does not know is other
+        s = s & "  const kind = (cls, body) => {" & vbLf
+        s = s & "    if (cls === 'debugConsoleEvaluateEnteredText') return 'input';" & vbLf
+        s = s & "    if (cls === 'debugConsoleOutputText') return /<[a-z]/i.test(body) ? 'link' : 'print';" & vbLf
+        s = s & "    if (/ALERT|ErrorText|criticalError/.test(cls)) return 'error';" & vbLf
+        s = s & "    if (/^(debugConsoleEvaluateResultText|debugConsoleEvaluateExecutingText|debugConsoleCompilerInfoText|undefined|general|)$/.test(cls) || /YELLOW|GREEN/.test(cls)) return 'ide';" & vbLf
+        s = s & "    return 'other';" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let openIndex = -1;" & vbLf
+        s = s & "  let openText = '';" & vbLf
+        s = s & "  const wrapList = (list) => {" & vbLf
+        s = s & "    const add = list.addItem, upd = list.updateItem, clr = list.clear;" & vbLf
+        s = s & "    if (typeof add === 'function') list.addItem = function (html) {" & vbLf
+        s = s & "      const r = add.apply(this, arguments);" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        const p = parts(html);" & vbLf
+        s = s & "        const text = decode(p.body);" & vbLf
+        ' the empty entry a Debug.Cls leaves (debugOutputPartial("") with no class): a row the page draws with its time
+        ' and no text, which it never fills (its open-entry test takes index 0 as none), so a line of kind other
+        s = s & "        if (p.cls === 'undefined' && text === '') { openIndex = -1; push({ a: ['other', p.time, ''] }); return r; }" & vbLf
+        s = s & "        openIndex = r;" & vbLf
+        s = s & "        openText = text;" & vbLf
+        s = s & "        push({ a: [kind(p.cls, p.body), p.time, text] });" & vbLf
+        s = s & "      } catch (e) {}" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    if (typeof upd === 'function') list.updateItem = function (index, html) {" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        if (index === openIndex && index === list.dataNodes.length - 1) {" & vbLf
+        s = s & "          const text = decode(parts(html).body);" & vbLf
+        s = s & "          if (text.length > openText.length && text.startsWith(openText)) push({ u: text.slice(openText.length) });" & vbLf
+        s = s & "          openText = text;" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "      } catch (e) {}" & vbLf
+        s = s & "      return upd.apply(this, arguments);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    if (typeof clr === 'function') list.clear = function () {" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        const st = String(new Error().stack);" & vbLf
+        s = s & "        push({ c: /event_clearDebugConsole/.test(st) ? 'program' : /restartCompiler/.test(st) ? 'projectClose' : 'command' });" & vbLf
+        s = s & "      } catch (e) {}" & vbLf
+        s = s & "      openIndex = -1;" & vbLf
+        s = s & "      return clr.apply(this, arguments);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let shown = null;" & vbLf
+        s = s & "  let resyncWrapped = false;" & vbLf
+        s = s & "  const wrapResync = () => {" & vbLf
+        s = s & "    const f = window.resyncDebugPanelOptions;" & vbLf
+        s = s & "    if (resyncWrapped || typeof f !== 'function') return;" & vbLf
+        s = s & "    resyncWrapped = true;" & vbLf
+        s = s & "    window.resyncDebugPanelOptions = function () {" & vbLf
+        s = s & "      const r = f.apply(this, arguments);" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        const on = typeof debugPanelOptions !== 'undefined' && !!debugPanelOptions && !!debugPanelOptions.showTimestamps;" & vbLf
+        s = s & "        if (on !== shown) { shown = on; push({ t: on }); }" & vbLf
+        s = s & "      } catch (e) {}" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let list;" & vbLf
+        s = s & "  Object.defineProperty(window, 'debugConsoleContent', {" & vbLf
+        s = s & "    configurable: true," & vbLf
+        s = s & "    enumerable: true," & vbLf
+        s = s & "    get: () => list," & vbLf
+        s = s & "    set: (v) => {" & vbLf
+        s = s & "      if (v && typeof v === 'object' && v !== list) {" & vbLf
+        s = s & "        if (v.useCachedItemHeights === undefined) v.useCachedItemHeights = false;" & vbLf
+        s = s & "        wrapList(v);" & vbLf
+        s = s & "        wrapResync();" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      list = v;" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
 End Module

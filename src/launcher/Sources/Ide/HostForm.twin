@@ -166,6 +166,9 @@ Class HostForm
         WebView.AddScriptToExecuteOnDocumentCreated FileDrop.HookSource()
         ' --automation (contract 63): the badges, the filters and the add-ins the compiler model reports (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.AutomationHookSource()
+        ' --automation (the console model): the DEBUG CONSOLE's lines and clears, and BETA 1042's second clear at open
+        ' undone (PageHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConsoleHookSource()
         ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
         If IdeAddins.Active() Then
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())

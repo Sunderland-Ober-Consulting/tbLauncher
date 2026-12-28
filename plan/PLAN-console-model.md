@@ -142,6 +142,41 @@ What this changes in the design:
 - Open: the empty entry after a `Debug.Cls` (a row with a time and no text) is a line, or is left out as the library's
   session proposes.
 
+## Built so far
+
+**Step 1: the lines, the clears, `console.clear`, `console.setTimestamps` and `console.execute`.** The whole
+`jobs/automation.job.json` passed 24 of 24 (`20261228-232131-75544-3097`), conformance as on 69.0 (129 tests, 43
+passed, 86 skipped, none failed: at the 0.34.0 pin the suite's console cases still gate on `project.*`).
+`execute` came into this step because no line can be made over the pipe without it: the page writes nothing at open.
+`console.input` is withheld (`IaWithheld`).
+- `PageHook.ConsoleHookSource`, added under `--automation`: `debugConsoleContent` as an accessor before `main.js`,
+  whose setter applies BETA 1042's fix and wraps the list. Batches go out at most every 100 ms, or at once at 5000 ops. A
+  line with no `&` or `<` is taken as it is, without a DOM parse.
+- `IdeWebViewBackend` implements `IaConsoleModel`. Its `ConsoleOps` feed `IaServer.Console`. `Execute` presses Enter
+  through `HostForm.PageCdp` and completes at the "time taken" line after its own echo. The page's "ERROR: DEBUGGER IS
+  NOT CONNECTED." fails it `compilerDown`.
+- The empty row a `Debug.Cls` leaves is a line of kind `other`, text `""` (tbIDEAutomation's session, on the owner's
+  word, 2026-12-28). A `Debug.Cls` while a line is open leaves no row: the page updates the entry it erased.
+- `lifecycle-check.mjs`'s `console` case, units `console` and `console-64` in `jobs/automation.job.json`: every check
+  passed on both arches (`20261228-232045-77676-5719`).
+
+**A flood's cost is the library's.** `Flood 200000` took 35.9 s end to end (`20261228-231919-82036-aa6e`), past the
+library's default 30 s timeout. tblaunch parses the page's batches in about 0.01 ms a line. `IaConsole.AddLine`, with a
+`console.*` subscriber, takes about 0.1 ms a line (5000 in 531 ms, steady), and building the answer for 200,000 lines
+took 3.8 s. The check uses 20,000 lines (3.1 to 3.3 s) and stays within the library's own timeout. The cost is with the
+library's session.
+
+**Left:**
+- `console.execute` answering at the first pause (protocol 1.3, tbIDEAutomation 0.35.0, the owner's pick): `Paused` and
+  `Reason` set and the op completed at the debugger channel's `stopped_at_error` (reason `error`) or a breakpoint's
+  stop. That is the pin's move to 0.35.0, once it is tagged on origin. Until then a paused run holds `execute` (`busy`)
+  until it ends, and tblaunch cannot yet ask for a stop.
+- `console.input` (fact 8): the input's value, and the completion box's rows and selected index.
+- A run with "Debugger: Console Log Time Taken" off has no "time taken" line. The debugger channel's
+  `stopped_execution` is the end that holds either way.
+- The contract's text, the version, and the library's conformance cases (with its suite's gate change, on its
+  origin).
+
 ## Decisions (the owner, 2026-12-28: each as recommended, 5 as (c))
 
 1. **The lines from the page** (recommended), as above. The other way, the relay's `output` and `clearDebugConsole`,

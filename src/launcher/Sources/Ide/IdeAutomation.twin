@@ -546,6 +546,7 @@ End Module
 Class IdeWebViewBackend
     Implements IaIdeBackend
     Implements IaCompilerModel
+    Implements IaConsoleModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -633,6 +634,7 @@ Class IdeWebViewBackend
     Friend Sub PageView(ByVal Line As String)
         Dim v As IaValue
         Dim problem As String
+        Dim t0 As Double = CDbl(GetTickCount64())
         If Not IaJson.TryParse(Line, v, problem) Then
             HostOpts.LogLine "automation: the page hook's line did not parse (" & problem & ")"
             Exit Sub
@@ -640,6 +642,15 @@ Class IdeWebViewBackend
         If v.Kind <> iaObject Then Exit Sub
         Dim live As Boolean = Not Server Is Nothing
         If live Then live = Not Server.Ended
+        Dim con As IaValue = v.Member("console")
+        If Not con Is Nothing Then
+            Dim t1 As Double = CDbl(GetTickCount64())
+            ConsoleOps con, live
+            Dim t2 As Double = CDbl(GetTickCount64())
+            ' a batch that holds the loop long is logged, the parse and the lines apart
+            If t2 - t0 >= 50 Then HostOpts.LogLine "automation: console batch of " & CStr(con.Count) & " op(s): parsed in " & CStr(t1 - t0) & " ms, taken in " & CStr(t2 - t1) & " ms"
+            Exit Sub
+        End If
         Dim view As IaValue = v.Member("view")
         If Not view Is Nothing Then
             Dim s As IaValue = view.Member("services")
@@ -718,10 +729,156 @@ Class IdeWebViewBackend
         Return m.BoolValue
     End Function
 
-    ' Nothing of the compiler model is withheld from step 3 on; the library's other domains are not implemented, so not
-    ' served either way.
+    ' ---- the console model (plan/PLAN-console-model.md) -------------------------------------------
+    ' The library keeps the lines and serves console.lines, console.wait and the events; the page hook
+    ' (PageHook.ConsoleHookSource) reports each entry, append and clear as the page shows it, and whether the console
+    ' shows its times. console.clear and console.setTimestamps are the page's own commands; console.execute and
+    ' console.input are withheld until they are built.
+
+    Private tsShown As Boolean = True      ' the page's default (debugPanelOptions.showTimestamps)
+
+    ' The hook's batch: {a: [kind, time, text]}, {u: text}, {c: by}, {t: on}, in the page's order.
+    Private Sub ConsoleOps(ByVal ops As IaValue, ByVal live As Boolean)
+        If ops.Kind <> iaArray Then Exit Sub
+        Dim con As IaConsole
+        If live Then Set con = Server.Console
+        Dim i As Long
+        For i = 0 To ops.Count - 1
+            Dim op As IaValue = ops.ItemAt(i)
+            If op.Kind = iaObject Then
+                Dim m As IaValue = op.Member("a")
+                If Not m Is Nothing Then
+                    If Not con Is Nothing And m.Kind = iaArray Then
+                        If m.Count = 3 Then con.AddLine ItemStr(m, 0, "other"), ItemStr(m, 2, ""), ItemStr(m, 1, "")
+                    End If
+                    If m.Kind = iaArray Then
+                        If m.Count = 3 Then RunLine ItemStr(m, 0, "other"), ItemStr(m, 2, "")
+                    End If
+                Else
+                    Set m = op.Member("u")
+                    If Not m Is Nothing Then
+                        If Not con Is Nothing And m.Kind = iaString Then con.Append m.StrValue
+                    Else
+                        Set m = op.Member("c")
+                        If Not m Is Nothing Then
+                            Dim clearBy As String = "command"
+                            If m.Kind = iaString Then
+                                Select Case m.StrValue
+                                    Case "program", "projectClose"
+                                        clearBy = m.StrValue
+                                End Select
+                            End If
+                            If Not con Is Nothing Then con.Clear clearBy
+                        Else
+                            Set m = op.Member("t")
+                            If Not m Is Nothing Then
+                                If m.Kind = iaBool Then tsShown = m.BoolValue
+                            End If
+                        End If
+                    End If
+                End If
+            End If
+        Next
+    End Sub
+
+    ' Item I of a hook's array as a string, or Fallback; a kind the library does not take is other.
+    Private Function ItemStr(ByVal a As IaValue, ByVal I As Long, ByVal Fallback As String) As String
+        Dim x As IaValue = a.ItemAt(I)
+        If x Is Nothing Then Return Fallback
+        If x.Kind <> iaString Then Return Fallback
+        If I = 0 Then
+            Select Case x.StrValue
+                Case "print", "ide", "error", "link", "input", "other"
+                Case Else
+                    Return "other"
+            End Select
+        End If
+        Return x.StrValue
+    End Function
+
+    Private Sub IaConsoleModel_ClearConsole()
+        PageCommand "tbDebugConsole_Clear"
+    End Sub
+
+    ' console.execute (Measured, fact 6): the text put in the console's input by Runtime.evaluate, and Enter pressed by
+    ' Input.dispatchKeyEvent, which the page takes where a KeyboardEvent dispatched from script does nothing; one
+    ' DevTools session runs them in order. The run is the hook's input line with the text, then the "time taken" line
+    ' the page writes once the debugger channel's stopped_execution has come: op completes there. A run paused at an
+    ' error stays open until it ends (tbDebug_Stop, or the error panel's buttons), by the stand-in's reading
+    ' (tbIDEAutomation's test/standin/Sources/Debugger.twin, Finish) until SPEC.md settles it. The page's "ERROR:
+    ' DEBUGGER IS NOT CONNECTED." fails it compilerDown. One run at a time: the library answers a second busy while the
+    ' first is open, its request's timeout passed or not (a run paused at an error holds it until it is stopped).
+    Private runOp As IaOperation
+    Private runText As String
+    Private runEchoed As Boolean
+
+    Private Sub IaConsoleModel_Execute(ByVal text As String, ByVal op As IaOperation)
+        If Not runOp Is Nothing Then
+            op.Fail IaWire.ErrRefused, "a console.execute is still running"
+            Exit Sub
+        End If
+        Dim link As IaCompilerLink = RelayFeed.FeedLink()
+        Dim state As String = "down"
+        If Not link Is Nothing Then state = CompilerState(link)
+        If state = "down" Or state = "safeMode" Or state = "starting" Or HostState.MainCompilerPid() = 0 Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IaJson.NewString(state)
+            op.Fail IaWire.ErrCompilerDown, "the compiler is " & state, d
+            Exit Sub
+        End If
+        Set runOp = op
+        runText = text
+        runEchoed = False
+        HostOpts.LogLine "automation: console.execute " & Fmt.JsonQuote(text)
+        Dim js As String = "(() => { const i = debugConsoleEntry; i.focus(); i.value = " & Fmt.JsonQuote(text) & "; })()"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & "}", "aut-console"
+        Dim key As String = """key"":""Enter"",""code"":""Enter"",""windowsVirtualKeyCode"":13,""nativeVirtualKeyCode"":13,""modifiers"":0"
+        HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""rawKeyDown""," & key & "}", "aut-console"
+        HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""keyUp""," & key & "}", "aut-console"
+    End Sub
+
+    ' A line the hook reported, for the run that is open.
+    Private Sub RunLine(ByVal kind As String, ByVal text As String)
+        If runOp Is Nothing Then Exit Sub
+        If Not runEchoed Then
+            If kind = "input" And text = runText Then runEchoed = True
+            If kind = "error" And text = "ERROR: DEBUGGER IS NOT CONNECTED." Then
+                Dim op As IaOperation = runOp
+                Set runOp = Nothing
+                op.Fail IaWire.ErrCompilerDown, "the page says its debugger is not connected"
+            End If
+            Exit Sub
+        End If
+        If kind = "ide" And text Like "(time taken: *s)" Then
+            Dim done As IaOperation = runOp
+            Set runOp = Nothing
+            done.Complete
+        End If
+    End Sub
+
+    Private Function IaConsoleModel_ShowsTimestamps() As Boolean
+        Return tsShown
+    End Function
+
+    Private Sub IaConsoleModel_SetTimestamps(ByVal turnOn As Boolean)
+        If turnOn <> tsShown Then PageCommand "tbDebugConsole_ToggleShowTimestamps"
+    End Sub
+
+    ' withheld (IaWithheld_Withheld)
+    Private Function IaConsoleModel_InputText() As String
+        Return ""
+    End Function
+
+    Private Function IaConsoleModel_Completion(ByRef rows As Collection, ByRef selected As Long) As Boolean
+        Return False
+    End Function
+
+    ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step. The
+    ' library's other domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
-        Return Nothing
+        Dim a As IaValue = IaJson.NewArray()
+        a.AddItem IaJson.NewString("console.input")
+        Return a
     End Function
 
     ' ---- the actions (plan/PLAN-compiler-model.md, "Where each part comes from", 3) ---------------
