@@ -73,6 +73,13 @@
 //              licence and unlocked against the page's own lockUICount and licenceIsSet: after the open, with a dialog, a
 //              menu and a progress box that replaces itself, the licence flag cleared and set, two restarts, an LLVM
 //              build's "Compiling...", and a box opened over it, which leaves the page locked (the page's own fault)
+//   build-plain, build-errors, build-llvm, build-rab, build-rab-ends (the build model, plan/PLAN-build-model.md step 3)
+//              projects/build-facts and its variants, an IDE for each: build.start's answer and events, build.get, the
+//              log against console.lines, the output on disk, the refusals of build.start, a build the page starts, a
+//              clean, a failure, an exe held open, LLVM's refusals, a [RunAfterBuild] procedure's end of the build, the
+//              compiler killed; and `tblaunch build`'s verdict on the same project
+//   runs, build-rab-stops (step 4) run.started and run.ended: F5, F6, one run through a break and a continue, a stop, the
+//              compiler killed, none for console.execute; and a [RunAfterBuild] procedure that pauses, stopped
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -81,7 +88,7 @@
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
 // event to wait on (tools/tb-control.mjs does the same).
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -95,6 +102,12 @@ if (!given || !wanted.length || !process.env.LR_AUT_OUT || !process.env.TB_BETA)
   process.exit(2);
 }
 const exe = path.resolve(given);
+// every IDE and build is the install of TB_BETA: with none named, tblaunch takes the newest on the Desktop
+const INSTALL = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
+if (!INSTALL) {
+  console.error(`lifecycle-check: no install of BETA ${process.env.TB_BETA} on the Desktop`);
+  process.exit(2);
+}
 const OUT = path.resolve(process.env.LR_AUT_OUT);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pipeName = () => `tblaunch-aut-${process.pid}-${randomBytes(6).toString("hex")}`;
@@ -114,7 +127,7 @@ async function start(caseName, extra = [], env = {}) {
   const name = pipeName();
   const stderr = path.join(dir, "stderr.txt");
   const run = await launchOnDesktop({
-    exe, args: ["ide", "--automation", name, "--profile", profile, ...extra], tag: "tblaunch-automation",
+    exe, args: ["ide", "--automation", name, "--profile", profile, "--ide", INSTALL.exe, ...extra], tag: "tblaunch-automation",
     env: { ...process.env, ...env }, stdout: path.join(dir, "stdout.txt"), stderr,
   });
   return { run, name, dir, err: () => { try { return readFileSync(stderr, "utf8"); } catch { return ""; } } };
@@ -428,9 +441,9 @@ function logLines(log, from) {
   for (const l of all.slice(-40)) console.log(`  : ${l.trim().slice(0, 300)}`);
 }
 
-async function compile() {
+async function compile(caseName = "compile") {
   const from = bad;
-  const { run, name, log } = await startProject("compile");
+  const { run, name, log } = await startProject(caseName);
   try {
     const c = await connect(name, run);
     const hello = await c.event("hello", 10000);
@@ -1442,7 +1455,313 @@ async function conditionsCase() {
   logLines(log, from);
 }
 
-const CASES = { conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
+// ---- the build model (plan/PLAN-build-model.md, step 3) ----
+// A copy of projects/build-facts with its lines "' @NAME text" made code, packed, and an IDE on it, ready for a build.
+// The IDE's own page can be driven (pageDriver). then(ctx) makes the checks; the IDE is quit after it.
+const LLVM_EXE = { "compiler.buildOptions": "+llvm" };
+const LLVM_RUN = { "compiler.debugOptions": "+llvm" };
+async function onBuildFacts(variant, { on = [], settings = {} }, then) {
+  const from = bad;
+  const caseName = variant + "-" + path.basename(exe, ".exe");
+  const dir = path.join(OUT, caseName);
+  const tree = path.join(dir, "BuildFacts");
+  cpSync(path.resolve("projects/build-facts/src"), tree, { recursive: true });
+  const code = path.join(tree, "Sources", "Startup.twin");
+  let text = readFileSync(code, "utf8");
+  for (const name of on) {
+    const line = new RegExp("^([ \\t]*)' @" + name + " (.*)$", "m");
+    if (!line.test(text)) throw new Error("projects/build-facts has no line for @" + name);
+    text = text.replace(line, "$1$2");
+  }
+  writeFileSync(code, text);
+  const settingsFile = path.join(tree, "Settings");
+  writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(readFileSync(settingsFile, "utf8")), ...settings }, null, "\t"));
+  const file = path.join(dir, "build-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check(variant + ": tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const page = await pageDriver(dir);
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start(caseName, [file, "--log", log], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["build.*", "run.*", "console.*"] });
+    await c.event("ready", 60000);
+    const settled = async () => {
+      const r = await c.request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: 30000 }, 40000);
+      if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify(r));
+    };
+    await settled();
+    const output = path.join(dir, "Build", "BuildFacts_win32.exe");
+    const ctx = {
+      c, page, hello, dir, file, output, settled,
+      // the first line named after the client's line at
+      after: (at, event, ms = 20000) => c.when((m) => m.event === event && c.lines.indexOf(m) >= at, ms, event),
+      startBuild: (kind) => c.request("build.start", kind ? { kind } : {}, 15000),
+      // build.start, its answer and both events, in their order
+      build: async (kind) => {
+        const at = c.lines.length;
+        const r = await ctx.startBuild(kind);
+        if (!r.result?.started) throw new Error("build.start: " + JSON.stringify(r));
+        const started = await ctx.after(at, "build.started");
+        const ended = await ctx.after(at, "build.ended");
+        check(variant + ": started before the end, of kind " + (kind ?? "build"), started.params.kind === (kind ?? "build") && ended.params.kind === (kind ?? "build") && c.lines.indexOf(started) < c.lines.indexOf(ended), { started, ended: ended.params.kind });
+        return ended.params;
+      },
+      // the builds' and the runs' events from the client's line at on
+      order: (at) => c.lines.slice(at).filter((m) => /^(run|build)\./.test(m.event ?? "")).map((m) => m.event + " " + (m.params.what ?? m.params.kind)),
+      last: async () => (await c.request("build.get", {})).result?.last,
+      console: async () => (await c.request("console.lines", {})).result.lines.map((l) => l.text),
+      // the log is the console's lines from the last "[BUILD] Starting...", as many as it has
+      sameLog: async (p) => {
+        const all = await ctx.console();
+        const at = all.lastIndexOf("[BUILD] Starting...");
+        check(variant + ": the log is the console's own lines", at >= 0 && JSON.stringify(all.slice(at, at + p.log.length)) === JSON.stringify(p.log), { log: p.log, console: all.slice(at) });
+      },
+      wait: (pattern, ms = 20000) => c.request("console.wait", { since: 0, pattern, timeout: ms }, ms + 5000),
+    };
+    await then(ctx);
+    await c.request("quit", { code: 0 });
+    const ended = await within(run.exited, 15000, "tblaunch's end");
+    check(variant + ": exit 0", ended === 0, ended);
+    // the same project by tblaunch build: the same verdict and the same file
+    if (ctx.verdict) {
+      const b = spawnSync(exe, ["build", file, "--arch", "win32", "--no-register", "--ide", INSTALL.exe], { encoding: "utf8", windowsHide: true, timeout: 60000 });
+      const says = (b.stdout || "") + (b.stderr || "");
+      const built = /^built: (.*)$/m.exec(says)?.[1]?.trim() ?? null;
+      check(variant + ": tblaunch build has the same verdict", (b.status === 0) === ctx.verdict.ok && (!ctx.verdict.ok || built?.toLowerCase() === ctx.verdict.output.toLowerCase()), { code: b.status, built, ended: { ok: ctx.verdict.ok, output: ctx.verdict.output } });
+    }
+  } catch (e) {
+    check(variant + " ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  } finally {
+    page.close();
+  }
+  logLines(log, from);
+}
+const refusedStart = (r, code) => r.error?.code === code;
+const RAB_ORDER = ["build.started build", "build.ended build", "run.started runAfterBuild", "run.ended runAfterBuild"];
+
+async function buildPlain() {
+  await onBuildFacts("build-plain", {}, async (x) => {
+    const caps = x.hello.params?.capabilities ?? [];
+    const names = ["build.start", "build.get", "build.started", "build.ended", "run.started", "run.ended"];
+    check("build-plain: hello lists the build's names and the runs'", names.every((n) => caps.includes(n)), caps.filter((n) => /^(build|run)\./.test(n)));
+    check("build-plain: build.get's last is null before any", (await x.last()) === null);
+    const p = await x.build();
+    check("build-plain: a build: ok, its file, no refusal", p.ok && p.output === x.output && existsSync(p.output) && p.refusal === null, p);
+    await x.sameLog(p);
+    const { phases, ...rest } = await x.last();
+    check("build-plain: build.get's last is build.ended's, with its phases", JSON.stringify(rest) === JSON.stringify(p) && JSON.stringify(phases.map((h) => h.name)) === '["start","build"]' && phases.every((h) => Number.isInteger(h.ms) && h.ms >= 0 && h.ms < 20000), phases);
+    x.verdict = p;
+    // the page's own Build: no build.start, and the same events
+    const at = x.c.lines.length;
+    await x.page.evaluate("executeIdeCommand('tbBuild_Start'); 0");
+    const own = await x.after(at, "build.ended");
+    check("build-plain: a build the page starts raises both events", (await x.after(at, "build.started")).params.kind === "build" && own.params.ok, own.params);
+    const cl = await x.build("clean");
+    check("build-plain: a clean: ok, no output, the file gone", cl.ok && cl.output === null && cl.refusal === null && !existsSync(x.output) && cl.log.some((l) => l.startsWith("[BUILD-CLEAN]")), cl);
+    await x.page.evaluate("showModalDialog(createDOMElement(undefined, 'div', 'simpleMsgBox', 'a dialog of the check'), [{ caption: 'OK', onclick: hideModalDialog, isDefaultCancelAction: true }]); 0");
+    const up = await x.startBuild();
+    check("build-plain: with a dialog up, uiLocked", refusedStart(up, "uiLocked"), up);
+    await x.page.evaluate("hideModalDialog(); licenceIsSet = false; 0");
+    const lic = await x.startBuild();
+    check("build-plain: with the licence not set, licencePending", refusedStart(lic, "licencePending"), lic);
+    // a project the page has no file for: its box, and no build
+    await x.page.evaluate("licenceIsSet = true; window.__path = projectFilePath; projectFilePath = undefined; 0");
+    const none = await x.startBuild();
+    check("build-plain: a project with no file is refused", refusedStart(none, "refused"), none);
+    await x.page.evaluate("projectFilePath = window.__path; hideModalDialog(); 0");
+    // the compiler killed with doBuild's reply held: the file was written, so the build stands (58.4)
+    await x.c.request("test.holdResponse", { channel: "debugger", method: "doBuild" });
+    const at2 = x.c.lines.length;
+    const r = await x.startBuild();
+    await x.after(at2, "test.responseHeld").catch(() => null);
+    const second = await x.startBuild();
+    check("build-plain: a second build.start while one runs is refused", r.result?.started === true && refusedStart(second, "refused"), { r, second });
+    await x.c.request("test.killCompiler", {});
+    const lost = await x.after(at2, "build.ended");
+    check("build-plain: the compiler lost after the file: ok, with the file, the log its own lines", lost.params.ok && lost.params.output === x.output && lost.params.log.length === p.log.length, lost.params);
+    await x.c.request("test.releaseResponses", {});
+    await x.settled();
+    check("build-plain: and a build after that works", (await x.build()).ok);
+  });
+}
+
+async function buildErrors() {
+  await onBuildFacts("build-diag", { on: ["DIAG", "MAINDIAG"] }, async (x) => {
+    const p = await x.build();
+    check("build-diag: an error in code that is called: not ok, no output, no refusal, its line in the log", !p.ok && p.output === null && p.refusal === null && p.log.some((l) => l.includes("compilation (codegen) error")) && p.log.at(-1) === "[BUILD] failed", p);
+    await x.sameLog(p);
+    x.verdict = p;
+  });
+  await onBuildFacts("build-held", {}, async (x) => {
+    mkdirSync(path.dirname(x.output), { recursive: true });
+    writeFileSync(x.output, "held");
+    // held with no sharing until this script closes the holder's standard input
+    const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "$f = [IO.File]::Open($env:BF_HELD, 'Open', 'ReadWrite', 'None'); [Console]::Out.WriteLine('held'); [void][Console]::In.ReadToEnd(); $f.Close()"],
+    { env: { ...process.env, BF_HELD: x.output }, windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
+    try {
+      await within(new Promise((r) => holder.stdout.once("data", r)), 20000, "the exe's holder");
+      const p = await x.build();
+      check("build-held: an exe held open: not ok, no output", !p.ok && p.output === null && p.log.some((l) => l.includes("FAILED to create output file")), p);
+    } finally {
+      holder.stdin.end();
+      await new Promise((r) => (holder.exitCode === null ? holder.once("exit", r) : r()));
+    }
+    check("build-held: and once it is free the build works", (await x.build()).ok);
+  });
+}
+
+async function buildLlvm() {
+  await onBuildFacts("build-llvm", { settings: LLVM_EXE }, async (x) => {
+    const p = await x.build();
+    check("build-llvm: an LLVM build: ok, its file", p.ok && p.output === x.output && p.refusal === null, p);
+    x.verdict = p;
+  });
+  await onBuildFacts("build-llvm-refused", { settings: LLVM_EXE, on: ["MID", "MAINMID"] }, async (x) => {
+    const p = await x.build();
+    check("build-llvm-refused: not ok, the refusal once, the file it still wrote", !p.ok && p.refusal?.startsWith("LLVM compilation error in 'Startup.PutText'") && !p.refusal.includes(" | ") && p.output === x.output && existsSync(p.output), p);
+    x.verdict = p;
+  });
+}
+
+async function buildRab() {
+  await onBuildFacts("build-rab", { on: ["RABPRINT"] }, async (x) => {
+    const at = x.c.lines.length;
+    const p = await x.build();
+    check("build-rab: ok, its file, and none of the procedure's lines in the log", p.ok && p.output === x.output && p.log.at(-1)?.startsWith("[BUILD] Executing '") && !p.log.some((l) => l.startsWith("after:")), p);
+    check("build-rab: build.ended came before the procedure's end", !(await x.console()).includes("after: last"));
+    const second = await x.startBuild();
+    check("build-rab: a build.start while the procedure runs is refused", refusedStart(second, "refused"), second);
+    await x.after(at, "run.ended");
+    const lastLine = x.c.lines.findIndex((m) => m.event === "console.line" && m.params.line.text === "after: last");
+    check("build-rab: the run's events follow the build's, and its end its last line", JSON.stringify(x.order(at)) === JSON.stringify(RAB_ORDER) && lastLine > 0 && lastLine < x.c.lines.findIndex((m) => m.event === "run.ended"), x.order(at));
+    // a build is taken again from run.ended on
+    check("build-rab: and taken once it has ended", (await x.build()).ok);
+    await x.wait("after: last");
+  });
+  await onBuildFacts("build-rab-cls", { on: ["RABCLS"] }, async (x) => {
+    const p = await x.build();
+    check("build-rab-cls: ok, the log kept though the console was cleared", p.ok && p.log[0] === "[BUILD] Starting..." && p.log.at(-1)?.startsWith("[BUILD] Executing '"), p);
+  });
+}
+
+async function buildRabEnds() {
+  await onBuildFacts("build-rab-refused", { settings: LLVM_RUN, on: ["MID", "RABMIDLATE"] }, async (x) => {
+    const p = await x.build();
+    await x.wait("LLVM compilation error in");
+    await sleep(1500);
+    check("build-rab-refused: a refused build raises no run event", !x.c.lines.some((m) => /^run\./.test(m.event ?? "")));
+    check("build-rab-refused: LLVM refuses what the procedure reaches: not ok, the refusal, the file", !p.ok && p.refusal?.startsWith("LLVM compilation error in 'Startup.PutText'") && p.output === x.output, p);
+    x.verdict = p;
+  });
+  await onBuildFacts("build-rab-endless", { on: ["RABENDLESS"] }, async (x) => {
+    const at = x.c.lines.length;
+    const r = await x.startBuild();
+    // nothing tells that the build stands: no build.ended until the procedure's end (decision 1)
+    const early = await x.after(at, "build.ended", 3000).catch(() => null);
+    check("build-rab-endless: started, and no build.ended while the procedure prints nothing", r.result?.started === true && early === null, { r, early });
+    // the page's own Build meanwhile: the compiler prints that it is busy, which is not the procedure's output
+    await x.page.evaluate("executeIdeCommand('tbBuild_Start'); 0");
+    const busy = await x.wait("ERROR: main thread is busy.", 5000);
+    check("build-rab-endless: a second build is told busy, and ends nothing", busy.result?.line !== null && !x.c.lines.slice(at).some((m) => m.event === "build.ended"), busy);
+    await x.c.request("test.killCompiler", {});
+    const p = (await x.after(at, "build.ended")).params;
+    check("build-rab-endless: the compiler killed: ended, ok, with the file", p.ok && p.output === x.output, p);
+    await x.after(at, "run.ended");
+    check("build-rab-endless: the run's events follow the build's end", JSON.stringify(x.order(at)) === JSON.stringify(RAB_ORDER), x.order(at));
+    check("build-rab-endless: one build.started and one build.ended in all", x.c.lines.slice(at).filter((m) => m.event === "build.started").length === 1 && x.c.lines.slice(at).filter((m) => m.event === "build.ended").length === 1);
+  });
+}
+
+// The runs' events (plan/PLAN-build-model.md, step 4), each driven by the page's own commands as F5, F6, Break and Stop are.
+async function runsCase() {
+  await onBuildFacts("runs", {}, async (x) => {
+    const { c, page } = x;
+    const command = (id) => page.evaluate("executeIdeCommand('" + id + "'); 0");
+    const runs = (at) => c.lines.slice(at).filter((m) => /^(run|build)\./.test(m.event ?? "")).map((m) => m.event + " " + (m.params.what ?? m.params.kind));
+    const ONE = JSON.stringify(["run.started debug", "run.ended debug"]);
+    // puts the editor's cursor in a procedure of Startup.twin, for F6
+    const source = readFileSync(path.join(x.dir, "BuildFacts", "Sources", "Startup.twin"), "utf8").split(/\r?\n/);
+    const cursorIn = async (name) => {
+      const line = source.findIndex((l) => l.includes("Sub " + name + "()")) + 2;
+      await page.evaluate("openEditors.openFile(fs.tree.resolvePath('twinbasic:/BuildFacts/Sources/Startup.twin'), false, false, false, " + line + ", 9); " +
+        "new Promise((r) => { const t = setInterval(() => { const p = openEditors.selectedEditorNode && editor.getPosition(); if (p && p.lineNumber === " + line + ") { clearInterval(t); r(0); } }, 100); })");
+    };
+    const lineOf = async (text) => c.lines.findIndex((m) => m.event === "console.line" && m.params.line.text.startsWith(text));
+    let at = c.lines.length;
+    await command("tbDebug_StartOrContinue");
+    await x.after(at, "run.ended");
+    check("runs: F5: one debug run, started and ended, no pid and no exit code", JSON.stringify(runs(at)) === ONE && c.lines.slice(at).filter((m) => /^run\./.test(m.event ?? "")).every((m) => Object.keys(m.params).length === 1), runs(at));
+    const ran = await lineOf("main ran");
+    check("runs: F5: the program's line comes between the two", ran > c.lines.findIndex((m) => m.event === "run.started") && ran < c.lines.findIndex((m) => m.event === "run.ended"), ran);
+    at = c.lines.length;
+    const e = await c.request("console.execute", { text: "Hello" }, 15000);
+    // a run's events would be in the batch of its lines, which the answer follows
+    check("runs: a console.execute raises none", e.result?.paused === false && runs(at).length === 0, { e: e.error, runs: runs(at) });
+    await cursorIn("Hello");
+    at = c.lines.length;
+    await command("tbDebug_RunOrPreview");
+    await x.after(at, "run.ended");
+    check("runs: F6 in code: one debug run", JSON.stringify(runs(at)) === ONE, runs(at));
+    // a run broken into and continued by F5 is the same run
+    await cursorIn("AfterEndless");
+    at = c.lines.length;
+    await command("tbDebug_RunOrPreview");
+    await x.after(at, "run.started");
+    const second = await x.startBuild();
+    check("runs: a build.start while a program runs is refused", refusedStart(second, "refused"), second);
+    const paused = (on) => page.evaluate("new Promise((r) => { const t = setInterval(() => { if (!!context.atBreakpoint.value === " + on + ") { clearInterval(t); r(0); } }, 100); })");
+    await command("tbDebug_BreakInto");
+    await paused(true);
+    // the break lands in DoEvents, and the first continue takes it to the user's code (PROTOCOL-verified.md, P4)
+    await command("tbDebug_StartOrContinue");
+    await sleep(500);
+    check("runs: broken into and continued: started, and not ended", JSON.stringify(runs(at)) === JSON.stringify(["run.started debug"]), runs(at));
+    await command("tbDebug_Stop");
+    await x.after(at, "run.ended");
+    check("runs: and stopped: one run in all", JSON.stringify(runs(at)) === ONE, runs(at));
+    // the compiler lost while the program runs
+    at = c.lines.length;
+    await command("tbDebug_RunOrPreview");
+    await x.after(at, "run.started");
+    await c.request("test.killCompiler", {});
+    await x.after(at, "run.ended");
+    check("runs: the compiler killed: the run ended", JSON.stringify(runs(at)) === ONE, runs(at));
+    await x.settled();
+    at = c.lines.length;
+    await command("tbDebug_StartOrContinue");
+    await x.after(at, "run.ended");
+    check("runs: and F5 with the next compiler is a run again", JSON.stringify(runs(at)) === ONE, runs(at));
+  });
+}
+
+// A [RunAfterBuild] procedure that pauses: at an unhandled error, and at code that does not compile.
+async function buildRabStops() {
+  for (const [variant, on] of [["build-rab-error", ["RABERROR"]], ["build-rab-gen", ["GEN", "RABGEN"]]]) {
+    await onBuildFacts(variant, { on }, async (x) => {
+      const at = x.c.lines.length;
+      const p = await x.build();
+      check(variant + ": the build stands, its log without the procedure's lines", p.ok && p.output === x.output && p.log.at(-1)?.startsWith("[BUILD] Executing '"), p);
+      await x.after(at, "run.started");
+      await x.page.evaluate("new Promise((r) => { const t = setInterval(() => { if (context.atBreakpoint.value) { clearInterval(t); r(0); } }, 100); })");
+      check(variant + ": paused, the run is not over", !x.c.lines.slice(at).some((m) => m.event === "run.ended"));
+      await x.page.evaluate("executeIdeCommand('tbDebug_Stop'); 0");
+      await x.after(at, "run.ended");
+      check(variant + ": stopped: the events in their order", JSON.stringify(x.order(at)) === JSON.stringify(RAB_ORDER), x.order(at));
+    });
+  }
+}
+
+const CASES = { runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+  conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {

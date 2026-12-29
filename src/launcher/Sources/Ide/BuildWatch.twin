@@ -1,0 +1,287 @@
+' The IDE's builds as its page shows them, for the library's build model under --automation (plan/PLAN-build-model.md,
+' step 3; SPEC.md section 5.10). IdeWebViewBackend gives it, in the page's own order, what PageHook.ConsoleHookSource
+' reports: each doBuild request and its reply, the console's lines, a Debug.Cls, a pause, and the page's debugger
+' connection closed. It calls IaBuilds.Started and Ended for every build, the client's or the page's own, and fails a
+' build.start that does not start one; and RunStarted and RunEnded for a [RunAfterBuild] procedure's run and for a run
+' that F5 or F6 started ("debug"), never for a console line's (decision 2) nor yet for a form's preview (decision 5).
+'
+' A build starts at its line "[BUILD] Starting...", not at its request: a compiler that is busy prints BUSY_TEXT and never
+' answers the request. It ends at the request's reply, or, with a [RunAfterBuild] procedure (the line "[BUILD]
+' Executing ..."), whose reply is the run's, at the first of an LLVM refusal, the procedure's first output, a Debug.Cls, a
+' pause, and the reply (decision 1). The build is over then, and a new one is refused until the procedure's reply has come.
+'
+' The result is BuildLogRule's, as `tblaunch build` reads a build's console. The rule keeps one state, and under
+' --automation it is this one's: RelayEvents, which feeds it in every other run of `ide`, leaves it alone.
+[COMCreatable(False)]
+Class BuildWatch
+
+    Private Const BUSY_TEXT As String = "ERROR: main thread is busy."
+    Private Const EXECUTING_PREFIX As String = "[BUILD] Executing '"
+    Private Const PAGE_LICENCE_PREFIX As String = "[BUILD] failed due to licence error"
+    Private Const RESTARTING_PREFIX As String = "restarting from "
+    Private Const LICENCE_TEXT As String = "licence restriction"
+
+    Private Enum BuildPhase
+        bwIdle = 0
+        bwAsked = 1        ' requested, "[BUILD] Starting..." not seen yet
+        bwBuilding = 2
+        bwExecuting = 3    ' the [RunAfterBuild] procedure was started, and nothing says yet that the build stands
+        bwRunning = 4      ' build.ended has gone, and the procedure's run has not ended
+    End Enum
+
+    ' the library's half, Nothing while there is no live connection
+    Public Builds As IaBuilds
+
+    Private phase As BuildPhase
+    Private procedureOn As Boolean       ' run.started has gone for the [RunAfterBuild] procedure
+    Private debugOn As Boolean           ' and for a run that F5 or F6 started
+    Private curId As Long
+    Private curKind As String
+    Private askedMs As Double
+    Private startedMs As Double
+    Private doneMs As Double             ' the file written, or the first failure line; 0 before either
+    Private lines As New Collection      ' the build's lines, as the console has them
+    ' a request made while another build is on, 0 for none
+    Private nextId As Long
+    Private nextKind As String
+    Private nextMs As Double
+    ' build.start's operation, until its build starts or is known not to
+    Private op As IaOperation
+
+    ' build.start: False, with op failed, while a build or its procedure is on. Else the caller runs the page's command.
+    Public Function Ask(ByVal startOp As IaOperation) As Boolean
+        If phase <> bwIdle Or nextId <> 0 Then
+            startOp.Fail IaWire.ErrRefused, IIf(phase = bwRunning Or phase = bwExecuting, "the last build's [RunAfterBuild] procedure is still running", "a build is running")
+            Return False
+        End If
+        If debugOn Then
+            startOp.Fail IaWire.ErrRefused, "a program is running"
+            Return False
+        End If
+        Set op = startOp
+        Return True
+    End Function
+
+    ' The page sent a doBuild.
+    Public Sub Requested(ByVal id As Long, ByVal kind As String, ByVal ms As Double)
+        If phase = bwIdle Then
+            Take id, kind, ms
+        Else
+            nextId = id
+            nextKind = kind
+            nextMs = ms
+        End If
+    End Sub
+
+    ' The page's build() sent nothing: why is "save" (a project with no file, and the page's box that asks to save it), or
+    ' "down" (no debugger connection).
+    Public Sub NotRequested(ByVal why As String)
+        If why = "save" Then
+            FailOp IaWire.ErrRefused, "the project has no file, and the page asks to save it first"
+        Else
+            FailOp IaWire.ErrCompilerDown, "the page has no connection to the compiler's debugger"
+        End If
+    End Sub
+
+    ' A line the console got, at the page's time ms.
+    Public Sub Line(ByVal kind As String, ByVal text As String, ByVal ms As Double)
+        ' an echo of what was entered in the console is no line of a build's or a procedure's
+        If kind = "input" Then Exit Sub
+        Dim t As String = ConsoleText.JsTrim(text)
+        If ConsoleText.SameText(t, BUSY_TEXT) Then
+            If nextId <> 0 Then
+                nextId = 0
+            ElseIf phase = bwAsked Then
+                phase = bwIdle
+            End If
+            If phase <> bwAsked Then FailOp IaWire.ErrRefused, "the compiler is busy: a program is running"
+            Exit Sub
+        End If
+        If ConsoleText.SameText(t, BuildLogRule.START_TEXT) Then
+            If nextId <> 0 And phase <> bwAsked Then
+                ' the build before it will not be answered
+                If phase <> bwRunning Then Finish False, ms
+                ProcedureEnded
+                TakeNext
+            End If
+            If phase = bwAsked Then
+                Begin text, t, ms
+                Exit Sub
+            End If
+        End If
+        Select Case phase
+            Case bwIdle
+                If ConsoleText.StartsWith(t, PAGE_LICENCE_PREFIX) Then FailOp IaWire.ErrLicencePending, "the page gave up waiting for the licence"
+            Case bwBuilding
+                ' the page's line as it restarts a lost compiler, just before the connection's close is told
+                If kind = "ide" And ConsoleText.StartsWith(t, RESTARTING_PREFIX) Then Exit Sub
+                lines.Add text
+                BuildLogRule.FeedLine t
+                If doneMs = 0 And (Len(BuildLogRule.LogBuiltFile()) > 0 Or Len(BuildLogRule.LogFailure()) > 0) Then doneMs = ms
+                ' the page's own line (kind ide): a procedure that prints this text prints a line of kind print
+                If kind = "ide" And ConsoleText.StartsWith(t, EXECUTING_PREFIX) Then
+                    phase = bwExecuting
+                    ' refused already, in the exe: what the procedure does changes nothing
+                    If Len(BuildLogRule.LogRefusals()) > 0 Then EndAndRun ms
+                End If
+            Case bwExecuting
+                If ConsoleText.IsLlvmRefusalLine(t) Then
+                    lines.Add text
+                    BuildLogRule.FeedLine t
+                    EndAndRun ms
+                ElseIf kind <> "ide" And kind <> "other" Then
+                    EndAndRun ms
+                End If
+        End Select
+    End Sub
+
+    ' Text appended to the console's last line.
+    Public Sub Appended(ByVal text As String)
+        If phase <> bwBuilding Or lines.Count = 0 Then Exit Sub
+        Dim last As String = lines(lines.Count)
+        lines.Remove lines.Count
+        lines.Add last & text
+    End Sub
+
+    ' The console cleared by the program (Debug.Cls), or the debugger paused: the procedure has begun.
+    Public Sub ProcedureActed(ByVal ms As Double)
+        If phase = bwExecuting Then EndAndRun ms
+    End Sub
+
+    ' doBuild's reply.
+    Public Sub Answered(ByVal id As Long, ByVal success As Boolean, ByVal ms As Double)
+        If id = nextId And id <> 0 Then
+            nextId = 0
+            FailOp IaWire.ErrRefused, "the compiler did not start the build"
+            Exit Sub
+        End If
+        If id <> curId Or phase = bwIdle Then Exit Sub
+        If phase = bwExecuting Then
+            EndAndRun ms
+        ElseIf phase <> bwRunning Then
+            Finish success, ms
+        End If
+        ProcedureEnded
+        phase = bwIdle
+        If nextId <> 0 Then TakeNext
+    End Sub
+
+    ' The page's connection to a compiler's debugger has closed: that compiler is gone, and answers nothing more. A
+    ' build whose file was written before that stands, as for `tblaunch build` (58.4).
+    Public Sub CompilerGone(ByVal ms As Double)
+        Dim asked As Boolean = (phase = bwAsked Or nextId <> 0)
+        nextId = 0
+        If phase = bwBuilding Then Finish False, ms
+        If phase = bwExecuting Then EndAndRun ms
+        ProcedureEnded
+        phase = bwIdle
+        DebugRun False
+        If asked Then FailOp IaWire.ErrCompilerDown, "the compiler went away before the build started"
+    End Sub
+
+    ' A run that F5 or F6 started has begun, or ended.
+    Public Sub DebugRun(ByVal turnOn As Boolean)
+        If turnOn = debugOn Then Exit Sub
+        debugOn = turnOn
+        RunEvent "debug", turnOn
+    End Sub
+
+    Private Sub Take(ByVal id As Long, ByVal kind As String, ByVal ms As Double)
+        curId = id
+        curKind = kind
+        askedMs = ms
+        startedMs = ms
+        doneMs = 0
+        Set lines = New Collection
+        BuildLogRule.ClearLog
+        phase = bwAsked
+    End Sub
+
+    Private Sub TakeNext()
+        Dim id As Long = nextId
+        nextId = 0
+        Take id, nextKind, nextMs
+    End Sub
+
+    Private Sub Begin(ByVal text As String, ByVal trimmed As String, ByVal ms As Double)
+        phase = bwBuilding
+        startedMs = ms
+        lines.Add text
+        BuildLogRule.FeedLine trimmed
+        HostOpts.LogLine "automation: a " & curKind & " started"
+        ' the library answers build.start there, whichever build it is
+        Set op = Nothing
+        If Not Builds Is Nothing Then Builds.Started curKind
+    End Sub
+
+    ' The build of a project with a [RunAfterBuild] procedure can no longer be refused: build.ended, then the procedure's
+    ' run.started, unless the build was refused, which raises no run event (SPEC.md 5.10).
+    Private Sub EndAndRun(ByVal ms As Double)
+        Finish False, ms
+        phase = bwRunning
+        If Len(BuildLogRule.LogRefusals()) > 0 Then Exit Sub
+        procedureOn = True
+        RunEvent "runAfterBuild", True
+    End Sub
+
+    Private Sub ProcedureEnded()
+        If Not procedureOn Then Exit Sub
+        procedureOn = False
+        RunEvent "runAfterBuild", False
+    End Sub
+
+    ' The program runs in the compiler's process: no pid of its own, and no exit code.
+    Private Sub RunEvent(ByVal what As String, ByVal started As Boolean)
+        HostOpts.LogLine "automation: a run (" & what & ") " & IIf(started, "started", "ended")
+        If Builds Is Nothing Then Exit Sub
+        If started Then Builds.RunStarted what Else Builds.RunEnded what
+    End Sub
+
+    ' build.ended. Success is the reply's, which only a clean's result rests on: a build's is what its log says.
+    Private Sub Finish(ByVal success As Boolean, ByVal ms As Double)
+        Dim r As New IaBuildResult
+        r.Kind = curKind
+        If phase = bwAsked Then
+            ' answered with no "[BUILD] Starting...": said to start all the same, so that each ended has its started
+            Set op = Nothing
+            If Not Builds Is Nothing Then Builds.Started curKind
+        End If
+        If curKind = "clean" Then
+            r.Ok = success
+        Else
+            r.Output = BuildLogRule.LogBuiltFile()
+            r.Refusal = BuildLogRule.LogRefusals()
+            If Len(r.Refusal) = 0 And InStr(1, BuildLogRule.LogFailure(), LICENCE_TEXT, vbTextCompare) > 0 Then r.Refusal = BuildLogRule.LogFailure()
+            r.Ok = Len(r.Output) > 0 And Len(r.Refusal) = 0
+        End If
+        If doneMs = 0 Or curKind = "clean" Then doneMs = ms
+        r.AddPhase "start", Span(askedMs, startedMs)
+        r.AddPhase curKind, Span(startedMs, doneMs)
+        Dim l As Variant
+        For Each l In lines
+            r.AddLog CStr(l)
+        Next
+        HostOpts.LogLine "automation: the " & curKind & " ended, ok " & LCase$(CStr(r.Ok)) & IIf(Len(r.Output) > 0, ", " & r.Output, "") & IIf(Len(r.Refusal) > 0, ", refused: " & r.Refusal, "")
+        If Not Builds Is Nothing Then Builds.Ended r
+    End Sub
+
+    Private Function Span(ByVal a As Double, ByVal b As Double) As Long
+        If b <= a Then Return 0
+        Return CLng(b - a)
+    End Function
+
+    Private Sub FailOp(ByVal code As String, ByVal message As String)
+        If op Is Nothing Then Exit Sub
+        Dim o As IaOperation = op
+        Set op = Nothing
+        If o.Finished Then Exit Sub
+        HostOpts.LogLine "automation: build.start failed: " & message
+        If code = IaWire.ErrCompilerDown Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IaJson.NewString("down")
+            o.Fail code, message, d
+        Else
+            o.Fail code, message
+        End If
+    End Sub
+End Class

@@ -3288,3 +3288,29 @@ its `ui` condition is not held meanwhile, which is what the library's answer wai
 restore 3 s late: on the old code the filters went back (`20261229-004441-19176-20f4`), and now they stay
 (`20261229-004534-60740-48f6`). A request that names one filter alone, sent before the restore, takes the other as the
 panel shows it then, which is on: the library fills it in.
+
+## Contract 72: the build model (2026-12-29, after tblaunch 71.0, BETA 1064)
+
+plan/PLAN-build-model.md, its decisions and "Measured"; what was built, step by step, is in its "Built so far".
+
+**As built**: `PageHook.ConditionsHookSource` reports the page's `lockUICount` and `licenceIsSet`; `ConsoleHookSource`
+reports each `doBuild`, its reply, a run's start and end and the debugger connection's close, in the queue of the console's
+lines, so that a build's end cannot overtake its lines. `BuildWatch` (`Sources/Ide/BuildWatch.twin`) makes the builds and the
+runs of them, and `IdeWebViewBackend` implements `IaBuildModel`. The verdict is `BuildLogRule`'s, whose one state is
+BuildWatch's under `--automation`: `RelayEvents` does not feed it there, and its log has no build verdict of its own.
+
+**Three things that were wrong first**, each found by the new checks:
+- The conditions' reports went through `HostFiles.Later`, whose timer comes after every other message, so a request was
+  answered from the conditions before a report the host had (`20261229-005841-35196-a83d`). They are taken in the call.
+- A lost compiler was looked for as a new `DAPSocket`. The page keeps one and connects it again, so a build whose compiler
+  was killed never ended (`20261229-132059-13800-059d`). The WebSocket's `close` tells it.
+- The page's "restarting from MEMORY" line, printed before that close, went into the lost build's log. It is left out.
+
+**Checked by** `jobs/automation.job.json`: `conditions`, `build-plain`, `build-errors`, `build-llvm`, `build-rab`,
+`build-rab-ends`, `build-rab-stops` and `runs`, four of them on tblaunch64 too. Each variant of `projects/build-facts` has
+an IDE of its own, and `tblaunch build` gives the same verdict on those it is asked about. The conformance suite's build and
+clean cases, and its four `[RunAfterBuild]` cases, pass with tbIDEAutomation 0.37.0. At 0.36.1 the build case could not:
+it did not wait for the licence, and its fixture was an EXE with no `Sub Main`.
+
+**Not looked at**: a DLL that cannot be deregistered, whose box Build and Clean show; a package's build; a build that
+registers.

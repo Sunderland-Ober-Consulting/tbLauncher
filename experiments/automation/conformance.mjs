@@ -13,11 +13,13 @@
 // is built with the same tblaunch into <dir>\win32 and <dir>\win64 (as the library's own conformance job does), and the
 // suite is given --addins <dir>, so its add-in cases run; without it they skip.
 //
+// TB_BETA=<n>: the IDE, and the add-in's compiler, are the Desktop's install of that BETA; without it, the newest.
+//
 // The exit code is the suite's (node --test's): 0 every case passed; 1 when the add-in did not build.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
-import { CHECKOUT, requireDocs } from "../../tools/docs-root.mjs";
+import { CHECKOUT, docsImport, requireDocs } from "../../tools/docs-root.mjs";
 
 const argv = process.argv.slice(2);
 const exe = argv[0];
@@ -31,6 +33,13 @@ if (!exe || exe.startsWith("--") || (at > 0 && (!addins || addins.startsWith("--
   process.exit(2);
 }
 const docs = requireDocs();
+const beta = process.env.TB_BETA;
+const install = beta ? (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === beta) : null;
+if (beta && !install) {
+  console.error(`conformance: no install of BETA ${beta} on the Desktop`);
+  process.exit(2);
+}
+const ide = install ? ["--ide", install.exe] : [];
 const lib = path.join(CHECKOUT, "modules", "tbIDEAutomation");
 const suite = path.join(lib, "test", "conformance", "run.mjs");
 const files = readdirSync(path.dirname(suite)).filter((f) => f.endsWith(".test.mjs")).sort()
@@ -45,7 +54,7 @@ if (addins && files.includes("addin")) {
   const project = path.join(lib, "test", "conformance", "addin", "ConformanceAddin");
   for (const arch of ["win32", "win64"]) {
     // build makes every missing folder of --out (contract 66)
-    const b = spawnSync(path.resolve(exe), ["build", project, "--arch", arch, "--out", path.resolve(addins, arch)], { stdio: "inherit" });
+    const b = spawnSync(path.resolve(exe), ["build", project, "--arch", arch, "--out", path.resolve(addins, arch), ...ide], { stdio: "inherit" });
     if (b.status !== 0) {
       console.error(`conformance: ConformanceAddin did not build for ${arch}: exit ${b.status ?? b.error?.message}`);
       process.exit(1);
@@ -55,7 +64,7 @@ if (addins && files.includes("addin")) {
 }
 // {project} (the library's 0.25.0): a case's project goes after the verb, as `ide [<project>]` takes it; dropped when the case
 // gives none.
-const args = JSON.stringify(["ide", "{project}", "--automation", "{pipe}", "--profile", "{profile}"]);
+const args = JSON.stringify(["ide", "{project}", "--automation", "{pipe}", "--profile", "{profile}", ...ide]);
 const r = spawnSync(process.execPath, [suite, path.resolve(exe), args, ...extra], {
   stdio: "inherit",
   cwd: lib,

@@ -7,6 +7,27 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 72.0 (contract 72), 2026-12-29
+
+### Added
+
+- `ide --automation`: a client can build. `build.start` starts a build or a clean as the IDE's own button does,
+  `build.started` and `build.ended` tell of every build with its verdict, its file and its log, and `build.get` gives the
+  last one with its times. The verdict is `tblaunch build`'s.
+- `ide --automation`: `run.started` and `run.ended` tell of a `[RunAfterBuild]` procedure's run and of a program started
+  with F5 or F6.
+- `ide --automation`: `wait.idle` waits for `licence` (the licence is validated) and `unlocked` (no dialog, menu or
+  progress box holds the IDE). A client waits for both, and for `compiler`, before its first build.
+
+### Fixed
+
+- `ide --automation`: after a restart, `compiler.get` listed the last compiler's add-ins until the new one had reported
+  its own. The list is now empty until then.
+
+### Changed
+
+- Built with tbIDEAutomation 0.37.0.
+
 ## 71.0 (contract 71), 2026-12-29
 
 ### Fixed

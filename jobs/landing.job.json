@@ -18,7 +18,7 @@
   ],
   "processes": [
     { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
-      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+      "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
 
     { "name": "self-test-32", "plain": true, "after": ["build"],
       "run": ["cmd", "/c", "{jobdir}\\build\\launcher\\tblaunch.exe", "--self-test"] },

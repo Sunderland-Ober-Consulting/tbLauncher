@@ -4,7 +4,7 @@ Written 2026-12-28, after 70.0; its six decisions taken by the owner on 2026-12-
 `out/next-domain.md`): with the compiler and the console it unblocks the documentation's `tbbuild`, `probe_build_twice`,
 `tbrun` and `bug_repro`. Written against tbIDEAutomation 0.35.0 (`IaBuild.twin`, `test/conformance/build.test.mjs`) and
 BETA 1064's `main.js`, read in place in the owner's IDE copy and not copied here. Step 1 is measured ("Measured") and
-step 2 is built ("Built so far").
+steps 2 to 4 are built ("Built so far").
 
 ## What a client gets
 
@@ -238,9 +238,10 @@ All six taken by the owner as recommended (2026-12-29).
 
 1. `jobs/build-facts.job.json` and its results in this plan, under "Measured": done.
 2. The `licence` and `unlocked` conditions, checked through `wait.idle`: done ("Built so far").
-3. The hook's build ops, `IaBuildModel`, `build.started` and `build.ended`.
-4. The run events.
-5. CONTRACT.md 2.8, "The build model", the contract number and the version; an install at the owner's word.
+3. The hook's build ops, `IaBuildModel`, `build.started` and `build.ended`: done ("Built so far").
+4. The run events: done ("Built so far").
+5. CONTRACT.md 2.8, "The build model", the contract number and the version: written, contract 72 and 72.0. The install
+   waits for the owner's word.
 
 ## Built so far
 
@@ -264,9 +265,56 @@ owner took them. 0.36.0's designer cases are skipped (no `editor.open`). `jobs/a
 the two console units alone (`20261229-012104-82640-0100`), and 13.9 s in the whole job, where runs on 0.35.0 took 3.4 to
 14.1 s: the machine's load decides it, and 0.35.1's gain was not measured apart.
 
-**For step 3:** the suite's `build.test.mjs` waits for `compiler` alone before its `build.start`, and the licence can come
-up to 0.4 s after the settle (Measured, 4), so its first build may be answered `licencePending`. To be put to the
-library's session.
+**Step 3** (2026-12-29). The console hook reports each `doBuild`, its reply and the debugger connection's close in the
+queue of the console's lines; `Sources/Ide/BuildWatch.twin` makes the builds of them, and `IdeWebViewBackend` implements
+`IaBuildModel`.
+- **A build starts at its line `[BUILD] Starting...`**, not at its request: a busy compiler prints `ERROR: main thread is
+  busy.` and never answers. That line is not taken for a procedure's output.
+- **`BuildLogRule` is unchanged and has one user at a time**: under `--automation` `RelayEvents` no longer feeds it, so its
+  log has no verdict of the relay's there.
+- **A lost compiler is told by the debugger WebSocket's `close`**, after all that came on it. The page keeps one DAPSocket
+  and connects it again for each compiler, so no new object is made.
+- **A build LLVM refused in the exe** ends at `[BUILD] Executing` when it has a procedure: nothing after can change it.
+- `phases` are `start` and `build`, or `start` and `clean`.
+- **The checks**: `build-plain`, `build-errors`, `build-llvm`, `build-rab`, `build-rab-ends`, and two of them on
+  tblaunch64, each with `tblaunch build`'s verdict on the same project. On `20261229-132308-48420-eef2` 44 of 46 units
+  passed. `compile-load` had shared `compile`'s folder, and passed with its own (`20261229-132525-58280-a4bb`).
+  **`conformance-2` fails** (both runs): the suite's build and clean are answered `licencePending`, since
+  `build.test.mjs` waits for `compiler` alone and the licence comes up to 0.4 s after the settle (Measured, 4). Put to the
+  library's session (2026-12-29); until its tag, those two cases have not passed on tblaunch. `relay-hold` 3 of 3
+  (`20261229-132459-50404-68f9`), `ide-tree` 26 of 26 (`20261229-132652-71640-44fe`).
+- **Not checked:** a DLL that cannot be deregistered (it needs a registration in HKLM), and a package's build.
+
+**Step 4** (2026-12-29). `run.started` and `run.ended`, nothing withheld now but `console.input`.
+- **`runAfterBuild`**: started right after `build.ended`, unless the build was refused; ended at `doBuild`'s reply, or
+  with the compiler. From `run.ended` on a new `build.start` is taken.
+- **`debug`** is told by the request, as decision 2 has it: a `continue` or `runCodeUnderCursor` sent while nothing
+  executes. It starts at the next `started_execution` with a body and ends at the `stopped_execution` with one after the
+  request's answer, which comes only as the run ends (PROTOCOL-verified.md, "Run control"). A break and a continue stay
+  within the run. A `build.start` meanwhile is `refused`.
+- **No `pid` and no `exitCode`**: the program runs in the compiler's process. No event for `console.execute`, nor for a
+  form's preview (decision 5).
+- **The checks**: `runs`, `runs-64` and `build-rab-stops` (a procedure stopped at an error, and one whose code does not
+  compile), and the order of the events in `build-rab` and `build-rab-ends`. The whole job passed 48 of 49
+  (`20261229-133102-45076-8acf`), conformance 132 tests, 51 passed, 80 skipped, 1 failed.
+- **The failure is the suite's fixture**: the licence came in time in that run, the clean passed, and the build ended
+  `ok` false with `[COMPILER] subroutine Main() not found.`: ConformanceDemo is a Standard EXE with no `Sub Main`. Put to
+  the library's session with the licence's wait (2026-12-29).
+
+**Step 5** (2026-12-29). Contract 72, tblaunch 72.0. On those sources `jobs/automation.job.json` passed 48 of 49 on BETA 1064
+(`20261229-134544-77852-42a3`), the suite's build case failing for its fixture. On the final sources,
+with the pin below and built with BETA 1064, `relay-hold` passed 3 of 3 (`20261229-135103-32720-d7fb`), `ide-tree` 26 of 26
+(`20261229-135109-82604-e99b`) and `landing` 31 of 31 (`20261229-135154-90984-b59a`).
+- **BETA 1067 came to the Desktop during a run** (13:36, `20261229-133531-74808-af2a`), and what names no install takes the
+  newest. The automation checks and the conformance suite now name TB_BETA's, and `build.mjs` has `--beta <n>`, which
+  that job gives. So do `relay-hold`, `ide-tree` and `landing` now;
+  `install` and `release-check` as well.
+- **`compiler.get`'s `addins`** went on giving the last compiler's after a restart, until the new one reported (from 63.0).
+  `MainStarted` empties it.
+- **The pin at tbIDEAutomation 0.37.0** (`cf315e5`; its sources differ from 0.36.1's in the version alone) fixes both
+  faults of `build.test.mjs` and adds `afterbuild.test.mjs`, four `[RunAfterBuild]` cases, which hold the
+  `llvm-cache` service. **On it `jobs/automation.job.json` passed 49 of 49** on BETA 1064
+  (`20261229-134848-74720-f589`): conformance 137 tests, 57 passed, 80 skipped, none failed.
 
 ## How it is checked
 

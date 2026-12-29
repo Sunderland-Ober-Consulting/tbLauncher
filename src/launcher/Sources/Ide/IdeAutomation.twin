@@ -554,6 +554,7 @@ Class IdeWebViewBackend
     Implements IaIdeBackend
     Implements IaCompilerModel
     Implements IaConsoleModel
+    Implements IaBuildModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -571,8 +572,10 @@ Class IdeWebViewBackend
 
     ' A main compiler has started (AutCompilerRestarted): the page validates the licence again for it, but its flag stays
     ' set until its sockets to the new compiler are open, so the licence condition waits for the next report from here.
+    ' And the add-ins it reported are the last compiler's: none until its own report.
     Friend Sub MainStarted()
         licenceMs = -1
+        Set addinNames = New Collection
     End Sub
 
     ' The page hook's {held: {unlocked, licence}}: each condition holds from the report that first says so.
@@ -779,11 +782,16 @@ Class IdeWebViewBackend
 
     Private tsShown As Boolean = True      ' the page's default (debugPanelOptions.showTimestamps)
 
-    ' The hook's batch: {a: [kind, time, text]}, {u: text}, {c: by}, {t: on}, in the page's order.
+    ' The hook's batch: {a: [kind, time, text]}, {u: text}, {c: by}, {t: on}, and the build model's (BuildOp), in the
+    ' page's order. Each line goes to the library before the build it may end.
     Private Sub ConsoleOps(ByVal ops As IaValue, ByVal live As Boolean)
         If ops.Kind <> iaArray Then Exit Sub
         Dim con As IaConsole
-        If live Then Set con = Server.Console
+        Set watch.Builds = Nothing
+        If live Then
+            Set con = Server.Console
+            Set watch.Builds = Server.Builds
+        End If
         Dim i As Long
         For i = 0 To ops.Count - 1
             Dim op As IaValue = ops.ItemAt(i)
@@ -791,15 +799,19 @@ Class IdeWebViewBackend
                 Dim m As IaValue = op.Member("a")
                 If Not m Is Nothing Then
                     If Not con Is Nothing And m.Kind = iaArray Then
-                        If m.Count = 3 Then con.AddLine ItemStr(m, 0, "other"), ItemStr(m, 2, ""), ItemStr(m, 1, "")
+                        If m.Count >= 3 Then con.AddLine ItemStr(m, 0, "other"), ItemStr(m, 2, ""), ItemStr(m, 1, "")
                     End If
                     If m.Kind = iaArray Then
-                        If m.Count = 3 Then RunLine ItemStr(m, 0, "other"), ItemStr(m, 2, "")
+                        If m.Count >= 3 Then
+                            RunLine ItemStr(m, 0, "other"), ItemStr(m, 2, "")
+                            watch.Line ItemStr(m, 0, "other"), ItemStr(m, 2, ""), ItemMs(m, 3)
+                        End If
                     End If
                 Else
                     Set m = op.Member("u")
                     If Not m Is Nothing Then
                         If Not con Is Nothing And m.Kind = iaString Then con.Append m.StrValue
+                        If m.Kind = iaString Then watch.Appended m.StrValue
                     Else
                         Set m = op.Member("c")
                         If Not m Is Nothing Then
@@ -811,6 +823,7 @@ Class IdeWebViewBackend
                                 End Select
                             End If
                             If Not con Is Nothing Then con.Clear clearBy
+                            If clearBy = "program" Then watch.ProcedureActed 0
                         Else
                             Set m = op.Member("t")
                             If Not m Is Nothing Then
@@ -819,9 +832,14 @@ Class IdeWebViewBackend
                                 Set m = op.Member("p")
                                 If Not m Is Nothing Then
                                     If m.Kind = iaString Then RunPaused m.StrValue
+                                    watch.ProcedureActed 0
                                 Else
                                     Set m = op.Member("n")
-                                    If Not m Is Nothing Then HostOpts.LogLine "automation: the page's debugger stops: " & IaJson.Serialize(m)
+                                    If Not m Is Nothing Then
+                                        HostOpts.LogLine "automation: the page's debugger stops: " & IaJson.Serialize(m)
+                                    Else
+                                        BuildOp op
+                                    End If
                                 End If
                             End If
                         End If
@@ -829,6 +847,67 @@ Class IdeWebViewBackend
                 End If
             End If
         Next
+    End Sub
+
+    ' ---- the build model (plan/PLAN-build-model.md) -------------------------------------------------
+    ' The library serves build.start and build.get and raises build.started, build.ended, run.started and run.ended;
+    ' BuildWatch makes them of what the page's console hook reports, for the client's builds and the page's own.
+    Private watch As New BuildWatch
+
+    ' {b: [id, kind, ms]}, {e: [id, success, ms]}, {r: on}, {f: why}, {g: ms} (PageHook.ConsoleHookSource).
+    Private Sub BuildOp(ByVal op As IaValue)
+        Dim m As IaValue = op.Member("b")
+        If Not m Is Nothing Then
+            If m.Kind <> iaArray Then Exit Sub
+            If m.Count = 3 Then watch.Requested CLng(ItemMs(m, 0)), IIf(ItemStr(m, 1, "") = "clean", "clean", "build"), ItemMs(m, 2)
+            Exit Sub
+        End If
+        Set m = op.Member("e")
+        If Not m Is Nothing Then
+            If m.Kind <> iaArray Then Exit Sub
+            If m.Count <> 3 Then Exit Sub
+            Dim ok As Boolean
+            If m.ItemAt(1).Kind = iaBool Then ok = m.ItemAt(1).BoolValue
+            watch.Answered CLng(ItemMs(m, 0)), ok, ItemMs(m, 2)
+            Exit Sub
+        End If
+        Set m = op.Member("r")
+        If Not m Is Nothing Then
+            If m.Kind = iaBool Then watch.DebugRun m.BoolValue
+            Exit Sub
+        End If
+        Set m = op.Member("f")
+        If Not m Is Nothing Then
+            If m.Kind = iaString Then watch.NotRequested m.StrValue
+            Exit Sub
+        End If
+        Set m = op.Member("g")
+        If Not m Is Nothing Then
+            If m.Kind = iaNumber Then watch.CompilerGone m.DblValue
+        End If
+    End Sub
+
+    ' Item I of a hook's array as a number, 0 when it has none.
+    Private Function ItemMs(ByVal a As IaValue, ByVal I As Long) As Double
+        If I >= a.Count Then Return 0
+        Dim x As IaValue = a.ItemAt(I)
+        If x.Kind <> iaNumber Then Return 0
+        Return x.DblValue
+    End Function
+
+    ' build.start, its UI, licence and compiler conditions checked by the library: the page's own command, as its
+    ' toolbar's button. The library answers once the build has started (BuildWatch.Begin).
+    Private Sub IaBuildModel_StartBuild(ByVal kind As String, ByVal op As IaOperation)
+        If Not HostState.MainCompilerStarted() Then
+            op.Fail IaWire.ErrNoProject, "no project is open"
+            Exit Sub
+        End If
+        If Not runOp Is Nothing Then
+            op.Fail IaWire.ErrRefused, "a console.execute is still running"
+            Exit Sub
+        End If
+        If Not watch.Ask(op) Then Exit Sub
+        PageCommand IIf(kind = "clean", "tbBuild_Clean", "tbBuild_Start")
     End Sub
 
     ' Item I of a hook's array as a string, or Fallback; a kind the library does not take is other.

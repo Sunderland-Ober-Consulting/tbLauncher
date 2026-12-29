@@ -191,6 +191,19 @@ Module PageHook
     '                            resyncDebugPanelOptions
     '   {p: name}                the debugger paused: DAPSocket's event_<name> ran (stopped_at_error measured), after
     '                            the lines before it; {n: [name, ...]} once, the stop handlers the page has
+    '   {b: [id, kind, ms]}      a doBuild sent (the build model, plan/PLAN-build-model.md): kind build or clean, ms the
+    '                            page's clock; {e: [id, success, ms]} its reply, after the lines before it. An {a} gets
+    '                            the page's clock as a fourth item while a doBuild is not answered
+    '   {r: on}                  a debug run started (true) or ended (false): a run that F5 or F6 started, told from a
+    '                            console line's by its request (Measured, 6). The continue or runCodeUnderCursor sent
+    '                            while nothing executes is answered only as its run ends, where a continue that resumes
+    '                            is answered at once (PROTOCOL-verified.md, "Run control"). The start is the
+    '                            started_execution with a body after it, the end the stopped_execution with one after
+    '                            its answer, so the run's last lines come before it
+    '   {f: why}                 DAPSocket.build sent nothing: save (the page asks to save the project first) or down
+    '   {g: ms}                  the debugger connection closed, after all that came on it: that compiler answers nothing
+    '                            more. The page keeps one DAPSocket and connects it again for each compiler, which sends
+    '                            it too, in case a close was not seen
     ' debugConsoleContent becomes an accessor on window before main.js runs (its `var` keeps it, and its `=` is the
     ' setter), as the docs repo's console-cleared-at-open fix makes it (scripts/lib/tb-defaults.mjs, pageHook). The
     ' setter sets the list's useCachedItemHeights false, which is that fix: BETA 1042 to 1064 empty the console again from
@@ -261,6 +274,78 @@ Module PageHook
         s = s & "    }" & vbLf
         s = s & "    push({ n: names.map((n) => n.slice(6)) });" & vbLf
         s = s & "  };" & vbLf
+        s = s & "  const now = () => Math.round(performance.now());" & vbLf
+        s = s & "  const open = new Set();" & vbLf
+        s = s & "  let asked = 0;" & vbLf
+        s = s & "  let buildsWrapped = false;" & vbLf
+        s = s & "  let run = null;" & vbLf
+        s = s & "  const wrapRuns = (socket) => {" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(socket);" & vbLf
+        s = s & "    const started = proto.event_started_execution, stopped = proto.event_stopped_execution;" & vbLf
+        s = s & "    proto.event_started_execution = function (e) {" & vbLf
+        s = s & "      if (run && !run.on && e && e.body) { run.on = true; push({ r: true }); }" & vbLf
+        s = s & "      return started.apply(this, arguments);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    proto.event_stopped_execution = function (e) {" & vbLf
+        s = s & "      if (run && run.on && run.answered && e && e.body) { run = null; push({ r: false }); }" & vbLf
+        s = s & "      return stopped.apply(this, arguments);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const wrapBuilds = (socket) => {" & vbLf
+        s = s & "    buildsWrapped = true;" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(socket);" & vbLf
+        s = s & "    const request = proto.request;" & vbLf
+        s = s & "    proto.request = function (command, args, done) {" & vbLf
+        s = s & "      if ((command === 'continue' || command === 'runCodeUnderCursor') && this.webSocket && !run && !context.codeExecuting.value) {" & vbLf
+        s = s & "        const mine = (run = { on: false, answered: false });" & vbLf
+        s = s & "        return request.call(this, command, args, function () {" & vbLf
+        s = s & "          mine.answered = true;" & vbLf
+        s = s & "          if (!mine.on && run === mine) run = null;" & vbLf
+        s = s & "          if (typeof done === 'function') return done.apply(this, arguments);" & vbLf
+        s = s & "        });" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      if (command !== 'doBuild' || !this.webSocket) return request.apply(this, arguments);" & vbLf
+        s = s & "      const id = ++asked;" & vbLf
+        s = s & "      open.add(id);" & vbLf
+        s = s & "      push({ b: [id, args && args.cleanOnly ? 'clean' : 'build', now()] });" & vbLf
+        s = s & "      return request.call(this, command, args, function (r) {" & vbLf
+        s = s & "        open.delete(id);" & vbLf
+        s = s & "        try { push({ e: [id, !!(r && r.success), now()] }); } catch (e) {}" & vbLf
+        s = s & "        if (typeof done === 'function') return done.apply(this, arguments);" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const build = proto.build;" & vbLf
+        s = s & "    proto.build = function () {" & vbLf
+        s = s & "      const before = asked;" & vbLf
+        s = s & "      const r = build.apply(this, arguments);" & vbLf
+        s = s & "      if (asked === before) push({ f: typeof projectFilePath !== 'undefined' && projectFilePath ? 'down' : 'save' });" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const gone = () => { open.clear(); run = null; push({ g: now() }); };" & vbLf
+        s = s & "  let connects = 0;" & vbLf
+        s = s & "  const wrapConnect = (socket) => {" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(socket);" & vbLf
+        s = s & "    const connect = proto.connect;" & vbLf
+        s = s & "    proto.connect = function () {" & vbLf
+        s = s & "      if (connects++) gone();" & vbLf
+        s = s & "      const r = connect.apply(this, arguments);" & vbLf
+        s = s & "      try { this.webSocket.socket.addEventListener('close', gone); } catch (e) {}" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let socketNow;" & vbLf
+        s = s & "  Object.defineProperty(window, 'debugSocket', {" & vbLf
+        s = s & "    configurable: true," & vbLf
+        s = s & "    enumerable: true," & vbLf
+        s = s & "    get: () => socketNow," & vbLf
+        s = s & "    set: (v) => {" & vbLf
+        s = s & "      if (v && v !== socketNow) {" & vbLf
+        s = s & "        try { if (!buildsWrapped) { wrapBuilds(v); wrapConnect(v); wrapRuns(v); } } catch (e) {}" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      socketNow = v;" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  });" & vbLf
         s = s & "  const wrapList = (list) => {" & vbLf
         s = s & "    const add = list.addItem, upd = list.updateItem, clr = list.clear;" & vbLf
         s = s & "    if (typeof add === 'function') list.addItem = function (html) {" & vbLf
@@ -274,7 +359,7 @@ Module PageHook
         s = s & "        if (p.cls === 'undefined' && text === '') { openIndex = -1; push({ a: ['other', p.time, ''] }); return r; }" & vbLf
         s = s & "        openIndex = r;" & vbLf
         s = s & "        openText = text;" & vbLf
-        s = s & "        push({ a: [kind(p.cls, p.body), p.time, text] });" & vbLf
+        s = s & "        push({ a: open.size ? [kind(p.cls, p.body), p.time, text, now()] : [kind(p.cls, p.body), p.time, text] });" & vbLf
         s = s & "      } catch (e) {}" & vbLf
         s = s & "      return r;" & vbLf
         s = s & "    };" & vbLf

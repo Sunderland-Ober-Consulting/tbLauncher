@@ -70,7 +70,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.36.1 after 71.0).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -267,13 +267,21 @@ decisions as recommended (2026-12-29); the sixth is contract 71, installed (Stat
 (`20261229-011251-42288-fda4`), its conformance suite now in 11 parts beside each other (`conformance.mjs --part`), 197 s
 for the job where it took 402 s. The pin is at tbIDEAutomation 0.36.1 (`e95d9ba`), whose SPEC.md 5.10 has the rule for when
 a `[RunAfterBuild]` build ends (its decision 30); the job passed 39 of 39 on it (`20261229-011859-71708-7a6e`), conformance
-132 tests, 48 passed, 84 skipped. **Next: step 3**, the hook's build ops, `IaBuildModel`, `build.started` and `build.ended`.
+132 tests, 48 passed, 84 skipped. Step 3, `build.start`, `build.get`, `build.started` and
+`build.ended` (`Sources/Ide/BuildWatch.twin`), is built too, every check of tblaunch's own passing. Step 4, `run.started` and `run.ended`, is
+built too. Step 5 is written: contract 72, tblaunch 72.0 in the
+sources, not installed. The pin has moved on to tbIDEAutomation 0.37.0
+(`cf315e5`), and **on it the job passed 49 of 49** on BETA 1064 (`20261229-134848-74720-f589`), conformance 137 tests,
+57 passed, 80 skipped, none failed. **Next, at the owner's word:** the commit and the install of 72.0.
 **Seen once, cause not known:** the suite's "quit answers, exiting is the last line" found the profile still held 1.1 s
 after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs whose logs are kept, and not in the three after.
 
 **71.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
 
 **Waiting on the owner (2026-12-29, after 71.0):**
+- **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
+  with the newest install unless `--ide` or `--beta` names one; the install, the release check and the four jobs above name
+  their `beta`, 1064. The re-check of 1067 (topics/Betas.md) is the owner's word.
 - **Lanes' pin**: PicoLanes 0.31.1 is on its GitHub (`spec-0.31.1`, `fe3e73e`, its session's word), a Drover change alone:
   a warning when `limits.cpu` cannot count a process. Nothing here needs it.
 - **The other candidates, after the build model:** the console model's `console.input` (plan/PLAN-console-model.md,

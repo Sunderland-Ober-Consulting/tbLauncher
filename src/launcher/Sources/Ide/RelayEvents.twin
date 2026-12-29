@@ -135,7 +135,7 @@ Module RelayEvents
         trDropped = 0
         trBuildOn = False
         CompileDone.ClearRule
-        BuildLogRule.ClearLog
+        If Not IdeAutomation.AutActive() Then BuildLogRule.ClearLog
         Exit Sub
     Failed:
         RevStop "a relay's start"
@@ -722,7 +722,7 @@ Module RelayEvents
             trDropped += 1
         End If
         If trBuildOn Then
-            BuildLogRule.FeedLine Text
+            If Not IdeAutomation.AutActive() Then BuildLogRule.FeedLine Text
             If BuildLogRule.IsCrashLine(Text) Then RevLog Pid, "the compiler wrote a crash line"
         End If
     End Sub
@@ -758,7 +758,8 @@ Module RelayEvents
         RevLog Pid, "doBuild requested (seq " & It.IdText & ")"
         If Not Tracked Then Exit Sub
         ResetLines Pid
-        BuildLogRule.ClearLog
+        ' under --automation the rule's state is the build model's (BuildWatch), which reads the page's console
+        If Not IdeAutomation.AutActive() Then BuildLogRule.ClearLog
         trBuildOn = True
         trBuildSeq = It.IdText
     End Sub
@@ -779,6 +780,7 @@ Module RelayEvents
             If Right$(rest, 1) = vbCr Then rest = Left$(rest, Len(rest) - 1)
             ConsoleLine Pid, ConsoleText.JsTrim(rest)
         End If
+        If IdeAutomation.AutActive() Then Exit Sub
         If Len(BuildLogRule.LogRefusals()) > 0 Then
             RevLog Pid, "build refused by LLVM: " & BuildLogRule.LogRefusals()
             BuildEvent Pid, "refused", BuildLogRule.LogRefusals()

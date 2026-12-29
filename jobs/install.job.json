@@ -10,6 +10,6 @@
     { "name": "check", "plain": true, "cwd": "..",
       "run": ["node", "build.mjs", "--check-install"] },
     { "name": "install", "plain": true, "after": ["check"], "cwd": "..", "width": [1, 2],
-      "run": ["node", "build.mjs", "launcher", "--jobs", "{n}"] }
+      "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--jobs", "{n}"] }
   ]
 }

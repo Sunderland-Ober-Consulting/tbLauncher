@@ -1,6 +1,6 @@
 // Builds tblaunch and tbprobe from src/, with tblaunch.
 //
-//   node build.mjs [launcher] [probe] [--tblaunch <exe>] [--jobs N] [--ide <twinBASIC.exe>] [--out <dir>]
+//   node build.mjs [launcher] [probe] [--tblaunch <exe>] [--jobs N] [--ide <twinBASIC.exe> | --beta <n>] [--out <dir>]
 //   node build.mjs ... --tbbuild [--port N]     with the docs repo's tbbuild instead
 //
 // Each target is an exported tree, src/<target> (--src <dir> names another folder holding <target>/ and
@@ -156,7 +156,7 @@ function flagsOf(file) {
 }
 
 const USAGE =
-  "usage (building tblaunch: --tblaunch, else out/launcher/tblaunch.exe, else bootstrap/tblaunch.exe): node build.mjs [launcher] [probe] [--tblaunch <exe>] [--jobs N] [--ide <twinBASIC.exe>] [--out <dir>] [--src <dir>] [--tbbuild [--port N]]\n       node build.mjs --check-install   (what an install, a build of launcher with no --out, would decide; writes nothing)";
+  "usage (building tblaunch: --tblaunch, else out/launcher/tblaunch.exe, else bootstrap/tblaunch.exe): node build.mjs [launcher] [probe] [--tblaunch <exe>] [--jobs N] [--ide <twinBASIC.exe> | --beta <n>] [--out <dir>] [--src <dir>] [--tbbuild [--port N]]\n       node build.mjs --check-install   (what an install, a build of launcher with no --out, would decide; writes nothing)";
 let opts;
 try {
   opts = parseArgs({
@@ -168,6 +168,7 @@ try {
       "check-install": { type: "boolean", default: false },
       port: { type: "string" },
       ide: { type: "string" },
+      beta: { type: "string" },
       tblaunch: { type: "string" },
       tbbuild: { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
@@ -231,9 +232,18 @@ if (opts.values["check-install"] || isInstall) {
   }
   installState = r.state;
 }
-const { findIde } = await docsImport("scripts/lib/tb-install.mjs");
+const { findIde, listIdes } = await docsImport("scripts/lib/tb-install.mjs");
 const { stageProject } = await docsImport("scripts/lib/tb-project.mjs");
-const ide = findIde(opts.values.ide);
+// --beta <n>: the Desktop's install of that BETA, not the newest (which may be one tblaunch is not checked against yet)
+if (opts.values.beta !== undefined && opts.values.ide !== undefined) {
+  console.error("build.mjs: --ide and --beta name the install twice: give one");
+  process.exit(2);
+}
+const ide = opts.values.beta === undefined ? findIde(opts.values.ide) : listIdes().find((i) => String(i.build) === opts.values.beta)?.exe;
+if (!ide && opts.values.beta !== undefined) {
+  console.error(`build.mjs: no install of BETA ${opts.values.beta} on the Desktop`);
+  process.exit(2);
+}
 if (!ide || !existsSync(ide)) {
   console.error("no twinBASIC install: give --ide or set TB_IDE");
   process.exit(2);

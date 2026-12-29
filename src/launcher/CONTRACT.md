@@ -887,7 +887,8 @@ version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; ve
 (`Sources/Automation/ProblemStore.twin`, `Sources/Ide/PageHook.twin`'s automation hook); version 64 is built with
 tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compilers' add-ins (`--addins`,
 `Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0; version 70
-serves the console model (`PageHook`'s console hook), built with 0.35.0:
+serves the console model (`PageHook`'s console hook), built with 0.35.0; version 72 serves the build model
+(`Sources/Ide/BuildWatch.twin`), built with 0.37.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -901,7 +902,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0:
   `compiler.setTarget`, `compiler.licence`, `compiler.services`, `compiler.crashed`, `compiler.restarted`,
   `compiler.safeMode` and `test.killCompiler`. From version 70 the console model's: `console.lines`, `console.clear`,
   `console.execute`, `console.setTimestamps`, `console.wait`, `console.line`, `console.appended` and `console.cleared`
-  (not `console.input`).
+  (not `console.input`). From version 72 the build model's: `build.start`, `build.get`, `build.started`, `build.ended`,
+  `run.started` and `run.ended`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -915,7 +917,10 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0:
   and from version 60, for a project on the command line, once its compiler's file tree has been read (SPEC.md's `io`
   condition). A project whose compiler cannot be started ends the run before `ready` (exit 3). `wait.idle` holds for `ui` from
   the page's load and, from version 60, for `io` from the latest file tree (from the page's load with no project); a save, an
-  import or an export is not seen yet.
+  import or an export is not seen yet. From version 72 it holds for `unlocked` while the page's own UI lock is off (a modal
+  dialog, a progress box and an open menu each set it), and for `licence` once the page has validated the licence for the
+  main compiler it has: each new compiler starts that again, and it can come up to about 0.4 s after the compile has
+  settled. `debugger` and `editor` are not served, so `all` cannot hold.
   `project` is the command line's, or null (from version 68, for a project folder, the folder given, where 58 to 67 named
   the packed file in the work folder; `ide.get`'s `project` the same); `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
   in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
@@ -1028,6 +1033,32 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0:
     not connected; and `busy` while another runs. A run of "Debugger: Console Log Time Taken" off has no "time taken"
     line and is not answered at its end.
   - `console.input` is not served (withheld: not in `hello`).
+- **The build model** (version 72; plan/PLAN-build-model.md): SPEC.md section 5.10, from the page's debugger connection and
+  its DEBUG CONSOLE as `PageHook`'s console hook reports them (measured on BETA 1064, the plan's "Measured").
+  - `build.start {kind?}` runs the page's own Build or Clean command and is answered `{started: true}` at the build's
+    line `[BUILD] Starting...`. It fails with `uiLocked`, `licencePending` and `compilerDown` as the spec says; with
+    `noProject` when no project is open; and with `refused` while a build, a `[RunAfterBuild]` procedure, a program or a
+    `console.execute` runs, or when the project has no file, in which case the page's box that asks to save it stays up. **A
+    client waits for `licence` and `unlocked` as well as `compiler` before its first build.**
+  - `build.started {kind}` and `build.ended {kind, ok, output, refusal, log}` come for every build, the page's own Build
+    button's included. The verdict is `tblaunch build`'s (section 2.2), read from the console: `ok` when a file was written
+    and LLVM refused nothing. `output` is the file written, also when LLVM refused a procedure of it, and null for a clean
+    and for a build that wrote none; `refusal` each distinct LLVM refusal line, joined with `" | "`, or the licence's line,
+    and null for any other failure, whose reason is in `log`; `log` the console's lines from `[BUILD] Starting...` on. An
+    error in code that nothing calls does not fail a build. A clean's `ok` is the compiler's own answer.
+  - **A build with a `[RunAfterBuild]` procedure** ends as SPEC.md says: at LLVM's refusal of something the procedure
+    reaches, or at the procedure's first output, a `Debug.Cls`, a pause, or its end. One that prints nothing and never ends
+    holds `build.ended` until it is stopped. A code generation error without LLVM is no refusal: the procedure runs and
+    stops there, and `ok` is true.
+  - A compiler that goes away ends the build: `ok` is true when the file was written before that (as section 2.2).
+  - `build.get`'s `phases` are `start` (from the request to `[BUILD] Starting...`) and `build` or `clean` (from there to
+    the file written or the first failure line; for a clean, its end). LLVM's part is not told apart.
+  - `run.started {what}` and `run.ended {what}`: `runAfterBuild` for that procedure, right after `build.ended`, and none
+    for a refused build; `debug` for a program that F5 or F6 started, a break and a continue being within the run. The
+    program runs in the compiler's process, so there is no `pid` and no `exitCode`. None is raised for `console.execute`
+    nor, yet, for a form's preview (`preview`).
+  - **Registration is as the project says**: with `project.dllRegisterAfterBuild` on, a build of an ActiveX project
+    registers it for the user, outside `--profile`, and the client undoes it.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1648,7 +1679,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 71.
+A build that reports none is version 1. The newest is 72.
+
+### Version 72 (2026-12-29)
+
+The build model (plan/PLAN-build-model.md), tbIDEAutomation's `IaBuildModel`, built with tbIDEAutomation 0.37.0, where
+version 71 had 0.35.0. The owner chose it on 2026-12-28 and took the plan's six decisions as recommended on 2026-12-29;
+the sixth was version 71. Changes from version 71:
+
+- **Added** (section 2.8, the automation channel, "The build model"): `build.start` and `build.get`, and the events
+  `build.started`, `build.ended`, `run.started` and `run.ended`, each listed in `hello`.
+- **Added** (section 2.8, the automation channel): `wait.idle` holds for `licence` and for `unlocked`, where version 71
+  ended the wait at once with `idle: false`. `debugger` and `editor` still end it so.
+- **Fixed** (section 2.8, "The compiler model"): `compiler.get`'s `addins` is empty from a new main compiler's start until
+  its own report, where versions 63 to 71 went on giving the last compiler's.
+- `hello`'s `protocol` is `{major: 1, minor: 3}`, as before.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 72.0**, and
+  `contractVersion` is 72.
 
 ### Version 71 (2026-12-29)
 
