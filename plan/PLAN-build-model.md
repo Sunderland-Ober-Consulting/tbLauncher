@@ -217,7 +217,7 @@ All six taken by the owner as recommended (2026-12-29).
    Either way `run.started` follows `build.ended`, and a refusal gives `ok` false with `output` still naming the exe, if
    one was linked, as `buildProject` does. **The rule is SPEC.md 5.10's from tbIDEAutomation 0.36.1** (its decision 30, the
    owner, 2026-12-29; protocol still 1.3), with two points more: a refused build raises no `run.*` event, and
-   `build.ended`'s `log` leaves out the procedure's lines. Step 3 moves the pin to 0.36.1 or later first (0.35.0 now).
+   `build.ended`'s `log` leaves out the procedure's lines. The pin is at 0.36.1 ("Built so far").
 2. **Is a `console.execute` a `debug` run?** Recommended: no. The tools treat a console line apart from Start, and the
    library's stand-in raises `run.started` and `run.ended` for a Start and neither for a Sub run from the console
    (`test/standin/Sources/Debugger.twin`, `StartFromConsole`, `Finish`). F5 and F6 are `debug` runs.
@@ -256,6 +256,13 @@ since (`HeldReport`).
 - **A box opened over "Compiling..."** leaves the page locked for good on BETA 1064 too, and `unlocked` pending with it.
 - The units `conditions` and `conditions-64`; the whole job passed 39 of 39 (`20261229-011251-42288-fda4`), conformance
   130 tests, 48 passed, 82 skipped, none failed, as on 71.0.
+
+**The pin at tbIDEAutomation 0.36.1** (`e95d9ba`, 2026-12-29): no new source and no change of an interface tblaunch
+implements, so `IA_LIBRARY_WANTED` alone moved with it. Its `IaBuild.twin` and SPEC.md 5.10 say decisions 1 and 2 as the
+owner took them. 0.36.0's designer cases are skipped (no `editor.open`). `jobs/automation.job.json` passed 39 of 39
+(`20261229-011859-71708-7a6e`): conformance 132 tests, 48 passed, 84 skipped, none failed. `Flood 20000` took 2.4 s with
+the two console units alone (`20261229-012104-82640-0100`), and 13.9 s in the whole job, where runs on 0.35.0 took 3.4 to
+14.1 s: the machine's load decides it, and 0.35.1's gain was not measured apart.
 
 **For step 3:** the suite's `build.test.mjs` waits for `compiler` alone before its `build.start`, and the licence can come
 up to 0.4 s after the settle (Measured, 4), so its first build may be answered `licencePending`. To be put to the

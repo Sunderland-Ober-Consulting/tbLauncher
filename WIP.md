@@ -70,7 +70,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.36.1 after 71.0).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -133,7 +133,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   On the 70.0 sources `jobs/automation.job.json` (with the new `console` and `console-64`) passed 24 of 24
   (`20261228-233832-6800-edd3`): conformance had 130 tests, 48 passed, 82 skipped, none failed, the library's five
   console cases that tblaunch serves among the passes. A flood of 200,000 lines took 35.9 s, most of it in the library's
-  `AddLine`. Its session has made `AddLine` cheaper in 0.35.1 (tagged; not our pin yet), and named the backend's `State()`, which
+  `AddLine`. Its session has made `AddLine` cheaper in 0.35.1 (in our pin from 0.36.1), and named the backend's `State()`, which
   `Publish` runs on every line, as the rest.
 - **Contract 71 is where a build of `ide <folder>` goes, installed as 71.0** (plan/PLAN-tree-build.md, its three decisions
   taken by the owner on 2026-12-29; CONTRACT.md 2.8, "A build goes beside the folder"; NOTES.md, "Contract 71";
@@ -265,10 +265,11 @@ event and before the procedure's first line, so a build ends as decision 1 (b) s
 decisions as recommended (2026-12-29); the sixth is contract 71, installed (Status). Its step 2, `wait.idle`'s `licence` and
 `unlocked`, is built and not installed (the plan's "Built so far"): `jobs/automation.job.json` passed 39 of 39
 (`20261229-011251-42288-fda4`), its conformance suite now in 11 parts beside each other (`conformance.mjs --part`), 197 s
-for the job where it took 402 s. **Next: the pin to tbIDEAutomation 0.36.1 or later**, whose SPEC.md 5.10 has the rule for
-when a `[RunAfterBuild]` build ends (its decision 30), then step 3.
+for the job where it took 402 s. The pin is at tbIDEAutomation 0.36.1 (`e95d9ba`), whose SPEC.md 5.10 has the rule for when
+a `[RunAfterBuild]` build ends (its decision 30); the job passed 39 of 39 on it (`20261229-011859-71708-7a6e`), conformance
+132 tests, 48 passed, 84 skipped. **Next: step 3**, the hook's build ops, `IaBuildModel`, `build.started` and `build.ended`.
 **Seen once, cause not known:** the suite's "quit answers, exiting is the last line" found the profile still held 1.1 s
-after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs whose logs are kept, and not in the two after.
+after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs whose logs are kept, and not in the three after.
 
 **71.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
 
@@ -276,7 +277,7 @@ after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs w
 - **Lanes' pin**: PicoLanes 0.31.1 is on its GitHub (`spec-0.31.1`, `fe3e73e`, its session's word), a Drover change alone:
   a warning when `limits.cpu` cannot count a process. Nothing here needs it.
 - **The other candidates, after the build model:** the console model's `console.input` (plan/PLAN-console-model.md,
-  "Left"), and the backend's `State()` made cheap for a flood's cost, with a pin at 0.35.1 or later.
+  "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started
