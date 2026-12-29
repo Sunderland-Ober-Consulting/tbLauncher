@@ -3,7 +3,7 @@
 Written 2026-12-29, after 72.0, on the owner's word ("Project model"). tbIDEAutomation's session recommends it next, read-only
 first and then `project.open` (its `out/next-domain.md`). Written against tbIDEAutomation 0.37.0 (`IaProject.twin`,
 `test/conformance/project.test.mjs`, SPEC.md 5.7) and BETA 1064's `main.js`, read in place in the owner's IDE copy and not
-copied here. Step 1 is measured ("Measured"), and steps 2 to 5 are built ("Built so far"), not installed yet.
+copied here. Step 1 is measured ("Measured"), and steps 2 to 5 are built ("Built so far") and installed as 73.0.
 
 ## What a client gets
 
@@ -130,8 +130,8 @@ All four taken by the owner as recommended (2026-12-29).
    once and end in any order, so each op is kept by itself.
 3. `project.get`, `project.files` and the events; `ProblemStore` emptied at a close (Measured, 4): done ("Built so far").
 4. `project.readFile` and `project.settings`: done ("Built so far").
-5. CONTRACT.md 2.8, "The project model", contract 73 and the version 73.0: done ("Built so far"). **Left:** the commit and
-   an install, each at the owner's word.
+5. CONTRACT.md 2.8, "The project model", contract 73 and the version 73.0: done ("Built so far"), and installed
+   as 73.0 from `73d83fc` (2026-12-29).
 
 ## Built so far
 

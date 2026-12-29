@@ -1,0 +1,34 @@
+{
+  "project": "tbLauncher",
+  "job": "project-open-facts",
+  "version": "0.11",
+  "params": { "beta": "1064", "out": "out/project-open-facts" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/project-open-facts",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "prepare", "plain": true, "cwd": "..", "run": ["node", "experiments/webview-ide/wv-job.mjs", "prepare"] },
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2], "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "pack", "plain": true, "cwd": "..", "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "pack", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "open-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "open-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "open-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "open-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "openquiet-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "openquiet-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "openquiet-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "openquiet-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "fail-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "fail-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "fail-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "fail-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "save-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "save-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "save-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "save-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "close-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "close-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "close-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "close-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "early-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "early-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "early-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "early-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "later-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "later-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "later-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/project-open-facts/facts.mjs", "later-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] }
+  ]
+}

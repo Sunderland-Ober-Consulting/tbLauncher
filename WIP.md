@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 72.0, contract 72**, installed in `out/launcher/` from `aa2a564` (2026-12-29; tagged `72.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261229-135602-30120-afdd`, compiled with BETA 1064), with tbIDEAutomation 0.37.0 (`cf315e5`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 73.0, contract 73**, installed in `out/launcher/` from `73d83fc` (2026-12-29; tagged `73.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261229-153815-76472-bd97`, compiled with BETA 1064), with tbIDEAutomation 0.38.0 (`66cd568`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -151,6 +151,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261229-134848-74720-f589`), conformance 137 tests, 57 passed, 80 skipped, none failed; `relay-hold` 3 of 3, `ide-tree`
   26 of 26, `landing` 31 of 31. The suite runs in 11 parts beside each other (`conformance.mjs --part`). Not checked: a DLL
   that cannot be deregistered, a package's build, a build that registers.
+- **Contract 73 is the project model's reading half, installed as 73.0** (plan/PLAN-project-model.md, its four decisions
+  taken by the owner as recommended on 2026-12-29; CONTRACT.md 2.8, "The project model"; NOTES.md, "Contract 73";
+  `Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook): `project.get`, `project.files`, `project.readFile`,
+  `project.settings` and the five `project.*` events, the rest of SPEC.md 5.7 withheld. `ide.get`'s `project` is the one
+  open, and `problems.get` is emptied at a close. On the 73.0 sources all 53 units of `jobs/automation.job.json` passed over
+  three runs (the plan's "Built so far", Step 5), conformance 137 tests, 65 passed, 72 skipped, none failed; `landing` 31 of
+  31, `ide-tree` 26 of 26, `relay-hold` 3 of 3, `release-check` 4 of 4 (`20261229-153917-93692-f89d`). Not checked: a
+  dropped file, File > Open with a file chosen, an ANSI file with characters past ASCII.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -269,19 +277,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **Seen once, cause not known:** the conformance suite's "quit answers, exiting is the last line" found the profile still held
 1.1 s after the exit code (EPERM; `20261229-010133-24296-be5e`), in no run before or after it whose logs are kept.
 
-**72.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
+**73.0 is pushed and released**: its tag's run passed (`52543501567`), and the release's `.twinproj` has the install's SHA-256.
 
-**In hand: the project model** (the owner, 2026-12-29), [plan/PLAN-project-model.md](plan/PLAN-project-model.md), its four
-decisions taken as recommended. Its five steps are done, on tbIDEAutomation 0.38.0 (`66cd568`): `project.get`, `project.files`,
-`project.readFile`, `project.settings` and the five `project.*` events (`Sources/Ide/ProjectTree.twin`, `PageHook`'s project
-hook, `IdeWebViewBackend`), the rest of SPEC.md 5.7 withheld. **The sources say 73.0, contract 73** (CONTRACT.md 2.8, "The
-project model"; NOTES.md, "Contract 73"), and are **not installed**: 72.0 is. The runs are in the plan's "Built so far",
-Step 5. **Next:** the commit, then the install and its tag, each at the owner's word, and the library's session told. After
-that contract 74, opening, closing and saving a project, which gets a plan of its own.
+**Next: contract 74**, opening, closing and saving a project by request:
+[plan/PLAN-project-open.md](plan/PLAN-project-open.md), its six decisions taken as recommended (2026-12-29). Its step 1, the
+facts, is done (`jobs/project-open-facts.job.json`; the plan's "Measured"), and **step 2 is next**. It also mends a fault of
+73.0: with `--no-update-recent-files` a client can be told `opening`, `closed`, `opening`, `opened` for one open. `projectOpens: "hold"` is left for a contract of its own, on
+tbIDEAutomation 0.40.0, which its session plans for it (the plan's decision 1 has its answer).
 
-**Waiting on the owner (2026-12-29, after 72.0):**
-- **The commit of the project model's steps 2 to 5**, if `git status` still shows them (the pin, the sources, the contract,
-  the checks and the notes), and **the install of 73.0**.
+**Waiting on the owner (2026-12-29, after 73.0):**
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
   with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
   name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.
