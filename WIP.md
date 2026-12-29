@@ -269,11 +269,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **Seen once, cause not known:** the conformance suite's "quit answers, exiting is the last line" found the profile still held
 1.1 s after the exit code (EPERM; `20261229-010133-24296-be5e`), in no run before or after it whose logs are kept.
 
+**72.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
+
 **Waiting on the owner (2026-12-29, after 72.0):**
-- **Pushing**: whatever `git log origin/main..main` shows, then the tag `72.0`, whose push makes its release
-  (topics/Building.md, "Releasing"). `jobs/release-check.job.json` passed 4 of 4 on its commit
-  (`20261229-135637-17124-dcaf`).
-- **What comes next** (item 2): the library's session recommends a read-only project model, then the editor and the UI.
+- **The project model** (the owner, 2026-12-29), [plan/PLAN-project-model.md](plan/PLAN-project-model.md): its four
+  decisions taken as recommended (2026-12-29). Its step 1, the facts, is in hand; the library's session has decision 1's ask,
+  an `IaOperation` for `ReadFile` and `Settings`.
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
   with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
   name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.
