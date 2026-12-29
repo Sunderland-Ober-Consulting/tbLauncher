@@ -3335,3 +3335,26 @@ went stale at the first file made. `IdeWebViewBackend` implements `IaProjectMode
 
 **Not checked**: a dropped file's `dragDrop`; File > Open's `menu` with a file chosen, since every host dialog is cancelled
 under `--automation`; an ANSI file with characters past ASCII, which is to come as `data`.
+
+## Contract 74: opening, closing and saving a project by request (2026-12-29, after tblaunch 73.0, BETA 1064)
+
+plan/PLAN-project-open.md, its decisions and "Measured" (`jobs/project-open-facts.job.json`); what was built, step by step, is
+in its "Built so far".
+
+**As built**: `PageHook.ProjectHookSource` does each request in the page (`tblaunchAct`, `tblaunchGo`, `tblaunchDrop`), and
+`IdeWebViewBackend` starts and ends it (`ProjectAct`, `ActReport`). `IdeTree` ends a tree when its project is closed
+(`TreeFinish`) and begins another in the same run (`TreeOpen`).
+
+**What the page does that a client must not see**, each measured first:
+- It loads a project a second time by itself when the compiler was started with another DEP or large address setting, which
+  73.0 told as a close and an open. The host learns the next project's path from the hook now, and starts the right one.
+- Closed while its compiler restarts, it can stay locked for good, load the project all the same, or never finish the
+  close. So a request waits until the restart is over.
+- When the compiler goes away during a save, its callback never comes, and its time-out box comes 20 s later over the next
+  compiler, which its OK would restart. The hook stops those timers.
+- It says "not found" for a file another process holds open. The file is tried before anything is closed.
+
+**One thing that was wrong first**: a request whose time had run out was dropped and not ended, so the library refused every
+later action as `busy` (`20261229-160203-93640-9999`).
+
+**Not checked**: a folder with includes or links opened by request; a project of tblaunch's own size.

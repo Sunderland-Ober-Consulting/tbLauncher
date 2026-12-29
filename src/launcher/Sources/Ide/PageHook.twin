@@ -465,13 +465,15 @@ Module PageHook
     ' waits, and is asked of the next once its file tree is there. A close drops them (IdeWebViewBackend fails them).
     '
     ' And project.open, close and saveAll (contract 74; plan/PLAN-project-open.md, "Measured"). The host asks with tblaunchAct(id,
-    ' kind, path, force), kind open, close or save; the page looks every 100 ms whether it can (able: no load, restart, close
+    ' kind, path, force, quiet), kind open, close or save, or clear, which closes the open project, if any, before the host packs a
+    ' project folder and asks for the open of the packed file, quiet: its path goes in no recent list; the page looks every 100 ms whether it can (able: no load, restart, close
     ' or save under way, the compiler connected, the UI not locked), and then says {id, ready: true} among the line's acts.
     ' The host answers with tblaunchGo(id), unless the request's time has run out, so that nothing is done after that. While
     ' it waits it says {id, waiting: true} every half second, for the host to end the request then (tblaunchDrop(id)): the
     ' library takes no other action before it has ended. A
     ' close or an open is told by the page's own closed and opening, and by the compiler's file tree; else an act ends with
     '   {id, dirty: true}      unsaved changes, and no force: nothing was done
+    '   {id, clear: true}      no project is open (any more)
     '   {id, saved: true}      the project is on disk (for a save with force, which comes before a close, also when nothing was unsaved)
     '   {id, refused: text}    the save was refused: the page's alert, or its box after 20 s. Neither is shown
     '   {id, lost: true}       the compiler went away during the save. The page's timers for it are stopped, whose box would
@@ -504,6 +506,7 @@ Module PageHook
         s = s & "  let done = false;" & vbLf
         s = s & "  let began = false;" & vbLf
         s = s & "  let frontBox = null;" & vbLf
+        s = s & "  let silent = null;" & vbLf
         s = s & "  const send = () => {" & vbLf
         s = s & "    due = false;" & vbLf
         s = s & "    const host = window.hostAppObject;" & vbLf
@@ -540,7 +543,10 @@ Module PageHook
         s = s & "    const now = proto.loadProjectNow;" & vbLf
         s = s & "    if (typeof now === 'function') proto.loadProjectNow = function (path) {" & vbLf
         s = s & "      try { if (typeof path === 'string') window.hostAppObject.AutomationView(JSON.stringify({ next: path })); } catch (e) {}" & vbLf
-        s = s & "      return now.apply(this, arguments);" & vbLf
+        s = s & "      if (path !== silent || typeof g_DontUpdateRecentFiles === 'undefined') return now.apply(this, arguments);" & vbLf
+        s = s & "      const kept = g_DontUpdateRecentFiles;" & vbLf
+        s = s & "      g_DontUpdateRecentFiles = true;" & vbLf
+        s = s & "      try { return now.apply(this, arguments); } finally { g_DontUpdateRecentFiles = kept; }" & vbLf
         s = s & "    };" & vbLf
         s = s & "    proto.loadProject = function (path, again, noFile) {" & vbLf
         s = s & "      done = false;" & vbLf
@@ -611,7 +617,7 @@ Module PageHook
         s = s & "  const up = (c) => !!(c && c.webSocket && c.webSocket.socket && c.webSocket.socket.readyState === 1);" & vbLf
         s = s & "  const able = () => {" & vbLf
         s = s & "    if (value.isRestarting || value.isClosingProject || saving || lastDirtyChangeCompleteTime) return false;" & vbLf
-        s = s & "    if (!context.projectLoaded.value && !value.projectFilePath) return want.kind === 'open' && began && !value.root.webSocket && (lockUICount === 0 || (modalDialogs.length === 1 && modalDialogs[0] === frontBox));" & vbLf
+        s = s & "    if (!context.projectLoaded.value && !value.projectFilePath) return (want.kind === 'open' || want.kind === 'clear') && began && !value.root.webSocket && (lockUICount === 0 || (modalDialogs.length === 1 && modalDialogs[0] === frontBox));" & vbLf
         s = s & "    return done && !!context.projectLoaded.value && up(value.root) && up(value.fs) && (lockUICount === 0 || (buildConfigSelector.value === 'nocompile' && modalDialogs.length > 0));" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const look = (id, n = 1) => {" & vbLf
@@ -652,7 +658,7 @@ Module PageHook
         s = s & "      }));" & vbLf
         s = s & "    })));" & vbLf
         s = s & "  };" & vbLf
-        s = s & "  window.tblaunchAct = (id, kind, path, force) => { want = { id, kind, path, force }; look(id); };" & vbLf
+        s = s & "  window.tblaunchAct = (id, kind, path, force, quiet) => { want = { id, kind, path, force, quiet }; look(id); };" & vbLf
         s = s & "  window.tblaunchGo = (id) => {" & vbLf
         s = s & "    if (!want || want.id !== id) return;" & vbLf
         s = s & "    if (!able()) return look(id);" & vbLf
@@ -661,9 +667,11 @@ Module PageHook
         s = s & "    if (w.kind === 'save') return w.force && !value.projectIsDirty ? tell({ id, saved: true }) : save(id, w.force);" & vbLf
         s = s & "    const open = !!context.projectLoaded.value;" & vbLf
         s = s & "    if (open && value.projectIsDirty && !w.force) return tell({ id, dirty: true });" & vbLf
+        s = s & "    if (w.kind === 'clear' && !open) return tell({ id, clear: true });" & vbLf
         s = s & "    cancelAllModalDialogs();" & vbLf
         s = s & "    if (w.kind === 'close') return closeProjectNow();" & vbLf
-        s = s & "    const load = () => { source = 'api'; loading = id; root.loadProject(w.path); };" & vbLf
+        s = s & "    if (w.kind === 'clear') return closeProjectNow(() => tell({ id, clear: true }));" & vbLf
+        s = s & "    const load = () => { source = 'api'; loading = id; silent = w.quiet ? w.path : null; root.loadProject(w.path); };" & vbLf
         s = s & "    if (open) closeProjectNow(load); else load();" & vbLf
         s = s & "  };" & vbLf
         s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf

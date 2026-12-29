@@ -3,7 +3,7 @@
 Written 2026-12-29, after 73.0, on the owner's word ("Plan contract 74"): group B of plan/PLAN-project-model.md. Written
 against tbIDEAutomation 0.38.0 (`IaProject.twin`, `test/conformance/project.test.mjs` and `modal.test.mjs`, SPEC.md 5.7) and
 BETA 1064's `main.js`, read in place in the owner's IDE copy and not copied here. Step 1, the facts, is done ("Measured"), and
-step 2 is built ("Built so far"). What "How the page does each" says was read from the page's code before the facts were taken.
+steps 2 to 4 are built ("Built so far"). What "How the page does each" says was read from the page's code before the facts were taken.
 
 ## What a client gets
 
@@ -187,8 +187,30 @@ on its own mistake and `close-64` on what fact 5 found; closes and the packing t
   137 tests, 65 passed, 71 skipped, one failed. `ide-tree` 26 of 26 (`20261229-162550-23092-8755`), `relay-hold` 3 of 3
   (`20261229-164612-15996-ef26`). Not run on these sources: `compile-load`, `crash-load` and `landing`.
 
-**Until step 3** a folder is `refused`, so the suite's "project.close and project.open raise their events", which opens one,
-is the one that fails.
+The one that failed was the suite's "project.close and project.open raise their events", which opens a folder, `refused`
+until step 3.
+
+**Step 3** (2026-12-29). `IdeTree.TreeFinish` ends a tree when its project is closed, before the client is told, and
+`TreeOpen` begins another; what was not written back adds up over the run.
+- **An open of a folder is two acts in the page**: `clear`, which closes the open project or finds none, then the pack, then
+  the `open` of the packed file. The page ends its compiler through tblaunch, which waits for it, so the project file is free
+  by the time the close is told.
+- **Told before anything is closed**: a folder with no `Settings`, and one another run has open.
+- **A folder with a conflict kept from earlier in the run** is `refused`, as one from an earlier run is, until its work folder
+  is seen to.
+- **The packed file goes in no recent list**, as the command line's does not.
+- **With `--no-relay`** `project.open` is `refused`: nothing would tell when the project has loaded. Not in the decisions.
+
+**Step 4** (2026-12-29): CONTRACT.md's version 74 and its text, 74.0, CHANGELOG.md, NOTES.md and the help.
+
+**On the 74.0 sources** (BETA 1064) every unit passed: `jobs/automation.job.json` 59 of 59 in two runs
+(`20261229-190841-66952-b073`, and the two load units in `20261229-194051-63404-9385`), conformance 137 tests, 66 passed, 71
+skipped, none failed; `ide-tree` 26 of 26 (`20261229-193927-14480-f751`); `relay-hold` 3 of 3
+(`20261229-194040-12372-1464`); `landing` 30 of 31 (`20261229-192942-10080-aa14`), its `3-run` in
+`20261229-200341-39696-0482`: it imported a module of the documentation repository that had moved that day (into
+`modules/twinDocs`), and does not now.
+
+Left: the commit and an install, at the owner's word.
 
 ## How it is checked
 

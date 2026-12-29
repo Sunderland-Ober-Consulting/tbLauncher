@@ -32,6 +32,10 @@
 ' build paths is the tree's parent, and each export has the tree's own values again (TreeBuildPath). A work folder that
 ' still holds a built file at the end is kept and named, not removed.
 '
+' Under --automation, from contract 74 (plan/PLAN-project-open.md, step 3), a client opens and closes projects, so a run can
+' have several trees, one after another: TreeFinish ends one when its project is closed, TreeOpen begins the next. What was
+' not written back adds up over the run (notWritten), and any of it makes its exit 9.
+'
 ' Every public name starts with Tree (TB5134).
 ' Contract 68 (plan/PLAN-tree-profile.md): every run on a tree also holds a named mutex, Local\tblaunch-tree-<key>, taken
 ' before anything else, so that two runs on one tree exclude each other whatever their work folders; one a killed run
@@ -56,6 +60,7 @@ Module IdeTree
     Private writeBack As Boolean
     Private stopped As Boolean           ' an outside change, a failed export: no more writes into the tree
     Private notWritten As New Collection ' why the tree was not written back, each a line for standard error
+    Private faultsBefore As Long         ' how many notWritten had when this tree began: the run's earlier trees'
     Private treeDir As String
     Private workDir As String
     Private projFile As String
@@ -102,14 +107,12 @@ Module IdeTree
     End Function
 
     ' Packs the tree HostOpts.Project names into the work folder's project file, which HostOpts.Project names after
-    ' it. "" when done, else why not (exit 2, before any window).
+    ' it. "" when done, else why not (exit 2, before any window; or the client's open refused, TreeOpen).
     Public Function TreeBegin() As String
-        treeDir = FileSys.FullPath(HostOpts.Project)
-        Do While Len(treeDir) > 3 And Right$(treeDir, 1) = "\"
-            treeDir = Left$(treeDir, Len(treeDir) - 1)
-        Loop
+        treeDir = Plain(HostOpts.Project)
+        faultsBefore = notWritten.Count
         writeBack = HostOpts.ExportGiven Or (Len(HostOpts.ScriptFile) = 0 And Len(HostOpts.ControlName) = 0 And Len(HostOpts.AutomationName) = 0)
-        Dim key As String = Left$(Sha1Text(LCase$(treeDir)), 16)
+        Dim key As String = KeyOf(treeDir)
         ' the tree's mutex first, in every mode (contract 68): a run elsewhere on the tree, whatever its work folder
         mutexHandle = TrCreateMutexW(0, 0, StrPtr("Local\tblaunch-tree-" & key))
         If mutexHandle = 0 Then Return "the project folder " & treeDir & ": its lock (a mutex) could not be made"
@@ -367,9 +370,64 @@ Module IdeTree
         StopWriting "the tree's export failed: " & Err.Description
     End Sub
 
-    ' The run ends with Code: the last export, then the work folder. The code, or 9 for a tree not written back.
+    ' The run ends with Code: the open tree with it. The code, or 9 for a tree not written back, any of the run's.
     Public Function TreeEnd(ByVal Code As Long) As Long
-        If Len(treeDir) = 0 Then Return Code
+        TreeFinish
+        Dim line As Variant
+        For Each line In notWritten
+            ErrOut "tblaunch ide: " & line
+        Next
+        If notWritten.Count > 0 And Code = 0 Then Return TREE_NOT_WRITTEN
+        Return Code
+    End Function
+
+    ' Under --automation (contract 74): the tree at Folder packed, as the command line's is, for the page to open:
+    ' HostOpts.Project then names the packed file. No tree is open (the last one's project was closed, TreeFinish). "" when
+    ' done, else why not, with nothing held.
+    Public Function TreeOpen(ByVal Folder As String) As String
+        TreeFinish
+        Dim was As String = HostOpts.Project
+        HostOpts.Project = Folder
+        Dim why As String = TreeBegin()
+        If Len(why) = 0 Then Return ""
+        TreeFinish
+        HostOpts.Project = was
+        Return why
+    End Function
+
+    ' Why Folder cannot be opened, for what can be told before another project is closed for it; "" when nothing is.
+    Public Function TreeRefusal(ByVal Folder As String) As String
+        Dim dir As String = Plain(Folder)
+        If FileSys.KindOf(dir & "\" & SETTINGS_NAME) <> FileSys.KIND_FILE Then Return "not a project folder, it holds no " & SETTINGS_NAME & ": " & dir
+        If StrComp(dir, treeDir, vbTextCompare) = 0 Then Return ""
+        Dim h As LongPtr = TrCreateMutexW(0, 0, StrPtr("Local\tblaunch-tree-" & KeyOf(dir)))
+        If h = 0 Then Return ""
+        Dim w As Long = WaitForSingleObject(h, 0)
+        Dim free As Boolean = w = WAIT_OBJECT_0 Or w = TR_WAIT_ABANDONED
+        If free Then TrReleaseMutex h
+        CloseHandle h
+        If free Then Return ""
+        Return "another tblaunch ide has the project folder " & dir & " open"
+    End Function
+
+    ' A folder's full path with no trailing separator, and the work folder's name for it.
+    Private Function Plain(ByVal Folder As String) As String
+        Dim dir As String = FileSys.FullPath(Folder)
+        Do While Len(dir) > 3 And Right$(dir, 1) = "\"
+            dir = Left$(dir, Len(dir) - 1)
+        Loop
+        Return dir
+    End Function
+
+    Private Function KeyOf(ByVal Dir As String) As String
+        Return Left$(Sha1Text(LCase$(Dir)), 16)
+    End Function
+
+    ' The open tree ended: the last export, its locks let go, then the work folder. At the run's end, and under --automation
+    ' when its project is closed (the compiler has ended then, and has let go of the project file), after which another
+    ' run may take the folder and this one may open it again. Nothing with no tree open.
+    Public Sub TreeFinish()
+        If Len(treeDir) = 0 Then Exit Sub
         On Error GoTo Failed
         If active And FileSys.KindOf(projFile) = FileSys.KIND_FILE Then
             If FileSha1(projFile) <> lastProject Then ExportNow
@@ -390,7 +448,7 @@ Module IdeTree
         ' after a Save As too (active then False): every save until it was written back, the later ones went elsewhere
         ' a folder is removed without following a junction (the owner, 2026-12-28): IdeAddins' walk, not FileSys's
         ' nor is one that holds a build (contract 71): the user's file, which nothing else has
-        If begun And notWritten.Count = 0 And writeBack Then
+        If begun And notWritten.Count = faultsBefore And writeBack Then
             Dim built As String = BuiltFile(workDir, 0)
             If Len(built) = 0 Then
                 IdeAddins.RemoveTreeSafely workDir, 0
@@ -400,13 +458,21 @@ Module IdeTree
             End If
         End If
         On Error GoTo 0
-        Dim line As Variant
-        For Each line In notWritten
-            ErrOut "tblaunch ide: " & line
-        Next
-        If notWritten.Count > 0 And Code = 0 Then Return TREE_NOT_WRITTEN
-        Return Code
-    End Function
+        HostOpts.LogLine "tree " & treeDir & ": ended"
+        active = False
+        begun = False
+        stopped = False
+        treeDir = ""
+        workDir = ""
+        projFile = ""
+        Set known = Nothing
+        Set included = Nothing
+        Set linkLines = Nothing
+        Erase linksBytes
+        linksLen = -1
+        treeSettings = False
+        lastProject = ""
+    End Sub
 
     Private Sub StopWriting(ByVal Why As String)
         stopped = True

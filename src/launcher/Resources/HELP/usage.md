@@ -439,7 +439,8 @@ Options:
   with --automation: a folder whose win32\ and win64\ hold add-ins to load, in place of the install's and the
   user's; may be given more than once, never the same folder twice
 - --export
-  with a folder, under --script or --control: writes each save back into the folder too
+  with a folder, under --script or --control: writes each save back into the folder too; under --automation, into
+  every folder the client opens, and no <project> need be given
 - --buildAndExit32
   the page's own option: builds the project for win32 and exits; so is --buildAndExit64, for win64
 - --no-save-ide-settings

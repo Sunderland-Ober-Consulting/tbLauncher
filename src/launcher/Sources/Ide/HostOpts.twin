@@ -56,7 +56,8 @@
 '
 ' A <project> that is a folder (contract 58) is a tree, an exported project folder: IdeTree.twin packs it into a project
 ' file of its own and writes each save back into the folder. Not with --no-relay or --buildAndExit32/64. With --script
-' or --control the folder is written only with --export, which needs a folder.
+' or --control the folder is written only with --export, which needs a folder; under --automation it needs none (contract 74),
+' and holds for every folder a client opens.
 '
 ' Exit codes: 0 the page asked to exit, or --exit-after; 1 the host could not
 ' start (no install, the page server, the WebView2); 2 a mistake in the command line; with --buildAndExit32/64 and no
@@ -292,7 +293,7 @@ Module HostOpts
         If IdeTree.TreeIs(Project) Then
             If NoRelay Then Return "a project folder needs the relay, which sees each save: not with --no-relay"
             If BuildAndExit Then Return "a project folder is not used with --buildAndExit32 or --buildAndExit64: tblaunch build <folder> builds it"
-        ElseIf ExportGiven Then
+        ElseIf ExportGiven And Len(AutomationName) = 0 Then
             Return "--export needs a project folder"
         End If
         Return ""

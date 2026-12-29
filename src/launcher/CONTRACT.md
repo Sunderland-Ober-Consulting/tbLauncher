@@ -660,7 +660,8 @@ shows it.
     `conflict`, or whose `state.json` says the last save was not written back (a run that ended between the two), naming
     the work folder; a folder that cannot be packed (no `Settings`, an include or a link refused), with the reason. With
     the usage line, as a mistake in the command line: a folder with `--no-relay` (the relay sees each save) or with
-    `--buildAndExit32/64` (`build <folder>` builds it), and `--export` with no folder.
+    `--buildAndExit32/64` (`build <folder>` builds it), and `--export` with no folder (from version 74, but with
+    `--automation`).
   - **With `--script` or `--control`** the folder is written only with `--export`: without it, each save is exported
     into `<work>\staged` only, so that a test does not write into a checkout.
   - **With `--automation`** (from version 68; plan/PLAN-tree-profile.md) the work folder is in the profile,
@@ -671,6 +672,9 @@ shows it.
     `staged\`, for the client. `ready`'s and `ide.get`'s `project` name the folder given (its full path, no trailing
     separator), not the packed file. A refusal of the folder is `exiting {code: 2, why: "commandLine"}` to a client of a
     good pipe, as for any mistake.
+    From version 74 the following of a folder ends when its project is closed, before the client is told: the last
+    save is exported, the locks are let go, so that another run may take the folder, and the work folder is removed or
+    kept as at a run's end. A run can open several folders, one after another; one not written back makes its exit 9.
   - A Save As (root `SaveProjectAs`) ends the following: the saves made until then are written back, the later ones are
     not. A save of another project that the IDE opened changes nothing.
   - Checked by `experiments/ide-tree/tree.mjs` (`jobs/ide-tree.job.json`): a save with nothing changed, an edit (CRLF,
@@ -889,7 +893,7 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compi
 `Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0; version 70
 serves the console model (`PageHook`'s console hook), built with 0.35.0; version 72 serves the build model
 (`Sources/Ide/BuildWatch.twin`), built with 0.37.0; version 73 serves the project model's reading half
-(`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0:
+(`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0; version 74 opens, closes and saves a project:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -906,7 +910,7 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   (not `console.input`). From version 72 the build model's: `build.start`, `build.get`, `build.started`, `build.ended`,
   `run.started` and `run.ended`. From version 73 the project model's reading half: `project.get`, `project.files`,
   `project.readFile`, `project.settings`, `project.opening`, `project.opened`, `project.closed`, `project.saved` and
-  `project.dirtyChanged`.
+  `project.dirtyChanged`; from version 74 `project.open`, `project.close` and `project.saveAll`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1064,7 +1068,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     nor, yet, for a form's preview (`preview`).
   - **Registration is as the project says**: with `project.dllRegisterAfterBuild` on, a build of an ActiveX project
     registers it for the user, outside `--profile`, and the client undoes it.
-- **The project model** (version 73; plan/PLAN-project-model.md): the reading half of SPEC.md section 5.7, from the page's
+- **The project model** (version 73; plan/PLAN-project-model.md; opening, closing and saving from version 74): SPEC.md section
+  5.7, from the page's
   own state as `PageHook`'s project hook reports it and the compiler's file tree (measured on BETA 1064, the plan's
   "Measured").
   - `project.get`'s `path` is the project's file, or for a project folder the folder given, not the packed file; null with
@@ -1090,16 +1095,34 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     restarting is answered by the next one; a close fails the reads still open with `noProject`.
   - `project.opening {path, source}` and `project.opened {path}` come for each project opened from a file, whatever opened
     it; for the command line's, both before `ready`. `source` is `commandLine`, `menu`, `recent` (the page's Open Recent
-    list), `startPage` or `dragDrop`; `menu` and `dragDrop` are not checked, since every file dialog is cancelled under
+    list), `startPage`, `dragDrop` or, from version 74, `api` (`project.open`); `menu` and `dragDrop` are not checked, since every file dialog is cancelled under
     `--automation`. A restart, a crash or a change of target is no open and no close.
   - `project.closed {path}` comes when the page has closed the project, also when another is opened over it, before that
     one's `project.opening`.
-  - `project.saved {files}` comes once the compiler has written the project, and for a project folder once the folder has
-    been written back. `files` is the one path `project.get` gives. A Save As raises it with the new path, which
+  - `project.saved {files}` comes once the compiler has written the project, and for a project folder with `--export` once
+    the folder has been written back (without it the save is in `staged\`). `files` is the one path `project.get` gives. A Save As raises it with the new path, which
     `project.get` gives from then on.
   - `project.dirtyChanged {dirty}` comes at the first unsaved change, and when it is saved or undone.
-  - Not served (withheld: not in `hello`): `project.open`, `close`, `saveAll`, `saveAs`, `new`, `setSettings`, `import`,
-    `export`, `setTraceMode`, `proceed` and `cancel`, `projectOpens: "hold"` with `ide.setProjectOpens`, and `explorer.*`.
+  - **`project.open`, `project.close` and `project.saveAll`** (version 74; plan/PLAN-project-open.md) each wait until the IDE
+    can do it: no project loading or closing, no compiler restarting, no save under way, no dialog up (Safe Mode's own box
+    does not count). The request's own `timeout` is the only limit; when it runs out while it waits, nothing has been
+    done and nothing will be. An answer comes after its event. A dialog of the page's that a request brings up is not
+    shown: the request is `refused` with its text.
+  - `project.open {path}` opens a project file or a project folder and is answered after `project.opened`. An open project with
+    nothing unsaved is closed first, the same one opened again included. `refused`, with nothing changed: an open project
+    with unsaved changes, no such file, a file or folder in use, a folder with no `Settings`, a `.vbp`, and `--no-relay`.
+    `refused`, with the last project closed and none open: a file that is no project (`project.opening` and then
+    `project.closed`), and a folder that cannot be packed. A folder is packed as it is on disk then, and followed as the
+    command line's is, written back only with `--export`; opened again without it, the saves in `staged\` are not in it.
+  - `project.close {discard?}` is answered after `project.closed`. With unsaved changes, `discard: true` drops them,
+    `false` saves them first and leaves the project open when that fails, and without `discard` it is `refused`, no box
+    being shown (SPEC.md's box waits for the dialog domain). With no project open, or one with no file, `noProject`.
+  - `project.saveAll {}` is answered once the project is on disk, a folder written back with `--export`. A project the
+    system does not let be written is `refused` with Windows' reason, its changes still there. A folder not written back,
+    as when something else changed it, is `refused` too, though its project was saved. `compilerDown {state}` when the
+    compiler goes away during the save; the changes are kept, and the next compiler has them.
+  - Not served (withheld: not in `hello`): `project.saveAs`, `new`, `setSettings`, `import`, `export`, `setTraceMode`,
+    `proceed` and `cancel`, `projectOpens: "hold"` with `ide.setProjectOpens`, and `explorer.*`.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1152,7 +1175,7 @@ The exit codes, with `--automation` (SPEC.md section 1):
 | `--automation <name>` | (version 59) A client operates the IDE over the pipe `\\.\pipe\<name>` in the automation protocol (above). `<name>` as for `--control`. Needs `--profile` |
 | `--profile <dir>` | (version 59) With `--automation` only: the folder of the WebView2's user data; the IDE state reads as a fresh install's and is never written. A path that is a file is refused (exit 2) |
 | `--addins <dir>` | (version 67) With `--automation` only, repeatable: a folder whose `win32\` and `win64\` hold add-ins the compilers load, in place of the install's and the user's ("The add-ins", above). A path that does not exist, a file, or the same folder twice is refused (exit 2) |
-| `--export` | (version 58) With a project folder: each save is written back into the folder under `--script`, `--control` or `--automation` too (without any of them it always is). Refused without a folder (exit 2) |
+| `--export` | (version 58) With a project folder: each save is written back into the folder under `--script`, `--control` or `--automation` too (without any of them it always is). Refused without a folder (exit 2), but from version 74 not with `--automation`, where it holds for every folder opened in the run |
 
 **Its children** are started as the compiler is (6.1): each in a job of its own with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, suspended until it is in the job, stdout on an overlapped named pipe, and the
@@ -1720,7 +1743,26 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 73.
+A build that reports none is version 1. The newest is 74.
+
+### Version 74 (2026-12-29)
+
+A client opens, closes and saves a project (plan/PLAN-project-open.md), on tbIDEAutomation 0.38.0 as version 73. The owner
+asked for it and took the plan's six decisions as recommended on 2026-12-29. Changes from version 73:
+
+- **Added** (section 2.8, the automation channel, "The project model"): `project.open`, `project.close` and
+  `project.saveAll`, each listed in `hello`. `project.opening`'s `source` can be `api`.
+- **Changed** (section 2.8, a project folder, and the options): with `--automation`, `--export` is taken with no folder on
+  the command line, where version 73 ended with exit 2, and holds for every folder opened in the run.
+- **Changed** (section 2.8, a project folder, "With `--automation`"): a folder's following ends when its project is closed: its
+  locks are let go and its work folder is removed then, where version 73 kept them until the run's end.
+- **Fixed** (section 2.8, "The project model"): one open is one `project.opening` and one `project.opened`. In version 73 a
+  project opened with `--no-update-recent-files` whose DEP or large address setting was not the last compiler's could
+  give `opening`, `closed`, `opening`, `opened`, as the page loaded it twice.
+- **Corrected in the text**: `project.saved` comes for a folder once it has been written back only with `--export`.
+- `hello`'s `protocol` is `{major: 1, minor: 3}`, as before.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 74.0**, and
+  `contractVersion` is 74.
 
 ### Version 73 (2026-12-29)
 

@@ -279,20 +279,27 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 **73.0 is pushed and released**: its tag's run passed (`52543501567`), and the release's `.twinproj` has the install's SHA-256.
 
-**Next: contract 74**, opening, closing and saving a project by request:
-[plan/PLAN-project-open.md](plan/PLAN-project-open.md), its six decisions taken as recommended (2026-12-29). Its step 1, the
-facts, is done (`jobs/project-open-facts.job.json`; the plan's "Measured"), and step 2 is built, on 73.0's
-version and contract: `project.close`, `project.saveAll` and `project.open` of a file, and the mend of a fault of 73.0 (with
-`--no-update-recent-files` a client can be told `opening`, `closed`, `opening`, `opened` for one open). **Step 3 is next**, a
-folder in `project.open`; until then the suite's close and open case fails here. `projectOpens: "hold"` is left for a contract of its own, on
-tbIDEAutomation 0.40.0, written for it and not to be pinned before its tag is on its origin (the plan's decision 1).
+**In hand: contract 74**, opening, closing and saving a project by request:
+[plan/PLAN-project-open.md](plan/PLAN-project-open.md), its six decisions taken as recommended (2026-12-29). It is built
+whole, **the sources say 74.0, contract 74** (CONTRACT.md 2.8, "The project model"; NOTES.md, "Contract 74"), and every job
+passed on them (the plan's "Built so far"). Step 2 is `2955aae`. **Not installed**: 73.0 is. **Next:** the commit of steps 3
+and 4, the install and its tag, `release-check`, and then the owner pushes main and the tag. `projectOpens: "hold"` is left
+for a contract of its own (below).
 
 **Waiting on the owner (2026-12-29, after 73.0):**
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
   with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
   name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.
-- **Lanes' pin**: PicoLanes 0.31.1 is on its GitHub (`spec-0.31.1`, `fe3e73e`, its session's word), a Drover change alone:
-  a warning when `limits.cpu` cannot count a process. Nothing here needs it.
+- **Lanes' pin**: PicoLanes 0.32.0 is on its GitHub (`spec-0.32.0`, `3e8b2ee`, its session's word, 2026-12-29). `drover
+  status` then says when a unit runs far past its longest run on record and may hang. No job file has to change, and
+  nothing here needs it.
+- **What comes after contract 74**, on a newer tbIDEAutomation (its session's word, 2026-12-29). 0.40.0 is tagged on its
+  origin; 0.41.0 (`00fc048`, protocol 1.4) is not tagged yet, and is not to be pinned until it is.
+  - `projectOpens: "hold"`, from 0.40.0 (plan/PLAN-project-open.md, decision 1).
+  - `debugger.evaluate` in the `test` context, from 0.41.0 (SPEC.md 5.12, DESIGN.md decision 33), which `tbrun --tests` needs:
+    the rest of the debugger domain withheld, the request `Session.EvaluateCase`'s, its operation completed only when the
+    case has ended. The suite's `evaluate.test.mjs` checks it, so far against its stand-in only. A later version is to let
+    `compiler.restart` end a case that has timed out.
 - **The other candidates:** the console model's `console.input` (plan/PLAN-console-model.md,
   "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 

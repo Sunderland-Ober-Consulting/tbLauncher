@@ -88,6 +88,8 @@
 //   projectopen (contract 74, plan/PLAN-project-open.md step 2) project.open and project.close: each answer after its event,
 //              what is refused and that nothing changed then, over an open project, with the start page or Safe Mode's box up,
 //              in a restart and as the compiler is lost, and one open told for a project the page loads twice
+//   projecttree (contract 74, step 3) project folders opened by request, one after another, with --export and without: what
+//              is written into each, the folder free for another run once it is closed, one changed by something else
 //   projectsave (the same) project.saveAll, and a close that saves, against the file on disk: refused by Windows, the
 //              compiler lost, nothing to save; and a project folder, written back or changed by something else
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
@@ -2068,8 +2070,8 @@ async function projectOpen() {
     const missing = path.join(x.dir, "Nope.twinproj");
     let r = await open(missing);
     say("no such file: refused", refusedWith(r, "no such file") && r.error.message.includes(missing), r);
-    r = await open(path.join(x.dir, "FirstDemo"));
-    say("a folder: refused, for now", refusedWith(r, "project folder"), r);
+    r = await open(x.dir);
+    say("a folder that is no project's: refused", refusedWith(r, "not a project folder"), r);
     const release = await holdFile(other);
     r = await open(other);
     say("a file held by another process: refused, as what it is", refusedWith(r, "error 32"), r);
@@ -2224,7 +2226,97 @@ async function projectSave() {
   }, { args: ["--export"], exit: 9 });
 }
 
-const CASES = { projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// project folders opened by request (contract 74, plan/PLAN-project-open.md, step 3), one after another
+async function projectTrees() {
+  let a, b;
+  const say = (n, ok, d) => check("projecttree: " + n, ok, d);
+  const work = (x) => { const t = path.join(x.dir, "profile", "tblaunch", "trees"); return existsSync(t) ? readdirSync(t) : []; };
+  const names = (x, at) => JSON.stringify(x.events(at).map((m) => m.event.slice(8) + (m.params.path ? " " + path.basename(m.params.path) : "")));
+  const open = (x, p) => x.c.request("project.open", { path: p }, 60000);
+  const main = (tree) => path.join(tree, "Sources", "Main.twin");
+  const held = async (x, tree) => (await x.c.request("project.readFile", { path: "/" + path.basename(tree) + "/Sources/Main.twin" })).result?.text;
+  const edit = async (x, tree, text) => { await x.page.evaluate(EDIT_AT("/" + path.basename(tree) + "/Sources/Main.twin")); await x.page.evaluate(EDIT_LINE(text)); };
+  // another run on the folder: whether it gets it, by ready or by exiting
+  const other = async (tag, tree) => {
+    const s = await start(tag + "-" + path.basename(exe, ".exe"), [tree]);
+    const c = await connect(s.name, s.run);
+    await c.event("hello", 10000);
+    // a refusal follows hello at once and closes the pipe, and a line sent into that would lose it
+    let m = await c.event("exiting", 1500).catch(() => null);
+    if (!m) {
+      await c.request("configure", {});
+      m = await c.event("ready", 60000);
+    }
+    return { m, end: async () => { if (m.event === "ready") await c.request("quit", { code: 0 }); await within(s.run.exited, 15000, "the other run's end"); } };
+  };
+  await onProject("projecttree", (dir) => { a = projectTree(dir, "TreeA"); b = projectTree(dir, "TreeB"); return null; }, async (x) => {
+    const { c, page, get } = x;
+    let at = c.lines.length;
+    let r = await open(x, a);
+    let g = await get();
+    say("--export with no folder is taken, and a folder opens: opening and opened name it", JSON.stringify(r.result) === "{}" && names(x, at) === '["opening TreeA","opened TreeA"]' && g.path === a && g.loaded && work(x).length === 1, { r, names: names(x, at), path: g.path, work: work(x) });
+    await x.settled();
+    const second = await other("projecttree-second", a);
+    say("another run is refused the folder", second.m.event === "exiting" && /another tblaunch ide has/.test(second.m.params.message ?? ""), second.m);
+    await second.end();
+    await edit(x, a, "one");
+    r = await c.request("project.saveAll", {}, 60000);
+    say("a save is written into it", JSON.stringify(r.result) === "{}" && readFileSync(main(a), "utf8").startsWith("' one"), r);
+    at = c.lines.length;
+    r = await open(x, b);
+    say("a second folder over it: closed, opening, opened", JSON.stringify(r.result) === "{}" && names(x, at) === '["closed TreeA","opening TreeB","opened TreeB"]' && (await get()).path === b && work(x).length === 1, { r, names: names(x, at), work: work(x) });
+    await x.settled();
+    const third = await other("projecttree-third", a);
+    say("the first is free for another run", third.m.event === "ready" && third.m.params.project === a, third.m);
+    at = c.lines.length;
+    r = await open(x, a);
+    say("and refused here while that run has it, with nothing closed", refusedWith(r, "another tblaunch ide has") && x.events(at).length === 0 && (await get()).path === b, r);
+    await third.end();
+    writeFileSync(main(a), "' outside\r\n" + readFileSync(main(a), "utf8"));
+    r = await open(x, a);
+    say("opened again: as it is on disk now", JSON.stringify(r.result) === "{}" && (await held(x, a))?.startsWith("' outside"), r);
+    await x.settled();
+    // changed by something else under the IDE: kept beside, and refused later in this run too; the other folder is not touched by it
+    writeFileSync(main(a), "' again\r\n" + readFileSync(main(a), "utf8"));
+    await edit(x, a, "two");
+    r = await c.request("project.saveAll", {}, 60000);
+    say("changed by something else: the save refused", refusedWith(r, "changed by something else"), r);
+    r = await c.request("project.close", {}, 60000);
+    r = await open(x, a);
+    say("and the folder refused while its conflict is kept", refusedWith(r, "conflict") && (await get()).path === null, r);
+    r = await open(x, b);
+    await x.settled();
+    await edit(x, b, "three");
+    const s = await c.request("project.saveAll", {}, 60000);
+    say("another folder is still written", JSON.stringify([r.result, s.result]) === "[{},{}]" && readFileSync(main(b), "utf8").startsWith("' three") && readFileSync(main(a), "utf8").startsWith("' again"), { r, s });
+    // the page asks the host to add each project it loads to the recent ones; not a work folder's, but a file's
+    const plain = packProject(x.dir, "FirstDemo");
+    r = await open(x, plain);
+    const added = readFileSync(path.join(x.dir, "ide.log"), "utf8").split(/\r?\n/).filter((l) => l.includes("AddRecentsList:"));
+    say("no work folder goes in the recent list, and a file opened by request does", r.result && added.length === 1 && added[0].includes("FirstDemo.twinproj"), added);
+  }, { args: ["--export"], exit: 9 });
+  // no --export, from a project file, and the command line's own folder closed and opened again by the path project.get gave
+  let file;
+  await onProject("projecttreeplain", (dir) => { a = projectTree(dir, "TreeA"); file = packProject(dir, "FirstDemo"); return a; }, async (x) => {
+    const { c, get } = x;
+    const was = readFileSync(main(a), "utf8");
+    const given = (await get()).path;
+    let r = await c.request("project.close", {}, 60000);
+    const shut = await get();
+    r = await open(x, given);
+    say("the command line's folder, closed and opened again", shut.path === null && JSON.stringify(r.result) === "{}" && (await get()).path === a, r);
+    await x.settled();
+    await edit(x, a, "kept");
+    r = await c.request("project.saveAll", {}, 60000);
+    const staged = path.join(x.dir, "profile", "tblaunch", "trees", work(x)[0], "staged", "Sources", "Main.twin");
+    say("without --export: the save is in staged, and the folder as it was", JSON.stringify(r.result) === "{}" && readFileSync(main(a), "utf8") === was && readFileSync(staged, "utf8").startsWith("' kept"), r);
+    const at = c.lines.length;
+    r = await open(x, file);
+    say("a file over a folder", JSON.stringify(r.result) === "{}" && names(x, at) === '["closed TreeA","opening FirstDemo.twinproj","opened FirstDemo.twinproj"]' && (await get()).path === file, { r, names: names(x, at) });
+  });
+}
+
+const CASES = { projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

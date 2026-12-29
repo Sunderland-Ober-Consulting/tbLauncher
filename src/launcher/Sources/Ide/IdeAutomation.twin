@@ -999,6 +999,8 @@ Class IdeWebViewBackend
         Dim path As String = ProjectPath()
         actClosed = True
         actLost = prOpening
+        ' a tree ends with its project, before the client is told: another run may take the folder then (contract 74)
+        IdeTree.TreeFinish
         prPath = ""
         prExpected = ""
         prId = ""
@@ -1123,9 +1125,22 @@ Class IdeWebViewBackend
         act.Id = readSerial
         act.Kind = kind
         act.Path = path
+        act.Shown = IdeTree.TreeNameOf(path)
         act.Faults = IdeTree.TreeFaults()
         act.ThenClose = kind = "save" And force
-        HostFiles.Later "automation-script", "tblaunchAct(" & CStr(act.Id) & ", '" & kind & "', " & Fmt.JsonQuote(path) & ", " & IIf(force, "true", "false") & ");"
+        HostFiles.Later "automation-script", "tblaunchAct(" & CStr(act.Id) & ", '" & kind & "', " & Fmt.JsonQuote(path) & ", " & IIf(force, "true", "false") & ", " & IIf(IdeTree.TreeNameOf(path) <> path, "true", "false") & ");"
+    End Sub
+
+    ' No project is open, for the open of a folder: the folder packed, and then its packed file opened.
+    Private Sub ActFolder()
+        Dim op As IaOperation = act.Op
+        Dim folder As String = act.Path
+        If op.TimedOut Or Server.Ended Then
+            ActFail IaWire.ErrRefused, "its time ran out before the folder was packed"
+            Exit Sub
+        End If
+        Dim why As String = IdeTree.TreeOpen(folder)
+        If Len(why) > 0 Then ActFail IaWire.ErrRefused, why Else ActBegin "open", HostOpts.Project, False, op
     End Sub
 
     Private Sub ActDone()
@@ -1157,11 +1172,13 @@ Class IdeWebViewBackend
             act.Going = True
             HostFiles.Later "automation-script", "tblaunchGo(" & CStr(act.Id) & ");"
         ElseIf BoolOf(v, "dirty") Then
-            If act.Kind = "open" Then
+            If act.Kind = "open" Or act.Kind = "clear" Then
                 ActFail IaWire.ErrRefused, "the open project has unsaved changes: close it first, with project.close {discard}"
             Else
                 ActFail IaWire.ErrRefused, "the project has unsaved changes: give discard, true to drop them or false to save them"
             End If
+        ElseIf BoolOf(v, "clear") Then
+            ActFolder
         ElseIf BoolOf(v, "saved") Then
             If IdeTree.TreeFaults() > act.Faults Then
                 ActFail IaWire.ErrRefused, "the project was saved, but its folder was not written back: " & IdeTree.TreeLastFault()
@@ -1183,7 +1200,7 @@ Class IdeWebViewBackend
             Dim text As String = StrOf(v, "failed")
             Dim cut As Long = InStr(1, text, act.Path, vbTextCompare)
             If cut > 1 Then text = Left$(text, cut - 1)
-            ActFail IaWire.ErrRefused, OneLine(text) & ": " & act.Path
+            ActFail IaWire.ErrRefused, OneLine(text) & ": " & IIf(Len(act.Shown) > 0, act.Shown, act.Path)
         End If
     End Sub
 
@@ -1224,8 +1241,11 @@ Class IdeWebViewBackend
         Dim why As String
         Dim data() As Byte
         Dim size As Long
-        If IdeTree.TreeIs(path) Then
-            why = "a project folder cannot be opened by request yet: " & path
+        Dim folder As Boolean = IdeTree.TreeIs(path)
+        If HostOpts.NoRelay Then
+            why = "a project is not opened by request with --no-relay: the relay tells when it has loaded"
+        ElseIf folder Then
+            why = IdeTree.TreeRefusal(path)
         ElseIf Not Install.FileExists(path) Then
             why = "no such file: " & path
         ElseIf LCase$(Right$(path, 4)) = ".vbp" Then
@@ -1237,7 +1257,7 @@ Class IdeWebViewBackend
             op.Fail IaWire.ErrRefused, why
             Exit Sub
         End If
-        ActBegin "open", path, False, op
+        ActBegin IIf(folder, "clear", "open"), path, False, op
     End Sub
 
     Private Sub IaProjectModel_CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
@@ -1933,8 +1953,9 @@ End Class
 Class ProjectAct
     Public Op As IaOperation
     Public Id As Long               ' the page's name for it
-    Public Kind As String           ' "open", "close" or "save"
-    Public Path As String           ' of an open
+    Public Kind As String           ' "open", "close" or "save"; "clear" for a folder's open until it can be packed
+    Public Path As String           ' of an open; the folder, of a clear
+    Public Shown As String          ' the same as the client knows it: a tree's folder, for its packed file
     Public ThenClose As Boolean     ' a save that a close follows
     Public Going As Boolean         ' the page has been told to go on
     Public Faults As Long           ' IdeTree.TreeFaults when it began

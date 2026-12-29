@@ -7,6 +7,26 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 74.0 (contract 74), 2026-12-29
+
+### Added
+
+- `ide --automation`: a client can open, close and save a project. `project.open` opens a project file or an exported project
+  folder; `project.close` closes it, its unsaved changes dropped or saved as `discard` says; `project.saveAll` answers once
+  the project is on disk. Unsaved changes are never dropped unasked, and a failure is answered with its reason, no box left
+  on the screen.
+
+### Changed
+
+- `ide --automation --export` needs no project folder on the command line, and writes back every folder the client opens.
+- `ide --automation`: a project folder is let go when its project is closed, not at the end of the run, so another tblaunch
+  can open it then.
+
+### Fixed
+
+- `ide --automation --no-update-recent-files`: opening a project with other DEP or large address settings than the last one's
+  could be told as an open, a close and an open again. It is one open, and the project is loaded once.
+
 ## 73.0 (contract 73), 2026-12-29
 
 ### Added

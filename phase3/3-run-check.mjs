@@ -176,7 +176,7 @@ const { applyExclusions, exclusionProblems, exclusionPackage, canaryVerdict } = 
 const { packageTimeoutProblems } = await lib("harness-settings.mjs"); // contract 18: test/harness.json version 2's packageTimeouts
 const { RUN_DONE, RUN_FILE, dispatcherText, expectedOutput, isRunFence, judgeOutput, parseRun, partitionRun, runRefusal } =
   runLib;
-const { DOCS_DIR } = await import(pathToFileURL(path.join(DOCS, "lib", "repo-paths.mjs")).href);
+const DOCS_DIR = path.join(DOCS, "docs"); // the documentation's source tree
 
 const TEMPLATES = path.join(DOCS, "test", "example-projects");
 // The docs tools' TWINSERV package cache, read here and never filled (2026-12-18: moved to %LOCALAPPDATA%\tb-twinserv,
