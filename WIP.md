@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 73.0, contract 73**, installed in `out/launcher/` from `73d83fc` (2026-12-29; tagged `73.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261229-153815-76472-bd97`, compiled with BETA 1064), with tbIDEAutomation 0.38.0 (`66cd568`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 74.0, contract 74**, installed in `out/launcher/` from `d838834` (2026-12-29; tagged `74.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261229-201024-38584-7643`, compiled with BETA 1064), with tbIDEAutomation 0.38.0 (`66cd568`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -159,6 +159,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   three runs (the plan's "Built so far", Step 5), conformance 137 tests, 65 passed, 72 skipped, none failed; `landing` 31 of
   31, `ide-tree` 26 of 26, `relay-hold` 3 of 3, `release-check` 4 of 4 (`20261229-153917-93692-f89d`). Not checked: a
   dropped file, File > Open with a file chosen, an ANSI file with characters past ASCII.
+- **Contract 74 is opening, closing and saving a project by request, installed as 74.0** (plan/PLAN-project-open.md, its six
+  decisions taken by the owner as recommended on 2026-12-29; CONTRACT.md 2.8, "The project model"; NOTES.md, "Contract 74";
+  `PageHook`'s project hook, `IdeWebViewBackend`'s `ProjectAct`, `IdeTree`'s `TreeOpen` and `TreeFinish`): `project.open` of a
+  file or a folder, `project.close`, `project.saveAll`; `--export` under `--automation` with no folder; a folder let go when its
+  project is closed. It mends 73.0's doubled open events. Every job passed on the 74.0 sources (the plan's "Built so far"),
+  conformance 137 tests, 66 passed, 71 skipped, none failed; `release-check` 4 of 4 (`20261229-201049-88896-2a16`). Not
+  checked: a folder with includes or links opened by request, a project of tblaunch's own size.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -176,14 +183,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.31.0`** (`6081705`, the owner, 2026-12-28; before,
-  `spec-0.30.0`, `b0d509e`), on PicoLanes' GitHub. Warden 0.31.0 is installed beside the running 0.30.0 and replaces it
-  when it next finds it idle. 0.31.0 adds `drover run --progress SECONDS` and `DROVER_PROGRESS`, no field of the job
-  file, and changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.32.0`** (`3e8b2ee`, the owner, 2026-12-29; before,
+  `spec-0.31.0`, `6081705`), on PicoLanes' GitHub. The machine's Warden is 0.32.0 too. It adds no field of the job file and
+  changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
   Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.31.0 every job file passes `tools/check-jobs.mjs`, and
-  `landing` passed 31 of 31 (`20261228-234620-72380-047d`). `jobs/release-check.job.json` passed 4 of 4 on 70.0's
-  commit (`20261228-235005-61952-223f`).
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.32.0 every job file passes `tools/check-jobs.mjs`.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -277,29 +281,22 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **Seen once, cause not known:** the conformance suite's "quit answers, exiting is the last line" found the profile still held
 1.1 s after the exit code (EPERM; `20261229-010133-24296-be5e`), in no run before or after it whose logs are kept.
 
-**73.0 is pushed and released**: its tag's run passed (`52543501567`), and the release's `.twinproj` has the install's SHA-256.
+**74.0 is pushed and released**: its tag's run passed (`52593549100`), and the release's `.twinproj` has the install's SHA-256.
+Nothing is in hand. The library's session (tbIDEAutomation) was sent what 74.0 serves (2026-12-29).
 
-**In hand: contract 74**, opening, closing and saving a project by request:
-[plan/PLAN-project-open.md](plan/PLAN-project-open.md), its six decisions taken as recommended (2026-12-29). It is built
-whole, **the sources say 74.0, contract 74** (CONTRACT.md 2.8, "The project model"; NOTES.md, "Contract 74"), and every job
-passed on them (the plan's "Built so far"). Step 2 is `2955aae`. **Not installed**: 73.0 is. **Next:** the commit of steps 3
-and 4, the install and its tag, `release-check`, and then the owner pushes main and the tag. `projectOpens: "hold"` is left
-for a contract of its own (below).
-
-**Waiting on the owner (2026-12-29, after 73.0):**
+**Waiting on the owner (2026-12-29, after 74.0):**
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
   with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
   name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.
-- **Lanes' pin**: PicoLanes 0.32.0 is on its GitHub (`spec-0.32.0`, `3e8b2ee`, its session's word, 2026-12-29). `drover
-  status` then says when a unit runs far past its longest run on record and may hang. No job file has to change, and
-  nothing here needs it.
-- **What comes after contract 74**, on a newer tbIDEAutomation (its session's word, 2026-12-29). 0.40.0 is tagged on its
-  origin; 0.41.0 (`00fc048`, protocol 1.4) is not tagged yet, and is not to be pinned until it is.
+- **What comes after contract 74**, on a newer tbIDEAutomation (its session's word, 2026-12-29): 0.42.0 (`0abac1f`, protocol
+  1.4) is tagged on its origin, as 0.40.0 and 0.41.0 are, and it suggests that one. Moving the pin is the owner's word.
   - `projectOpens: "hold"`, from 0.40.0 (plan/PLAN-project-open.md, decision 1).
-  - `debugger.evaluate` in the `test` context, from 0.41.0 (SPEC.md 5.12, DESIGN.md decision 33), which `tbrun --tests` needs:
-    the rest of the debugger domain withheld, the request `Session.EvaluateCase`'s, its operation completed only when the
-    case has ended. The suite's `evaluate.test.mjs` checks it, so far against its stand-in only. A later version is to let
-    `compiler.restart` end a case that has timed out.
+  - `debugger.evaluate` in the `test` context, from 0.41.0 (SPEC.md 5.12, DESIGN.md decisions 33 and 34), which `tbrun
+    --tests` needs: the rest of the debugger domain withheld, the request `Session.EvaluateCase`'s, its operation completed
+    only when the case has ended. From 0.42.0 `compiler.restart` ends a case that has timed out, and `RestartCompiler` can be
+    called while its operation is open. The compiler sends `continued` for a case, which must not raise `run.started`; a
+    breakpoint or a `Stop` does not pause one; "main thread is busy" is the answer that it did not run. The suite's
+    `evaluate.test.mjs` checks it, so far against its stand-in only.
 - **The other candidates:** the console model's `console.input` (plan/PLAN-console-model.md,
   "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 

@@ -38,14 +38,17 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
   2026-12-29, for `automation`'s `compile-load` and `crash-load`), and the job holds this checkout meanwhile. `python -m drover
   status` says who has it. Run the rest with `--exclude compile-load --exclude crash-load` and those two on their own; both
   runs are needed before the job counts as passed.
+- **A job that waits 30 minutes for the checkout or a shared service gives up** (exit 4), unless its file says `"limits":
+  { "wait": null }`. Waiting for lanes does not count.
 - A run whose result is a time is a job of priority `timing`.
 - Only one job at a time holds a checkout, so work meant to run beside another job's goes into the same job file.
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.31.0` now (commit `6081705`, the owner, 2026-12-28;
-before, `spec-0.30.0`, `b0d509e`). 0.31.0 adds `drover run --progress SECONDS` and `DROVER_PROGRESS`, no field of the
-job file, and changes no service; 0.30.0 added job-file text 0.30 and its `{python}` placeholder, which no job file here
+The Lanes release the job files are written for is a pin, `spec-0.32.0` now (commit `3e8b2ee`, the owner, 2026-12-29;
+before, `spec-0.31.0`, `6081705`). 0.32.0 adds no field of the job file and changes no service: `drover status` says when a
+unit runs far past its longest run on record and may hang. 0.31.0 added `drover run --progress SECONDS` and
+`DROVER_PROGRESS`; 0.30.0 added job-file text 0.30 and its `{python}` placeholder, which no job file here
 uses;
 Drover and Warden need Python 3.12 or later from 0.29.3;
 moving it is the owner's word. A tag the Lanes session has made and the owner has not pushed yet can be fetched from
