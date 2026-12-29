@@ -1,0 +1,224 @@
+' The open project's files and folders, for project.files under --automation (plan/PLAN-project-model.md, step 3): the
+' tree the followed compiler gives once (fs DownloadFolderStructure), kept current with the push it sends for each change
+' after that (Measured, 7): 254 a folder made, 255 a file made, 253 a file or folder gone, with all that is in it. The page
+' does the same with its Project Explorer. RelayEvents gives it both, from the followed compiler alone, and
+' IdeWebViewBackend reads it. Everything runs on the form's loop.
+'
+' An item's type goes by the special folder it lies in (specialItemId, whatever the folder is called) and by its name's
+' ending, as the page's getIconClassType tells the icons.
+Module ProjectTree
+
+    ' specialItemId (Measured, 9)
+    Private Const SPECIAL_REFERENCES As Long = 1
+    Private Const SPECIAL_RESOURCES As Long = 2
+    Private Const SPECIAL_SETTINGS As Long = 4
+    Private Const SPECIAL_TYPELIBS As Long = 5
+    Private Const SPECIAL_PACKAGES As Long = 7
+
+    Private Const PUSH_DELETED As Long = 253
+    Private Const PUSH_FOLDER As Long = 254
+    Private Const PUSH_FILE As Long = 255
+
+    Private top As ProjectNode      ' its children are the projects of the tree: one
+
+    Public Sub PtClear()
+        Set top = Nothing
+    End Sub
+
+    ' The tree's "entries".
+    Public Sub PtRead(ByVal Entries As JsonValue)
+        Set top = New ProjectNode
+        top.IsFolder = True
+        Fill top, Entries
+    End Sub
+
+    Private Sub Fill(ByVal Parent As ProjectNode, ByVal Entries As JsonValue)
+        If Entries Is Nothing Then Exit Sub
+        If Entries.Kind <> jkArray Then Exit Sub
+        Dim i As Long
+        For i = 0 To Entries.Count - 1
+            Dim e As JsonValue = Entries.ItemAt(i)
+            If e.Kind = jkObject Then
+                Dim nm As JsonValue = e.Find("name")
+                If Not nm Is Nothing Then
+                    If nm.Kind = jkString Then
+                        Dim kids As JsonValue = e.Find("entries")
+                        Dim n As ProjectNode
+                        ' a name listed twice in one folder is one item, as in the page's tree
+                        Dim at As Long = IndexOf(Parent, nm.StrValue)
+                        If at = 0 Then
+                            Set n = Add(Parent, nm.StrValue, Not kids Is Nothing)
+                        Else
+                            Set n = Parent.Children(at)
+                            HostOpts.LogLine "project tree: " & nm.StrValue & " is listed twice in " & Parent.Name
+                        End If
+                        Dim sp As JsonValue = e.Find("specialItemId")
+                        If Not sp Is Nothing Then
+                            If sp.Kind = jkNumber Then n.Special = CLng(sp.IntValue)
+                        End If
+                        Fill n, kids
+                    End If
+                End If
+            End If
+        Next
+    End Sub
+
+    Private Function Add(ByVal Parent As ProjectNode, ByVal Name As String, ByVal IsFolder As Boolean) As ProjectNode
+        Dim n As New ProjectNode
+        n.Name = Name
+        n.IsFolder = IsFolder
+        Parent.Children.Add n
+        Return n
+    End Function
+
+    ' A push of the fs channel's: Code, and its payload (the tree's version in 8 bytes, for a file or folder made its flags
+    ' in 4, and the path). True when the tree changed.
+    Public Function PtPush(ByVal Code As Long, ByRef Payload() As Byte) As Boolean
+        If top Is Nothing Then Return False
+        Dim head As Long
+        Select Case Code
+            Case PUSH_DELETED: head = 8
+            Case PUSH_FOLDER, PUSH_FILE: head = 12
+            Case Else: Return False
+        End Select
+        Dim size As Long = Codec.ByteCount(Payload)
+        If size <= head Then Return False
+        Dim b() As Byte = Codec.Slice(Payload, head, size - head)
+        Dim path As String = Codec.Utf8ToString(b)
+        Dim cut As Long = InStrRev(path, "/")
+        If cut < 2 Then Return False
+        Dim parent As ProjectNode = Node(Left$(path, cut - 1))
+        If parent Is Nothing Then Return False
+        Dim name As String = Mid$(path, cut + 1)
+        Dim at As Long = IndexOf(parent, name)
+        If Code = PUSH_DELETED Then
+            If at = 0 Then Return False
+            parent.Children.Remove at
+        Else
+            If at <> 0 Then Return False
+            Add parent, name, Code = PUSH_FOLDER
+        End If
+        Return True
+    End Function
+
+    ' Every file and folder under Folder (the IDE's own path, in any letter case), or all for "", each folder before what
+    ' it holds, as IaProjectFile. Nothing when there is no such folder.
+    Public Function PtFiles(ByVal Folder As String) As Collection
+        Dim out As New Collection
+        If top Is Nothing Then
+            If Len(Folder) > 0 Then Return Nothing
+            Return out
+        End If
+        If Len(Folder) = 0 Then
+            Walk top, "", 0, out
+            Return out
+        End If
+        Dim path As String
+        Dim within As Long
+        Dim from As ProjectNode = Node(Folder, path, within)
+        If from Is Nothing Then Return Nothing
+        If Not from.IsFolder Then Return Nothing
+        Walk from, path, within, out
+        Return out
+    End Function
+
+    ' The path of the file Path names in any letter case, in the tree's own spelling; "" when there is no such file.
+    Public Function PtFile(ByVal Path As String) As String
+        If top Is Nothing Then Return ""
+        Dim own As String
+        Dim n As ProjectNode = Node(Path, own)
+        If n Is Nothing Then Return ""
+        If n.IsFolder Then Return ""
+        Return own
+    End Function
+
+    ' The path of the project's Settings file, or "".
+    Public Function PtSettings() As String
+        If top Is Nothing Then Return ""
+        Dim project As ProjectNode
+        Dim n As ProjectNode
+        For Each project In top.Children
+            For Each n In project.Children
+                If n.Special = SPECIAL_SETTINGS Then Return "/" & project.Name & "/" & n.Name
+            Next
+        Next
+        Return ""
+    End Function
+
+    ' Within is the nearest special folder's id above the children of Parent, Parent included.
+    Private Sub Walk(ByVal Parent As ProjectNode, ByVal ParentPath As String, ByVal Within As Long, ByVal Out As Collection)
+        Dim n As ProjectNode
+        For Each n In Parent.Children
+            Dim f As IaProjectFile
+            Set f = New IaProjectFile
+            f.Path = ParentPath & "/" & n.Name
+            f.Name = n.Name
+            f.FileType = TypeOfNode(n, Parent, Within)
+            ' the project's own: a package has a Packages folder too
+            f.PackagesFolder = (n.Special = SPECIAL_PACKAGES And InStr(2, ParentPath, "/") = 0)
+            Out.Add f
+            If n.IsFolder Then Walk n, f.Path, IIf(n.Special <> 0, n.Special, Within), Out
+        Next
+    End Sub
+
+    Private Function TypeOfNode(ByVal N As ProjectNode, ByVal Parent As ProjectNode, ByVal Within As Long) As String
+        If N.IsFolder Then
+            If Parent.Special = SPECIAL_PACKAGES Then Return "package"
+            Return "folder"
+        End If
+        If N.Special = SPECIAL_SETTINGS Then Return "json"
+        Select Case Within
+            Case SPECIAL_REFERENCES, SPECIAL_TYPELIBS
+                Return "reference"
+            Case SPECIAL_RESOURCES
+                Return "resource"
+        End Select
+        Dim dot As Long = InStrRev(N.Name, ".")
+        If dot > 0 Then
+            Select Case LCase$(Mid$(N.Name, dot + 1))
+                Case "twin", "bas", "cls", "frm", "json"
+                    Return LCase$(Mid$(N.Name, dot + 1))
+                Case "tbform", "tbcontrol", "tbppage", "tbreport"
+                    Return "designer"
+            End Select
+        End If
+        Return "other"
+    End Function
+
+    ' The item of a path, or Nothing; Found is the path in the tree's own spelling, Within as Walk's for its children.
+    Private Function Node(ByVal Path As String, Optional ByRef Found As String, Optional ByRef Within As Long) As ProjectNode
+        If Left$(Path, 1) <> "/" Or Len(Path) < 2 Then Return Nothing
+        Dim parts() As String = Split(Mid$(Path, 2), "/")
+        Dim n As ProjectNode = top
+        Dim i As Long
+        Found = ""
+        Within = 0
+        For i = 0 To UBound(parts)
+            Dim at As Long = IndexOf(n, parts(i))
+            If at = 0 Then Return Nothing
+            Set n = n.Children(at)
+            Found = Found & "/" & n.Name
+            If n.Special <> 0 Then Within = n.Special
+        Next
+        Return n
+    End Function
+
+    Private Function IndexOf(ByVal Parent As ProjectNode, ByVal Name As String) As Long
+        Dim i As Long
+        Dim n As ProjectNode
+        For Each n In Parent.Children
+            i += 1
+            If StrComp(n.Name, Name, vbTextCompare) = 0 Then Return i
+        Next
+        Return 0
+    End Function
+
+End Module
+
+[COMCreatable(False)]
+Class ProjectNode
+    Public Name As String
+    Public IsFolder As Boolean
+    Public Special As Long
+    Public Children As New Collection
+End Class

@@ -13,6 +13,7 @@ Module FileDrop
 
     Private held As String       ' the project the page is about to ask for (Take)
     Private heldAt As LongLong
+    Private taken As String      ' the last path Take gave the page
 
     Public Function HookSource() As String
         Dim s As String
@@ -45,7 +46,15 @@ Module FileDrop
     Public Function Take() As String
         Dim path As String = Waiting()
         held = ""
+        If Len(path) > 0 Then taken = path
         Return path
+    End Function
+
+    ' Whether the page opens Path because it was dropped (project.opening's source), asked once for each drop.
+    Public Function WasDropped(ByVal Path As String) As Boolean
+        If Len(taken) = 0 Or StrComp(taken, Path, vbTextCompare) <> 0 Then Return False
+        taken = ""
+        Return True
     End Function
 
     ' A page that never asks (one still loading) must not leave the path to a later Open Project.

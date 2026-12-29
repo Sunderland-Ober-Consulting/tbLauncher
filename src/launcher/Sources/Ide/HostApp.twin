@@ -598,13 +598,14 @@ Class HostApp
     ' Under --automation (contract 63): a line of PageHook.AutomationHookSource's, the page's badges, filters or add-ins,
     ' given to the compiler model from the message loop (IdeAutomation.AutPageView). Not the page's: only the hook calls it.
     ' A {held: ...} line (PageHook.ConditionsHookSource) is taken here at once: it only sets two times, and Later's
-    ' timer comes after every other message, so a client's request could be answered from the conditions before it.
+    ' timer comes after every other message, so a client's request could be answered from the conditions before it. So is a
+    ' {project: ...} line (PageHook.ProjectHookSource): it keeps the state, and its events only write lines.
     Public Function AutomationView(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "AutomationView", a, b, c, d, e
         If IdeAutomation.AutActive() Then
             Dim line As String = Text(a)
-            If Left$(line, 8) = "{""held"":" Then
+            If Left$(line, 8) = "{""held"":" Or Left$(line, 11) = "{""project"":" Then
                 IdeAutomation.AutPageView line
             Else
                 HostFiles.Later "automation-view", line

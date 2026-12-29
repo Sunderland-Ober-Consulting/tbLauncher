@@ -888,7 +888,8 @@ version 62 is built with tbIDEAutomation 0.25.0, where version 61 had 0.17.0; ve
 tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compilers' add-ins (`--addins`,
 `Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0; version 70
 serves the console model (`PageHook`'s console hook), built with 0.35.0; version 72 serves the build model
-(`Sources/Ide/BuildWatch.twin`), built with 0.37.0:
+(`Sources/Ide/BuildWatch.twin`), built with 0.37.0; version 73 serves the project model's reading half
+(`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -903,7 +904,9 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   `compiler.safeMode` and `test.killCompiler`. From version 70 the console model's: `console.lines`, `console.clear`,
   `console.execute`, `console.setTimestamps`, `console.wait`, `console.line`, `console.appended` and `console.cleared`
   (not `console.input`). From version 72 the build model's: `build.start`, `build.get`, `build.started`, `build.ended`,
-  `run.started` and `run.ended`.
+  `run.started` and `run.ended`. From version 73 the project model's reading half: `project.get`, `project.files`,
+  `project.readFile`, `project.settings`, `project.opening`, `project.opened`, `project.closed`, `project.saved` and
+  `project.dirtyChanged`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -922,7 +925,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   main compiler it has: each new compiler starts that again, and it can come up to about 0.4 s after the compile has
   settled. `debugger` and `editor` are not served, so `all` cannot hold.
   `project` is the command line's, or null (from version 68, for a project folder, the folder given, where 58 to 67 named
-  the packed file in the work folder; `ide.get`'s `project` the same); `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
+  the packed file in the work folder). `ide.get`'s `project` is the same path until version 72, and from version 73 the
+  project open now, null after a close; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
   in logical pixels, and `scale` the monitor's (its DPI over 96). A request that needs the UI waits for it, as SPEC.md says.
 - **The add-ins** (version 67; SPEC.md section 1's `--addins`; plan/PLAN-addins.md). Under `--automation` the compilers load
   **no add-in but those of the `--addins` folders**: for each folder, in the order given, the DLLs in its `win32\` or
@@ -971,7 +975,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     diagnostics the followed compiler published for each file of the project's tree, files by lower-cased base name and
     files of one base name by full name, each file's rows in the compiler's order, less the severities the filters hide;
     a row's `file` is the project's path (`/<project>/Sources/Zulu.twin`). The rows are emptied when a main compiler
-    that is not a Safe Mode one starts, as the panel is; into Safe Mode they are kept. Before the page's first resync the
+    that is not a Safe Mode one starts and, from version 73, when the project closes, as the panel is; into Safe Mode they
+    are kept. Before the page's first resync the
     panel hides nothing, so both filters read `true`; then they are what the project's saved state says.
   - `problems.setFilters {hints?, infos?}` runs the panel's own commands, each only where it changes something, and is
     answered once `problems.get` shows them.
@@ -1059,6 +1064,42 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     nor, yet, for a form's preview (`preview`).
   - **Registration is as the project says**: with `project.dllRegisterAfterBuild` on, a build of an ActiveX project
     registers it for the user, outside `--profile`, and the client undoes it.
+- **The project model** (version 73; plan/PLAN-project-model.md): the reading half of SPEC.md section 5.7, from the page's
+  own state as `PageHook`'s project hook reports it and the compiler's file tree (measured on BETA 1064, the plan's
+  "Measured").
+  - `project.get`'s `path` is the project's file, or for a project folder the folder given, not the packed file; null with
+    no project open, and for a project that has no file yet (from a template, a `.vbp` or an import). `id` is
+    the Settings' `project.id`. `loaded` is true once the compiler's file tree has been read. `dirty`, `closing` and
+    `traceMode` are the page's own; `dirty` keeps its value while the page restarts a compiler. `target` is the toolbar's.
+    `unsavedTransactions` counts the folders made and the files made, moved or deleted since the last save, and **not
+    edits in an editor**: `dirty` tells of those.
+  - `project.files {folder?}` gives the whole tree as the Project Explorer has it, the packages' files included, each
+    folder before what it holds, kept current as files are made, moved and deleted. `packagesFolder` is on the project's
+    own `Packages` folder alone. A client that wants its own sources asks for `folder: "/<project>/Sources"`. `type` goes
+    by the project's own folders, whatever they are called, and then by the name's ending: `resource` under Resources,
+    `reference` under References and ImportedTypeLibraries, `package` for a package's folder, `designer` for `.tbform`,
+    `.tbcontrol`, `.tbppage` and `.tbreport`.
+  - `project.readFile {path}` gives a file with unsaved edits as the code editor has it, and every other as the compiler
+    has it: `text` when its bytes are UTF-8 with no NUL, else `data`. So a `.bas` or `.cls` held in the system's ANSI
+    code page with characters past ASCII is to come as `data` (not checked). `project.settings` gives the project's
+    `Settings` file, read the same way.
+  - A `folder` or `path` is taken in any letter case, and answered in the project's own spelling; one the project does not
+    have is `noSuchElement`.
+  - With no project open, or one with no file, `project.files`, `project.readFile` and `project.settings` fail with
+    `noProject`. Before `project.opened` the two reads are `refused`. A read asked for while the compiler is lost or
+    restarting is answered by the next one; a close fails the reads still open with `noProject`.
+  - `project.opening {path, source}` and `project.opened {path}` come for each project opened from a file, whatever opened
+    it; for the command line's, both before `ready`. `source` is `commandLine`, `menu`, `recent` (the page's Open Recent
+    list), `startPage` or `dragDrop`; `menu` and `dragDrop` are not checked, since every file dialog is cancelled under
+    `--automation`. A restart, a crash or a change of target is no open and no close.
+  - `project.closed {path}` comes when the page has closed the project, also when another is opened over it, before that
+    one's `project.opening`.
+  - `project.saved {files}` comes once the compiler has written the project, and for a project folder once the folder has
+    been written back. `files` is the one path `project.get` gives. A Save As raises it with the new path, which
+    `project.get` gives from then on.
+  - `project.dirtyChanged {dirty}` comes at the first unsaved change, and when it is saved or undone.
+  - Not served (withheld: not in `hello`): `project.open`, `close`, `saveAll`, `saveAs`, `new`, `setSettings`, `import`,
+    `export`, `setTraceMode`, `proceed` and `cancel`, `projectOpens: "hold"` with `ide.setProjectOpens`, and `explorer.*`.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1679,7 +1720,24 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 72.
+A build that reports none is version 1. The newest is 73.
+
+### Version 73 (2026-12-29)
+
+The project model's reading half (plan/PLAN-project-model.md), tbIDEAutomation's `IaProjectModel`, built with
+tbIDEAutomation 0.38.0, where version 72 had 0.37.0. The owner chose it and took the plan's four decisions as recommended
+on 2026-12-29. Opening, closing and saving a project are a later version's. Changes from version 72:
+
+- **Added** (section 2.8, the automation channel, "The project model"): `project.get`, `project.files`,
+  `project.readFile` and `project.settings`, and the events `project.opening`, `project.opened`, `project.closed`,
+  `project.saved` and `project.dirtyChanged`, each listed in `hello`.
+- **Changed** (section 2.8, the automation channel): `ide.get`'s `project` is the project open now, null after a close, where
+  versions 59 to 72 went on naming the command line's.
+- **Fixed** (section 2.8, "The compiler model"): `problems.get`'s rows are emptied when the project closes, as the panel's
+  are, where versions 63 to 72 kept them until the next main compiler started.
+- `hello`'s `protocol` is `{major: 1, minor: 3}`, as before.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 73.0**, and
+  `contractVersion` is 73.
 
 ### Version 72 (2026-12-29)
 

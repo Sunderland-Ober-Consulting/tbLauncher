@@ -70,7 +70,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 for 73).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -271,10 +271,17 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 **72.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
 
+**In hand: the project model** (the owner, 2026-12-29), [plan/PLAN-project-model.md](plan/PLAN-project-model.md), its four
+decisions taken as recommended. Its five steps are done, on tbIDEAutomation 0.38.0 (`66cd568`): `project.get`, `project.files`,
+`project.readFile`, `project.settings` and the five `project.*` events (`Sources/Ide/ProjectTree.twin`, `PageHook`'s project
+hook, `IdeWebViewBackend`), the rest of SPEC.md 5.7 withheld. **The sources say 73.0, contract 73** (CONTRACT.md 2.8, "The
+project model"; NOTES.md, "Contract 73"), and are **not installed**: 72.0 is. The runs are in the plan's "Built so far",
+Step 5. **Next:** the commit, then the install and its tag, each at the owner's word, and the library's session told. After
+that contract 74, opening, closing and saving a project, which gets a plan of its own.
+
 **Waiting on the owner (2026-12-29, after 72.0):**
-- **The project model** (the owner, 2026-12-29), [plan/PLAN-project-model.md](plan/PLAN-project-model.md): its four
-  decisions taken as recommended (2026-12-29). Its step 1, the facts, is in hand; the library's session has decision 1's ask,
-  an `IaOperation` for `ReadFile` and `Settings`.
+- **The commit of the project model's steps 2 to 5**, if `git status` still shows them (the pin, the sources, the contract,
+  the checks and the notes), and **the install of 73.0**.
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
   with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
   name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.

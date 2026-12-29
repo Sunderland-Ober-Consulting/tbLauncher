@@ -128,7 +128,8 @@ answers `{pid}` of the compiler it ended; with none running, `compilerDown`.
    to 65.0 give the next number. **Built in contract 66**, by the page's rule rather than read from the page's history
    (NOTES.md, "`compiler.crashed`'s `restarts` is the page's count", which says why), checked by `crash-gap`.
 3. File > Close Project and Open Project empty the panel; the store empties at the next main compiler's start, which a
-   project change brings. Not measured: whether the rows go at the close itself. It matters for the project model.
+   project change brings. Whether the rows go at the close itself was not measured
+   then; **they do** (2026-12-29, plan/PLAN-project-model.md, "Measured", 4).
 
 ## Built so far
 

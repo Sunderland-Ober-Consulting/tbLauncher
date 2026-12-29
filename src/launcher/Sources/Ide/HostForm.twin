@@ -171,6 +171,8 @@ Class HostForm
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConsoleHookSource()
         ' --automation (the build model): the page's UI lock and its licence flag, for wait.idle (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConditionsHookSource()
+        ' --automation (the project model): the project's path, its unsaved changes, its opens and closes (PageHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ProjectHookSource()
         ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
         If IdeAddins.Active() Then
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())

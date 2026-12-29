@@ -443,4 +443,131 @@ Module PageHook
         Return s
     End Function
 
+    ' Under --automation (the project model, plan/PLAN-project-model.md, "Measured"): in main.htm, the project as the page has
+    ' it, sent to the host (HostApp.AutomationView) once the page's turn is over (a microtask) when something of it changed:
+    ' {project: {state: {path, id, dirty, closing, trace, tx}, ops: [{opening: {path, source}} | {closed: true}, ...]}}.
+    ' The state is `var`s of main.js, seen by accessors: projectFilePath, projectIsDirty, isClosingProject, g_TraceMode, and
+    ' the length of g_SessionFilesystemTransactions; id is project.id of the Settings the page caches after an open. While
+    ' the page restarts a compiler (its isRestarting) it works projectIsDirty out anew, false and true again over some turns
+    ' (the projectmodel check, a crash with an edit unsaved): dirty keeps its value until that is over.
+    ' An opening is the first root.loadProject after a projectClosed, or after the page's start: a restart calls loadProject
+    ' too, with no projectClosed. Its source is the page's function it came through; the page's lists are the recent projects'
+    ' (Open Recent) or the start page's, by what showFrontPageDialog was given, a function the page puts another in the place of
+    ' just after it sets fp2_installed (BETA 1064), which is wrapped then. A function main.js declares cannot be made an
+    ' accessor (it is not configurable), so an assignment to one is not seen. A project from a template has no file, and
+    ' is no opening.
+    ' It also gives the host tblaunchRead(id, path), a file as the IDE holds it (project.readFile and project.settings),
+    ' answered by {read: {id, text}}, {read: {id, data}} (base64, for bytes that are not UTF-8 text or hold a NUL) or
+    ' {read: {id, missing: true}}. A file with unsaved edits in the code editor is the editor's text: the page sends an
+    ' edit to the compiler only on its next turn, queued behind the last one, so the compiler can be behind. Every other
+    ' file is the compiler's (fs ReadFileContent, whose reply is 0, or 1 for a file it holds in the system's ANSI code page,
+    ' a .bas or a .cls, or negative for an error); an ANSI file with characters past ASCII goes as bytes. A read asked for while the page restarts a compiler, or lost with one,
+    ' waits, and is asked of the next once its file tree is there. A close drops them (IdeWebViewBackend fails them).
+    Public Function ProjectHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const value = {};" & vbLf
+        s = s & "  let ops = [];" & vbLf
+        s = s & "  let due = false;" & vbLf
+        s = s & "  let last = '';" & vbLf
+        s = s & "  let dirty = false;" & vbLf
+        s = s & "  let source = 'commandLine';" & vbLf
+        s = s & "  let front = 'startPage';" & vbLf
+        s = s & "  let closed = true;" & vbLf
+        s = s & "  let id = null;" & vbLf
+        s = s & "  const send = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    const host = window.hostAppObject;" & vbLf
+        s = s & "    if (!host) { due = true; setTimeout(send, 100); return; }" & vbLf
+        s = s & "    const tx = value.g_SessionFilesystemTransactions;" & vbLf
+        s = s & "    if (closed || !value.isRestarting) dirty = !!value.projectIsDirty;" & vbLf
+        s = s & "    const state = { path: value.projectFilePath || null, id, dirty, closing: !!value.isClosingProject, trace: !!value.g_TraceMode, tx: Array.isArray(tx) ? tx.length : 0 };" & vbLf
+        s = s & "    const text = JSON.stringify(state);" & vbLf
+        s = s & "    if (!ops.length && text === last) return;" & vbLf
+        s = s & "    last = text;" & vbLf
+        s = s & "    const batch = ops;" & vbLf
+        s = s & "    ops = [];" & vbLf
+        s = s & "    try { host.AutomationView(JSON.stringify({ project: { state, ops: batch } })); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
+        s = s & "  const accessor = (name, onSet) => Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => value[name]," & vbLf
+        s = s & "    set: (v) => { value[name] = v; try { if (onSet) onSet(v); } catch (e) {} later(); } });" & vbLf
+        s = s & "  for (const name of ['projectFilePath', 'projectIsDirty', 'isClosingProject', 'isRestarting', 'g_TraceMode']) accessor(name);" & vbLf
+        s = s & "  accessor('g_SessionFilesystemTransactions', (v) => {" & vbLf
+        s = s & "    if (!Array.isArray(v)) return;" & vbLf
+        s = s & "    for (const m of ['push', 'splice']) {" & vbLf
+        s = s & "      const f = v[m];" & vbLf
+        s = s & "      Object.defineProperty(v, m, { configurable: true, value: function () { const r = f.apply(this, arguments); later(); return r; } });" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  accessor('g_CachedProjectSettings', (v) => { if (!closed) id = (v && typeof v['project.id'] === 'string' && v['project.id']) || null; });" & vbLf
+        s = s & "  let rootDone = false;" & vbLf
+        s = s & "  accessor('root', (v) => {" & vbLf
+        s = s & "    if (!v || rootDone) return;" & vbLf
+        s = s & "    rootDone = true;" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(v);" & vbLf
+        s = s & "    const load = proto.loadProject;" & vbLf
+        s = s & "    proto.loadProject = function (path, b, noFile) {" & vbLf
+        s = s & "      if (closed) {" & vbLf
+        s = s & "        closed = false;" & vbLf
+        s = s & "        if (typeof path === 'string' && !noFile) ops.push({ opening: { path, source: source || 'menu' } });" & vbLf
+        s = s & "        source = null;" & vbLf
+        s = s & "        later();" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      return load.apply(this, arguments);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const reads = new Map();" & vbLf
+        s = s & "  const answer = (id, o) => {" & vbLf
+        s = s & "    if (!reads.delete(id)) return;" & vbLf
+        s = s & "    try { window.hostAppObject.AutomationView(JSON.stringify({ read: { id, ...o } })); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const give = (id, data) => {" & vbLf
+        s = s & "    const bytes = new Uint8Array(data);" & vbLf
+        s = s & "    let text = null;" & vbLf
+        s = s & "    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (e) {}" & vbLf
+        s = s & "    if (text !== null && !text.includes('\0')) return answer(id, { text });" & vbLf
+        s = s & "    let s = '';" & vbLf
+        s = s & "    for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));" & vbLf
+        s = s & "    answer(id, { data: btoa(s) });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const ask = (id) => {" & vbLf
+        s = s & "    const node = value.fs.tree.resolvePath('twinbasic:' + reads.get(id));" & vbLf
+        s = s & "    if (!node) return;" & vbLf
+        s = s & "    const editorNode = node.openEditorNode;" & vbLf
+        s = s & "    if (editorNode && editorNode.monacoModelInstance && openEditors.isDirtyEditor(editorNode)) return answer(id, { text: editorNode.monacoModelInstance.getValue() });" & vbLf
+        s = s & "    const ws = value.fs.webSocket;" & vbLf
+        s = s & "    if (!ws || !ws.socket || ws.socket.readyState !== 1) return;" & vbLf
+        s = s & "    value.fs.readFile(node, (code, data) => { if (code >= 0) give(id, data); else answer(id, { missing: true }); });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  window.tblaunchRead = (id, path) => { reads.set(id, path); try { ask(id); } catch (e) {} };" & vbLf
+        s = s & "  let fsDone = false;" & vbLf
+        s = s & "  accessor('fs', (v) => {" & vbLf
+        s = s & "    if (!v || fsDone) return;" & vbLf
+        s = s & "    fsDone = true;" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(v);" & vbLf
+        s = s & "    const sync = proto.syncToRemoteFileSystemJSON;" & vbLf
+        s = s & "    proto.syncToRemoteFileSystemJSON = function () {" & vbLf
+        s = s & "      const r = sync.apply(this, arguments);" & vbLf
+        s = s & "      for (const id of [...reads.keys()]) { try { ask(id); } catch (e) {} }" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const wrap = (name, before) => {" & vbLf
+        s = s & "    const f = window[name];" & vbLf
+        s = s & "    if (typeof f === 'function') window[name] = function () { try { before.apply(null, arguments); } catch (e) {} return f.apply(this, arguments); };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const wrapFront = () => wrap('showFrontPageDialog', (tab) => { front = typeof showRecentProjects !== 'undefined' && tab === showRecentProjects ? 'recent' : 'startPage'; });" & vbLf
+        s = s & "  accessor('fp2_installed', () => queueMicrotask(wrapFront));" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    wrap('openProject', () => { source = 'menu'; });" & vbLf
+        s = s & "    wrapFront();" & vbLf
+        s = s & "    wrap('frontPageOpenProject', () => { source = front; });" & vbLf
+        s = s & "    wrap('projectClosed', () => { closed = true; id = null; reads.clear(); ops.push({ closed: true }); later(); });" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
 End Module

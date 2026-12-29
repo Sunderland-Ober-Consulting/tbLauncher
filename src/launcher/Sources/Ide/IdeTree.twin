@@ -85,6 +85,12 @@ Module IdeTree
         Return HostOpts.Project
     End Function
 
+    ' A project's path as a client is told it: the folder given, for the tree's packed file, else the path itself.
+    Public Function TreeNameOf(ByVal Path As String) As String
+        If Len(treeDir) > 0 And StrComp(Path, projFile, vbTextCompare) = 0 Then Return treeDir
+        Return Path
+    End Function
+
     ' Packs the tree HostOpts.Project names into the work folder's project file, which HostOpts.Project names after
     ' it. "" when done, else why not (exit 2, before any window).
     Public Function TreeBegin() As String

@@ -145,6 +145,11 @@ Project `projects/diag-load/` (src packed with `scripts/impexp.mjs import`): thr
 - **Create file** `CreateFileWithContent(3) i=0 j=0 path content`: push 255 FileCreated, then the reply with the same FSVersion. **Create folder** `CreateFolder(4)`: push 254, then the reply. **Delete** `Delete(5)`: push 253, then the reply.
 - **Move and rename are both `MoveItem(6)`**, and the server reports them as **FileCreated(new) at N, then ItemDeleted(old) at N+1**, then the reply at N+1. The pushes always arrive before the reply.
 - FSVersion rises by 1 per push, from 0 at load, and a reply carries the last one.
+- **`ReadFileContent(1)` is answered code 0, or 1 for a file held in the system's ANSI code page** (a `.bas`, a `.cls`), with the
+  bytes either way, and a negative code for an error (BETA 1064, 2026-12-29; plan/PLAN-project-model.md). A file with
+  unsaved edits is given as edited, once the page has sent the edit.
+- **A moved folder** is pushed as FolderCreated(new), a FileCreated for each file in it, then ItemDeleted(old). A push's
+  payload is the FSVersion (i64), for a file or a folder made its flags (i32), and the path.
 
 ### root and debugger after the handshake
 

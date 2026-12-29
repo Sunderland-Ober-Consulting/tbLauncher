@@ -36,6 +36,15 @@ Module ProblemStore
         IdeAutomation.AutChanged "problems.get"
     End Sub
 
+    ' The project was closed (the project model): the page empties its panel at once, before any other compiler starts.
+    Public Sub PsProjectClosed()
+        If psCount = 0 Then Exit Sub
+        psCount = 0
+        Erase psUri
+        Erase psDoc
+        IdeAutomation.AutChanged "problems.get"
+    End Sub
+
     ' A publish of the followed compiler's (RelayEvents.Published): Parms is its params object.
     Public Sub PsPublished(ByVal Uri As String, ByVal Parms As JsonValue)
         If Not IdeAutomation.AutActive() Then Exit Sub

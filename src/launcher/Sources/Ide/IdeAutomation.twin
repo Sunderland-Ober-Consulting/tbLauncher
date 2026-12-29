@@ -301,6 +301,12 @@ Module IdeAutomation
         TryReady
     End Sub
 
+    ' The compiler has written the project to disk (RelayEvents.SaveAnswered), a tree's folder included.
+    Public Sub AutProjectSaved()
+        If Not Live() Then Exit Sub
+        backend.ProjectSaved
+    End Sub
+
     ' No compiler could be started for the page (HostState.NoCompiler): before ready, with a project on the command
     ' line, the tree ready waits for cannot come, so the run fails (exit 3, SPEC.md section 1). Else nothing more is done.
     Public Sub AutNoCompiler(ByVal Why As String)
@@ -555,6 +561,7 @@ Class IdeWebViewBackend
     Implements IaCompilerModel
     Implements IaConsoleModel
     Implements IaBuildModel
+    Implements IaProjectModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -576,6 +583,10 @@ Class IdeWebViewBackend
     Friend Sub MainStarted()
         licenceMs = -1
         Set addinNames = New Collection
+        ' project.get's target may be another
+        If Not Server Is Nothing Then
+            If Not Server.Ended Then Server.Changed "project.get"
+        End If
     End Sub
 
     ' The page hook's {held: {unlocked, licence}}: each condition holds from the report that first says so.
@@ -602,6 +613,13 @@ Class IdeWebViewBackend
     ' tree changing, so io holds from the latest.
     Friend Sub TreeRead()
         treeMs = CDbl(GetTickCount64())
+        If Not prOpening Then Exit Sub
+        prOpening = False
+        prLoaded = True
+        HostOpts.LogLine "automation: project.opened " & ProjectPath()
+        If Not Server Is Nothing Then
+            If Not Server.Ended Then Server.Projects.Opened ProjectPath()
+        End If
     End Sub
 
     Friend Property Get HasTree() As Boolean
@@ -683,6 +701,16 @@ Class IdeWebViewBackend
         Dim held As IaValue = v.Member("held")
         If Not held Is Nothing Then
             If held.Kind = iaObject Then HeldReport held
+            Exit Sub
+        End If
+        Dim answered As IaValue = v.Member("read")
+        If Not answered Is Nothing Then
+            If answered.Kind = iaObject Then ReadAnswered answered
+            Exit Sub
+        End If
+        Dim project As IaValue = v.Member("project")
+        If Not project Is Nothing Then
+            If project.Kind = iaObject Then ProjectReport project, live
             Exit Sub
         End If
         Dim con As IaValue = v.Member("console")
@@ -847,6 +875,288 @@ Class IdeWebViewBackend
                 End If
             End If
         Next
+    End Sub
+
+    ' ---- the project model (plan/PLAN-project-model.md) ---------------------------------------------
+    ' The library serves project.get, project.files, project.readFile and project.settings and raises the five project.* events from these. The page's hook
+    ' (PageHook.ProjectHookSource) gives the state, the opens and the closes; the relay the file tree (ProjectTree), that it
+    ' is complete (TreeRead) and a save (ProjectSaved). The other members of section 5.7 are withheld until their steps.
+    Private prSeen As Boolean         ' the page has opened or closed a project: before, ide.get names the command line's
+    Private prPath As String          ' the project's file, "" for none: the page's own path
+    Private prExpected As String      ' the path of an open the page has begun, until its projectFilePath is that path
+    Private prOpening As Boolean      ' an open whose file tree has not been read yet
+    Private prLoaded As Boolean
+    Private prId As String
+    Private prDirty As Boolean
+    Private prClosing As Boolean
+    Private prTrace As Boolean
+    Private prTransactions As Long
+
+    ' The project's path as a client is told it: for a project folder the folder given (decision 3).
+    Private Function ProjectPath() As String
+        Return IdeTree.TreeNameOf(prPath)
+    End Function
+
+    ' {state: {...}, ops: [...]}: the opens and closes first, in their order, since the state is the one after them.
+    Private Sub ProjectReport(ByVal project As IaValue, ByVal live As Boolean)
+        Dim ops As IaValue = project.Member("ops")
+        If Not ops Is Nothing Then
+            If ops.Kind = iaArray Then
+                Dim i As Long
+                For i = 0 To ops.Count - 1
+                    Dim opening As IaValue = ops.ItemAt(i).Member("opening")
+                    If Not opening Is Nothing Then
+                        ProjectOpening StrOf(opening, "path"), StrOf(opening, "source"), live
+                    ElseIf Not ops.ItemAt(i).Member("closed") Is Nothing Then
+                        ProjectClosed live
+                    End If
+                Next
+            End If
+        End If
+        Dim s As IaValue = project.Member("state")
+        If s Is Nothing Then Exit Sub
+        Dim path As String = StrOf(s, "path")
+        ' while a project opens over another, the page names the old one until it loads the new
+        If Len(prExpected) > 0 Then
+            If StrComp(path, prExpected, vbTextCompare) = 0 Then prExpected = "" Else path = prPath
+        End If
+        ' the page empties the path just before it says the project is closed
+        If Len(path) = 0 And prLoaded Then path = prPath
+        Dim savedAs As Boolean = prLoaded And path <> prPath
+        Dim id As String = StrOf(s, "id")
+        Dim closing As Boolean = BoolOf(s, "closing")
+        Dim trace As Boolean = BoolOf(s, "trace")
+        Dim tx As Long
+        Dim txv As IaValue = s.Member("tx")
+        If Not txv Is Nothing Then
+            If txv.Kind = iaNumber Then tx = CLng(txv.DblValue)
+        End If
+        Dim dirty As Boolean = BoolOf(s, "dirty")
+        Dim other As Boolean = path <> prPath Or id <> prId Or closing <> prClosing Or trace <> prTrace Or tx <> prTransactions
+        Dim dirtied As Boolean = dirty <> prDirty
+        prPath = path
+        prId = id
+        prClosing = closing
+        prTrace = trace
+        prTransactions = tx
+        prDirty = dirty
+        If Not live Then Exit Sub
+        ' the page's Save As: the project is another file from now on
+        If savedAs Then ProjectSaved
+        If dirtied Then
+            Server.Projects.DirtyChanged dirty
+        ElseIf other Then
+            Server.Changed "project.get"
+        End If
+    End Sub
+
+    Private Sub ProjectOpening(ByVal path As String, ByVal source As String, ByVal live As Boolean)
+        If FileDrop.WasDropped(path) Then source = "dragDrop"
+        prSeen = True
+        prPath = path
+        prExpected = path
+        prOpening = True
+        prLoaded = False
+        HostOpts.LogLine "automation: project.opening " & ProjectPath() & " (" & source & ")"
+        ' True always: projectOpens "hold" is not served (projectOpens.hold is withheld)
+        If live Then Server.Projects.Opening ProjectPath(), source
+    End Sub
+
+    Private Sub ProjectClosed(ByVal live As Boolean)
+        ProjectTree.PtClear
+        ProblemStore.PsProjectClosed
+        prSeen = True
+        Do While reads.Count > 0
+            Dim r As ProjectRead = reads(1)
+            reads.Remove 1
+            r.Op.Fail IaWire.ErrNoProject, "the project was closed before its file was read"
+        Loop
+        If Len(prPath) = 0 Then Exit Sub
+        Dim path As String = ProjectPath()
+        prPath = ""
+        prExpected = ""
+        prId = ""
+        prOpening = False
+        prLoaded = False
+        HostOpts.LogLine "automation: project.closed " & path
+        If live Then Server.Projects.Closed path
+    End Sub
+
+    ' The project is on disk: the files are the project's own, as project.get names it.
+    Friend Sub ProjectSaved()
+        If Len(prPath) = 0 Then Exit Sub
+        Dim files As New Collection
+        files.Add ProjectPath()
+        HostOpts.LogLine "automation: project.saved " & ProjectPath()
+        Server.Projects.Saved files
+    End Sub
+
+    Private Function IaProjectModel_State() As IaProjectState
+        Dim s As New IaProjectState
+        s.Path = ProjectPath()
+        s.Id = prId
+        s.Loaded = prLoaded
+        s.Dirty = prDirty
+        s.Closing = prClosing
+        s.TraceMode = prTrace
+        s.Target = TargetNow()
+        s.UnsavedTransactions = prTransactions
+        Return s
+    End Function
+
+    Private Function IaProjectModel_Files(ByVal folder As String) As Collection
+        Return ProjectTree.PtFiles(folder)
+    End Function
+
+    ' The reads that are open, ProjectRead by "r" & its number: the page answers each when it has it (PageHook's
+    ' tblaunchRead), in any order, project.settings being a read of the project's Settings file.
+    Private reads As New Collection
+    Private readSerial As Long
+
+    Private Sub AskPage(ByVal path As String, ByVal op As IaOperation, ByVal settings As Boolean)
+        readSerial += 1
+        Dim r As New ProjectRead
+        Set r.Op = op
+        r.Settings = settings
+        reads.Add r, "r" & CStr(readSerial)
+        HostFiles.Later "automation-script", "tblaunchRead(" & CStr(readSerial) & ", " & Fmt.JsonQuote(path) & ");"
+    End Sub
+
+    Private Function StillLoading(ByVal op As IaOperation) As Boolean
+        If prLoaded Then Return False
+        op.Fail IaWire.ErrRefused, "the project is still loading: project.opened says when it has"
+        Return True
+    End Function
+
+    Private Sub IaProjectModel_Settings(ByVal op As IaOperation)
+        If StillLoading(op) Then Exit Sub
+        Dim path As String = ProjectTree.PtSettings()
+        If Len(path) = 0 Then
+            op.Fail IaWire.ErrRefused, "the project has no Settings file"
+            Exit Sub
+        End If
+        AskPage path, op, True
+    End Sub
+
+    Private Sub IaProjectModel_ReadFile(ByVal path As String, ByVal op As IaOperation)
+        If StillLoading(op) Then Exit Sub
+        Dim own As String = ProjectTree.PtFile(path)
+        If Len(own) = 0 Then op.NotFound Else AskPage own, op, False
+    End Sub
+
+    ' {id, text}, {id, data} or {id, missing: true}: a read's answer. None for a read that a close has failed.
+    Private Sub ReadAnswered(ByVal v As IaValue)
+        Dim idv As IaValue = v.Member("id")
+        If idv Is Nothing Then Exit Sub
+        Dim key As String = "r" & CStr(CLng(idv.DblValue))
+        Dim r As ProjectRead
+        On Error Resume Next
+        Set r = reads(key)
+        On Error GoTo 0
+        If r Is Nothing Then Exit Sub
+        reads.Remove key
+        Dim text As IaValue = v.Member("text")
+        If r.Settings Then
+            Dim settings As IaValue
+            Dim problem As String = "it is not text"
+            If Not text Is Nothing Then
+                If IaJson.TryParse(text.StrValue, settings, problem) Then
+                    If settings.Kind = iaObject Then
+                        Set r.Op.Result = settings
+                        r.Op.Complete
+                        Exit Sub
+                    End If
+                    problem = "it is not an object"
+                End If
+            End If
+            r.Op.Fail IaWire.ErrRefused, "the project's Settings could not be read: " & problem
+        ElseIf Not text Is Nothing Then
+            r.Op.Text = text.StrValue
+            r.Op.Complete
+        ElseIf Not v.Member("data") Is Nothing Then
+            Dim bytes() As Byte = Base64.Decode(v.Member("data").StrValue)
+            r.Op.SetData bytes, Codec.ByteCount(bytes)
+            r.Op.Complete
+        Else
+            r.Op.NotFound
+        End If
+    End Sub
+
+    Private Sub NotServed(ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "this IDE does not serve " & op.Method
+    End Sub
+
+    Private Sub IaProjectModel_SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_OpenProject(ByVal path As String, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_SaveAll(ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_SaveAs(ByVal path As String, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_ImportProject(ByVal path As String, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_ExportProject(ByVal folder As String, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_SetTraceMode(ByVal turnOn As Boolean, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaProjectModel_OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
+    End Sub
+
+    Private Function IaProjectModel_ExplorerRows() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaProjectModel_ExplorerMode() As String
+        Return "object"
+    End Function
+
+    Private Function IaProjectModel_ExplorerFilter() As String
+        Return ""
+    End Function
+
+    Private Function IaProjectModel_ExplorerSelected() As Collection
+        Return New Collection
+    End Function
+
+    Private Sub IaProjectModel_ExpandRow(ByVal path As String)
+    End Sub
+
+    Private Sub IaProjectModel_CollapseRow(ByVal path As String)
+    End Sub
+
+    Private Sub IaProjectModel_SelectRows(ByVal paths As Collection)
+    End Sub
+
+    Private Sub IaProjectModel_RevealRow(ByVal path As String)
+    End Sub
+
+    Private Sub IaProjectModel_SetExplorerMode(ByVal mode As String)
+    End Sub
+
+    Private Sub IaProjectModel_SetExplorerFilter(ByVal text As String)
     End Sub
 
     ' ---- the build model (plan/PLAN-build-model.md) -------------------------------------------------
@@ -1044,11 +1354,18 @@ Class IdeWebViewBackend
         Return False
     End Function
 
-    ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step. The
-    ' library's other domains are not implemented, so not served either way.
+    ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
+    ' the project model, the actions and the explorer. The library's other domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         a.AddItem IaJson.NewString("console.input")
+        Dim n As Variant
+        For Each n In Array("project.setSettings", "project.open", "project.close", _
+                "project.new", "project.saveAll", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
+                "project.proceed", "project.cancel", "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
+                "explorer.reveal", "explorer.setMode", "explorer.setFilter", "ide.setProjectOpens", "projectOpens.hold")
+            a.AddItem IaJson.NewString(CStr(n))
+        Next
         Return a
     End Function
 
@@ -1402,7 +1719,10 @@ Class IdeWebViewBackend
         Dim s As IaValue = IaJson.NewObject()
         s.SetMember "ready", IaJson.NewBool(isReady)
         s.SetMember "pid", IaJson.NewInt(GetCurrentProcessId())
-        If Len(HostOpts.Project) > 0 Then
+        ' the project open now, once the page has said which (the project model); before, the command line's
+        If prSeen Then
+            s.SetMember "project", IaParams.StringOrNull(ProjectPath())
+        ElseIf Len(HostOpts.Project) > 0 Then
             s.SetMember "project", IaJson.NewString(IdeTree.TreeShown())
         Else
             s.SetMember "project", IaJson.NewNull()
@@ -1461,4 +1781,11 @@ Class IdeWebViewBackend
         RelayFeed.FeedServerGone
         IdeAutomation.BackendEnded code, exitIde
     End Sub
+End Class
+
+' A project.readFile or project.settings the page has not answered yet.
+[COMCreatable(False)]
+Class ProjectRead
+    Public Op As IaOperation
+    Public Settings As Boolean
 End Class

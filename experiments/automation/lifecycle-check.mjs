@@ -80,6 +80,11 @@
 //              compiler killed; and `tblaunch build`'s verdict on the same project
 //   runs, build-rab-stops (step 4) run.started and run.ended: F5, F6, one run through a break and a continue, a stop, the
 //              compiler killed, none for console.execute; and a [RunAfterBuild] procedure that pauses, stopped
+//   projectmodel (the project model, plan/PLAN-project-model.md step 3) project.get and project.files against the page's own
+//              state and tree, through an edit, files made, moved and deleted, a save, a restart, a crash, a Save As, a close
+//              and opens from the page's lists, with their events; and the same of a project folder
+//   projectread (step 4) project.readFile and project.settings: text and bytes against the files on disk, an edit read at
+//              once, many reads at once, reads asked for as the compiler is lost and as the project closes
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -1760,7 +1765,256 @@ async function buildRabStops() {
   }
 }
 
-const CASES = { runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// The project model (plan/PLAN-project-model.md, step 3), against the page's own state and its Project Explorer. The
+// project is the suite's DesignerDemo with a .bas that has an error, a .cls and a resource; packed, and as a folder.
+const PROJECT_SERVED = ["project.get", "project.settings", "project.files", "project.readFile", "project.opening", "project.opened", "project.closed", "project.saved", "project.dirtyChanged"];
+const PROJECT_ID = "{7D9C5B1E-3F64-4B0A-9C52-0E6A1D7F2B38}";
+function projectTree(dir, name) {
+  const tree = path.join(dir, name);
+  cpSync(path.resolve("modules/tbIDEAutomation/test/conformance/fixture/DesignerDemo"), tree, { recursive: true });
+  const s = path.join(tree, "Settings");
+  writeFileSync(s, JSON.stringify({ ...JSON.parse(readFileSync(s, "utf8")), "project.name": name, "project.id": PROJECT_ID }, null, "\t"));
+  writeFileSync(path.join(tree, "Sources", "Plain.bas"), 'Attribute VB_Name = "Plain"\r\nPublic Sub Wrong()\r\n    Call NoSuchProcedure\r\nEnd Sub\r\n');
+  writeFileSync(path.join(tree, "Sources", "Thing.cls"), 'VERSION 1.0 CLASS\r\nBEGIN\r\n  MultiUse = -1\r\nEND\r\nAttribute VB_Name = "Thing"\r\nPublic Value As Long\r\n');
+  mkdirSync(path.join(tree, "Resources", "NOTES"), { recursive: true });
+  writeFileSync(path.join(tree, "Resources", "NOTES", "note.txt"), "a note\r\n");
+  // every byte value, and text past ASCII with a character outside the basic plane
+  writeFileSync(path.join(tree, "Resources", "NOTES", "bytes.bin"), Buffer.from(Array.from({ length: 70000 }, (_, i) => i % 256)));
+  writeFileSync(path.join(tree, "Resources", "NOTES", "words.txt"), "za\u017c\u00f3\u0142\u0107 \"\\ \u{1F600}\n");
+  return tree;
+}
+async function onProject(variant, given, then) {
+  const from = bad;
+  const caseName = variant + "-" + path.basename(exe, ".exe");
+  const dir = path.join(OUT, caseName);
+  mkdirSync(dir, { recursive: true });
+  const file = given(dir);
+  const page = await pageDriver(dir);
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start(caseName, [...(file ? [file] : []), "--log", log], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
+  try {
+    const c = await connect(name, run);
+    const hello = await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.request("subscribe", { events: ["project.*"] });
+    const ready = await c.event("ready", 60000);
+    const settled = async () => {
+      const r = await c.request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: 30000 }, 40000);
+      if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify(r));
+    };
+    if (file) await settled();
+    await then({
+      c, page, hello, ready, dir, file, settled,
+      get: async () => (await c.request("project.get", {})).result,
+      files: async (folder) => (await c.request("project.files", folder ? { folder } : {})),
+      events: (at) => c.lines.slice(at).filter((m) => /^project\./.test(m.event ?? "")),
+      after: (at, event, ms = 30000) => c.when((m) => m.event === event && c.lines.indexOf(m) >= at, ms, event),
+    });
+    await c.request("quit", { code: 0 });
+    const ended = await within(run.exited, 15000, "tblaunch's end");
+    check(variant + ": exit 0", ended === 0, ended);
+  } catch (e) {
+    check(variant + " ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  } finally {
+    page.close();
+  }
+  logLines(log, from);
+}
+function packProject(dir, name) {
+  const file = path.join(dir, name + ".twinproj");
+  const imp = spawnSync(exe, ["import", file, projectTree(dir, name)], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import exited " + imp.status + ": " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+// the page's tree as project.files' paths, folders and files, sorted
+const PAGE_TREE = "(() => { const out = []; const walk = (f, p) => { for (const e of Object.values(f.entries || {})) { out.push(p + '/' + e.name); if (e.isFolder) walk(e, p + '/' + e.name); } }; walk(fs.tree.rootFolder, ''); return out.sort(); })()";
+
+// project.readFile and project.settings (step 4)
+async function projectRead() {
+  let tree;
+  await onProject("projectread", (dir) => { const file = packProject(dir, "FirstDemo"); tree = path.join(dir, "FirstDemo"); return file; }, async (x) => {
+    const { c, page } = x;
+    const read = async (q, ms) => { const r = await c.request("project.readFile", { path: "/FirstDemo/" + q }, ms); return r.result ?? r.error; };
+    const lf = (s) => s?.replaceAll("\r\n", "\n");
+    for (const q of ["Sources/Main.twin", "Sources/Form1.twin", "Sources/Form1.tbform", "Resources/NOTES/note.txt", "Resources/NOTES/words.txt"]) {
+      const r = await read(q);
+      check("projectread: " + q + ": its text", r.data === undefined && lf(r.text) === lf(readFileSync(path.join(tree, ...q.split("/")), "utf8")), { got: r.text?.slice(0, 60) ?? r });
+    }
+    const bytes = await read("Resources/NOTES/bytes.bin");
+    check("projectread: a file that is not text: its bytes", bytes.text === undefined && Buffer.from(bytes.data ?? "", "base64").equals(readFileSync(path.join(tree, "Resources", "NOTES", "bytes.bin"))), { size: Buffer.from(bytes.data ?? "", "base64").length });
+    const spelt = await c.request("project.readFile", { path: "/firstdemo/sources/MAIN.twin" });
+    check("projectread: in any letter case", lf(spelt.result?.text)?.startsWith("Module Main"), spelt.error ?? "read");
+    for (const no of ["/FirstDemo/Sources/Nope.twin", "/FirstDemo/Sources"]) {
+      const r = await c.request("project.readFile", { path: no });
+      check("projectread: " + no + " is no file", r.error?.code === "noSuchElement" && r.error.data?.path === no, r);
+    }
+    const pack = (await x.files()).result.items.find((i) => i.path.includes("/Packages/") && i.type === "twin");
+    const inPack = await c.request("project.readFile", { path: pack.path });
+    check("projectread: a package's file", inPack.result?.text?.length > 0, { path: pack.path, size: inPack.result?.text?.length ?? inPack.error });
+    const s = (await c.request("project.settings", {})).result?.settings;
+    check("projectread: the Settings, an object", s?.["project.name"] === "FirstDemo" && s["project.id"] === PROJECT_ID && Array.isArray(s["project.references"]), Object.keys(s ?? {}).length);
+    // many at once, each its own answer
+    const names = ["Main.twin", "Form1.twin", "Plain.bas", "Thing.cls", "Form1.tbform"];
+    const all = await Promise.all([...names, ...names, ...names].map((n) => read("Sources/" + n)));
+    const one = await Promise.all(names.map((n) => read("Sources/" + n)));
+    check("projectread: fifteen reads open at once", all.every((r, i) => r.text !== undefined && r.text === one[i % names.length].text), all.length);
+    // an edit, read by a request sent in the same breath: the page has not sent it to the compiler yet
+    await page.evaluate("new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:/FirstDemo/Sources/Main.twin'), false, false, false, 1, 1, undefined, () => ok(0)))");
+    let late = null;
+    for (let i = 1; i <= 20 && !late; i++) {
+      await page.evaluate("editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' edit " + i + "\\n\" }]); 0");
+      const r = await read("Sources/Main.twin");
+      if (!r.text?.startsWith("' edit " + i + "\n") && !r.text?.startsWith("' edit " + i + "\r\n")) late = { i, got: r.text?.slice(0, 40) ?? r };
+    }
+    check("projectread: each of twenty edits read at once", !late, late);
+    await page.evaluate("executeIdeCommand('tbProject_SaveAllChanges'); 0");
+    await c.when((m) => m.event === "project.saved", 15000, "project.saved");
+    check("projectread: and after the save", (await read("Sources/Main.twin")).text?.startsWith("' edit 20"));
+    // asked for as the compiler goes: it waits for the next one, unsaved edits or none
+    await c.request("test.killCompiler", {});
+    const over = await Promise.all([read("Sources/Plain.bas", 40000), read("Sources/Main.twin", 40000), c.request("project.settings", {}, 40000)]);
+    check("projectread: reads asked for as the compiler was lost are answered by the next", over[0].text?.includes("NoSuchProcedure") && over[1].text?.startsWith("' edit 20") && over[2].result?.settings?.["project.name"] === "FirstDemo", over.map((r) => r.text?.slice(0, 30) ?? r.code ?? "settings"));
+    await x.settled();
+    // a close with reads open: each is answered, by its text or by noProject
+    await c.request("test.killCompiler", {});
+    const open = [read("Sources/Plain.bas"), read("Sources/Thing.cls")];
+    await page.evaluate("executeIdeCommand('tbProject_Close'); 0");
+    const ends = await Promise.all(open);
+    check("projectread: a close with reads open answers them", ends.every((r) => r.text !== undefined || r.code === "noProject"), ends.map((r) => r.code ?? "text"));
+  });
+}
+
+async function projectModel() {
+  let other;
+  await onProject("projectmodel", (dir) => { other = packProject(dir, "OtherDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
+    const { c, page, get, files, events, after, file } = x;
+    const caps = x.hello.params?.capabilities ?? [];
+    check("projectmodel: hello lists the names served, and none of the others", PROJECT_SERVED.every((n) => caps.includes(n)) && !caps.some((n) => /^(project|explorer)\./.test(n) && !PROJECT_SERVED.includes(n)) && !caps.includes("projectOpens.hold") && !caps.includes("ide.setProjectOpens"), caps.filter((n) => /^(project|explorer|projectOpens)/.test(n)));
+    const names = (at) => JSON.stringify(events(at).map((m) => m.event));
+    const first = events(0);
+    check("projectmodel: opening from the command line, then opened, before ready", names(0) === '["project.opening","project.opened"]' && first[0].params.source === "commandLine" && first.every((m) => m.params.path === file) && c.lines.indexOf(first[1]) < c.lines.indexOf(x.ready), first);
+    const p = await get();
+    check("projectmodel: project.get", p.path === file && p.id === PROJECT_ID && p.loaded && !p.dirty && !p.closing && !p.traceMode && p.target === "win32" && p.unsavedTransactions === 0, p);
+    const sameTree = async (what) => {
+      const items = (await files()).result.items;
+      const theirs = await page.evaluate(PAGE_TREE);
+      const mine = items.map((i) => i.path).sort();
+      check("projectmodel: " + what + ": project.files is the page's tree", JSON.stringify(mine) === JSON.stringify(theirs), { items: mine.length, page: theirs.length, twice: mine.filter((q, i) => mine[i + 1] === q).slice(0, 5), only: mine.filter((q) => !theirs.includes(q)).slice(0, 5), missing: theirs.filter((q) => !mine.includes(q)).slice(0, 5) });
+      return items;
+    };
+    const items = await sameTree("as opened");
+    const typeOf = (q) => items.find((i) => i.path === "/FirstDemo/" + q);
+    const TYPES = { Sources: "folder", "Sources/Main.twin": "twin", "Sources/Plain.bas": "bas", "Sources/Thing.cls": "cls", "Sources/Form1.tbform": "designer", Settings: "json", "Resources/NOTES": "folder", "Resources/NOTES/note.txt": "resource", References: "folder", Packages: "folder" };
+    const wrong = Object.entries(TYPES).filter(([q, t]) => typeOf(q)?.type !== t).map(([q, t]) => [q, t, typeOf(q)?.type ?? null]);
+    check("projectmodel: the types, by place and name", !wrong.length && typeOf("Packages").packagesFolder === true && items.filter((i) => i.packagesFolder).length === 1 && items.some((i) => i.type === "package") && items.some((i) => i.type === "reference"), { wrong, packages: items.filter((i) => i.type === "package").map((i) => i.name) });
+    const own = await files("/firstdemo/SOURCES");
+    check("projectmodel: a folder's own files, in any letter case, in the project's spelling", JSON.stringify(own.result?.items.map((i) => i.path).sort()) === JSON.stringify(["Form1.tbform", "Form1.twin", "Main.twin", "Plain.bas", "Thing.cls"].map((n) => "/FirstDemo/Sources/" + n)), own);
+    for (const no of ["/FirstDemo/Nope", "/FirstDemo/Sources/Main.twin"]) {
+      const r = await files(no);
+      check("projectmodel: " + no + " is no folder", r.error?.code === "noSuchElement" && r.error.data?.folder === no, r);
+    }
+    // an edit and its undo
+    let at = c.lines.length;
+    await page.evaluate("new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:/FirstDemo/Sources/Main.twin'), false, false, false, 1, 1, undefined, () => ok(0)))");
+    const EDIT = "editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' edited\\n\" }]); 0";
+    await page.evaluate(EDIT);
+    const edited = await get();
+    check("projectmodel: an edit: dirty, the version moved, no transaction", edited.dirty && edited.version > p.version && edited.unsavedTransactions === 0, edited);
+    await page.evaluate("editor.trigger('check', 'undo'); 0");
+    check("projectmodel: undone: not dirty, two dirtyChanged", !(await get()).dirty && JSON.stringify(events(at).map((m) => m.params)) === '[{"dirty":true},{"dirty":false}]', events(at));
+    // files made, renamed, moved, deleted: each applied before the page's own callback runs
+    const op = (js) => page.evaluate("new Promise((ok) => " + js.replace("CB", "(code) => ok(code)") + ")");
+    const S = "/FirstDemo/Sources/";
+    await op("fs.createFolder('" + S + "Sub', CB)");
+    await op("fs.createFile('" + S + "Sub/New.twin', 'Module NewOne\\nEnd Module\\n', false, CB)");
+    await op("fs.moveItem('" + S + "Sub/New.twin', '" + S + "Sub/Renamed.twin', CB)");
+    await op("fs.moveItem('" + S + "Sub', '" + S + "Moved', CB)");
+    const moved = await sameTree("a folder and a file made, renamed and moved");
+    check("projectmodel: they are where they went", moved.some((i) => i.path === S + "Moved/Renamed.twin" && i.type === "twin") && !moved.some((i) => i.path.startsWith(S + "Sub")), moved.filter((i) => /Moved|Sub/.test(i.path)));
+    await op("fs.deleteItem('" + S + "Moved/Renamed.twin', CB)");
+    await sameTree("a file deleted");
+    const five = await get();
+    check("projectmodel: five transactions not saved", five.unsavedTransactions === 5 && five.dirty, five);
+    at = c.lines.length;
+    await page.evaluate("executeIdeCommand('tbProject_SaveAllChanges'); 0");
+    const saved = await after(at, "project.saved");
+    await after(at, "project.dirtyChanged");
+    const clean = await get();
+    check("projectmodel: saved: the event names the project, nothing unsaved", JSON.stringify(saved.params.files) === JSON.stringify([file]) && !clean.dirty && clean.unsavedTransactions === 0, { saved: saved.params, clean });
+    // a restart and a crash with an edit unsaved are no open, close or change
+    await page.evaluate(EDIT);
+    at = c.lines.length;
+    await c.request("compiler.restart", {}, 60000);
+    await x.settled();
+    await c.request("test.killCompiler", {});
+    await c.when((m) => m.event === "x", 1500, "").catch(() => null);
+    await x.settled();
+    check("projectmodel: a restart and a crash with an edit unsaved raise no project event", events(at).length === 0 && (await get()).dirty && (await get()).loaded, events(at));
+    await sameTree("after them");
+    // Save As: the project is the new file from then on
+    at = c.lines.length;
+    const copy = path.join(x.dir, "Copy.twinproj");
+    await page.evaluate("new Promise((ok) => root.saveProjectAs(" + JSON.stringify(copy) + ", () => ok(0)))");
+    const as = await after(at, "project.saved");
+    check("projectmodel: Save As: saved and project.get name the new file, no open or close", as.params.files[0] === copy && (await get()).path === copy && !names(at).includes("opening") && !names(at).includes("closed"), { events: events(at), get: await get() });
+    await page.evaluate("editor.trigger('check', 'undo'); executeIdeCommand('tbProject_SaveAllChanges'); 0");
+    await c.when((m) => m.event === "x", 1500, "").catch(() => null);
+    // a File > Open whose dialog is cancelled (as every one is under --automation), then a close
+    at = c.lines.length;
+    await page.evaluate("openProject(); 0");
+    await c.when((m) => m.event === "x", 700, "").catch(() => null);
+    check("projectmodel: an Open that was cancelled raises nothing", events(at).length === 0, events(at));
+    await page.evaluate("executeIdeCommand('tbProject_Close'); 0");
+    const closed = await after(at, "project.closed");
+    const none = await get();
+    const rows = (await c.request("problems.get", {})).result;
+    check("projectmodel: closed: the event names it; no path, id or tree; the problems emptied", closed.params.path === copy && none.path === null && none.id === null && !none.loaded && rows.rows.length === 0 && (await files()).error?.code === "noProject" && (await c.request("ide.get", {})).result.project === null, { closed: closed.params, none, rows: rows.rows.length });
+    // the page's lists: a recent project, and one over an open project from the start page
+    for (const [source, list, target, before] of [["recent", "showRecentProjects", other, []], ["startPage", "", file, ["project.closed"]]]) {
+      at = c.lines.length;
+      await page.evaluate("showFrontPageDialog(" + list + "); hideModalDialog(); frontPageOpenProject({ projectPath: " + JSON.stringify(target) + " }); 0");
+      const opened = await after(at, "project.opened", 60000);
+      const opening = events(at).find((m) => m.event === "project.opening");
+      check("projectmodel: an open from " + source, names(at) === JSON.stringify([...before, "project.opening", "project.opened"]) && opening.params.source === source && opening.params.path === target && opened.params.path === target && (await get()).path === target && (await get()).loaded, events(at));
+      await x.settled();
+      await sameTree("opened from " + source);
+    }
+    check("projectmodel: the id is the open project's", (await get()).id === PROJECT_ID, await get());
+  });
+  await onProject("projectfolder", (dir) => projectTree(dir, "FolderDemo"), async (x) => {
+    const p = await x.get();
+    const first = x.events(0);
+    check("projectfolder: project.get, the events and ready name the folder given", p.path === x.file && p.loaded && first.length === 2 && first.every((m) => m.params.path === x.file) && x.ready.params.project === x.file && (await x.c.request("ide.get", {})).result.project === x.file, { p, first, ready: x.ready.params.project });
+    const items = (await x.files("/FolderDemo/Sources")).result.items;
+    check("projectfolder: its files", items.length === 5, items);
+  });
+  // no project on the command line: one opened later is saved as any other
+  let later;
+  await onProject("projectnone", (dir) => { later = packProject(dir, "LaterDemo"); return null; }, async (x) => {
+    const { c, page, get } = x;
+    const none = await get();
+    check("projectnone: no project", x.ready.params.project === null && none.path === null && !none.loaded && x.events(0).length === 0, { ready: x.ready.params.project, none });
+    // the page's own start page, which comes some seconds after ready (a splash is shown first)
+    const there = await page.evaluate("new Promise((ok) => { let n = 0; const look = () => { if (document.getElementById('fp2root')) ok(true); else if (++n > 130) ok(false); else setTimeout(look, 100); }; look(); })");
+    check("projectnone: the page shows its start page", there === true, there);
+    let at = c.lines.length;
+    await page.evaluate("frontPageOpenProject({ projectPath: " + JSON.stringify(later) + " }); 0");
+    await x.after(at, "project.opened", 60000);
+    const opening = x.events(at).find((m) => m.event === "project.opening");
+    check("projectnone: its open is from startPage", opening?.params.source === "startPage" && opening.params.path === later, x.events(at));
+    await x.settled();
+    await page.evaluate("new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:/LaterDemo/Sources/Main.twin'), false, false, false, 1, 1, undefined, () => ok(0)))");
+    await page.evaluate("editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' edited\\n\" }]); 0");
+    at = c.lines.length;
+    await page.evaluate("executeIdeCommand('tbProject_SaveAllChanges'); 0");
+    const saved = await x.after(at, "project.saved", 15000);
+    check("projectnone: a project opened later raises project.saved", JSON.stringify(saved.params.files) === JSON.stringify([later]), saved.params);
+  });
+}
+
+const CASES = { projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

@@ -34,6 +34,10 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 - Warden and Drover are changed only by their own session: report faults to the owner.
 - **A job that needs load holds Warden's `system-load` itself**, on the processes that need it or in the header's `needs`,
   in short stretches: while any job holds it, timing-sensitive work outside Warden fails more often.
+- **A unit that holds `system-load` can wait long**, since one job on the machine has it at a time (half an hour on
+  2026-12-29, for `automation`'s `compile-load` and `crash-load`), and the job holds this checkout meanwhile. `python -m drover
+  status` says who has it. Run the rest with `--exclude compile-load --exclude crash-load` and those two on their own; both
+  runs are needed before the job counts as passed.
 - A run whose result is a time is a job of priority `timing`.
 - Only one job at a time holds a checkout, so work meant to run beside another job's goes into the same job file.
 

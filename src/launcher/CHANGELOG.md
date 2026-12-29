@@ -7,6 +7,26 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 73.0 (contract 73), 2026-12-29
+
+### Added
+
+- `ide --automation`: a client can read the project. `project.get` gives its path, its id, whether it is loaded and whether
+  it has unsaved changes; `project.files` the Project Explorer's whole tree, kept current as files are made, moved and
+  deleted; `project.readFile` a file as the IDE holds it, unsaved edits included; `project.settings` the project's Settings.
+- `ide --automation`: `project.opening`, `project.opened`, `project.closed`, `project.saved` and `project.dirtyChanged` tell
+  of each open, close and save, and of the first unsaved change. Opening, closing and saving by request are not served yet.
+
+### Fixed
+
+- `ide --automation`: `ide.get` went on naming the command line's project after it was closed or another was opened. It
+  names the one that is open.
+- `ide --automation`: `problems.get` kept a closed project's problems until another compiler started.
+
+### Changed
+
+- Built with tbIDEAutomation 0.38.0.
+
 ## 72.0 (contract 72), 2026-12-29
 
 ### Added

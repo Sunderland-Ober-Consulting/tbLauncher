@@ -3314,3 +3314,24 @@ it did not wait for the licence, and its fixture was an EXE with no `Sub Main`.
 
 **Not looked at**: a DLL that cannot be deregistered, whose box Build and Clean show; a package's build; a build that
 registers.
+
+## Contract 73: the project model's reading half (2026-12-29, after tblaunch 72.0, BETA 1064)
+
+plan/PLAN-project-model.md, its decisions and "Measured"; what was built, step by step, is in its "Built so far".
+
+**As built**: `PageHook.ProjectHookSource` reports the page's project state, its opens and its closes, and gives the host
+`tblaunchRead` for `project.readFile` and `project.settings`. `ProjectTree` (`Sources/Ide/ProjectTree.twin`) keeps the
+compiler's file tree with its pushes 253 to 255 applied, since the tree comes once for each compiler and the relay's copy
+went stale at the first file made. `IdeWebViewBackend` implements `IaProjectModel`; the rest of SPEC.md 5.7 is withheld.
+
+**Three things that were wrong first**, each found before the install:
+- fs `ReadFileContent`'s reply code 1 was taken for "no such file". It is a file held in the system's ANSI code page, a
+  `.bas` or a `.cls` (`20261229-145516-2732-ab45`).
+- After a crash with an edit unsaved, two `project.dirtyChanged` came: the page works `projectIsDirty` out anew over several
+  turns. The hook keeps its value while the page's `isRestarting` is set.
+- `project.saved` was raised at the end of `RelayEvents.SaveAnswered`, which returns early when the command line named no
+  project, or when its file cannot be read. So a project opened later in a run started with none raised no
+  `project.saved`. Found by reading; it is now raised beside that call, and the case `projectnone` checks it.
+
+**Not checked**: a dropped file's `dragDrop`; File > Open's `menu` with a file chosen, since every host dialog is cancelled
+under `--automation`; an ANSI file with characters past ASCII, which is to come as `data`.
