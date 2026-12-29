@@ -85,6 +85,11 @@
 //              and opens from the page's lists, with their events; and the same of a project folder
 //   projectread (step 4) project.readFile and project.settings: text and bytes against the files on disk, an edit read at
 //              once, many reads at once, reads asked for as the compiler is lost and as the project closes
+//   projectopen (contract 74, plan/PLAN-project-open.md step 2) project.open and project.close: each answer after its event,
+//              what is refused and that nothing changed then, over an open project, with the start page or Safe Mode's box up,
+//              in a restart and as the compiler is lost, and one open told for a project the page loads twice
+//   projectsave (the same) project.saveAll, and a close that saves, against the file on disk: refused by Windows, the
+//              compiler lost, nothing to save; and a project folder, written back or changed by something else
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -93,11 +98,11 @@
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
 // event to wait on (tools/tb-control.mjs does the same).
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { docsImport } from "../../tools/docs-root.mjs";
 
 const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
@@ -1767,7 +1772,7 @@ async function buildRabStops() {
 
 // The project model (plan/PLAN-project-model.md, step 3), against the page's own state and its Project Explorer. The
 // project is the suite's DesignerDemo with a .bas that has an error, a .cls and a resource; packed, and as a folder.
-const PROJECT_SERVED = ["project.get", "project.settings", "project.files", "project.readFile", "project.opening", "project.opened", "project.closed", "project.saved", "project.dirtyChanged"];
+const PROJECT_SERVED = ["project.get", "project.settings", "project.files", "project.readFile", "project.open", "project.close", "project.saveAll", "project.opening", "project.opened", "project.closed", "project.saved", "project.dirtyChanged"];
 const PROJECT_ID = "{7D9C5B1E-3F64-4B0A-9C52-0E6A1D7F2B38}";
 function projectTree(dir, name) {
   const tree = path.join(dir, name);
@@ -1783,7 +1788,7 @@ function projectTree(dir, name) {
   writeFileSync(path.join(tree, "Resources", "NOTES", "words.txt"), "za\u017c\u00f3\u0142\u0107 \"\\ \u{1F600}\n");
   return tree;
 }
-async function onProject(variant, given, then) {
+async function onProject(variant, given, then, { args = [], exit = 0 } = {}) {
   const from = bad;
   const caseName = variant + "-" + path.basename(exe, ".exe");
   const dir = path.join(OUT, caseName);
@@ -1791,7 +1796,7 @@ async function onProject(variant, given, then) {
   const file = given(dir);
   const page = await pageDriver(dir);
   const log = path.join(dir, "ide.log");
-  const { run, name } = await start(caseName, [...(file ? [file] : []), "--log", log], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
+  const { run, name } = await start(caseName, [...(file ? [file] : []), "--log", log, ...args], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
   try {
     const c = await connect(name, run);
     const hello = await c.event("hello", 10000);
@@ -1812,7 +1817,7 @@ async function onProject(variant, given, then) {
     });
     await c.request("quit", { code: 0 });
     const ended = await within(run.exited, 15000, "tblaunch's end");
-    check(variant + ": exit 0", ended === 0, ended);
+    check(variant + ": exit " + exit, ended === exit, ended);
   } catch (e) {
     check(variant + " ran", false, e.message);
     run.launcher.kill();
@@ -2014,7 +2019,212 @@ async function projectModel() {
   });
 }
 
-const CASES = { projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// project.open, close and saveAll (contract 74, plan/PLAN-project-open.md, step 2)
+const EDIT_AT = (path) => "new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:" + path + "'), false, false, false, 1, 1, undefined, () => ok(0)))";
+const EDIT_LINE = (text) => "editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' " + text + "\\n\" }]); 0";
+const refusedWith = (r, text) => r.error?.code === "refused" && r.error.message.includes(text);
+// a file held open with no sharing by another process, until the function it gives is called
+async function holdFile(file) {
+  const c = spawn("powershell.exe", ["-NoProfile", "-Command", "$f = [IO.File]::Open($env:HOLD_FILE, 'Open', 'ReadWrite', 'None'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()"], { windowsHide: true, env: { ...process.env, HOLD_FILE: file }, stdio: ["pipe", "pipe", "inherit"] });
+  await within(new Promise((ok) => c.stdout.on("data", (d) => { if (String(d).includes("held")) ok(); })), 15000, "the holder");
+  return async () => { const end = new Promise((ok) => c.on("close", ok)); c.stdin.end("\n"); await end; };
+}
+// Main.twin as the project file on disk has it
+function onDisk(file, dir) {
+  const out = path.join(dir, "out-" + randomUUID().slice(0, 8));
+  const r = spawnSync(exe, ["export", file, out], { encoding: "utf8", windowsHide: true });
+  if (r.status !== 0 && r.status !== 6) throw new Error("tblaunch export exited " + r.status + ": " + r.stdout + r.stderr);
+  return readFileSync(path.join(out, "Sources", "Main.twin"), "utf8");
+}
+function packAware(dir, name, aware) {
+  const tree = projectTree(dir, name);
+  const s = path.join(tree, "Settings");
+  writeFileSync(s, JSON.stringify({ ...JSON.parse(readFileSync(s, "utf8")), "project.depAware": aware, "project.largeAddressAware": aware }, null, "\t"));
+  const file = path.join(dir, name + ".twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import exited " + imp.status);
+  return file;
+}
+async function projectOpen() {
+  let other, junk, plain;
+  const given = (dir) => {
+    other = packAware(dir, "OtherDemo", true);
+    plain = packAware(dir, "PlainDemo", false);
+    junk = path.join(dir, "Junk.twinproj");
+    writeFileSync(junk, "this is no project\r\n".repeat(50));
+    return packAware(dir, "FirstDemo", true);
+  };
+  await onProject("projectopen", given, async (x) => {
+    const { c, page, get, events, file } = x;
+    const say = (n, ok, d) => check("projectopen: " + n, ok, d);
+    const open = (p, params = {}) => c.request("project.open", { path: p, ...params }, 60000);
+    const close = (params = {}) => c.request("project.close", params, 60000);
+    const names = (at) => events(at).map((m) => m.event.slice(8));
+    const still = async (p) => { const g = await get(); return g.loaded && g.path === p; };
+    const unlocked = async () => (await c.request("wait.idle", { for: ["unlocked"], timeout: 5000 }, 10000)).result?.idle === true;
+    // an answer {}, after its event
+    const answered = (r, at, event) => JSON.stringify(r.result) === "{}" && c.lines.findIndex((m, i) => i >= at && m.event === event) < c.lines.indexOf(r) && c.lines.some((m, i) => i >= at && m.event === event);
+    let at = c.lines.length;
+    const missing = path.join(x.dir, "Nope.twinproj");
+    let r = await open(missing);
+    say("no such file: refused", refusedWith(r, "no such file") && r.error.message.includes(missing), r);
+    r = await open(path.join(x.dir, "FirstDemo"));
+    say("a folder: refused, for now", refusedWith(r, "project folder"), r);
+    const release = await holdFile(other);
+    r = await open(other);
+    say("a file held by another process: refused, as what it is", refusedWith(r, "error 32"), r);
+    await release();
+    say("each with nothing changed", events(at).length === 0 && await still(file), events(at));
+    at = c.lines.length;
+    r = await open(other);
+    say("over a project with nothing unsaved: closed, opening from api, opened, then the answer", answered(r, at, "project.opened") && JSON.stringify(names(at)) === '["closed","opening","opened"]' && events(at)[1].params.source === "api" && events(at)[1].params.path === other && await still(other), { r, events: events(at) });
+    await x.settled();
+    await page.evaluate(EDIT_AT("/OtherDemo/Sources/Main.twin"));
+    await page.evaluate(EDIT_LINE("dropped"));
+    at = c.lines.length;
+    r = await open(file);
+    say("over unsaved changes: refused", refusedWith(r, "unsaved changes"), r);
+    r = await close();
+    say("a close of them with no discard: refused, naming it", refusedWith(r, "discard"), r);
+    say("both with no box, no event, and the change still there", events(at).length === 0 && (await get()).dirty && await unlocked(), events(at));
+    const before = readFileSync(other);
+    r = await close({ discard: true });
+    say("discard true: closed, then the answer", answered(r, at, "project.closed") && (await get()).path === null, { r, events: events(at) });
+    say("and the file on disk as it was", readFileSync(other).equals(before));
+    r = await close();
+    say("a close of none: noProject", r.error?.code === "noProject", r);
+    at = c.lines.length;
+    r = await open(junk);
+    say("a file that is no project: refused with the page's reason", refusedWith(r, "ERROR_BAD_FILE_FORMAT") && !/recently/.test(r.error.message), r);
+    say("which leaves none open, and no box", (await get()).path === null && JSON.stringify(names(at)) === '["opening","closed"]' && await unlocked(), names(at));
+    await page.evaluate("showFrontPageDialog(); 0");
+    at = c.lines.length;
+    r = await open(file);
+    await x.settled();
+    say("with the start page up: opened, and the page's box gone", answered(r, at, "project.opened") && JSON.stringify(names(at)) === '["opening","opened"]' && await page.evaluate("modalDialogs.length") === 0, { r, names: names(at) });
+    // the page reloads a project whose compiler was started for other settings; under --no-update-recent-files it does not
+    // say which project comes next, so the hook does
+    await page.evaluate("window.__loads = 0; { const p = Object.getPrototypeOf(root), f = p.loadProjectNow; p.loadProjectNow = function () { window.__loads++; return f.apply(this, arguments); }; } 0");
+    at = c.lines.length;
+    r = await open(plain);
+    await x.settled();
+    say("another DEP and large address setting: one load, one open", answered(r, at, "project.opened") && JSON.stringify(names(at)) === '["closed","opening","opened"]' && await page.evaluate("window.__loads") === 1, { r, names: names(at), loads: await page.evaluate("window.__loads") });
+    // and when the page does load it twice, a client is told of one open
+    await page.evaluate("window.__loads = 0; window.__host = hostAppObject; hostAppObject = new Proxy(hostAppObject, { get: (t, k) => k === 'AutomationView' ? (s) => String(s).startsWith('{\"next\"') ? 0 : t.AutomationView(s) : typeof t[k] === 'function' ? (...a) => t[k](...a) : t[k] }); 0");
+    at = c.lines.length;
+    r = await open(other);
+    await page.evaluate("hostAppObject = window.__host; 0");
+    await x.settled();
+    say("a project the page loads twice: one open all the same", answered(r, at, "project.opened") && JSON.stringify(names(at)) === '["closed","opening","opened"]' && await page.evaluate("window.__loads") === 2 && await still(other), { r, names: names(at), loads: await page.evaluate("window.__loads") });
+    // while the compiler restarts: the page breaks when it is closed then
+    const RESTART = "executeIdeCommand('tbCompiler_Restart'); 0";
+    await page.evaluate(RESTART);
+    r = await close({ timeout: 150 });
+    say("a close in a restart, with no time for it: timeout", r.error?.code === "timeout", r);
+    await x.settled();
+    await c.when((m) => m.event === "x", 1000, "").catch(() => null);
+    say("which closes nothing later", await still(other));
+    at = c.lines.length;
+    await page.evaluate(RESTART);
+    r = await close();
+    await c.when((m) => m.event === "x", 2500, "").catch(() => null);
+    say("a close in a restart waits for it, and holds", answered(r, at, "project.closed") && JSON.stringify(names(at)) === '["closed"]' && (await get()).path === null && await unlocked() && await page.evaluate("!context.projectLoaded.value && !isClosingProject"), { r, names: names(at) });
+    r = await open(file);
+    await x.settled();
+    await c.request("test.killCompiler", {});
+    at = c.lines.length;
+    r = await open(other);
+    say("an open as the compiler is lost", answered(r, at, "project.opened") && JSON.stringify(names(at)) === '["closed","opening","opened"]' && await still(other), { r, names: names(at) });
+    await x.settled();
+    // Safe Mode's box stands over the page
+    await c.request("compiler.setTarget", { target: "nocompile" }, 60000);
+    const boxes = await page.evaluate("modalDialogs.length");
+    at = c.lines.length;
+    r = await close();
+    say("in Safe Mode, its box up: closed", boxes > 0 && answered(r, at, "project.closed") && (await get()).path === null && await unlocked(), { boxes, r });
+  }, { args: ["--no-update-recent-files"] });
+}
+async function projectSave() {
+  await onProject("projectsave", (dir) => packProject(dir, "FirstDemo"), async (x) => {
+    const { c, page, get, events, file, dir } = x;
+    const say = (n, ok, d) => check("projectsave: " + n, ok, d);
+    const save = () => c.request("project.saveAll", {}, 60000);
+    const names = (at) => JSON.stringify(events(at).map((m) => m.event.slice(8)));
+    const edit = async (text) => { await page.evaluate(EDIT_LINE(text)); if (!(await get()).dirty) throw new Error("not dirty after an edit"); };
+    const unlocked = async () => (await c.request("wait.idle", { for: ["unlocked"], timeout: 5000 }, 10000)).result?.idle === true;
+    await page.evaluate(EDIT_AT("/FirstDemo/Sources/Main.twin"));
+    let at = c.lines.length;
+    await edit("one");
+    let r = await save();
+    const saved = c.lines.findIndex((m, i) => i >= at && m.event === "project.saved");
+    say("saveAll: project.saved, then the answer; on disk, not dirty", JSON.stringify(r.result) === "{}" && saved > 0 && saved < c.lines.indexOf(r) && onDisk(file, dir).startsWith("' one") && !(await get()).dirty, { r, names: names(at) });
+    r = await save();
+    say("with nothing to save: {}", JSON.stringify(r.result) === "{}", r);
+    await edit("two");
+    // a dialog left up: a request waits for it until its time is out, and the next is not refused as busy
+    await page.evaluate("showModalDialog(createDOMElement(undefined, 'div', 'simpleMsgBox', 'a dialog of the check'), [{ caption: 'OK', onclick: hideModalDialog, isDefaultCancelAction: true }]); 0");
+    at = c.lines.length;
+    const waits = [];
+    for (const [m, params] of [["project.saveAll", { timeout: 300 }], ["project.close", { discard: true, timeout: 300 }]]) {
+      waits.push((await c.request(m, params, 10000)).error?.code);
+      await c.when((l) => l.event === "x", 1000, "").catch(() => null);
+    }
+    const boxes = await page.evaluate("modalDialogs.length");
+    await page.evaluate("hideModalDialog(); 0");
+    await c.when((l) => l.event === "x", 700, "").catch(() => null);
+    say("with a dialog up: each times out, leaves the dialog, and does nothing once it is gone", JSON.stringify(waits) === '["timeout","timeout"]' && boxes === 1 && events(at).length === 0 && (await get()).dirty, { waits, boxes, events: events(at) });
+    chmodSync(file, 0o444);
+    r = await save();
+    const closing = await c.request("project.close", { discard: false }, 60000);
+    chmodSync(file, 0o666);
+    say("a read-only file: refused, with Windows' reason", refusedWith(r, "ERROR_ACCESS_DENIED"), r);
+    say("and so is a close that saves, which leaves it open", refusedWith(closing, "ERROR_ACCESS_DENIED") && (await get()).loaded && (await get()).dirty && await unlocked(), closing);
+    const release = await holdFile(file);
+    r = await save();
+    await release();
+    say("a file held by another process: refused", refusedWith(r, "ERROR_SHARING_VIOLATION"), r);
+    r = await save();
+    say("and saved once it is free", JSON.stringify(r.result) === "{}" && onDisk(file, dir).startsWith("' two"), r);
+    // the compiler lost with the save's answer under way
+    await edit("three");
+    await c.request("subscribe", { events: ["project.*", "test.*"] });
+    await c.request("test.holdResponse", { channel: "fs", method: "SaveProject", count: 1 });
+    const pending = save();
+    await c.event("test.responseHeld", 15000);
+    const lostAt = Date.now();
+    await page.evaluate("hostAppObject.Shell('taskkill /PID ' + root.compilerProcessId + ' /F', 0); 0");
+    r = await pending;
+    say("the compiler lost meanwhile: compilerDown, within seconds", r.error?.code === "compilerDown" && Date.now() - lostAt < 5000, { r, ms: Date.now() - lostAt });
+    // down until the page has started the next one, for which wait.idle does not wait
+    await c.when((m) => m.event === "x", 1500, "").catch(() => null);
+    await x.settled();
+    r = await save();
+    say("and the next compiler saves", JSON.stringify(r.result) === "{}" && onDisk(file, dir).startsWith("' three"), r);
+    at = c.lines.length;
+    await c.when((m) => m.event === "x", Math.max(0, 22000 - (Date.now() - lostAt)), "").catch(() => null);
+    say("the page's own time-out does not come up over it", await page.evaluate("modalDialogs.length") === 0 && await unlocked());
+    await edit("four");
+    r = await c.request("project.close", { discard: false }, 60000);
+    say("close with discard false: saved, closed, and then the answer", JSON.stringify(r.result) === "{}" && names(at).endsWith('"closed"]') && names(at).includes('"saved"') && c.lines.findIndex((m, i) => i >= at && m.event === "project.closed") < c.lines.indexOf(r) && onDisk(file, dir).startsWith("' four"), { r, names: names(at) });
+    r = await save();
+    say("saveAll of none: noProject", r.error?.code === "noProject", r);
+  });
+  // a project folder, written back, and then changed by something else
+  await onProject("projectsavefolder", (dir) => projectTree(dir, "FolderDemo"), async (x) => {
+    const { c, page } = x;
+    const main = path.join(x.file, "Sources", "Main.twin");
+    await page.evaluate(EDIT_AT("/FolderDemo/Sources/Main.twin"));
+    await page.evaluate(EDIT_LINE("one"));
+    let r = await c.request("project.saveAll", {}, 60000);
+    check("projectsave: a folder: written back when the answer comes", JSON.stringify(r.result) === "{}" && readFileSync(main, "utf8").startsWith("' one"), r);
+    writeFileSync(main, "' outside\r\n" + readFileSync(main, "utf8"));
+    await page.evaluate(EDIT_LINE("two"));
+    r = await c.request("project.saveAll", {}, 60000);
+    check("projectsave: a folder changed by something else: refused, and not written", refusedWith(r, "changed by something else") && readFileSync(main, "utf8").startsWith("' outside"), r);
+  }, { args: ["--export"], exit: 9 });
+}
+
+const CASES = { projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

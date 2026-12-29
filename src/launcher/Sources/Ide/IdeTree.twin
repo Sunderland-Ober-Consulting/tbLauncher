@@ -91,6 +91,16 @@ Module IdeTree
         Return Path
     End Function
 
+    ' How many things were not written back so far, and the latest: a client's save is refused with it (contract 74).
+    Public Function TreeFaults() As Long
+        Return notWritten.Count
+    End Function
+
+    Public Function TreeLastFault() As String
+        If notWritten.Count = 0 Then Return ""
+        Return CStr(notWritten(notWritten.Count))
+    End Function
+
     ' Packs the tree HostOpts.Project names into the work folder's project file, which HostOpts.Project names after
     ' it. "" when done, else why not (exit 2, before any window).
     Public Function TreeBegin() As String

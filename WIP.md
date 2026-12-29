@@ -281,9 +281,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 **Next: contract 74**, opening, closing and saving a project by request:
 [plan/PLAN-project-open.md](plan/PLAN-project-open.md), its six decisions taken as recommended (2026-12-29). Its step 1, the
-facts, is done (`jobs/project-open-facts.job.json`; the plan's "Measured"), and **step 2 is next**. It also mends a fault of
-73.0: with `--no-update-recent-files` a client can be told `opening`, `closed`, `opening`, `opened` for one open. `projectOpens: "hold"` is left for a contract of its own, on
-tbIDEAutomation 0.40.0, which its session plans for it (the plan's decision 1 has its answer).
+facts, is done (`jobs/project-open-facts.job.json`; the plan's "Measured"), and step 2 is built, on 73.0's
+version and contract: `project.close`, `project.saveAll` and `project.open` of a file, and the mend of a fault of 73.0 (with
+`--no-update-recent-files` a client can be told `opening`, `closed`, `opening`, `opened` for one open). **Step 3 is next**, a
+folder in `project.open`; until then the suite's close and open case fails here. `projectOpens: "hold"` is left for a contract of its own, on
+tbIDEAutomation 0.40.0, written for it and not to be pinned before its tag is on its origin (the plan's decision 1).
 
 **Waiting on the owner (2026-12-29, after 73.0):**
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles

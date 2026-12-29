@@ -620,6 +620,8 @@ Class IdeWebViewBackend
         If Not Server Is Nothing Then
             If Not Server.Ended Then Server.Projects.Opened ProjectPath()
         End If
+        If act Is Nothing Then Exit Sub
+        If act.Kind = "open" And act.Going And StrComp(act.Path, prPath, vbTextCompare) = 0 Then ActDone
     End Sub
 
     Friend Property Get HasTree() As Boolean
@@ -701,6 +703,10 @@ Class IdeWebViewBackend
         Dim held As IaValue = v.Member("held")
         If Not held Is Nothing Then
             If held.Kind = iaObject Then HeldReport held
+            Exit Sub
+        End If
+        If Not v.Member("next") Is Nothing Then
+            HostState.NextProject StrOf(v, "next")
             Exit Sub
         End If
         Dim answered As IaValue = v.Member("read")
@@ -897,8 +903,26 @@ Class IdeWebViewBackend
         Return IdeTree.TreeNameOf(prPath)
     End Function
 
-    ' {state: {...}, ops: [...]}: the opens and closes first, in their order, since the state is the one after them.
+    ' {state: {...}, ops: [...], acts: [...]}: the opens, the closes and the state, each with its events, and then what the
+    ' requests waiting for them are answered, so that an answer follows its events.
     Private Sub ProjectReport(ByVal project As IaValue, ByVal live As Boolean)
+        actClosed = False
+        actLost = False
+        ProjectChanges project, live
+        Dim acts As IaValue = project.Member("acts")
+        If Not acts Is Nothing Then
+            If acts.Kind = iaArray Then
+                Dim i As Long
+                For i = 0 To acts.Count - 1
+                    ActReport acts.ItemAt(i)
+                Next
+            End If
+        End If
+        ActAfterClose
+    End Sub
+
+    ' The opens and closes first, in their order, since the state is the one after them.
+    Private Sub ProjectChanges(ByVal project As IaValue, ByVal live As Boolean)
         Dim ops As IaValue = project.Member("ops")
         If Not ops Is Nothing Then
             If ops.Kind = iaArray Then
@@ -973,6 +997,8 @@ Class IdeWebViewBackend
         Loop
         If Len(prPath) = 0 Then Exit Sub
         Dim path As String = ProjectPath()
+        actClosed = True
+        actLost = prOpening
         prPath = ""
         prExpected = ""
         prId = ""
@@ -1082,6 +1108,107 @@ Class IdeWebViewBackend
         End If
     End Sub
 
+    ' ---- project.open, close and saveAll (contract 74; plan/PLAN-project-open.md) --------------------
+    ' The library runs one action at a time, so there is one. The page does it (PageHook's tblaunchAct): it says when it can,
+    ' it is told to go on unless the request's time has run out, and it says how it ended, or raises project.closed or
+    ' the file tree comes. A close that saves first is a save and then a close.
+    Private act As ProjectAct
+    Private actClosed As Boolean      ' a project was closed in the report being taken (ProjectReport)
+    Private actLost As Boolean        ' and it was one still loading
+
+    Private Sub ActBegin(ByVal kind As String, ByVal path As String, ByVal force As Boolean, ByVal op As IaOperation)
+        readSerial += 1
+        Set act = New ProjectAct
+        Set act.Op = op
+        act.Id = readSerial
+        act.Kind = kind
+        act.Path = path
+        act.Faults = IdeTree.TreeFaults()
+        act.ThenClose = kind = "save" And force
+        HostFiles.Later "automation-script", "tblaunchAct(" & CStr(act.Id) & ", '" & kind & "', " & Fmt.JsonQuote(path) & ", " & IIf(force, "true", "false") & ");"
+    End Sub
+
+    Private Sub ActDone()
+        Dim op As IaOperation = act.Op
+        Set act = Nothing
+        HostOpts.LogLine "automation: " & op.Method & " done" & IIf(op.TimedOut, ", after its time", "")
+        op.Complete
+    End Sub
+
+    Private Sub ActFail(ByVal code As String, ByVal message As String, Optional ByVal data As IaValue = Nothing)
+        Dim op As IaOperation = act.Op
+        Set act = Nothing
+        HostOpts.LogLine "automation: " & op.Method & " " & code & ": " & message
+        op.Fail code, message, data
+    End Sub
+
+    Private Sub ActReport(ByVal v As IaValue)
+        If act Is Nothing Then Exit Sub
+        Dim idv As IaValue = v.Member("id")
+        If idv Is Nothing Then Exit Sub
+        If CLng(idv.DblValue) <> act.Id Then Exit Sub
+        If BoolOf(v, "ready") Or BoolOf(v, "waiting") Then
+            If act.Op.TimedOut Or Server.Ended Then
+                HostFiles.Later "automation-script", "tblaunchDrop(" & CStr(act.Id) & ");"
+                ActFail IaWire.ErrRefused, "its time ran out before the IDE could do it"
+                Exit Sub
+            End If
+            If Not BoolOf(v, "ready") Then Exit Sub
+            act.Going = True
+            HostFiles.Later "automation-script", "tblaunchGo(" & CStr(act.Id) & ");"
+        ElseIf BoolOf(v, "dirty") Then
+            If act.Kind = "open" Then
+                ActFail IaWire.ErrRefused, "the open project has unsaved changes: close it first, with project.close {discard}"
+            Else
+                ActFail IaWire.ErrRefused, "the project has unsaved changes: give discard, true to drop them or false to save them"
+            End If
+        ElseIf BoolOf(v, "saved") Then
+            If IdeTree.TreeFaults() > act.Faults Then
+                ActFail IaWire.ErrRefused, "the project was saved, but its folder was not written back: " & IdeTree.TreeLastFault()
+            ElseIf Not act.ThenClose Then
+                ActDone
+            ElseIf act.Op.TimedOut Or Server.Ended Then
+                ActFail IaWire.ErrRefused, "its time ran out with the project saved and not closed"
+            Else
+                ActBegin "close", "", True, act.Op
+            End If
+        ElseIf BoolOf(v, "lost") Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IaJson.NewString(IaCompilerModel_CompilerState())
+            ActFail IaWire.ErrCompilerDown, "the compiler went away while it saved the project", d
+        ElseIf Not v.Member("refused") Is Nothing Then
+            ActFail IaWire.ErrRefused, OneLine(StrOf(v, "refused"))
+        ElseIf Not v.Member("failed") Is Nothing Then
+            ' the box's text up to the path it names; the question about the recent list follows that
+            Dim text As String = StrOf(v, "failed")
+            Dim cut As Long = InStr(1, text, act.Path, vbTextCompare)
+            If cut > 1 Then text = Left$(text, cut - 1)
+            ActFail IaWire.ErrRefused, OneLine(text) & ": " & act.Path
+        End If
+    End Sub
+
+    ' What a close in the report means for the request, once the report's own answers are taken.
+    Private Sub ActAfterClose()
+        If act Is Nothing Or Not actClosed Then Exit Sub
+        Select Case act.Kind
+            Case "close"
+                ' asked for, or the page's own while this waited: closed either way
+                ActDone
+            Case "save"
+                ActFail IaWire.ErrNoProject, "the project was closed before it was saved"
+            Case "open"
+                If actLost And act.Going Then ActFail IaWire.ErrRefused, "the project was closed before it had loaded"
+        End Select
+    End Sub
+
+    Private Function OneLine(ByVal text As String) As String
+        text = Trim$(Replace(Replace(text, vbCr, " "), vbLf, " "))
+        Do While InStr(text, "  ") > 0
+            text = Replace(text, "  ", " ")
+        Loop
+        Return text
+    End Function
+
     Private Sub NotServed(ByVal op As IaOperation)
         op.Fail IaWire.ErrUnsupported, "this IDE does not serve " & op.Method
     End Sub
@@ -1090,12 +1217,31 @@ Class IdeWebViewBackend
         NotServed op
     End Sub
 
+    ' What can be told before anything is closed is: no such file, or one that cannot be opened (which the page calls "not
+    ' found"). A file that is no project is the page's to refuse, and leaves none open.
     Private Sub IaProjectModel_OpenProject(ByVal path As String, ByVal op As IaOperation)
-        NotServed op
+        path = Install.FullPath(path)
+        Dim why As String
+        Dim data() As Byte
+        Dim size As Long
+        If IdeTree.TreeIs(path) Then
+            why = "a project folder cannot be opened by request yet: " & path
+        ElseIf Not Install.FileExists(path) Then
+            why = "no such file: " & path
+        ElseIf LCase$(Right$(path, 4)) = ".vbp" Then
+            why = "a .vbp is imported, not opened: " & path
+        Else
+            PageInputs.ReadFileBytes path, data, size, why
+        End If
+        If Len(why) > 0 Then
+            op.Fail IaWire.ErrRefused, why
+            Exit Sub
+        End If
+        ActBegin "open", path, False, op
     End Sub
 
     Private Sub IaProjectModel_CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
-        NotServed op
+        If answer = iaCloseSave Then ActBegin "save", "", True, op Else ActBegin "close", "", answer = iaCloseDiscard, op
     End Sub
 
     Private Sub IaProjectModel_NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
@@ -1103,7 +1249,7 @@ Class IdeWebViewBackend
     End Sub
 
     Private Sub IaProjectModel_SaveAll(ByVal op As IaOperation)
-        NotServed op
+        ActBegin "save", "", False, op
     End Sub
 
     Private Sub IaProjectModel_SaveAs(ByVal path As String, ByVal op As IaOperation)
@@ -1360,8 +1506,7 @@ Class IdeWebViewBackend
         Dim a As IaValue = IaJson.NewArray()
         a.AddItem IaJson.NewString("console.input")
         Dim n As Variant
-        For Each n In Array("project.setSettings", "project.open", "project.close", _
-                "project.new", "project.saveAll", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
+        For Each n In Array("project.setSettings", "project.new", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
                 "project.proceed", "project.cancel", "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
                 "explorer.reveal", "explorer.setMode", "explorer.setFilter", "ide.setProjectOpens", "projectOpens.hold")
             a.AddItem IaJson.NewString(CStr(n))
@@ -1781,6 +1926,18 @@ Class IdeWebViewBackend
         RelayFeed.FeedServerGone
         IdeAutomation.BackendEnded code, exitIde
     End Sub
+End Class
+
+' The project.open, close or saveAll under way.
+[COMCreatable(False)]
+Class ProjectAct
+    Public Op As IaOperation
+    Public Id As Long               ' the page's name for it
+    Public Kind As String           ' "open", "close" or "save"
+    Public Path As String           ' of an open
+    Public ThenClose As Boolean     ' a save that a close follows
+    Public Going As Boolean         ' the page has been told to go on
+    Public Faults As Long           ' IdeTree.TreeFaults when it began
 End Class
 
 ' A project.readFile or project.settings the page has not answered yet.

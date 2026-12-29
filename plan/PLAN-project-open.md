@@ -3,7 +3,7 @@
 Written 2026-12-29, after 73.0, on the owner's word ("Plan contract 74"): group B of plan/PLAN-project-model.md. Written
 against tbIDEAutomation 0.38.0 (`IaProject.twin`, `test/conformance/project.test.mjs` and `modal.test.mjs`, SPEC.md 5.7) and
 BETA 1064's `main.js`, read in place in the owner's IDE copy and not copied here. Step 1, the facts, is done ("Measured"), and
-nothing is built yet. What "How the page does each" says was read from the page's code before the facts were taken.
+step 2 is built ("Built so far"). What "How the page does each" says was read from the page's code before the facts were taken.
 
 ## What a client gets
 
@@ -65,9 +65,13 @@ All six taken by the owner as recommended (2026-12-29).
    file tree, and the library keeps `project.proceed` until `ready`. SPEC.md does not say which gives way, so the library's
    session is asked first. The alternative is to wait for that answer and build all of group B at once.
    **Answered** by its session (2026-12-29, reported as the owner's decision): `project.proceed` and `project.cancel` are to be
-   taken before `ready`, and after a cancel `ready` comes with project null. Planned for tbIDEAutomation 0.40.0, not written
-   yet. The backend is then to call `Opening` for the command line's project once `configure` is answered, its own pending
-   state set first, since `OpeningDecided` may come within the call. The rule will be in `IaProject.twin`'s comments.
+   taken before `ready`, and after a cancel `ready` comes with project null. Written as tbIDEAutomation 0.40.0
+   (`254bf01`, protocol 1.4, SPEC.md 3.4 and 5.7, DESIGN.md decision 32; its tag not on its origin yet on 2026-12-29, so not to
+   be pinned until it is). The backend calls `Opening` for the command line's project once `configure` is answered and before
+   `SignalReady`, and `SignalReady` once the project is loaded, or its open cancelled or failed (`ready`'s project is then
+   null). **`OpeningDecided` never comes within the `Opening` call** (its session's correction): an answer already waiting
+   is given on a later `IaServer.Tick`, so `Tick` has to be called before `ready` too. The suite has two new cases for it,
+   which have run against its stand-in alone.
 2. **A folder in `project.open`.**
    (a) Recommended: served, by `IdeTree` ending one tree and beginning another, as above.
    (b) `refused` for a folder; the suite is then given packed projects (`--project-file`). Less work, but a client cannot open
@@ -157,10 +161,34 @@ on its own mistake and `close-64` on what fact 5 found; closes and the packing t
 
 1. The facts: done ("Measured"). The library's session told that 73.0 serves group A, and asked decision 1's question: done.
 2. `project.close` and `project.saveAll`, on a file and on the command line's folder; `project.open` of a file; and the mend of
-   fact 2, for every source of an open.
+   fact 2, for every source of an open: done ("Built so far").
 3. `project.open` of a folder: `IdeTree`'s end and new beginning, and `--export` as decided.
 4. CONTRACT.md, contract 74 and the version; an install at the owner's word. CONTRACT.md's text of 73 is put right with it: it
    says `project.saved` comes for a folder "once the folder has been written back", which is true only with `--export`.
+
+## Built so far
+
+**Step 2** (2026-12-29, on 73.0's contract; its text comes with step 4). The page's half is in `PageHook.ProjectHookSource`
+(`tblaunchAct`, `tblaunchGo`, `tblaunchDrop`), the host's in `IdeWebViewBackend` (`ProjectAct`, `ActReport`).
+- **A request waits in the page and is started by the host.** The page looks every 100 ms whether it can act, says so, and
+  is told to go on only when the request's time has not run out. So nothing is done after a `timeout`.
+- **A request whose time has run out is ended**, not dropped: the library refuses every later action as `busy` until the
+  backend has finished it. The page says every half second that it still waits, and the request is ended then.
+- **An answer follows its events**: a report's opens, closes and state are taken first, then what the requests are answered.
+- **Safe Mode's box does not keep a request waiting**, as it does not keep the page's own File > Close. Any other dialog does.
+- **An open before the page has shown its start page waits for it**: the page's start-up would put it over the project.
+- **Fact 2's fault is mended twice over**: the hook tells the host the next project's path at each `loadProjectNow`
+  (`HostState.NextProject`), so the first compiler is the right one; and a load the page makes a second time by itself, with
+  `loadProject`'s second argument true, is no close and no open.
+- **`saveAll` of a folder that could not be written back** is `refused` with the reason, though the project was saved. A run
+  whose folder was changed by something else still ends with 9.
+- **The checks**: `projectopen` and `projectsave`, on both arches, passed (`20261229-160542-34376-eb2d`). The rest of
+  `jobs/automation.job.json` but its two load units, on the same sources: 50 of 51 (`20261229-161147-68980-4efe`), conformance
+  137 tests, 65 passed, 71 skipped, one failed. `ide-tree` 26 of 26 (`20261229-162550-23092-8755`), `relay-hold` 3 of 3
+  (`20261229-164612-15996-ef26`). Not run on these sources: `compile-load`, `crash-load` and `landing`.
+
+**Until step 3** a folder is `refused`, so the suite's "project.close and project.open raise their events", which opens one,
+is the one that fails.
 
 ## How it is checked
 
@@ -176,9 +204,11 @@ on its own mistake and `close-64` on what fact 5 found; closes and the packing t
 ## Open points
 
 - **A project with no file** (from a template or an import) has a null `path`, so the library answers `noProject` to
-  `project.close` and `project.saveAll`: a client cannot close one by request. The library's session means to count a loaded
-  project as open whatever its path, in 0.40.0; both requests then reach the backend, whose Save All needs a file to save to.
-- **The next pin**: 0.39.0 (committed, not tagged on 2026-12-29) changes `IaEditorModel`, which is not implemented here, and
+  `project.close` and `project.saveAll`: a client cannot close one by request. From 0.40.0 the library counts a loaded
+  project as open whatever its path (`IsOpen` is `Loaded Or Len(Path) > 0`), so `State` must give `Loaded` false when none is
+  open, as it does. For a project with no file it gives false too, since `loaded` follows an `opening`: to be changed with
+  that pin, and Save All then needs a file to save to.
+- **The next pin**: 0.39.0 (on its origin, 2026-12-29) changes `IaEditorModel`, which is not implemented here, and
   gives `compiler.get`'s add-ins a `root` (protocol 1.4), null when left empty. Contract 74 needs neither and stays on 0.38.0.
 - **`g_restartCompilerAfterSaving`**: some changes make the page restart its compiler after a save. `project.saveAll` is answered
   before that restart; a client that goes on to build waits for `compiler`, as after any change.
