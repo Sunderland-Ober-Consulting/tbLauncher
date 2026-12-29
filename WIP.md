@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 70.0, contract 70**, installed in `out/launcher/` from `67e8dd5` (2026-12-28; tagged `70.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261228-234507-54968-206d`), with tbIDEAutomation 0.35.0 (`ecd19af`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 71.0, contract 71**, installed in `out/launcher/` from `f776f2c` (2026-12-29; tagged `71.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261229-005336-49348-5ecf`), with tbIDEAutomation 0.35.0 (`ecd19af`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -133,8 +133,16 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   On the 70.0 sources `jobs/automation.job.json` (with the new `console` and `console-64`) passed 24 of 24
   (`20261228-233832-6800-edd3`): conformance had 130 tests, 48 passed, 82 skipped, none failed, the library's five
   console cases that tblaunch serves among the passes. A flood of 200,000 lines took 35.9 s, most of it in the library's
-  `AddLine`. Its session has made `AddLine` cheaper for 0.35.1 (not tagged), and named the backend's `State()`, which
+  `AddLine`. Its session has made `AddLine` cheaper in 0.35.1 (tagged; not our pin yet), and named the backend's `State()`, which
   `Publish` runs on every line, as the rest.
+- **Contract 71 is where a build of `ide <folder>` goes, installed as 71.0** (plan/PLAN-tree-build.md, its three decisions
+  taken by the owner on 2026-12-29; CONTRACT.md 2.8, "A build goes beside the folder"; NOTES.md, "Contract 71";
+  `Sources/Ide/TreeBuildPath.twin`): in a run that writes back, `${SourcePath}` in the build paths is the folder's parent,
+  where 70.0 built into the work folder and removed the exe with it. A work folder that still holds a build is kept.
+  Two automation races are fixed with it: `console.execute`'s Enter could overtake its text (70.0), and the page's restore
+  could undo `problems.setFilters` (63.0). On the 71.0 sources `jobs/ide-tree.job.json` passed 26 of 26
+  (`20261229-004618-20136-4b49`) and `jobs/automation.job.json`, with the new `consolebusy` and `filterslate`, 27 of 27
+  (`20261229-004710-21364-5b02`), conformance as on 70.0.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -250,15 +258,25 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Waiting on the owner (2026-12-28, after 70.0):**
-- **What comes next** (item 2). Three candidates: the build model, which the library's session recommends next and
-  which unblocks the documentation's tbbuild, probe_build_twice, tbrun and bug_repro with the console; the console
-  model's `console.input` (plan/PLAN-console-model.md, "Left"); and the pin at tbIDEAutomation 0.35.1 once it is tagged,
-  with the backend's `State()` made cheap, for a flood's cost.
-- **Pushing**: whatever `git log origin/main..main` shows (the PicoLanes pin and this file's resume), and the tag
-  `70.0`, whose commit `67e8dd5` is on origin. `jobs/release-check.job.json` passed 4 of 4 on that commit
-  (`20261228-235005-61952-223f`). Tags `67.0` to `69.0` are pushed. A tag push starts its release (topics/Building.md,
-  "Releasing"). Once 70.0's release is made, check that its `.twinproj` is the install's, byte for byte, as 69.0's was.
+**In hand: the build model** (the owner, 2026-12-28: "Start measuring"), [plan/PLAN-build-model.md](plan/PLAN-build-model.md),
+on its decisions as revised after reading the documentation's tools. Its step 1 is measured (`jobs/build-facts.job.json`,
+`2420196`, `28627e3` and `37a7969`, every unit passed; the plan's "Measured"): an LLVM refusal comes after the run's `continued`
+event and before the procedure's first line, so a build ends as decision 1 (b) says. The owner took the plan's six
+decisions as recommended (2026-12-29); the sixth is contract 71, installed (Status). Its step 2, `wait.idle`'s `licence` and
+`unlocked`, is built and not installed (the plan's "Built so far"): `jobs/automation.job.json` passed 39 of 39
+(`20261229-011251-42288-fda4`), its conformance suite now in 11 parts beside each other (`conformance.mjs --part`), 197 s
+for the job where it took 402 s. **Next: the pin to tbIDEAutomation 0.36.1 or later**, whose SPEC.md 5.10 has the rule for
+when a `[RunAfterBuild]` build ends (its decision 30), then step 3.
+**Seen once, cause not known:** the suite's "quit answers, exiting is the last line" found the profile still held 1.1 s
+after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs whose logs are kept, and not in the two after.
+
+**71.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
+
+**Waiting on the owner (2026-12-29, after 71.0):**
+- **Lanes' pin**: PicoLanes 0.31.1 is on its GitHub (`spec-0.31.1`, `fe3e73e`, its session's word), a Drover change alone:
+  a warning when `limits.cpu` cannot count a process. Nothing here needs it.
+- **The other candidates, after the build model:** the console model's `console.input` (plan/PLAN-console-model.md,
+  "Left"), and the backend's `State()` made cheap for a flood's cost, with a pin at 0.35.1 or later.
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
    - a box for a person when the folder is not written back: today standard error only, which a person who started
@@ -282,7 +300,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    **Left by 70** (plan/PLAN-console-model.md, "Built so far", "Left"): `console.input`; a run with "Debugger: Console
    Log Time Taken" off, which has no "time taken" line, so its end is the debugger channel's `stopped_execution`; the
    pauses other than a runtime error (breakpoint, step, break), mapped by the page's stop handlers' names until a case
-   measures them; and a flood's cost. tbIDEAutomation 0.35.1 (not tagged yet) makes `AddLine` cheaper, and the
+   measures them; and a flood's cost. tbIDEAutomation 0.35.1 (tagged 2026-12-28) makes `AddLine` cheaper, and the
    backend's `State()`, which the pipe's `Publish` runs on every line, is to be made cheap with it.
    **Left by 67 and 68** (plan/PLAN-addins.md, "Open points"; plan/PLAN-tree-profile.md, "Related, and not in this
    plan"): `addins[].file`, empty until names can be paired with the DLLs loaded; the `--export` half of the `tree` check,

@@ -69,6 +69,10 @@
 //              held line and for quiet; console.clear by command; setTimestamps both ways; Flood 20000's lines;
 //              Hello ended (paused false, reason null); Fails answered at its error, paused, reason error, with its line
 //              before the error (protocol 1.3)
+//   conditions (the build model's step 2, plan/PLAN-build-model.md) projects/build-facts, built by LLVM: wait.idle's
+//              licence and unlocked against the page's own lockUICount and licenceIsSet: after the open, with a dialog, a
+//              menu and a progress box that replaces itself, the licence flag cleared and set, two restarts, an LLVM
+//              build's "Compiling...", and a box opened over it, which leaves the page locked (the page's own fault)
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -78,6 +82,7 @@
 // event to wait on (tools/tb-control.mjs does the same).
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -1281,7 +1286,163 @@ async function consoleBusyCase() {
   logLines(log, from);
 }
 
-const CASES = { filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
+// A page the check can run code in, under --automation, which has no such request: a document script
+// (TBLAUNCH_TEST_PAGE_SCRIPT) takes each piece of code from an event stream of this process's and posts what it gave.
+// Before it posts, an empty report goes to the host and is answered, by the way the page hooks' reports go: so once
+// evaluate has answered, tblaunch has taken the conditions' report the code caused (HostApp.AutomationView).
+async function pageDriver(dir) {
+  const asked = new Map();
+  let stream = null;
+  let connected;
+  const open = new Promise((r) => { connected = r; });
+  const server = http.createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      res.write(": open\n\n");
+      stream = res;
+      connected();
+      return;
+    }
+    let text = "";
+    req.on("data", (d) => { text += d; });
+    req.on("end", () => {
+      res.end();
+      const { id, value, error } = JSON.parse(text);
+      const a = asked.get(id);
+      asked.delete(id);
+      if (a) error === undefined ? a.ok(value) : a.no(new Error("in the page: " + error));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const script = path.join(dir, "driver.js");
+  writeFileSync(script, "if (/main\\.htm$/i.test(location.pathname)) new EventSource('" + url + "').onmessage = async (e) => {\n" +
+    "  const { id, code } = JSON.parse(e.data);\n  let r;\n" +
+    "  try { r = { id, value: await (0, eval)(code) }; } catch (x) { r = { id, error: String(x) }; }\n" +
+    "  await hostAppObject.AutomationView('{}');\n" +
+    "  fetch('" + url + "', { method: 'POST', body: JSON.stringify(r) });\n};\n");
+  let id = 0;
+  return {
+    script,
+    evaluate: async (code, ms = 15000) => {
+      await within(open, ms, "the page's event stream");
+      const myId = ++id;
+      const answer = new Promise((ok, no) => asked.set(myId, { ok, no }));
+      stream.write("data: " + JSON.stringify({ id: myId, code }) + "\n\n");
+      return within(answer, ms, "the page's answer to " + code.slice(0, 60));
+    },
+    close: () => { server.close(); server.closeAllConnections(); },
+  };
+}
+
+// The build model's step 2 (plan/PLAN-build-model.md): wait.idle's licence and unlocked, against the page's own state.
+async function conditionsCase() {
+  const from = bad;
+  const caseName = "conditions-" + path.basename(exe, ".exe");
+  const dir = path.join(OUT, caseName);
+  const tree = path.join(dir, "BuildFacts");
+  cpSync(path.resolve("projects/build-facts/src"), tree, { recursive: true });
+  const settingsFile = path.join(tree, "Settings");
+  const settings = JSON.parse(readFileSync(settingsFile, "utf8"));
+  settings["compiler.buildOptions"] = "+llvm";
+  writeFileSync(settingsFile, JSON.stringify(settings, null, "\t"));
+  const file = path.join(dir, "build-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check("conditions: tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const page = await pageDriver(dir);
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start(caseName, [file, "--log", log], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
+  try {
+    const c = await connect(name, run);
+    await c.event("hello", 10000);
+    await c.request("configure", {});
+    await c.event("ready", 60000);
+    const BOTH = ["licence", "unlocked"];
+    const idle = async (timeout, conditions = BOTH) => (await c.request("wait.idle", { for: conditions, quietMs: 0, timeout }, timeout + 10000)).result;
+    const pageState = () => page.evaluate("({ lock: lockUICount, licence: !!licenceIsSet, modals: modalDialogs.length })");
+    const free = (s) => s?.lock === 0 && s?.licence === true;
+    // checks that the conditions named, and no other, do not hold now
+    const pending = async (what, names) => {
+      const r = await idle(0);
+      const ok = r?.idle === (names.length === 0) && JSON.stringify([...(r?.pending ?? [])].sort()) === JSON.stringify(names);
+      check("conditions: " + what + ": pending " + JSON.stringify(names), ok, { r, page: await pageState() });
+    };
+    {
+      const r = await idle(30000);
+      const s = await pageState();
+      check("conditions: after the open both hold, and the page's lock is 0 and its licence set", r?.idle === true && free(s), { r, page: s });
+    }
+    const DIALOG = (text) => "showModalDialog(createDOMElement(undefined, 'div', 'simpleMsgBox', '" + text + "'), [{ caption: 'OK', onclick: hideModalDialog, isDefaultCancelAction: true }]); 0";
+    await page.evaluate(DIALOG("a dialog of the check"));
+    await pending("a modal dialog up", ["unlocked"]);
+    {
+      // a wait that is open as the dialog goes is answered by that
+      const w = idle(20000);
+      await page.evaluate("hideModalDialog(); 0");
+      const r = await w;
+      check("conditions: a wait open as the dialog closes is answered idle", r?.idle === true, r);
+    }
+    await page.evaluate("showFileMenu(); 0");
+    await pending("the File menu open", ["unlocked"]);
+    await page.evaluate("hideContextMenu(); 0");
+    await pending("the menu closed", []);
+    await page.evaluate("licenceIsSet = false; 0");
+    await pending("the page's licence flag cleared", ["licence"]);
+    await page.evaluate("licenceIsSet = true; 0");
+    await pending("the flag set again", []);
+    {
+      // the box replaces itself within a turn of the page: the count touches 0, and no report says unlocked
+      const at = await page.evaluate("showModalProgressIndicator(false, true, true, 'a box of the check'); showModalProgressIndicator(false, true, true, 'another'); lockUICount");
+      await pending("a progress box that replaced itself (lock " + at + ")", ["unlocked"]);
+      await page.evaluate("hideModalProgressIndicator(); 0");
+      await pending("the box gone", []);
+    }
+    for (const n of [1, 2]) {
+      const r = await c.request("compiler.restart", {}, 60000);
+      const w = await idle(30000);
+      const s = await pageState();
+      check("conditions: restart " + n + ": both hold again, and the page agrees", r.result?.pid > 0 && w?.idle === true && free(s), { r: r.result ?? r.error, w, page: s });
+    }
+    {
+      // an LLVM build puts its "Compiling..." box up and takes it down
+      await page.evaluate("window.__locks = 0; { const f = window.lockUI; window.lockUI = function () { window.__locks++; return f.apply(this, arguments); }; } 0");
+      const v = (await c.request("console.lines", {})).result;
+      await page.evaluate("executeIdeCommand('tbBuild_Start'); 0");
+      const l = await c.request("console.wait", { since: v.last, pattern: "[LINKER] SUCCESS", timeout: 20000 }, 30000);
+      const w = await idle(20000);
+      const locks = await page.evaluate("window.__locks");
+      check("conditions: an LLVM build locked the page, and both hold after it", /SUCCESS/.test(l.result?.line?.text ?? "") && locks > 0 && w?.idle === true && free(await pageState()), { line: l.result?.line?.text, error: l.error, locks, w });
+    }
+    {
+      // a box opened over "Compiling..." is closed in its place, and "Compiling..." stays (the documentation's
+      // bugs/llvm-build-box-closes-other): the page is locked for good, and unlocked says so. Last, as nothing undoes it
+      const progress = (percent) => "debugSocket.event_setBuildProgress({ body: { percent10: " + percent * 10 + " } }); 0";
+      await page.evaluate(progress(0));
+      await page.evaluate(DIALOG("a box over Compiling"));
+      await pending("a box over Compiling...", ["unlocked"]);
+      await page.evaluate(progress(-1));
+      const s = await pageState();
+      const r = await idle(1000);
+      check("conditions: the build's end closed the other box: unlocked follows the page's count", r?.idle === (s.lock === 0), { r, page: s });
+    }
+    await c.request("quit", { code: 0 });
+    const code = await within(run.exited, 15000, "tblaunch's end");
+    check("conditions: exit 0", code === 0, code);
+  } catch (e) {
+    check("conditions ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  } finally {
+    page.close();
+  }
+  logLines(log, from);
+}
+
+const CASES = { conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile, hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {

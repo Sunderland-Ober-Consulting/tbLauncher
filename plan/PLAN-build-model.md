@@ -3,8 +3,8 @@
 Written 2026-12-28, after 70.0; its six decisions taken by the owner on 2026-12-29. tbIDEAutomation's session recommends the build model next (its
 `out/next-domain.md`): with the compiler and the console it unblocks the documentation's `tbbuild`, `probe_build_twice`,
 `tbrun` and `bug_repro`. Written against tbIDEAutomation 0.35.0 (`IaBuild.twin`, `test/conformance/build.test.mjs`) and
-BETA 1064's `main.js`, read in place in the owner's IDE copy and not copied here. Step 1 is measured ("Measured"); nothing
-of the model is built yet.
+BETA 1064's `main.js`, read in place in the owner's IDE copy and not copied here. Step 1 is measured ("Measured") and
+step 2 is built ("Built so far").
 
 ## What a client gets
 
@@ -237,10 +237,29 @@ All six taken by the owner as recommended (2026-12-29).
 ## Steps
 
 1. `jobs/build-facts.job.json` and its results in this plan, under "Measured": done.
-2. The `licence` and `unlocked` conditions, checked through `wait.idle`.
+2. The `licence` and `unlocked` conditions, checked through `wait.idle`: done ("Built so far").
 3. The hook's build ops, `IaBuildModel`, `build.started` and `build.ended`.
 4. The run events.
 5. CONTRACT.md 2.8, "The build model", the contract number and the version; an install at the owner's word.
+
+## Built so far
+
+**Step 2** (2026-12-29, on 71.0's contract; its text comes with step 5). `PageHook.ConditionsHookSource` puts accessors for
+`lockUICount` and `licenceIsSet` on `window` and reports `{held: {unlocked, licence}}` once the page's turn is over (a
+microtask), so the loading box replacing itself is never reported as unlocked. `IdeAutomation` keeps the time each has held
+since (`HeldReport`).
+- **The report is taken inside the host call** (`HostApp.AutomationView`), not through `HostFiles.Later` as the badges
+  are: Later's timer comes after every other message, and in the first run (`20261229-005841-35196-a83d`) requests were
+  answered from the conditions before a report the host already had.
+- **A new main compiler ends `licence`** (`MainStarted`): the page's flag stays set from the last compiler until the new
+  one's sockets are open.
+- **A box opened over "Compiling..."** leaves the page locked for good on BETA 1064 too, and `unlocked` pending with it.
+- The units `conditions` and `conditions-64`; the whole job passed 39 of 39 (`20261229-011251-42288-fda4`), conformance
+  130 tests, 48 passed, 82 skipped, none failed, as on 71.0.
+
+**For step 3:** the suite's `build.test.mjs` waits for `compiler` alone before its `build.start`, and the licence can come
+up to 0.4 s after the settle (Measured, 4), so its first build may be answered `licencePending`. To be put to the
+library's session.
 
 ## How it is checked
 

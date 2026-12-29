@@ -169,6 +169,8 @@ Class HostForm
         ' --automation (the console model): the DEBUG CONSOLE's lines and clears, and BETA 1042's second clear at open
         ' undone (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConsoleHookSource()
+        ' --automation (the build model): the page's UI lock and its licence flag, for wait.idle (PageHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConditionsHookSource()
         ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
         If IdeAddins.Active() Then
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())

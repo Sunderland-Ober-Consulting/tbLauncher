@@ -3,7 +3,11 @@
 // through the documentation repository's scripts/lib/tb-ide.mjs, which it finds by TB_DOCS: set here from
 // tools/docs-root.mjs, as every script of this checkout finds that repository.
 //
-//   node experiments/automation/conformance.mjs <tblaunch.exe> [--addins <dir>]
+//   node experiments/automation/conformance.mjs <tblaunch.exe> [--addins <dir>] [--part <k>/<n>]
+//
+// With --part, only every n-th of the suite's files from the k-th (1 to n), in the suite's own order: the n parts together
+// are the whole suite, a file added to it included. The suite runs its files one at a time (about 350 s whole), and each
+// case starts an IDE of its own, on its own desktop, pipe and profile, so the job runs the parts beside each other.
 //
 // With --addins (contract 69, plan/PLAN-pin-0.34.md decision 2) the suite's add-in, test/conformance/addin/ConformanceAddin,
 // is built with the same tblaunch into <dir>\win32 and <dir>\win64 (as the library's own conformance job does), and the
@@ -11,6 +15,7 @@
 //
 // The exit code is the suite's (node --test's): 0 every case passed; 1 when the add-in did not build.
 import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { CHECKOUT, requireDocs } from "../../tools/docs-root.mjs";
 
@@ -18,15 +23,25 @@ const argv = process.argv.slice(2);
 const exe = argv[0];
 const at = argv.indexOf("--addins");
 const addins = at > 0 ? argv[at + 1] : undefined;
-if (!exe || exe.startsWith("--") || (at > 0 && (!addins || addins.startsWith("--")))) {
-  console.error("usage: node experiments/automation/conformance.mjs <tblaunch.exe> [--addins <dir>]");
+const partAt = argv.indexOf("--part");
+const part = partAt > 0 ? /^(\d+)\/(\d+)$/.exec(argv[partAt + 1] ?? "") : undefined;
+const [k, n] = part ? [Number(part[1]), Number(part[2])] : [1, 1];
+if (!exe || exe.startsWith("--") || (at > 0 && (!addins || addins.startsWith("--"))) || part === null || k < 1 || k > n) {
+  console.error("usage: node experiments/automation/conformance.mjs <tblaunch.exe> [--addins <dir>] [--part <k>/<n>]");
   process.exit(2);
 }
 const docs = requireDocs();
 const lib = path.join(CHECKOUT, "modules", "tbIDEAutomation");
 const suite = path.join(lib, "test", "conformance", "run.mjs");
-const extra = [];
-if (addins) {
+const files = readdirSync(path.dirname(suite)).filter((f) => f.endsWith(".test.mjs")).sort()
+  .map((f) => f.replace(".test.mjs", "")).filter((_, i) => i % n === k - 1);
+if (!files.length) {
+  console.error(`conformance: part ${k}/${n} has no file`);
+  process.exit(2);
+}
+const extra = n > 1 ? ["--files", files.join(",")] : [];
+// only addin.test.mjs starts its IDE with the add-in
+if (addins && files.includes("addin")) {
   const project = path.join(lib, "test", "conformance", "addin", "ConformanceAddin");
   for (const arch of ["win32", "win64"]) {
     // build makes every missing folder of --out (contract 66)

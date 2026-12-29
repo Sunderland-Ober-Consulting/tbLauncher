@@ -330,4 +330,32 @@ Module PageHook
         Return s
     End Function
 
+    ' Under --automation (the build model, plan/PLAN-build-model.md, "What tblaunch lacks for build.start to be taken at
+    ' all"): in main.htm, what wait.idle's unlocked and licence conditions rest on, sent to the host
+    ' (HostApp.AutomationView) after each change: {held: {unlocked, licence}}, unlocked true while the page's lockUICount
+    ' is 0 (a modal dialog, a progress box or an open menu raises it), licence its licenceIsSet, and nothing else of the
+    ' licence. Both are `var`s of main.js, so an accessor put on window before it runs sees each `=`, `++` and `--`. The
+    ' report goes once the page's turn is over (a microtask): the loading box replaces itself, and the count is 0 for a
+    ' moment within that turn (Measured, 4). It goes for every assignment, the same value included: the page sets
+    ' licenceIsSet anew for each compiler, and the backend waits for that (IdeAutomation, MainStarted).
+    Public Function ConditionsHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  let count;" & vbLf
+        s = s & "  let set;" & vbLf
+        s = s & "  let due = false;" & vbLf
+        s = s & "  const send = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    const host = window.hostAppObject;" & vbLf
+        s = s & "    if (!host) { due = true; setTimeout(send, 100); return; }" & vbLf
+        s = s & "    try { host.AutomationView(JSON.stringify({ held: { unlocked: count === 0, licence: set === true } })); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
+        s = s & "  Object.defineProperty(window, 'lockUICount', { configurable: true, enumerable: true, get: () => count, set: (v) => { count = v; later(); } });" & vbLf
+        s = s & "  Object.defineProperty(window, 'licenceIsSet', { configurable: true, enumerable: true, get: () => set, set: (v) => { set = v; later(); } });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
 End Module

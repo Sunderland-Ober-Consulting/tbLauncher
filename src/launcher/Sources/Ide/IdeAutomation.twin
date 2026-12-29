@@ -255,6 +255,7 @@ Module IdeAutomation
 
     Public Sub AutCompilerRestarted(ByVal Pid As Long, ByVal Arch As String, ByVal Why As String)
         If Not Live() Then Exit Sub
+        backend.MainStarted
         Dim p As IaValue = IaJson.NewObject()
         p.SetMember "pid", IaJson.NewInt(Pid)
         p.SetMember "arch", IaJson.NewString(Arch)
@@ -564,7 +565,30 @@ Class IdeWebViewBackend
 
     Private uiMs As Double = -1      ' the page loaded: the ui condition holds from then
     Private treeMs As Double = -1    ' the followed compiler's latest file tree: the io condition holds from then
+    Private unlockedMs As Double = -1   ' the page's UI has not been locked since then (PageHook.ConditionsHookSource)
+    Private licenceMs As Double = -1    ' the page has had the licence validated for the main compiler since then
     Private isReady As Boolean
+
+    ' A main compiler has started (AutCompilerRestarted): the page validates the licence again for it, but its flag stays
+    ' set until its sockets to the new compiler are open, so the licence condition waits for the next report from here.
+    Friend Sub MainStarted()
+        licenceMs = -1
+    End Sub
+
+    ' The page hook's {held: {unlocked, licence}}: each condition holds from the report that first says so.
+    Private Sub HeldReport(ByVal held As IaValue)
+        Dim nowMs As Double = CDbl(GetTickCount64())
+        If Not BoolOf(held, "unlocked") Then
+            unlockedMs = -1
+        ElseIf unlockedMs < 0 Then
+            unlockedMs = nowMs
+        End If
+        If Not BoolOf(held, "licence") Then
+            licenceMs = -1
+        ElseIf licenceMs < 0 Then
+            licenceMs = nowMs
+        End If
+    End Sub
 
     ' The page has loaded (IdeAutomation.AutPageLoaded): the ui condition holds from now.
     Friend Sub PageLoaded()
@@ -638,7 +662,8 @@ Class IdeWebViewBackend
     Private addinNames As New Collection
     Private addinsFolder As String
 
-    ' A line of the page hook's: {view: {services, licence, filters}} or {addins: {pid, names, root}}. Each change raises
+    ' A line of the page hooks': {held: {unlocked, licence}} (HeldReport), {console: [...]} (ConsoleOps),
+    ' {view: {services, licence, filters}} or {addins: {pid, names, root}}. Each change of the last two raises
     ' what the library makes of it: compiler.services, compiler.licence (each counting a change of compiler.get), and a
     ' change of problems.get for the filters, of compiler.get for the add-ins.
     Friend Sub PageView(ByVal Line As String)
@@ -652,6 +677,11 @@ Class IdeWebViewBackend
         If v.Kind <> iaObject Then Exit Sub
         Dim live As Boolean = Not Server Is Nothing
         If live Then live = Not Server.Ended
+        Dim held As IaValue = v.Member("held")
+        If Not held Is Nothing Then
+            If held.Kind = iaObject Then HeldReport held
+            Exit Sub
+        End If
         Dim con As IaValue = v.Member("console")
         If Not con Is Nothing Then
             Dim t1 As Double = CDbl(GetTickCount64())
@@ -1303,7 +1333,9 @@ Class IdeWebViewBackend
 
     ' ui holds from the page's load. io (contract 60) holds, with a project on the command line, from the latest file tree
     ' of the followed compiler's, and without one from the page's load: a save, an import or an export is not seen yet.
-    ' The other conditions are not served yet, and cannot hold.
+    ' unlocked and licence hold from the page hook's report of them (HeldReport): the page's lock count at 0, and its
+    ' licence flag set for the main compiler it has. The library adds its own half to unlocked, the native calls.
+    ' debugger and editor are not served yet, and cannot hold.
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
         Select Case condition
             Case "ui"
@@ -1316,6 +1348,12 @@ Class IdeWebViewBackend
                 End If
                 If treeMs < 0 Then Return IaSettle.iaHeldNot
                 Return treeMs
+            Case "unlocked"
+                If unlockedMs < 0 Then Return IaSettle.iaHeldNot
+                Return unlockedMs
+            Case "licence"
+                If licenceMs < 0 Then Return IaSettle.iaHeldNot
+                Return licenceMs
             Case "compiler"
                 ' the backend's half (contract 61): the main compiler runs, and is not a Safe Mode one; the link adds
                 ' that no compile is in flight and the last ended 300 ms ago. Down and Safe Mode end the wait at once.
