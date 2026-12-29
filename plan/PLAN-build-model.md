@@ -240,8 +240,8 @@ All six taken by the owner as recommended (2026-12-29).
 2. The `licence` and `unlocked` conditions, checked through `wait.idle`: done ("Built so far").
 3. The hook's build ops, `IaBuildModel`, `build.started` and `build.ended`: done ("Built so far").
 4. The run events: done ("Built so far").
-5. CONTRACT.md 2.8, "The build model", the contract number and the version: written, contract 72 and 72.0. The install
-   waits for the owner's word.
+5. CONTRACT.md 2.8, "The build model", the contract number and the version: done, contract 72,
+   installed as 72.0 (`aa2a564`, 2026-12-29).
 
 ## Built so far
 

@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 71.0, contract 71**, installed in `out/launcher/` from `f776f2c` (2026-12-29; tagged `71.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261229-005336-49348-5ecf`), with tbIDEAutomation 0.35.0 (`ecd19af`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 72.0, contract 72**, installed in `out/launcher/` from `aa2a564` (2026-12-29; tagged `72.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261229-135602-30120-afdd`, compiled with BETA 1064), with tbIDEAutomation 0.37.0 (`cf315e5`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -143,6 +143,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   could undo `problems.setFilters` (63.0). On the 71.0 sources `jobs/ide-tree.job.json` passed 26 of 26
   (`20261229-004618-20136-4b49`) and `jobs/automation.job.json`, with the new `consolebusy` and `filterslate`, 27 of 27
   (`20261229-004710-21364-5b02`), conformance as on 70.0.
+- **Contract 72 is the build model, installed as 72.0** (plan/PLAN-build-model.md, its six decisions taken by the owner as
+  recommended on 2026-12-29; CONTRACT.md 2.8, "The build model"; NOTES.md, "Contract 72"; `Sources/Ide/BuildWatch.twin`,
+  `PageHook`'s conditions and console hooks): `build.start`, `build.get`, `build.started`, `build.ended`, `run.started`,
+  `run.ended`, and `wait.idle` for `licence` and `unlocked`. The verdict is `tblaunch build`'s. `compiler.get`'s `addins`
+  is emptied for a new compiler. On the 72.0 sources `jobs/automation.job.json` passed 49 of 49
+  (`20261229-134848-74720-f589`), conformance 137 tests, 57 passed, 80 skipped, none failed; `relay-hold` 3 of 3, `ide-tree`
+  26 of 26, `landing` 31 of 31. The suite runs in 11 parts beside each other (`conformance.mjs --part`). Not checked: a DLL
+  that cannot be deregistered, a package's build, a build that registers.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -258,33 +266,20 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**In hand: the build model** (the owner, 2026-12-28: "Start measuring"), [plan/PLAN-build-model.md](plan/PLAN-build-model.md),
-on its decisions as revised after reading the documentation's tools. Its step 1 is measured (`jobs/build-facts.job.json`,
-`2420196`, `28627e3` and `37a7969`, every unit passed; the plan's "Measured"): an LLVM refusal comes after the run's `continued`
-event and before the procedure's first line, so a build ends as decision 1 (b) says. The owner took the plan's six
-decisions as recommended (2026-12-29); the sixth is contract 71, installed (Status). Its step 2, `wait.idle`'s `licence` and
-`unlocked`, is built and not installed (the plan's "Built so far"): `jobs/automation.job.json` passed 39 of 39
-(`20261229-011251-42288-fda4`), its conformance suite now in 11 parts beside each other (`conformance.mjs --part`), 197 s
-for the job where it took 402 s. The pin is at tbIDEAutomation 0.36.1 (`e95d9ba`), whose SPEC.md 5.10 has the rule for when
-a `[RunAfterBuild]` build ends (its decision 30); the job passed 39 of 39 on it (`20261229-011859-71708-7a6e`), conformance
-132 tests, 48 passed, 84 skipped. Step 3, `build.start`, `build.get`, `build.started` and
-`build.ended` (`Sources/Ide/BuildWatch.twin`), is built too, every check of tblaunch's own passing. Step 4, `run.started` and `run.ended`, is
-built too. Step 5 is written: contract 72, tblaunch 72.0 in the
-sources, not installed. The pin has moved on to tbIDEAutomation 0.37.0
-(`cf315e5`), and **on it the job passed 49 of 49** on BETA 1064 (`20261229-134848-74720-f589`), conformance 137 tests,
-57 passed, 80 skipped, none failed. **Next, at the owner's word:** the commit and the install of 72.0.
-**Seen once, cause not known:** the suite's "quit answers, exiting is the last line" found the profile still held 1.1 s
-after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs whose logs are kept, and not in the three after.
+**Seen once, cause not known:** the conformance suite's "quit answers, exiting is the last line" found the profile still held
+1.1 s after the exit code (EPERM; `20261229-010133-24296-be5e`), in no run before or after it whose logs are kept.
 
-**71.0 is pushed and released**: its tag's run passed, and the release's `.twinproj` has the install's SHA-256.
-
-**Waiting on the owner (2026-12-29, after 71.0):**
+**Waiting on the owner (2026-12-29, after 72.0):**
+- **Pushing**: whatever `git log origin/main..main` shows, then the tag `72.0`, whose push makes its release
+  (topics/Building.md, "Releasing"). `jobs/release-check.job.json` passed 4 of 4 on its commit
+  (`20261229-135637-17124-dcaf`).
+- **What comes next** (item 2): the library's session recommends a read-only project model, then the editor and the UI.
 - **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
-  with the newest install unless `--ide` or `--beta` names one; the install, the release check and the four jobs above name
-  their `beta`, 1064. The re-check of 1067 (topics/Betas.md) is the owner's word.
+  with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
+  name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.
 - **Lanes' pin**: PicoLanes 0.31.1 is on its GitHub (`spec-0.31.1`, `fe3e73e`, its session's word), a Drover change alone:
   a warning when `limits.cpu` cannot count a process. Nothing here needs it.
-- **The other candidates, after the build model:** the console model's `console.input` (plan/PLAN-console-model.md,
+- **The other candidates:** the console model's `console.input` (plan/PLAN-console-model.md,
   "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 
 1. **`ide <folder>`, what is not covered yet** ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md), "Done when"):
@@ -300,7 +295,8 @@ after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs w
    **Done:** the library compiled in (58.2), its version checked by `build.mjs` ([topics/Building.md](topics/Building.md));
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
-   (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70").
+   (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
+   the build model (72.0; Status, "Contract 72").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    now waits on `input.key` alone: the console model serves its `console.wait`. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
@@ -319,7 +315,8 @@ after the exit code (EPERM; `20261229-010133-24296-be5e`), in 1 of the 40 runs w
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"), and the console model but its input (70.0;
-     Status, "Contract 70"). **Next the build model**, then the project, editor, debugger and capture models;
+     Status, "Contract 70"), and the build model (72.0; Status, "Contract 72"). Then the project, editor, debugger and capture
+     models;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
      owner sets; Status, "The clipboard"); `network`,
