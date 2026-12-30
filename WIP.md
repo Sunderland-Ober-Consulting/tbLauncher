@@ -29,10 +29,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 74.0, contract 74**, installed in `out/launcher/` from `d838834` (2026-12-29; tagged `74.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261229-201024-38584-7643`, compiled with BETA 1064), with tbIDEAutomation 0.38.0 (`66cd568`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 75.0, contract 75**, installed in `out/launcher/` from `32cc799` (2026-12-30; tagged `75.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261230-122644-145892-dbb3`, compiled with BETA 1067), with tbIDEAutomation 0.38.0 (`66cd568`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
-  twinBASIC BETAs up to 1064; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
+  twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
 - **Contract 58 is `ide <folder>`**, the IDE on an exported project folder, each save written back
   ([plan/PLAN-ide-tree.md](plan/PLAN-ide-tree.md): the decisions, "Measured", and the design; CONTRACT.md section 2.8;
@@ -166,6 +166,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   project is closed. It mends 73.0's doubled open events. Every job passed on the 74.0 sources (the plan's "Built so far"),
   conformance 137 tests, 66 passed, 71 skipped, none failed; `release-check` 4 of 4 (`20261229-201049-88896-2a16`). Not
   checked: a folder with includes or links opened by request, a project of tblaunch's own size.
+- **Contract 75 is BETA 1067 checked, installed as 75.0** (topics/Betas.md, "BETA 1067, in hand"; CONTRACT.md's Version 75;
+  `HostApp.twin`'s `EnableOwnWindow`): the page's host command `EnableWindow:`, with which 1067's page enables the IDE's
+  window for each new compiler. On the 75.0 sources, on 1067: `automation` 59 of 59, `ide-tree` 26 of 26, `relay-hold` and
+  `ide-handle` 3 of 3, `landing` 29 of 31 (`3-run`, for 1067's own error; `json-same`, 24 of 24 since the install),
+  `release-check` 4 of 4 (`20261230-122439-115264-3d05`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -183,12 +188,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.33.0`** (`03a0c8a`, the owner, 2026-12-30; before,
-  `spec-0.32.0`, `3e8b2ee`), on PicoLanes' GitHub. The machine's Warden is 0.33.0 too. A unit that names no wall limit is
-  ended after 2 hours from it on. It adds no field of the job file and
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.33.1`** (`2af410b`, the owner, 2026-12-30; before,
+  `spec-0.33.0`, `03a0c8a`), on PicoLanes' GitHub. Windows' error dialogs are off in every run from it on. A unit that names no wall limit is
+  ended after 2 hours from 0.33.0 on. It adds no field of the job file and
   changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
   Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.33.0 every job file passes `tools/check-jobs.mjs`.
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.33.1 every job file passes `tools/check-jobs.mjs`.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -287,10 +292,10 @@ The library's session (tbIDEAutomation) was sent what 74.0 serves (2026-12-29).
 
 **In hand: the check of BETA 1067** (the owner, 2026-12-29), [topics/Betas.md](topics/Betas.md), "BETA 1067, in hand": what
 was found, the runs, and what is left. In short: **contract 75** (75.0: 1067 checked, the page's host command
-`EnableWindow:`, and the job files' default `beta` 1067) is written, checked on 1067 and committed, not installed.
+`EnableWindow:`, and the job files' default `beta` 1067) is installed as 75.0.
 `b1` and `b2` of `jobs/beta-recheck.job.json` found nothing of tblaunch's, and two faults of 1067's own: "No such interface
 supported" when a project uses two samples of VBCCR18 or of VBFLXGRD18, for which `landing`'s `3-run` fails on 1067
-(`--param beta=1064` passes), and a win64 compiler crash building 8 of the 20 Standard DLL projects. Left after the install:
+(`--param beta=1064` passes), and a win64 compiler crash building 8 of the 20 Standard DLL projects. Left:
 the baselines (`run-expect` and `rebaseline` name 1064 until 1067 has them), the About picture, and telling the documentation
 repository's session of the two faults.
 
@@ -299,8 +304,10 @@ repository's session of the two faults.
 documentation repository has since reworded.
 
 **After 74.0, decided by the owner (2026-12-30):**
-1. **Contract 75 first:** the check of BETA 1067 finished, then its commit and its install, each at the owner's word.
-2. **Contract 76, started once 75.0 is installed: `debugger.evaluate` in the `test` context only**, which `tbrun --tests` needs,
+1. **Contract 75 first:** done, installed as 75.0 on 2026-12-30.
+2. **Contract 76, planned in [plan/PLAN-evaluate.md](plan/PLAN-evaluate.md) (built on the 76.0 sources, not committed, waiting
+   for a fix in the library; its "Built so far"):
+   `debugger.evaluate` in the `test` context only**, which `tbrun --tests` needs,
    the rest of the debugger domain withheld. **The tbIDEAutomation pin moves from 0.38.0 to 0.42.0 with it** (`0abac1f`,
    protocol 1.4). To read, in tbIDEAutomation at 0.42.0: spec/SPEC.md 5.12 and spec/DESIGN.md decisions 31, 33 and 34.
    - The request is `Session.EvaluateCase`'s, its operation completed only when the case has ended. `compiler.restart` ends a

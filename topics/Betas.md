@@ -57,7 +57,7 @@ one of the two raises the error; each by itself does not, and on 1064 the pair d
 `vbflxgrd18` unit counted as failed only for its time limit; the single runs after it show the pair to be the smallest.
 
 **Left:**
-1. The install of contract 75 (5 below), which has the window command, at the owner's word.
+1. Contract 75 (5 below), which has the window command: installed as 75.0.
 2. `jobs/beta-recheck.job.json --param beta=1067 --set b2`, **done** on 2026-12-29 and 30 on the 75.0 sources (below). **`b1` is done** (2026-12-29, the
    window command in): of 456 pairs 451 same, 3 explained (as on 1064), 2 unexplained (`20261229-213204-63056-d2cf`, 29
    minutes), the 2 `tbbuild`'s exit 3 against tblaunch's 0, at 94% load; those two again, both arches, 4 of 4 same
@@ -91,9 +91,9 @@ one of the two raises the error; each by itself does not, and on 1064 the pair d
    `relay-hold` 3 of 3 (`20261230-005832-145792-2d80`), `ide-tree` 26 of 26 (`20261230-005846-133488-79cc`), `automation` 59 of 59
    (`20261230-010858-60404-76a7`), `landing` 29 of 31 (`20261230-005936-193928-eb9c`). Its two: `3-run`, 253 findings, every one in
    VBCCR18 or VBFLXGRD18 (1067's error, above), which passes on 1064 (`20261230-013753-126044-4f87`); and `json-same`, the
-   "not checked against" note that the installed 74.0 gives for 1067 (gone at the install), 24 of 24 the same on 1064
-   (`20261230-014124-36024-4532`). `release-check` runs on the commit.
-5. **Contract 75, tblaunch 75.0, written on 2026-12-29 and committed on 2026-12-30 at the owner's word, not installed:** the beta in
+   "not checked against" note that the installed 74.0 gives for 1067 (24 of 24 the same since the install, `20261230-122709-108252-4078`), 24 of 24 the same on 1064
+   (`20261230-014124-36024-4532`). `release-check` 4 of 4 on the commit (`20261230-122439-115264-3d05`).
+5. **Contract 75, tblaunch 75.0, installed from `32cc799` on 2026-12-30 (`20261230-122644-145892-dbb3`):** the beta in
    both `CHECKED_BETAS`, the check case, the window command, and the job files' default `beta` 1067. `run-expect` and
    `rebaseline` stay at 1064 until 1067 has baselines (step 3 above). Then the baselines, and the About picture (step 5).
 
