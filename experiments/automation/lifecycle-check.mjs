@@ -2093,8 +2093,9 @@ async function projectModel() {
     check("projectmodel: Save As: saved and project.get name the new file, no open or close", as.params.files[0] === copy && (await get()).path === copy && !names(at).includes("opening") && !names(at).includes("closed"), { events: events(at), get: await get() });
     await page.evaluate("editor.trigger('check', 'undo'); executeIdeCommand('tbProject_SaveAllChanges'); 0");
     await c.when((m) => m.event === "x", 1500, "").catch(() => null);
-    // a File > Open whose dialog is cancelled (as every one is under --automation), then a close
+    // a File > Open whose picker the client cancels, then a close
     at = c.lines.length;
+    await c.request("dialog.queueAnswer", { picker: "openProject", answer: "" });
     await page.evaluate("openProject(); 0");
     await c.when((m) => m.event === "x", 700, "").catch(() => null);
     check("projectmodel: an Open that was cancelled raises nothing", events(at).length === 0, events(at));
@@ -2150,6 +2151,13 @@ async function projectModel() {
 const EDIT_AT = (path) => "new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:" + path + "'), false, false, false, 1, 1, undefined, () => ok(0)))";
 const EDIT_LINE = (text) => "editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' " + text + "\\n\" }]); 0";
 const refusedWith = (r, text) => r.error?.code === "refused" && r.error.message.includes(text);
+// the save prompt of a request under way, answered by a button's caption (contract 78): the box and dialog.answer's answer
+async function answerPrompt(c, button) {
+  const w = await c.request("dialog.wait", { kind: "messageBox", timeout: 20000 }, 25000);
+  if (!w.result) throw new Error("no save prompt: " + JSON.stringify(w));
+  const box = w.result.dialog;
+  return { box, answer: await c.request("dialog.answer", { handle: box.handle, button }) };
+}
 // a file held open with no sharing by another process, until the function it gives is called
 async function holdFile(file) {
   const c = spawn("powershell.exe", ["-NoProfile", "-Command", "$f = [IO.File]::Open($env:HOLD_FILE, 'Open', 'ReadWrite', 'None'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()"], { windowsHide: true, env: { ...process.env, HOLD_FILE: file }, stdio: ["pipe", "pipe", "inherit"] });
@@ -2209,10 +2217,14 @@ async function projectOpen() {
     await page.evaluate(EDIT_AT("/OtherDemo/Sources/Main.twin"));
     await page.evaluate(EDIT_LINE("dropped"));
     at = c.lines.length;
-    r = await open(file);
-    say("over unsaved changes: refused", refusedWith(r, "unsaved changes"), r);
-    r = await close();
-    say("a close of them with no discard: refused, naming it", refusedWith(r, "discard"), r);
+    let prompted = open(file);
+    await answerPrompt(c, "Cancel");
+    r = await prompted;
+    say("over unsaved changes, its save prompt cancelled: refused", refusedWith(r, "cancelled"), r);
+    prompted = close();
+    await answerPrompt(c, "Cancel");
+    r = await prompted;
+    say("a close of them with no discard, its prompt cancelled: refused", refusedWith(r, "cancelled"), r);
     say("both with no box, no event, and the change still there", events(at).length === 0 && (await get()).dirty && await unlocked(), events(at));
     const before = readFileSync(other);
     r = await close({ discard: true });
@@ -2636,7 +2648,238 @@ async function projectHold() {
   });
 }
 
-const CASES = { holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// The dialog domain (contract 78, plan/PLAN-commands-boxes.md): the page's own boxes and its notifications
+async function boxesCase() {
+  await onProject("boxes", (dir) => packProject(dir, "FirstDemo"), async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("boxes: " + n, ok, d);
+    const caps = x.hello.params?.capabilities ?? [];
+    const list = async () => (await c.request("dialog.list", {})).result.dialogs;
+    const after = (at, event) => x.after(at, event, 15000);
+    say("hello lists the domain, without dialog.setField", ["dialog.list", "dialog.wait", "dialog.answer", "dialog.close", "dialog.queueAnswer", "dialog.opened", "dialog.closed", "notification.list", "notification.press", "notification.dismiss", "notification.shown"].every((n) => caps.includes(n)) && !caps.includes("dialog.setField"));
+    await c.request("subscribe", { events: ["dialog.*", "notification.*"] });
+    say("none up", (await list()).length === 0);
+    let at = c.lines.length;
+    await page.evaluate("executeIdeCommand('tbHelp_ShowAboutWindow', true); 0");
+    let d = (await after(at, "dialog.opened")).params.dialog;
+    say("About: opened, a dialog with its title, its text, its button and its place", d.kind === "dialog" && d.title === "About twinBASIC..." && d.text.includes("BETA") && JSON.stringify(d.buttons.map((b) => [b.caption, b.default, b.enabled])) === '[["Close",true,true]]' && d.modal && d.fields.length === 0 && d.bounds.w > 0 && d.buttons[0].bounds.w > 0, { ...d, text: d.text.slice(0, 80) });
+    const l = await list();
+    say("and listed", l.length === 1 && l[0].handle === d.handle);
+    let r = await c.request("dialog.answer", { handle: d.handle, button: "Nope" });
+    say("a button it does not have: noSuchElement", r.error?.code === "noSuchElement", r);
+    r = await c.request("dialog.answer", { handle: d.handle, button: "Close" });
+    let m = await after(at, "dialog.closed");
+    say("answered: closed, with the caption", isEmpty(r) && JSON.stringify(m.params) === JSON.stringify({ handle: d.handle, answer: "Close" }) && (await list()).length === 0, m);
+    r = await c.request("dialog.close", { handle: d.handle });
+    say("closed again: stale", r.error?.code === "stale", r);
+    // two over one another
+    await page.evaluate("window.__said = []; showModalNotification('the first', () => window.__said.push(1)); showModalNotification('the second', () => window.__said.push(2)); 0");
+    await c.when((e) => e.event === "dialog.opened" && e.params.dialog.text === "the second", 15000, "the second box");
+    let two = await list();
+    say("two boxes, bottom to top, the lower one's button disabled", two.map((b) => b.text).join() === "the first,the second" && !two[0].buttons[0].enabled && two[1].buttons[0].enabled && two[0].kind === "messageBox", two.map((b) => [b.text, b.buttons]));
+    r = await c.request("dialog.answer", { handle: two[0].handle, button: "OK" });
+    say("the lower one pressed: disabled", r.error?.code === "disabled", r);
+    at = c.lines.length;
+    await c.request("dialog.answer", { handle: two[1].handle, button: "OK" });
+    await after(at, "dialog.closed");
+    two = await list();
+    at = c.lines.length;
+    await c.request("dialog.close", { handle: two[0].handle });
+    await after(at, "dialog.closed");
+    say("then the lower one closes, each by its own", two.length === 1 && two[0].buttons[0].enabled && JSON.stringify(await page.evaluate("window.__said")) === "[2,1]", two);
+    // the start page and a progress box
+    at = c.lines.length;
+    await page.evaluate("showFrontPageDialog(); 0");
+    d = (await after(at, "dialog.opened")).params.dialog;
+    await c.request("dialog.close", { handle: d.handle });
+    await after(at, "dialog.closed");
+    say("the start page: its kind, and closed", d.kind === "startPage" && (await list()).length === 0, { kind: d.kind, title: d.title });
+    at = c.lines.length;
+    await page.evaluate("showModalProgressIndicator(true); 0");
+    d = (await after(at, "dialog.opened")).params.dialog;
+    r = await c.request("dialog.close", { handle: d.handle });
+    await pause(c, 500);
+    const stays = (await list()).length;
+    await page.evaluate("hideModalProgressIndicator(); 0");
+    await after(at, "dialog.closed");
+    say("a progress box: its kind, no button, and dialog.close leaves it", d.kind === "progress" && d.buttons.length === 0 && isEmpty(r) && stays === 1, { d, r, stays });
+    // the page's alert
+    at = c.lines.length;
+    await page.evaluate("setTimeout(() => alert('an alert of the check'), 0); 0");
+    d = (await after(at, "dialog.opened")).params.dialog;
+    m = await after(at, "dialog.closed");
+    say("an alert: told as a message box opened and closed", d.kind === "native" && d.picker === "messageBox" && d.text === "an alert of the check" && m.params.handle === d.handle, { d, m: m.params });
+    // notifications
+    const notes = async () => (await c.request("notification.list", {})).result.notifications;
+    at = c.lines.length;
+    await page.evaluate("window.__pressed = null; msgBox('note one'); msgBox('note two', ['Yes please', 'No'], (v) => { window.__pressed = v; }); 0");
+    await c.when((e) => e.event === "notification.shown" && e.params.text === "note two", 15000, "the second notification");
+    let n = await notes();
+    say("two notifications, oldest first, with their buttons", n.map((e) => e.text).join() === "note one,note two" && JSON.stringify(n[1].buttons) === '["Yes please","No"]' && n[0].buttons.length === 0, n);
+    const one = n[0].handle;
+    r = await c.request("notification.press", { handle: n[1].handle, button: "Yes please" });
+    await pause(c, 1200);
+    n = await notes();
+    say("the second pressed: its answer, and it goes; the first keeps its handle", isEmpty(r) && await page.evaluate("window.__pressed") === "Yes please" && n.length === 1 && n[0].handle === one, n);
+    r = await c.request("notification.dismiss", { handle: one });
+    await pause(c, 1200);
+    say("the first dismissed", isEmpty(r) && (await notes()).length === 0 && (await c.request("notification.dismiss", { handle: one })).error?.code === "stale");
+  });
+}
+// the pickers: each answered by the client, with the page and the compiler going on meanwhile
+async function pickersCase() {
+  let other;
+  const runs = [
+    () => onProject("pickers", (dir) => { other = packProject(dir, "SecondDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
+      const { c, page, dir } = x;
+      const say = (n, ok, d) => check("pickers: " + n, ok, d);
+      await c.request("subscribe", { events: ["dialog.*", "compile.*"] });
+      const picker = async () => (await c.request("dialog.wait", { kind: "native", timeout: 15000 }, 20000)).result.dialog;
+      const answer = (d, params = {}) => c.request("dialog.answer", { handle: d.handle, ...params });
+      const call = (code) => page.evaluate(code, 30000);
+      // a compiler started just before: its compile ends while the picker waits
+      let at = c.lines.length;
+      await page.evaluate("executeIdeCommand('tbCompiler_Restart'); setTimeout(() => openProject(), 100); 0");
+      let d = await picker();
+      say("File > Open's: a native dialog with its picker and what it was asked with", d.picker === "openProject" && d.title === "Open Project..." && d.pickerArgs.filter.includes("*.twinproj") && d.pickerArgs.multi === false && d.bounds === null, d);
+      const ended = await x.after(at, "compile.ended", 30000);
+      const still = await c.request("dialog.list", {});
+      say("the compiler starts and compiles while it waits", ended && still.result.dialogs.some((e) => e.handle === d.handle), ended?.params);
+      say("the page goes on, its host calls too", await call("hostAppObject.GetIDESetting('GENERAL').then(() => 'answered')") === "answered");
+      let r = await c.request("ide.get", {});
+      const idle = await c.request("wait.idle", { for: ["unlocked"], timeout: 500 }, 5000);
+      say("ide.get answers, and unlocked does not hold", r.result?.responsive !== false && idle.result?.idle === false, { r, idle });
+      at = c.lines.length;
+      r = await answer(d, { path: other });
+      const closed = await x.after(at, "dialog.closed");
+      const opening = await x.after(at, "project.opening");
+      await x.after(at, "project.opened");
+      say("answered: the project opens as from the menu", isEmpty(r) && JSON.stringify(closed.params) === JSON.stringify({ handle: d.handle, answer: other }) && opening.params.path === other && opening.params.source === "menu", opening.params);
+      await x.settled();
+      const asked = async (code, params, seen) => { const v = call("promiseCefWrapper(" + code + ")"); const p = await picker(); if (seen) seen(p); const a = await answer(p, params); return { v: await v, p, a }; };
+      let o = await asked("hostAppObject.OpenProjectVBP('ignoreMe')", {});
+      say("cancelled by an empty answer", o.v === "" && o.p.picker === "openProjectVBP", o);
+      const [a, b] = [path.join(dir, "a.txt"), path.join(dir, "b.txt")];
+      o = await asked("hostAppObject.OpenFiles('Import File(s)...', 'All Files (*.*)|*.*')", { paths: [a, b] });
+      say("several files of one folder, as the page takes them", o.v === dir + "?a.txt?b.txt" && o.p.pickerArgs.multi === true, o);
+      o = await asked("hostAppObject.OpenFiles('Import File(s)...', 'All Files (*.*)|*.*')", { paths: [a, path.join(dir, "deeper", "c.txt")] });
+      say("of different folders: a cancel", o.v === "", o);
+      o = await asked("hostAppObject.ChooseFolder('Select folder...', 'C:\\\\Somewhere')", { path: dir });
+      say("a folder, and the first folder told", o.v === dir && o.p.picker === "chooseFolder" && o.p.pickerArgs.initialFolder === "C:\\Somewhere", o);
+      const names = [];
+      for (const [fn, name] of [["OpenPackage", "openPackage"], ["OpenImage", "openImage"], ["OpenIconCursor", "openIconCursor"], ["OpenTypeLibrary", "openTypeLibrary"]]) {
+        o = await asked("hostAppObject." + fn + "('ignoreMe')", { path: a });
+        names.push(o.p.picker === name && o.v === a);
+      }
+      say("the other four by their names", names.every(Boolean), names);
+      // an answer queued before the call: Save As, whose name has no extension
+      const named = path.join(dir, "Renamed");
+      r = await c.request("dialog.queueAnswer", { picker: "saveProjectAs", answer: named });
+      at = c.lines.length;
+      await page.evaluate("executeIdeCommand('tbProject_SaveAs', true); 0");
+      const saved = await x.after(at, "project.saved");
+      const events = c.lines.slice(at).filter((m) => m.event?.startsWith("dialog.")).map((m) => m.event);
+      say("a queued answer: taken at once, saved with the extension added", isEmpty(r) && JSON.stringify(events.slice(0, 2)) === '["dialog.opened","dialog.closed"]' && saved.params.files[0] === named + ".twinproj" && existsSync(named + ".twinproj"), { events, saved: saved.params });
+    }),
+    async () => {
+      const caseName = "pickergone-" + path.basename(exe, ".exe");
+      const dir = path.join(OUT, caseName);
+      mkdirSync(dir, { recursive: true });
+      const page = await pageDriver(dir);
+      const { run, name } = await start(caseName, [packProject(dir, "FirstDemo")], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
+      try {
+        const c = await connect(name, run);
+        await c.event("hello", 10000);
+        await c.request("configure", {});
+        await c.event("ready", 60000);
+        await page.evaluate("openProject(); 0");
+        await c.request("dialog.wait", { kind: "native", timeout: 15000 }, 20000);
+        c.close();
+        const code = await within(run.exited, 15000, "tblaunch's end");
+        check("pickers: the client gone while one waits: exit 1", code === 1, code);
+      } catch (e) {
+        check("pickers: the client gone ran", false, e.message);
+        run.launcher.kill();
+        await run.exited;
+      } finally {
+        page.close();
+      }
+    },
+  ];
+  await Promise.all(runs.map((f) => f()));
+}
+// a picker nobody answers: 60 s, and then cancelled
+async function pickerLate() {
+  await onProject("pickerlate", (dir) => packProject(dir, "FirstDemo"), async (x) => {
+    const { c, page } = x;
+    await c.request("subscribe", { events: ["dialog.*"] });
+    const at = c.lines.length;
+    const t0 = Date.now();
+    const v = page.evaluate("promiseCefWrapper(hostAppObject.OpenProjectVBP('ignoreMe'))", 75000);
+    const closed = await x.after(at, "dialog.closed", 75000);
+    const ms = Date.now() - t0;
+    check("pickerlate: cancelled after 60 s", closed.params.answer === "" && ms >= 59000 && ms < 70000 && await v === "", { ms, params: closed.params });
+  });
+}
+// the save prompt of project.close and project.open, each of its buttons
+async function savePrompt() {
+  let other;
+  await onProject("saveprompt", (dir) => { other = packProject(dir, "SecondDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
+    const { c, page, get, dir, file } = x;
+    const say = (n, ok, d) => check("saveprompt: " + n, ok, d);
+    const close = (params = {}) => c.request("project.close", params, 60000);
+    const open = (p, params = {}) => c.request("project.open", { path: p, ...params }, 60000);
+    const edit = async (project, text) => { await x.settled(); await page.evaluate(EDIT_AT("/" + project + "/Sources/Main.twin")); await page.evaluate(EDIT_LINE(text)); if (!(await get()).dirty) throw new Error("not dirty after an edit"); };
+    const main = (f) => onDisk(f, dir).split("\n")[0].trim();
+    await edit("FirstDemo", "one");
+    let p = close();
+    let a = await answerPrompt(c, "Cancel");
+    let r = await p;
+    say("project.close with changes: the IDE's prompt", JSON.stringify(a.box.buttons.map((b) => b.caption)) === '["Save","Discard Changes","Cancel"]' && a.box.buttons[0].default && a.box.text.includes("changes"), a.box);
+    say("Cancel: refused, the project as it was", refusedWith(r, "cancelled") && (await get()).dirty && (await get()).loaded, r);
+    r = await close({ timeout: 1500 });
+    const busy = await open(other);
+    a = await answerPrompt(c, "Cancel");
+    await pause(c, 500);
+    say("not answered: timeout, other actions busy, and the box still the client's", r.error?.code === "timeout" && busy.error?.code === "busy" && isEmpty(a.answer), { r, busy });
+    p = close();
+    await answerPrompt(c, "Save");
+    r = await p;
+    say("Save: saved, then closed", isEmpty(r) && (await get()).path === null && main(file) === "' one", { r, main: main(file) });
+    await open(file);
+    await edit("FirstDemo", "two");
+    p = close();
+    await answerPrompt(c, "Discard Changes");
+    r = await p;
+    say("Discard Changes: closed, the file as it was", isEmpty(r) && (await get()).path === null && main(file) === "' one", { r, main: main(file) });
+    await open(file);
+    await edit("FirstDemo", "three");
+    p = open(other);
+    await answerPrompt(c, "Save");
+    r = await p;
+    say("project.open over changes, Save: saved, and the other open", isEmpty(r) && (await get()).path === other && main(file) === "' three", { r, main: main(file) });
+    await edit("SecondDemo", "four");
+    const tree = projectTree(dir, "TreeA");
+    p = open(tree);
+    await answerPrompt(c, "Discard Changes");
+    r = await p;
+    say("a folder over changes, Discard Changes: the folder open", isEmpty(r) && (await get()).path === tree && main(other) !== "' four", { r, main: main(other) });
+    r = await open(file);
+    await edit("FirstDemo", "five");
+    chmodSync(file, 0o444);
+    p = close();
+    await answerPrompt(c, "Save");
+    r = await p;
+    chmodSync(file, 0o666);
+    say("a save that fails: refused with the reason, the project open", refusedWith(r, "ERROR_ACCESS_DENIED") && (await get()).loaded && (await get()).dirty, r);
+    r = await close({ timeout: 1500 });
+    await answerPrompt(c, "Save");
+    await c.when((m) => m.event === "project.closed" && c.lines.indexOf(m) > c.lines.indexOf(r), 30000, "the late close");
+    say("Save pressed after the request's time: saved and closed all the same", r.error?.code === "timeout" && main(file) === "' five", { main: main(file) });
+  });
+}
+
+const CASES = { boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

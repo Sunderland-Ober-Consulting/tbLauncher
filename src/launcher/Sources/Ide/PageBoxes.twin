@@ -1,0 +1,80 @@
+' The page's boxes and notifications as the host has them (contract 78): what BoxHook last sent, as the library's IaDialog and
+' IaNotification, for IdeWebViewBackend's IaDialogModel. A handle is the hook's number, below IaNativeHandleBase, where the library's
+' handles of the pickers begin. A dialog's fields are not given (the plan's decision 4), so Fields is empty.
+[COMCreatable(False)]
+Class PageBoxes
+
+    ' IaDialog, bottom to top; IaNotification, oldest first
+    Public Boxes As New Collection
+    Public Notes As New Collection
+
+    Private boxText As String        ' what they were made from, to tell a change
+    Private noteText As String
+
+    ' Takes a line of the hook's: whether the boxes and whether the notifications changed.
+    Public Sub Take(ByVal line As IaValue, ByRef boxesChanged As Boolean, ByRef notesChanged As Boolean)
+        Dim list As IaValue = line.Member("boxes")
+        Dim text As String = IaJson.Serialize(list)
+        boxesChanged = text <> boxText
+        Dim i As Long
+        If boxesChanged Then
+            boxText = text
+            Set Boxes = New Collection
+            For i = 0 To list.Count - 1
+                Boxes.Add BoxOf(list.ItemAt(i))
+            Next
+        End If
+        Set list = line.Member("notes")
+        text = IaJson.Serialize(list)
+        notesChanged = text <> noteText
+        If notesChanged Then
+            noteText = text
+            Set Notes = New Collection
+            For i = 0 To list.Count - 1
+                Notes.Add NoteOf(list.ItemAt(i))
+            Next
+        End If
+    End Sub
+
+    Private Function BoxOf(ByVal v As IaValue) As IaDialog
+        Dim d As New IaDialog
+        d.Handle = CLng(v.Member("n").DblValue)
+        d.Kind = v.Member("kind").StrValue
+        d.Title = v.Member("title").StrValue
+        d.Text = v.Member("text").StrValue
+        Set d.Bounds = RectOf(v.Member("bounds"))
+        Dim list As IaValue = v.Member("buttons")
+        Dim i As Long
+        Dim b As IaDialogButton
+        For i = 0 To list.Count - 1
+            Set b = New IaDialogButton
+            b.Caption = list.ItemAt(i).Member("caption").StrValue
+            b.IsDefault = list.ItemAt(i).Member("def").BoolValue
+            b.Enabled = list.ItemAt(i).Member("on").BoolValue
+            Set b.Bounds = RectOf(list.ItemAt(i).Member("bounds"))
+            d.Buttons.Add b
+        Next
+        Return d
+    End Function
+
+    Private Function NoteOf(ByVal v As IaValue) As IaNotification
+        Dim n As New IaNotification
+        n.Handle = CLng(v.Member("n").DblValue)
+        n.Text = v.Member("text").StrValue
+        Set n.Bounds = RectOf(v.Member("bounds"))
+        Dim list As IaValue = v.Member("buttons")
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            n.Buttons.Add list.ItemAt(i).StrValue
+        Next
+        Return n
+    End Function
+
+    ' [x, y, w, h], or null for what is not drawn
+    Private Function RectOf(ByVal v As IaValue) As IaRect
+        If v.Kind <> iaArray Then Return Nothing
+        Dim r As New IaRect
+        r.SetTo v.ItemAt(0).DblValue, v.ItemAt(1).DblValue, v.ItemAt(2).DblValue, v.ItemAt(3).DblValue
+        Return r
+    End Function
+End Class

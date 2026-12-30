@@ -472,13 +472,17 @@ Module PageHook
     ' it waits it says {id, waiting: true} every half second, for the host to end the request then (tblaunchDrop(id)): the
     ' library takes no other action before it has ended. A
     ' close or an open is told by the page's own closed and opening, and by the compiler's file tree; else an act ends with
-    '   {id, dirty: true}      unsaved changes, and no force: nothing was done
+    '   {id, cancelled: true}  Cancel in the save prompt: nothing was done
     '   {id, clear: true}      no project is open (any more)
     '   {id, saved: true}      the project is on disk (for a save with force, which comes before a close, also when nothing was unsaved)
     '   {id, refused: text}    the save was refused: the page's alert, or its box after 20 s. Neither is shown
     '   {id, lost: true}       the compiler went away during the save. The page's timers for it are stopped, whose box would
     '                          come 20 s later over the next compiler
     '   {id, failed: text}     the project could not be loaded: the text of the page's box, which is not shown
+    ' With unsaved changes and no force, a close, an open and a clear show the page's own save prompt first (contract 78), its text
+    ' and its buttons closeProjectSafely's, for the client to answer as any box. The hook makes it, so that its Save is this
+    ' hook's save, which ends whatever happens to it: {id, chosen: true} then comes before the save's own end, and the host asks for
+    ' the same act again once it is saved. A project with no file is saved by the page's Save As.
     ' Safe Mode's own box locks the UI until it is answered, and does not keep an act waiting, as it does not keep the
     ' page's own File > Close. An open waits until the page has shown its start page or opened a project: before that its
     ' own start-up would put the start page over the project.
@@ -707,8 +711,22 @@ Module PageHook
         s = s & "    const w = want;" & vbLf
         s = s & "    want = null;" & vbLf
         s = s & "    if (w.kind === 'save') return w.force && !value.projectIsDirty ? tell({ id, saved: true }) : save(id, w.force);" & vbLf
+        s = s & "    if (context.projectLoaded.value && value.projectIsDirty && !w.force) return prompt(w, id);" & vbLf
+        s = s & "    proceed(w, id);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const saveNamed = (id) => {" & vbLf
+        s = s & "    if (value.projectFilePath) return save(id, true);" & vbLf
+        s = s & "    promiseCefWrapper(hostAppObject.SaveProjectAs(Object.keys(value.fs.tree.rootFolder.entries)[0])).then((p) => { if (p && p.length) value.root.saveProjectAs(p, () => save(id, true)); else tell({ id, cancelled: true }); });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const prompt = (w, id) => {" & vbLf
+        s = s & "    const then = (f) => () => { hideModalDialog(); f(); };" & vbLf
+        s = s & "    showModalDialog(createDOMElement(undefined, 'div', 'simpleMsgBox margin7', activeLanguageData.DialogSaveChangesToProjectCaptionMain), [" & vbLf
+        s = s & "      { caption: '{%DialogCaptionSaveButton}', onclick: then(() => { tell({ id, chosen: true }); saveNamed(id); }), isDefaultAcceptAction: true }," & vbLf
+        s = s & "      { caption: '{%DialogCaptionDiscardChangesButton}', onclick: then(() => proceed(w, id)) }," & vbLf
+        s = s & "      { caption: '{%DialogCaptionCancelButton}', onclick: then(() => tell({ id, cancelled: true })), isDefaultCancelAction: true }]);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const proceed = (w, id) => {" & vbLf
         s = s & "    const open = !!context.projectLoaded.value;" & vbLf
-        s = s & "    if (open && value.projectIsDirty && !w.force) return tell({ id, dirty: true });" & vbLf
         s = s & "    if (w.kind === 'clear' && !open) return tell({ id, clear: true });" & vbLf
         s = s & "    cancelAllModalDialogs();" & vbLf
         s = s & "    if (w.kind === 'close') return closeProjectNow();" & vbLf

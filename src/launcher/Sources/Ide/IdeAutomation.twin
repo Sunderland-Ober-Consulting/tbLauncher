@@ -48,6 +48,27 @@ Module IdeAutomation
     Private Declare PtrSafe Function AutGetProcessTimes Lib "kernel32" Alias "GetProcessTimes" (ByVal hProcess As LongPtr, ByRef lpCreationTime As LongLong, ByRef lpExitTime As LongLong, ByRef lpKernelTime As LongLong, ByRef lpUserTime As LongLong) As Long
     Private Declare PtrSafe Function AutCloseHandle Lib "kernel32" Alias "CloseHandle" (ByVal hObject As LongPtr) As Long
     Private Declare PtrSafe Function AutGetCurrentProcess Lib "kernel32" Alias "GetCurrentProcess" () As LongPtr
+    Private Declare PtrSafe Function AutMsgWait Lib "user32" Alias "MsgWaitForMultipleObjectsEx" (ByVal nCount As Long, ByVal pHandles As LongPtr, ByVal dwMilliseconds As Long, ByVal dwWakeMask As Long, ByVal dwFlags As Long) As Long
+    Private Declare PtrSafe Function AutPeekMessage Lib "user32" Alias "PeekMessageW" (ByVal lpMsg As LongPtr, ByVal hWnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
+    Private Declare PtrSafe Function AutTranslateMessage Lib "user32" Alias "TranslateMessage" (ByVal lpMsg As LongPtr) As Long
+    Private Declare PtrSafe Function AutDispatchMessage Lib "user32" Alias "DispatchMessageW" (ByVal lpMsg As LongPtr) As LongPtr
+    Private Declare PtrSafe Sub AutPostQuit Lib "user32" Alias "PostQuitMessage" (ByVal nExitCode As Long)
+
+    Private Type AutMsg
+        hWnd As LongPtr
+        message As Long
+        wParam As LongPtr
+        lParam As LongPtr
+        time As Long
+        ptX As Long
+        ptY As Long
+        lPrivate As Long
+    End Type
+
+    Private Const WM_QUIT As Long = 18
+    Private Const QS_ALLINPUT As Long = &H4FF
+    Private Const MWMO_INPUTAVAILABLE As Long = 4
+    Private Const NESTED_SLICE_MS As Long = 50   ' the messages dispatched before the client's lines are taken again
 
     Private Type AutWndClass
         cbSize As Long
@@ -161,6 +182,8 @@ Module IdeAutomation
         Set server = New IaServer(backend, host)
         Set backend.Registry.Server = server
         Set backend.Server = server
+        ' a picker waits with the thread's messages dispatched (IdePickers), not with the pipe's own pump
+        Set server.NestedPump = New AutNestedPump
         ' the compiler link (contract 61), before the server starts: hello lists the tap then
         RelayFeed.FeedBegin server
         Dim inUse As Boolean
@@ -216,6 +239,36 @@ Module IdeAutomation
         If backend Is Nothing Or server Is Nothing Or ending Then Return ""
         backend.PageView Line
         Return IIf(backend.TakeHeld(), "hold", "")
+    End Function
+
+    ' A native call of the IDE's, answered by the client (contract 78, IdePickers); Nothing when the run is ending.
+    Public Function AutNative(ByVal Nc As IaNativeCall) As IaValue
+        If server Is Nothing Or ending Then Return Nothing
+        Return server.NativeCall(Nc)
+    End Function
+
+    ' The library's wait in a native call: up to WaitMs for a message of the thread's, those that are there dispatched (the
+    ' relay's, the timers', the WebView2's, and the pipe's own wake), then the client's lines. False once the connection has
+    ' ended, or the program is to end.
+    Public Function AutNested(ByVal WaitMs As Long) As Boolean
+        Dim m As AutMsg
+        AutMsgWait 0, 0, WaitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE
+        Dim t0 As Long = GetTickCount()
+        Do While AutPeekMessage(VarPtr(m), 0, 0, 0, 1) <> 0
+            If m.message = WM_QUIT Then
+                AutPostQuit CLng(m.wParam)
+                Return False
+            End If
+            AutTranslateMessage VarPtr(m)
+            AutDispatchMessage VarPtr(m)
+            If GetTickCount() - t0 >= NESTED_SLICE_MS Then Exit Do
+        Loop
+        If host Is Nothing Or HostState.Exiting Then Return False
+        Dim was As Boolean = pumping
+        pumping = True
+        Dim st As IaPipeState = host.Pump(0)
+        pumping = was
+        Return st = iaPipeConnected
     End Function
 
     ' The command line's project will not be opened (contract 77): the client cancelled it, or it could not be loaded. The
@@ -316,7 +369,13 @@ Module IdeAutomation
     ' The compiler has written the project to disk (RelayEvents.SaveAnswered), a tree's folder included.
     Public Sub AutProjectSaved()
         If Not Live() Then Exit Sub
-        backend.ProjectSaved
+        backend.SaveAnswered
+    End Sub
+
+    ' The timer SaveAnswered set (contract 78).
+    Public Sub AutSavedNow()
+        If Not Live() Then Exit Sub
+        backend.SavedNow
     End Sub
 
     ' No compiler could be started for the page (HostState.NoCompiler): before ready, with a project on the command
@@ -575,6 +634,7 @@ Class IdeWebViewBackend
     Implements IaBuildModel
     Implements IaProjectModel
     Implements IaDebuggerModel
+    Implements IaDialogModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -731,6 +791,10 @@ Class IdeWebViewBackend
         Dim project As IaValue = v.Member("project")
         If Not project Is Nothing Then
             If project.Kind = iaObject Then ProjectReport project, live
+            Exit Sub
+        End If
+        If Not v.Member("boxes") Is Nothing Then
+            BoxesReport v, live
             Exit Sub
         End If
         Dim con As IaValue = v.Member("console")
@@ -897,6 +961,53 @@ Class IdeWebViewBackend
         Next
     End Sub
 
+    ' ---- the dialog model (contract 78; plan/PLAN-commands-boxes.md) --------------------------------
+    ' The page's boxes and notifications, as BoxHook last sent them. The library lists the pickers above them and raises the
+    ' events, by what changed. A press or a close is done in the page, by the box's number: nothing for one gone meanwhile.
+    Private shownBoxes As New PageBoxes
+
+    Private Sub BoxesReport(ByVal v As IaValue, ByVal live As Boolean)
+        Dim boxesChanged As Boolean
+        Dim notesChanged As Boolean
+        shownBoxes.Take v, boxesChanged, notesChanged
+        If Not live Then Exit Sub
+        If boxesChanged Then Server.Changed "dialog.list"
+        If notesChanged Then Server.NotificationsChanged
+    End Sub
+
+    Private Function IaDialogModel_Dialogs() As Collection
+        Return shownBoxes.Boxes
+    End Function
+
+    Private Function IaDialogModel_Notifications() As Collection
+        Return shownBoxes.Notes
+    End Function
+
+    Private Sub AskBox(ByVal fn As String, ByVal handle As Long, ByVal what As String, ByVal caption As String)
+        HostOpts.LogLine "automation: " & fn & " " & CStr(handle) & " " & what & IIf(Len(caption) > 0, " " & caption, "")
+        HostFiles.Later "automation-script", fn & "(" & CStr(handle) & ", '" & what & "', " & Fmt.JsonQuote(caption) & ");"
+    End Sub
+
+    Private Sub IaDialogModel_PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+        AskBox "tblaunchBox", dialogHandle, "press", caption
+    End Sub
+
+    Private Sub IaDialogModel_CloseDialog(ByVal dialogHandle As Long)
+        AskBox "tblaunchBox", dialogHandle, "close", ""
+    End Sub
+
+    ' withheld: a dialog's fields are not given
+    Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+    End Sub
+
+    Private Sub IaDialogModel_PressNotification(ByVal noteHandle As Long, ByVal caption As String)
+        AskBox "tblaunchNote", noteHandle, "press", caption
+    End Sub
+
+    Private Sub IaDialogModel_DismissNotification(ByVal noteHandle As Long)
+        AskBox "tblaunchNote", noteHandle, "close", ""
+    End Sub
+
     ' ---- the project model (plan/PLAN-project-model.md) ---------------------------------------------
     ' The library serves project.get, project.files, project.readFile and project.settings and raises the five project.* events from these. The page's hook
     ' (PageHook.ProjectHookSource) gives the state, the opens and the closes; the relay the file tree (ProjectTree), that it
@@ -940,6 +1051,8 @@ Class IdeWebViewBackend
         Dim ops As IaValue = project.Member("ops")
         If Not ops Is Nothing Then
             If ops.Kind = iaArray Then
+                ' a save answered before a close or an open was the last project's
+                If ops.Count > 0 Then SavedNow
                 Dim i As Long
                 For i = 0 To ops.Count - 1
                     Dim opening As IaValue = ops.ItemAt(i).Member("opening")
@@ -980,7 +1093,7 @@ Class IdeWebViewBackend
         prDirty = dirty
         If Not live Then Exit Sub
         ' the page's Save As: the project is another file from now on
-        If savedAs Then ProjectSaved
+        If savedAs Then ProjectSaved Else SavedNow
         If dirtied Then
             Server.Projects.DirtyChanged dirty
         ElseIf other Then
@@ -1054,12 +1167,27 @@ Class IdeWebViewBackend
     End Sub
 
     ' The project is on disk: the files are the project's own, as project.get names it.
-    Friend Sub ProjectSaved()
+    Private Sub ProjectSaved()
+        prSaved = False
         If Len(prPath) = 0 Then Exit Sub
         Dim files As New Collection
         files.Add ProjectPath()
         HostOpts.LogLine "automation: project.saved " & ProjectPath()
         Server.Projects.Saved files
+    End Sub
+
+    ' The compiler has answered a save. A Save As saves again right after the page took the new path, and that answer can come
+    ' before the page's report of the path (measured 1 ms, contract 78), and would name the old file. So it is told with the
+    ' page's next report, before what the requests are answered, or by a timer, which comes after every report already sent.
+    Private prSaved As Boolean
+
+    Friend Sub SaveAnswered()
+        prSaved = True
+        HostFiles.Later "automation-saved"
+    End Sub
+
+    Friend Sub SavedNow()
+        If prSaved Then ProjectSaved
     End Sub
 
     Private Function IaProjectModel_State() As IaProjectState
@@ -1211,7 +1339,7 @@ Class IdeWebViewBackend
         If act Is Nothing Then Exit Sub
         If CLng(idv.DblValue) <> act.Id Then Exit Sub
         If BoolOf(v, "ready") Or BoolOf(v, "waiting") Then
-            If act.Op.TimedOut Or Server.Ended Then
+            If (act.Op.TimedOut And Not act.Anyway) Or Server.Ended Then
                 HostFiles.Later "automation-script", "tblaunchDrop(" & CStr(act.Id) & ");"
                 ActFail IaWire.ErrRefused, "its time ran out before the IDE could do it"
                 Exit Sub
@@ -1219,17 +1347,20 @@ Class IdeWebViewBackend
             If Not BoolOf(v, "ready") Then Exit Sub
             act.Going = True
             HostFiles.Later "automation-script", "tblaunchGo(" & CStr(act.Id) & ");"
-        ElseIf BoolOf(v, "dirty") Then
-            If act.Kind = "open" Or act.Kind = "clear" Then
-                ActFail IaWire.ErrRefused, "the open project has unsaved changes: close it first, with project.close {discard}"
-            Else
-                ActFail IaWire.ErrRefused, "the project has unsaved changes: give discard, true to drop them or false to save them"
-            End If
+        ElseIf BoolOf(v, "chosen") Then
+            ' Save in the save prompt: once it is saved the act goes on
+            act.Chosen = True
+        ElseIf BoolOf(v, "cancelled") Then
+            ActFail IaWire.ErrRefused, "the save prompt was cancelled: the project is open, with its changes"
         ElseIf BoolOf(v, "clear") Then
             ActFolder
         ElseIf BoolOf(v, "saved") Then
             If IdeTree.TreeFaults() > act.Faults Then
                 ActFail IaWire.ErrRefused, "the project was saved, but its folder was not written back: " & IdeTree.TreeLastFault()
+            ElseIf act.Chosen Then
+                ' the client's own answer, so also when the request's time has run out meanwhile
+                ActBegin act.Kind, act.Path, False, act.Op
+                act.Anyway = True
             ElseIf Not act.ThenClose Then
                 ActDone
             ElseIf act.Op.TimedOut Or Server.Ended Then
@@ -1597,6 +1728,7 @@ Class IdeWebViewBackend
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         a.AddItem IaJson.NewString("console.input")
+        a.AddItem IaJson.NewString("dialog.setField")
         Dim n As Variant
         For Each n In Array("project.setSettings", "project.new", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
                 "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
@@ -2210,6 +2342,8 @@ Class ProjectAct
     Public Path As String           ' of an open; the folder, of a clear
     Public Shown As String          ' the same as the client knows it: a tree's folder, for its packed file
     Public ThenClose As Boolean     ' a save that a close follows
+    Public Chosen As Boolean        ' Save was pressed in the save prompt: the save comes first, and then this act again
+    Public Anyway As Boolean        ' that act: it goes on whatever the request's time says
     Public Going As Boolean         ' the page has been told to go on
     Public Faults As Long           ' IdeTree.TreeFaults when it began
 End Class

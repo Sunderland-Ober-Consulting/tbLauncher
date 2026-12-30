@@ -1,0 +1,104 @@
+' The file pickers under --automation (contract 78; plan/PLAN-commands-boxes.md): each of the page's nine host calls for one
+' goes to the client through the library (IaServer.NativeCall), and the page is given the answer as the system's dialog would
+' have: a path, "" for a cancel, or for several files "<folder>?<name>?<name>...".
+'
+' The page's call is not what waits. While one host call runs, the WebView2 delivers no other of the page's, whatever messages
+' are dispatched (measured, `pickers`, 2026-12-30), and the page needs them to load a compiler. So the call answers at once with a
+' ticket, "tblaunch-pick:<number>", and the page's promiseCefWrapper, through which every one of the nine answers goes, waits for the
+' answer of that number (BoxHook, tblaunchPicked). The wait for the client, 60 s at most (IaNativeCall's own limit), runs from a
+' timer, on the window's thread. The relay, the timers and the page's calls run on that thread too, so the library is given a pump
+' that dispatches the thread's messages meanwhile (AutNestedPump, IdeAutomation.AutNested).
+Module IdePickers
+
+    Private waitingCalls As New Collection    ' IaNativeCall, oldest first, not begun yet
+    Private waitingTickets As New Collection  ' and the ticket and the extension of each: "<number>|<ext>"
+    Private ticket As Long
+
+    ' The page's call for a picker: its ticket. Ext: the extension a Save dialog adds to a name that has none; "" for an Open.
+    Public Function PickPath(ByVal Picker As String, ByVal Title As String, ByVal Filter As String, Optional ByVal InitialFolder As String = "", Optional ByVal Multi As Boolean = False, Optional ByVal Ext As String = "") As String
+        Dim nc As New IaNativeCall
+        nc.Picker = Picker
+        nc.Title = Title
+        nc.Filter = Filter
+        nc.InitialFolder = InitialFolder
+        nc.Multi = Multi
+        ticket += 1
+        waitingCalls.Add nc
+        waitingTickets.Add CStr(ticket) & "|" & Ext
+        HostFiles.After 1, "automation-pick"
+        Return "tblaunch-pick:" & CStr(ticket)
+    End Function
+
+    ' The timer PickPath set: asks the client, waits, and gives the page the answer. Another picker's can come in meanwhile.
+    Public Sub PickNow()
+        If waitingCalls.Count = 0 Then Exit Sub
+        Dim nc As IaNativeCall = waitingCalls(1)
+        Dim parts() As String = Split(waitingTickets(1), "|")
+        waitingCalls.Remove 1
+        waitingTickets.Remove 1
+        Dim path As String = Ask(nc, parts(1))
+        If HostState.Exiting Then Exit Sub
+        HostFiles.Later "automation-script", "tblaunchPicked(" & parts(0) & ", " & Fmt.JsonQuote(path) & ");"
+    End Sub
+
+    Private Function Ask(ByVal nc As IaNativeCall, ByVal Ext As String) As String
+        Dim ans As IaValue = IdeAutomation.AutNative(nc)
+        Dim path As String
+        If ans Is Nothing Then
+            path = ""
+        ElseIf ans.Kind = iaArray Then
+            path = Several(ans)
+        Else
+            path = ans.StrValue
+        End If
+        If Len(path) > 0 And Len(Ext) > 0 And InStr(FileSys.BaseName(path), ".") = 0 Then path = path & "." & Ext
+        HostOpts.LogLine "automation: picker " & nc.Picker & " """ & nc.Title & """: " & IIf(Len(path) > 0, HostOpts.Brief(path, 400), IIf(nc.TimedOut, "cancelled, no answer in time", "cancelled"))
+        Return path
+    End Function
+
+    ' Several paths as the page takes them, one folder and the names in it. Paths of different folders cannot be told to the
+    ' page: a cancel, said in the log.
+    Private Function Several(ByVal list As IaValue) As String
+        If list.Count = 0 Then Return ""
+        If list.Count = 1 Then Return list.ItemAt(0).StrValue
+        Dim out As String
+        Dim folder As String
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            Dim path As String = Replace(list.ItemAt(i).StrValue, "/", "\")
+            Dim cut As Long = InStrRev(path, "\")
+            If i = 0 Then
+                folder = Left$(path, IIf(cut > 0, cut - 1, 0))
+                out = folder
+            ElseIf StrComp(Left$(path, IIf(cut > 0, cut - 1, 0)), folder, vbTextCompare) <> 0 Then
+                HostOpts.LogLine "  (the picker's paths are of different folders, which the IDE does not take: cancelled)"
+                Return ""
+            End If
+            out = out & "?" & Mid$(path, cut + 1)
+        Next
+        Return out
+    End Function
+
+    ' The page's alert, accepted already (HostForm): told to the client as a message box opened and closed, waited for by nobody.
+    Public Sub TellAlert(ByVal Text As String)
+        Dim nc As New IaNativeCall
+        nc.Picker = "messageBox"
+        nc.Title = "twinBASIC IDE"
+        nc.Text = Text
+        nc.Buttons.Add "OK"
+        nc.DefaultButton = "OK"
+        nc.TimeoutMs = 0
+        IdeAutomation.AutNative nc
+    End Sub
+
+End Module
+
+' What the library waits with in a native call (IaServer.NestedPump).
+[COMCreatable(False)]
+Class AutNestedPump
+    Implements IaNestedPump
+
+    Private Function IaNestedPump_PumpNested(ByVal waitMs As Long) As Boolean
+        Return IdeAutomation.AutNested(waitMs)
+    End Function
+End Class

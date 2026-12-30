@@ -155,7 +155,9 @@ Class HostForm
         If WebView.SupportsUserAgentFeatures Then WebView.UserAgent = "twinBASIC"
         ' F5 is the IDE's Run key, not the browser's Reload.
         WebView.AreBrowserAcceleratorKeysEnabled = False
-        If HostOpts.AnswerDialogs Then WebView.AreDefaultScriptDialogsEnabled = False
+        ' nor does the browser show the page's alert where nobody can close it: under --automation too from contract 78 (up to
+        ' 77.0 the page stood still behind it)
+        If HostOpts.AnswerDialogs Or IdeAutomation.AutActive() Then WebView.AreDefaultScriptDialogsEnabled = False
         Set host = New HostApp
         WebView.AddObject "hostAppObject", host, False
         ' --default-settings (contract 37): the recent lists the page reads are the page's own (PageHook)
@@ -173,6 +175,8 @@ Class HostForm
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConditionsHookSource()
         ' --automation (the project model): the project's path, its unsaved changes, its opens and closes (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ProjectHookSource()
+        ' --automation (contract 78): the page's boxes and notifications (BoxHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated BoxHook.BoxHookSource()
         ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
         If IdeAddins.Active() Then
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())
@@ -257,6 +261,8 @@ Class HostForm
     Private Sub WebView_ScriptDialogOpening(ByVal ScriptDialogKind As wv2ScriptDialogKind, Accept As Boolean, ByVal ResultText As String, ByVal URI As String, ByVal Message As String, ByVal DefaultText As String) Handles WebView.ScriptDialogOpening
         Accept = True
         HostOpts.LogLine "page dialog " & CStr(ScriptDialogKind) & " accepted: " & HostOpts.Brief(Message, 400)
+        ' a client is told (contract 78), from the message loop: not inside an event of the WebView2's
+        If IdeAutomation.AutActive() Then HostFiles.Later "automation-alert", Message
     End Sub
 
     Private Sub WebView_DevToolsProtocolResponse(ByVal CustomEventId As Variant, ByVal JsonResponse As String) Handles WebView.DevToolsProtocolResponse
@@ -407,6 +413,8 @@ Class HostForm
             Case "automation-tree": IdeAutomation.AutTreeRead
             Case "automation-view": IdeAutomation.AutPageView CStr(Arg)
             Case "automation-script": If ready Then WebView.ExecuteScript CStr(Arg)
+            Case "automation-saved": IdeAutomation.AutSavedNow
+            Case "automation-alert": IdePickers.TellAlert CStr(Arg)
             Case "automation-failed": IdeAutomation.AutFailed CStr(Arg)
             Case "title"
                 ' not Me.Caption: setting it on a maximized form makes the maximized size the one Restore goes back to
@@ -465,6 +473,7 @@ Class HostForm
                 End If
             Case "control-lost": IdeControl.CtrLost
             Case "automation-end": IdeAutomation.AutEndNow
+            Case "automation-pick": IdePickers.PickNow
             Case "relay-split": Relay.RelaySplitTick
             Case "relay-fold": Relay.RelayFoldTick
             Case "panel-shot-timeout": WebPanel.ShotTimedOut

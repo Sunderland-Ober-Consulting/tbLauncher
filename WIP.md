@@ -300,7 +300,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-30, after 77.0).** Nothing is half built. In this order:
+**Where to resume (2026-12-30, after 77.0).** Contract 78 is half built (item 4). In this order:
 1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 77.0 is released (2026-12-30, run
    `52813474174`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
@@ -308,12 +308,16 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 3. **The tbIDEAutomation pin is at 0.42.3** (`08fc86c`, the owner, 2026-12-30; NOTES.md, "tbIDEAutomation pinned at 0.42.3"), checked and
    not installed: the installed 77.0 has 0.42.1 compiled in, and only the library's version number differs, so it can wait for the
    next contract's install, which has it.
-4. **What comes after contract 77 is the owner's to order.** The library's session proposes the user interface, in three slices
-   ([plan/BRIEF-ui.md](plan/BRIEF-ui.md), 2026-12-30), with three decisions the owner has not taken; "Waiting on the owner", below, has
-   the other candidates.
+4. **Contract 78, commands, dialog boxes and file pickers** ([plan/PLAN-commands-boxes.md](plan/PLAN-commands-boxes.md), its five decisions taken by
+   the owner as recommended on 2026-12-30). **The boxes, the notifications, the pickers and the save prompt are built, checked and committed** (the plan's "Built
+   so far"). Then:
+   - **the commands** (the plan's step 5), once the tag `0.43.0` is on tbIDEAutomation's origin (`git ls-remote origin refs/tags/0.43.0` in the
+     submodule): the pin moved at the owner's word (topics/Building.md), and `IaCommandTable` implemented over the page's command table;
+   - **the contract's text, the version and every job** (the plan's "Left for step 6"). **Until then the sources call themselves 77.0 and do more**, so they are not to be installed.
+   It is the first part of what the library's session proposes ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)); the order of the rest is the owner's, and "Waiting on
+   the owner", below, has the other candidates.
 
-**Nothing is waited for from others.** tbIDEAutomation's session was told that 77.0 is installed (2026-12-30), and has compared `tbrun
---tests` over 76.0 with its CDP run: they agree (its `topics/port.md`). **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
+**Waiting on others:** the library's 0.43.0, whose command model was made for contract 78 (item 4). **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
 name a lock file that Drover holds (spec/job-file.md section 6). Nothing here needs it; moving the pin is the owner's word.
 
 **Seen now and then, no fault of tblaunch's found:**

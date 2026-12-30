@@ -1,0 +1,111 @@
+' The page hook of the dialog domain, under --automation (contract 78; plan/PLAN-commands-boxes.md, "Measured"): in main.htm, the
+' page's own boxes and notifications, sent to the host (HostApp.AutomationView) once the page's turn is over (a microtask) when
+' one opens, closes or changes: {boxes: [{n, kind, title, text, buttons: [{caption, def, on, bounds}], bounds}, ...], notes: [{n,
+' text, buttons, bounds}, ...]}, the boxes bottom to top, the notifications oldest first. bounds is [x, y, w, h] or null.
+'
+' Every box is one of the page's modalDialogs, put there by showModalDialog and taken by hideModalDialog or
+' cancelAllModalDialogs. A box shown again is a new element, so n, its number, stands for the element. Its kind is by the
+' class of its body: the start page, a progress box, a message box, else a dialog. Only the topmost box takes a press, as for
+' a person: the buttons of one beneath are not on, since the page closes whichever box is topmost.
+' The page has three places for notifications and moves their content down as a new one comes, so a notification is known by the
+' time it was shown and its text. They stay until they are closed.
+'
+' The host asks with tblaunchBox(n, 'press', caption) and tblaunchBox(n, 'close'), the close box or, without one, what Escape
+' does; and with tblaunchNote(n, 'press', caption) and tblaunchNote(n, 'close'). Neither does anything for a number that is no
+' longer up. It answers a picker's ticket by tblaunchPicked(n, path), for which the page's promiseCefWrapper waits here
+' (IdePickers). A change inside a box (a progress log, a filter) is sent 100 ms later at the soonest.
+Module BoxHook
+
+    Public Function BoxHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const numbers = new WeakMap();" & vbLf
+        s = s & "  let noted = new Map();" & vbLf
+        s = s & "  let serial = 0;" & vbLf
+        s = s & "  let last = '';" & vbLf
+        s = s & "  let due = false;" & vbLf
+        s = s & "  let slow = 0;" & vbLf
+        s = s & "  const rect = (e) => { const r = e.getBoundingClientRect(); return r.width && r.height ? [r.x, r.y, r.width, r.height] : null; };" & vbLf
+        s = s & "  const kid = (d, c) => [...d.children].find((e) => e.classList.contains(c)) || null;" & vbLf
+        s = s & "  const kindOf = (d) => kid(d, 'pleaseWaitDialog') ? 'progress' : kid(d, 'fp2-dialog') || kid(d, 'simpleMsgBoxNoImageNoPadding') ? 'startPage' : kid(d, 'simpleMsgBox') ? 'messageBox' : 'dialog';" & vbLf
+        s = s & "  const buttonsOf = (d) => { const f = kid(d, 'msgBoxButtons'); return f ? [...f.querySelectorAll('.msgBoxButton')] : []; };" & vbLf
+        s = s & "  const inside = new MutationObserver(() => soon());" & vbLf
+        s = s & "  const numberOf = (d) => {" & vbLf
+        s = s & "    if (!numbers.has(d)) { numbers.set(d, ++serial); inside.observe(d, { childList: true, characterData: true, subtree: true }); }" & vbLf
+        s = s & "    return numbers.get(d);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const boxes = () => modalDialogs.map((d, i) => {" & vbLf
+        s = s & "    const bar = kid(d, 'modalTitleBar');" & vbLf
+        s = s & "    const body = [...d.children].filter((e) => e !== bar && !e.classList.contains('msgBoxButtons'));" & vbLf
+        s = s & "    return { n: numberOf(d), kind: kindOf(d), title: bar ? bar.innerText.trim() : '', text: body.map((e) => e.innerText || '').join('\n').trim()," & vbLf
+        s = s & "      buttons: buttonsOf(d).map((b) => ({ caption: b.innerText, def: b.classList.contains('buttonFocused'), on: i === modalDialogs.length - 1, bounds: rect(b) })), bounds: rect(d) };" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const places = () => [[msgBox3, msgBox3text, closeMsgBox3], [msgBox2, msgBox2text, closeMsgBox2], [msgBox1, msgBox1text, closeMsgBox1]];" & vbLf
+        s = s & "  const noteButtons = (t) => [...t.querySelectorAll('.inlineMsgBoxButtons > div')];" & vbLf
+        s = s & "  const notes = () => {" & vbLf
+        s = s & "    const now = new Map();" & vbLf
+        s = s & "    const out = [];" & vbLf
+        s = s & "    for (const [box, t, close] of places()) {" & vbLf
+        s = s & "      if (!box || !t || getComputedStyle(box).display === 'none') continue;" & vbLf
+        s = s & "      const buttons = noteButtons(t);" & vbLf
+        s = s & "      const text = (buttons.length ? t.firstElementChild.innerText : t.innerText).trim();" & vbLf
+        s = s & "      let key = t.timeShown + '|' + text;" & vbLf
+        s = s & "      while (now.has(key)) key += '|';" & vbLf
+        s = s & "      const n = noted.get(key) || ++serial;" & vbLf
+        s = s & "      now.set(key, n);" & vbLf
+        s = s & "      out.push({ n, text, buttons, close, bounds: rect(t) });" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    noted = now;" & vbLf
+        s = s & "    return out;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const send = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    const host = window.hostAppObject;" & vbLf
+        s = s & "    if (!host) { soon(); return; }" & vbLf
+        s = s & "    let text;" & vbLf
+        s = s & "    try { text = JSON.stringify({ boxes: boxes(), notes: notes().map(({ n, text, buttons, bounds }) => ({ n, text, buttons: buttons.map((b) => b.innerText), bounds })) }); } catch (e) { return; }" & vbLf
+        s = s & "    if (text === last) return;" & vbLf
+        s = s & "    last = text;" & vbLf
+        s = s & "    try { host.AutomationView(text); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
+        s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
+        s = s & "  window.tblaunchBox = (n, what, caption) => {" & vbLf
+        s = s & "    const d = modalDialogs[modalDialogs.length - 1];" & vbLf
+        s = s & "    if (!d || numbers.get(d) !== n) return;" & vbLf
+        s = s & "    if (what === 'press') { const b = buttonsOf(d).find((e) => e.innerText === caption); if (b) b.click(); return; }" & vbLf
+        s = s & "    const bar = kid(d, 'modalTitleBar');" & vbLf
+        s = s & "    const x = bar && bar.querySelector('.modalTitleBarCloseBtn');" & vbLf
+        s = s & "    const e = d.escapeButton;" & vbLf
+        s = s & "    if (x && x.onmouseup) x.onmouseup();" & vbLf
+        s = s & "    else if (e && e.onclick) e.onclick();" & vbLf
+        s = s & "    else if (e && e.domObject && e.domObject.click) e.domObject.click();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  window.tblaunchNote = (n, what, caption) => {" & vbLf
+        s = s & "    const o = notes().find((e) => e.n === n);" & vbLf
+        s = s & "    if (!o) return;" & vbLf
+        s = s & "    const b = what === 'press' ? o.buttons.find((e) => e.innerText === caption) : o.close;" & vbLf
+        s = s & "    if (b) b.click();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const picks = new Map();" & vbLf
+        s = s & "  const pick = (n) => { if (!picks.has(n)) { const o = {}; o.path = new Promise((ok) => { o.ok = ok; }); picks.set(n, o); } return picks.get(n); };" & vbLf
+        s = s & "  window.tblaunchPicked = (n, path) => pick(n).ok(path);" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    const cef = window.promiseCefWrapper;" & vbLf
+        s = s & "    if (typeof cef === 'function') window.promiseCefWrapper = (v) => { const p = cef(v); return p && p.then ? p.then((r) => { const m = typeof r === 'string' && /^tblaunch-pick:(\d+)$/.exec(r); return m ? pick(+m[1]).path : r; }) : p; };" & vbLf
+        s = s & "    for (const name of ['showModalDialog', 'hideModalDialog', 'cancelAllModalDialogs', 'msgBox']) {" & vbLf
+        s = s & "      const f = window[name];" & vbLf
+        s = s & "      if (typeof f === 'function') window[name] = function () { try { return f.apply(this, arguments); } finally { later(); } };" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    const moved = new MutationObserver(() => soon());" & vbLf
+        s = s & "    for (const k of [1, 2, 3]) {" & vbLf
+        s = s & "      const e = document.getElementById('msgBoxInner' + k);" & vbLf
+        s = s & "      if (e) moved.observe(e, { attributes: true, attributeFilter: ['style'], childList: true, characterData: true, subtree: true });" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

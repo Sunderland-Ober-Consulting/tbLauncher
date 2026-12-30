@@ -400,8 +400,9 @@ Class HostApp
         On Error GoTo Failed
         Note "OpenProject", a, b, c, d, e
         Dim chosen As String = FileDrop.Take()
-        If Len(chosen) = 0 Then chosen = HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT)
-        If Len(chosen) > 0 Then HostState.NextProject chosen
+        If Len(chosen) = 0 Then chosen = HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_PROJECT, , "openProject")
+        ' under --automation it is a ticket (IdePickers), and the page's hook names the project as it loads it
+        If Len(chosen) > 0 And Not IdeAutomation.AutActive() Then HostState.NextProject chosen
         Return Answer(chosen)
     Failed:
         Return Oops("OpenProject", "")
@@ -410,7 +411,7 @@ Class HostApp
     Public Function OpenProjectVBP(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenProjectVBP", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_VBP))
+        Return Answer(HostDialogs.OpenFile("Open Project...", HostDialogs.FILTER_VBP, , "openProjectVBP"))
     Failed:
         Return Oops("OpenProjectVBP", "")
     End Function
@@ -426,7 +427,7 @@ Class HostApp
     Public Function ChooseFolder(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "ChooseFolder", a, b, c, d, e
-        Return Answer(HostDialogs.ChooseFolder(Text(a)))
+        Return Answer(HostDialogs.ChooseFolder(Text(a), Text(b)))
     Failed:
         Return Oops("ChooseFolder", "")
     End Function
@@ -434,7 +435,7 @@ Class HostApp
     Public Function OpenFiles(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenFiles", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile(IIf(Len(Text(a)) > 0, Text(a), "Import File(s)..."), IIf(Len(Text(b)) > 0, Text(b), "All Files (*.*)|*.*"), True))
+        Return Answer(HostDialogs.OpenFile(IIf(Len(Text(a)) > 0, Text(a), "Import File(s)..."), IIf(Len(Text(b)) > 0, Text(b), "All Files (*.*)|*.*"), True, "openFiles"))
     Failed:
         Return Oops("OpenFiles", "")
     End Function
@@ -442,7 +443,7 @@ Class HostApp
     Public Function OpenImage(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenImage", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile("Load Picture...", HostDialogs.FILTER_IMAGE))
+        Return Answer(HostDialogs.OpenFile("Load Picture...", HostDialogs.FILTER_IMAGE, , "openImage"))
     Failed:
         Return Oops("OpenImage", "")
     End Function
@@ -450,7 +451,7 @@ Class HostApp
     Public Function OpenIconCursor(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenIconCursor", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile("Load Icon...", HostDialogs.FILTER_ICON))
+        Return Answer(HostDialogs.OpenFile("Load Icon...", HostDialogs.FILTER_ICON, , "openIconCursor"))
     Failed:
         Return Oops("OpenIconCursor", "")
     End Function
@@ -458,7 +459,7 @@ Class HostApp
     Public Function OpenTypeLibrary(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenTypeLibrary", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile("Select COM Type Library File...", HostDialogs.FILTER_TYPELIB))
+        Return Answer(HostDialogs.OpenFile("Select COM Type Library File...", HostDialogs.FILTER_TYPELIB, , "openTypeLibrary"))
     Failed:
         Return Oops("OpenTypeLibrary", "")
     End Function
@@ -466,7 +467,7 @@ Class HostApp
     Public Function OpenPackage(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "OpenPackage", a, b, c, d, e
-        Return Answer(HostDialogs.OpenFile("Select TWINPACK Package File...", HostDialogs.FILTER_PACKAGE))
+        Return Answer(HostDialogs.OpenFile("Select TWINPACK Package File...", HostDialogs.FILTER_PACKAGE, , "openPackage"))
     Failed:
         Return Oops("OpenPackage", "")
     End Function
@@ -627,7 +628,8 @@ Class HostApp
         Note "AutomationView", a, b, c, d, e
         If IdeAutomation.AutActive() Then
             Dim line As String = Text(a)
-            If Left$(line, 8) = "{""held"":" Or Left$(line, 11) = "{""project"":" Or Left$(line, 8) = "{""next"":" Then
+            ' {boxes: ...} (BoxHook, contract 78) too: it keeps the page's boxes, and its events only write lines
+            If Left$(line, 8) = "{""held"":" Or Left$(line, 11) = "{""project"":" Or Left$(line, 8) = "{""next"":" Or Left$(line, 9) = "{""boxes"":" Then
                 ' an open's line is answered: "hold", or nothing for one that goes on (contract 77)
                 Return IdeAutomation.AutPageView(line)
             Else
