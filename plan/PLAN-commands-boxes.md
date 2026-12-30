@@ -4,7 +4,7 @@ Written 2026-12-30, after 77.0, on the owner's word ("Plan it"): the first part 
 ([BRIEF-ui.md](BRIEF-ui.md), slice 1 without its three settings). Written against tbIDEAutomation 0.42.3 (SPEC.md 5.4, 5.5 and 7,
 `IaMenu.twin`, `IaDialog.twin`, `IaServer.NativeCall`) and the page of BETA 1067, whose functions named here are the same in 1064.
 The owner took the five decisions as recommended (2026-12-30). **Steps 1 to 4 are built, checked and committed ("Built so far"); step 5, the commands,
-is built and checked ("Step 5, built"); step 6 is written, the sources are 78.0, and its jobs are still to run ("Left for step 6"). Not installed.**
+is built and checked ("Step 5, built"); step 6 is written and its jobs have run ("Step 6, done"). Installed as 78.0.**
 
 ## What a client gets
 
@@ -137,13 +137,14 @@ the suite's own cases of the domain need the editor and the menus.
 **Not checked:** the Save As that the save prompt brings up for a project with no file; an answer that is a project folder for the `openProject` picker, which the page cannot open; a box while the page restarts a compiler;
 `ide-tree`, `ide-handle` and `landing` on these sources; a person's pickers, which are the same code as before without `--automation`.
 
-### Left for step 6
+### Step 6, done (2026-12-30)
 
-Written (2026-12-30): CONTRACT.md, CHANGELOG.md, NOTES.md's "Contract 78", the version 78.0, and the service declarations of every job file in their new form (topics/Lanes.md). On the 78.0 sources so far, only quick jobs, at the owner's word:
-`relay-hold` 3 of 3, its build of both arches included (`20261230-213746-118956-529b`), and `offline` 8 of 8 without the two units known to fail (`20261230-213720-57992-30a9`).
+CONTRACT.md, CHANGELOG.md, NOTES.md's "Contract 78", the version 78.0 (`4dfb3a2`), and the service declarations of every job file in their new form (`1017cd0`; topics/Lanes.md). **Every job on `1017cd0`**, on BETA 1067:
+- `automation` 72 of 72 (`20261230-224151-98920-9425`) and its two load units (`20261230-225337-99372-8456`); conformance 146 tests, 75 passed, 71 skipped, none failed;
+- `ide-tree` 26 of 26 (`20261230-223232-3232-41ba`), `ide-handle` 3 of 3 (`20261230-223207-8636-a811`), `release-check` 4 of 4 (`20261230-223143-65492-43bf`); `relay-hold` 3 of 3 before the commit (`20261230-213746-118956-529b`);
+- `landing` 30 of 31 (`20261230-223318-174604-7536`): `3-run`, 253 findings, all in VBCCR18 and VBFLXGRD18, line for line those of 77.0's run (1067's own error); it passes on 1064 (`20261230-223742-200928-24d5`).
 
-**Left, when long jobs may run again:** `automation` with its two load units, `ide-tree`, `ide-handle`, `landing` with its 1064 control, and `release-check` on the commit. `automation` passed on these sources but for the version's
-number and the texts ("Step 5, built"); the other four have not run since the boxes were begun. No job has started the shared services by their new declarations yet, the LLVM cache's above all.
+`landing` started the LLVM cache by its new declaration.
 
 ### Step 5, the commands: what the library gives
 

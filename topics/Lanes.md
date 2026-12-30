@@ -48,7 +48,7 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 - **A shared service is declared with `"cwd": "/"`** and `"{root}/../modules/PicoLanes/services/<name>/hold.py"`, both together, in every job file and in
   `tools/run-expect-job.mjs`, which writes one (2026-12-30; before, `"cwd": ".."` and the relative path). With `".."` the service works in the checkout whose
   job started it and can run on for hours for other projects' jobs, and Windows then deletes no such checkout: it matters for one that is removed later, as a
-  worktree is. The versions are the same, so both forms share one service. The PicoLanes session tried `tbbroker` so, outside Warden; `llvm-cache` had not been started so when these were changed.
+  worktree is. The versions are the same, so both forms share one service. `landing` has started `llvm-cache` so under Warden (`20261230-223318-174604-7536`).
 
 ## The pin
 

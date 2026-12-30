@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 77.0, contract 77**, installed in `out/launcher/` from `da9fb6d` (2026-12-30; tagged `77.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261230-184550-71884-9033`, compiled with BETA 1067), with tbIDEAutomation 0.42.1 (`ab0fe3a`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 78.0, contract 78**, installed in `out/launcher/` from `1017cd0` (2026-12-30; tagged `78.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261230-233947-107540-d14d`, compiled with BETA 1067), with tbIDEAutomation 0.43.0 (`4c34408`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 after 77.0).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -187,6 +187,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   every unit of `automation` (`20261230-160636-71228-db7d`, `20261230-162031-200896-a202`), conformance 146 tests, 75 passed, 71 skipped,
   none failed; `ide-tree` 26 of 26, `relay-hold` 3 of 3, `landing` 30 of 31 (`3-run`, 1067's own error), `release-check` 4 of 4
   (`20261230-184319-65924-59b7`). Not checked: an open from File > Open or by a drop, a sample or template opened during a hold.
+- **Contract 78 is the IDE's boxes, file pickers and commands, installed as 78.0** (plan/PLAN-commands-boxes.md, its five decisions taken by the
+  owner as recommended on 2026-12-30; CONTRACT.md 2.8, "The dialog domain", "The commands" and "The save prompt"; NOTES.md, "Contract 78"; `BoxHook.twin`,
+  `CommandHook.twin`, `PageBoxes.twin`, `IdePickers.twin`): `dialog.*` but `setField`, `notification.*`, `command.*`. A file picker waits 60 s for the client, and
+  `project.close` and `project.open` over unsaved changes show the save prompt. On BETA 1067 every job passed but for 1067's own error in `landing` (30 of 31): the plan's
+  "Step 6, done"; conformance 146 tests, 75 passed, 71 skipped, none failed. Not checked: a page that cannot answer for its commands, a command that needs a person's gesture, the Save As
+  that the save prompt brings up for a project with no file.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -300,16 +306,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-30, after 77.0).** Contract 78 is 78.0 in the sources, its long jobs not run (item 4). In this order:
-1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 77.0 is released (2026-12-30, run
-   `52813474174`), its `.twinproj` the install's bytes.
+**Where to resume (2026-12-30, after 78.0).** In this order:
+1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 78.0 is released (2026-12-30, run
+   `52855004482`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **The tbIDEAutomation pin is at 0.43.0** (`4c34408`, the owner, 2026-12-30), which contract 78's commands need; the installed 77.0 has 0.42.1 compiled in.
-4. **Contract 78, commands, dialog boxes and file pickers** ([plan/PLAN-commands-boxes.md](plan/PLAN-commands-boxes.md), its five decisions taken by
-   the owner as recommended on 2026-12-30). **It is built and written, and the sources are 78.0, not installed.** Left are the long jobs on them (the plan's "Left for step 6"), which the owner
-   put off on 2026-12-30 ("refrain from running long jobs (~10s) under Drover for now"): ask before running one. Then the install, at the owner's word.
-   It is the first part of what the library's session proposes ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)); the order of the rest is the owner's, and "Waiting on
+3. **What comes after contract 78**, the owner's to pick. Contract 78 was the first part of what the library's session proposes
+   ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)); the order of the rest is the owner's, and "Waiting on
    the owner", below, has the other candidates.
 
 **For the parts after contract 78** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30; contract 78 does not need it, and moving the pin is the owner's word). Its SPEC.md 4, 5.4 and 5.8 and
