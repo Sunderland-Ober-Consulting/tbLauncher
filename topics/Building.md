@@ -89,5 +89,6 @@
   could not fetch it), committed; then `jobs/release-check.job.json`, which builds (both arches compile), checks the
   lock (the docs checkout's included files on disk hold the lock commit's content, whatever HEAD it is at), repacks
   from local blobs (`repack`) and rehearses the workflow from a shallow copy of the commit with the submodule and the
-  docs files from GitHub (`ci`), each equal to the build's `tblaunch.twinproj` byte for byte. Then the tag, pushed on
+  docs files from GitHub (`ci`), each equal to the build's `tblaunch.twinproj` byte for byte. **From then until the install, nothing in `src/launcher/` changes**, NOTES.md and CONTRACT.md
+  included, since they are packed: what was checked is then what is installed and tagged. The jobs' results go in the plan and WIP.md. Then the tag, pushed on
   its own, after main.

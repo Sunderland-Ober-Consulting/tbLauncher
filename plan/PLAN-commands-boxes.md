@@ -135,7 +135,7 @@ cancelled for it up to now, by decision 1 no longer; it cancels the picker itsel
 the suite's own cases of the domain need the editor and the menus.
 
 **Not checked:** the Save As that the save prompt brings up for a project with no file; an answer that is a project folder for the `openProject` picker, which the page cannot open; a box while the page restarts a compiler;
-`ide-tree`, `ide-handle` and `landing` on these sources; a person's pickers, which are the same code as before without `--automation`.
+a person's pickers, which are the same code as before without `--automation`.
 
 ### Step 6, done (2026-12-30)
 
@@ -148,8 +148,7 @@ CONTRACT.md, CHANGELOG.md, NOTES.md's "Contract 78", the version 78.0 (`4dfb3a2`
 
 ### Step 5, the commands: what the library gives
 
-tbIDEAutomation **0.43.0** has the command model decision 2 asked for (its session's message, 2026-12-30; protocol still 1.4; not committed, tagged or pushed then, and
-not run in tblaunch). **The pin moves once the tag `0.43.0` is on its origin** (topics/Building.md has the steps): the owner gave the word on 2026-12-30, and the tag was not there yet. `IaCommandTable`
+tbIDEAutomation **0.43.0** has the command model decision 2 asked for (protocol still 1.4). `IaCommandTable`
 (`IaMenu.twin`), each Sub finishing its `IaOperation` within the call or later:
 
 | member | what it answers |

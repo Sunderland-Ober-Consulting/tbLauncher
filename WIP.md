@@ -311,18 +311,26 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `52855004482`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **What comes after contract 78**, the owner's to pick. Contract 78 was the first part of what the library's session proposes
-   ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)); the order of the rest is the owner's, and "Waiting on
-   the owner", below, has the other candidates.
+3. **What comes after contract 78, the owner's to pick**; nothing is begun. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+   - the private clipboard, the network and the shell (the rest of its slice 1);
+   - the debugger's first piece (`debugger.get`, the stops, the breakpoints), which with contract 78's commands is enough to run to a breakpoint, step and stop;
+   - elements and input, the large one, and what the documentation's tests need most;
+   - menus, which would give the commands their captions.
+
+   "Waiting on the owner", below, has the smaller candidates. Each goes as contract 78 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
+   install and the release, each at the owner's word. Elements, input and the editor are to be written against tbIDEAutomation 0.44.0 or later, so the pin moves first (next paragraph).
 
 **For the parts after contract 78** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30; contract 78 does not need it, and moving the pin is the owner's word). Its SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
 - an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
+- **0.45.0 is the newest** (`d1e1dbb`, on its origin, 2026-12-30): its library code is 0.44.0's but for the version. SPEC.md 5.12 says what `debugger.get`'s `errorPanel` holds: `header` the heading with the
+  error's number, "Run-time error 9 (00000009)", and `text` the description alone, without the panel's `DESCRIPTION:`. A new case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
+- for the debugger's first piece: the library's `topics/port.md`, "What the four debugger tests wait for". The first, `ide:assert`, needs `debugger.get`, `debugger.errorPanel.press` and `wait.idle` for `editor` beyond what 78.0 serves;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
-**Waiting on others:** nothing. PicoLanes 0.34.1 (tag `spec-0.34.1`, not on GitHub yet by its session's message of 2026-12-30) makes an idle Drover use no processor time,
+**Waiting on others:** nothing. PicoLanes 0.34.1 (tag `spec-0.34.1`, on GitHub since 2026-12-30; our pin is `spec-0.33.1`) makes an idle Drover use no processor time,
 with a Warden of 0.34.1 too; moving the pin is the owner's word. **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
 name a lock file that Drover holds (spec/job-file.md section 6). Nothing here needs it; moving the pin is the owner's word.
 
@@ -335,7 +343,7 @@ name a lock file that Drover holds (spec/job-file.md section 6). Nothing here ne
 
 **Two units of `jobs/offline.job.json` fail, neither for a change here** (`20261230-003603-197504-fff1`): `rebaseline` reads commit
 `1f84335`, which this repository does not have, and `tb-std-source` expects a message of `captureScreenshot`'s that the
-documentation repository has since reworded.
+documentation repository has since reworded. The other eight pass (`--exclude rebaseline --exclude tb-std-source`).
 
 **Decided by the owner (2026-12-30), for later:**
 - **A tblaunch core without the IDE mode**, so without tbIDEAutomation compiled in, **waits until `impexp` has moved here and the
@@ -362,7 +370,7 @@ documentation repository has since reworded.
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    now waits on `input.key` alone: the console model serves its `console.wait`. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
@@ -382,7 +390,7 @@ documentation repository has since reworded.
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"), and the console model but its input (70.0;
      Status, "Contract 70"), the build model (72.0; Status, "Contract 72"), the project model's reading half, its open, close
-     and save, and the hold of opens (73.0, 74.0, 77.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0). Then the rest of the project
+     and save, and the hold of opens (73.0, 74.0, 77.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0), and the dialog domain but its fields, with the commands (78.0). Then the rest of the project
      model and of the debugger's, the editor's and capture's;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the

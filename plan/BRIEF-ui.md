@@ -1,8 +1,9 @@
 # The user interface over the protocol: a brief from the library's session
 
 Received 2026-12-30 from tbIDEAutomation's session, sent as drafted on the owner's word. **A proposal, and no go-ahead** for a contract, a pin
-or an install. Of slice 1 the owner has since had commands, boxes and pickers planned, as contract 78
-([PLAN-commands-boxes.md](PLAN-commands-boxes.md)); its three settings and all the rest are undecided. Kept here in short; what it says of the documentation's tools and of the
+or an install. Of slice 1 the commands, the boxes and the pickers are done, as contract 78
+(78.0; [PLAN-commands-boxes.md](PLAN-commands-boxes.md)); its three settings and all the rest are undecided. Where it differs from tbIDEAutomation 0.44.0, that goes first
+(WIP.md, "For the parts after contract 78"): a button is found by its command's id, not as `toolbar.build`. Kept here in short; what it says of the documentation's tools and of the
 library is that session's, not checked here. Section numbers are SPEC.md's (tbIDEAutomation 0.42.3).
 
 ## Why this one
