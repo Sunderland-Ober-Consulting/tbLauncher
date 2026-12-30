@@ -411,7 +411,8 @@ Module Codec
                 "31=LoadAddins|raw;32=AddinsStateList|none;33=NotifyChangedActiveEditor|ij_a_b;34=NotifyChangedTheme|raw;" & _
                 "35=InitializeTBA|raw;36=AllowFocusOnIDE|none;37=LiveUpdateLanguage|raw;38=LoadProjectForImport|raw;" & _
                 "39=ReadFileDirect|raw;40=StartCompiler|raw;41=InMemoryFileSystemBase64|none;42=CreateProcessAndWait|raw;" & _
-                "43=CreateFusionExe|none;44=TerminateLlvmCacheServer|none;45=QueueJob2|seq_i_k_c_a_b;46=QueueJob3|seq_ijk_a_b_c", rootNames, rootShapes
+                "43=CreateFusionExe|none;44=TerminateLlvmCacheServer|none;45=QueueJob2|seq_i_k_c_a_b;46=QueueJob3|seq_ijk_a_b_c;" & _
+                "48=GetIDEHandle|none", rootNames, rootShapes
         LoadOps "0=DownloadFolderStructure|none;1=ReadFileContent|raw;2=WriteFileContent|ij_a_b;3=CreateFileWithContent|ij_a_b;" & _
                 "4=CreateFolder|raw;5=Delete|raw;6=MoveItem|a_b;7=VerifyFileContent|ij_a_b;8=SaveProject|none", fsNames, fsShapes
         LoadPushes "255=GetPackageFileData;254=SaveInMemoryProject;253=ProjectIsDirtyState;252=SettingsFileChanged;251=IPC;" & _

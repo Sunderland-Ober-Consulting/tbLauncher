@@ -3,7 +3,7 @@
   "job": "ide-tree",
   "version": "0.12",
   "params": {
-    "beta": "1064",
+    "beta": "1067",
     "out": "out/ide-tree"
   },
   "env": {

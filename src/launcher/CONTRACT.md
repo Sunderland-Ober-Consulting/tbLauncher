@@ -31,7 +31,7 @@ the compiler does. The gate has no switch:
 | before any process starts (`Proc.Launch`, via `DllVersion.Gate`) | the ASCII constant `{"compilerVersion":"0.15.NNNN"` in `<install>\bin\twinBASIC_win64.dll` (for a `twinBASIC_win64*` stub) or `twinBASIC_win32.dll` (all others) | a version below 1010, or none read, is refused: exit 2, no process started |
 | after the compile (`CompilerVersion.Refusal`, same rule) | the version in the name of the compiler's thread, from the reply to the debugger channel's `threads` request (`COMPILER [Win32] v0.15.1010`) | a clean compile or one with errors becomes exit 2; a crash or harness failure keeps its code and the refusal becomes a note |
 
-A beta not in the checked list (995, 997, 1005, 1007, 1010, 1042, 1052, 1055, 1063, 1064; `CompilerVersion.CHECKED_BETAS`) is
+A beta not in the checked list (995, 997, 1005, 1007, 1010, 1042, 1052, 1055, 1063, 1064, 1067; `CompilerVersion.CHECKED_BETAS`) is
 used, with a note: "which this tblaunch was not checked against". Notes never change an exit code.
 
 **Where it finds an install** (`Install.ResolveIde`, first that applies):
@@ -580,6 +580,9 @@ shows it.
   when the open project has unsaved changes. Of several files the first project opens. Any other file is ignored; the log names each.
   The page does not see a drag of files, so the code editor does not put the file's name into the code; a drag inside the
   page is not touched. The WEBPAGE panel's site is not part of this. Source: `Sources/Ide/FileDrop.twin`.
+- **The IDE's window is enabled for each new compiler** (version 75). From BETA 1067 the page sends the host
+  `ReadFileDataBase64("EnableWindow:<handle>")` once a compiler has loaded the project, and `ide` enables its own main window,
+  as the shipped host does. A handle of any other window is left alone. Checked by `jobs/ide-handle.job.json`.
 - **Message boxes** (version 44), titled `twinBASIC IDE`, for a person: none with `--script`, `--answer-dialogs` or
   `--buildAndExit32/64`. Source: `Sources/Ide/HostBox.twin`.
   - A file of the install is missing: `ERROR: failed to load the twinBASIC EXE:` (or `DLL:`), the file's path in the
@@ -1743,7 +1746,18 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 74.
+A build that reports none is version 1. The newest is 75.
+
+### Version 75 (2026-12-29)
+
+BETA 1067 is checked, and `ide` does what its page asks of the host. Asked for by the owner on 2026-12-29. Changes from
+version 74:
+
+- **Changed** (section 1): BETA 1067 is in the checked list, so a compile on it has no "was not checked against" note.
+- **Added** (section 2.8): from BETA 1067 the page sends `EnableWindow:<handle>` to the host for each compiler that has loaded
+  the project, and `ide` enables its own main window for it, as the shipped IDE does. Version 74 took the text for a file's
+  path and did nothing, so a window left disabled stayed so. A handle of any other window is left alone.
+- No option, no exit code, no phase and no JSON changes. **tblaunch is 75.0**, and `contractVersion` is 75.
 
 ### Version 74 (2026-12-29)
 

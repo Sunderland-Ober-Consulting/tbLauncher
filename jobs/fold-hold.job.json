@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "fold-hold",
   "version": "0.11",
-  "params": {"beta":"1064","suite":"ide","only":"^(folding-before-breakpoint|completion-before-edit)$","wire":"","docs":""},
+  "params": {"beta":"1067","suite":"ide","only":"^(folding-before-breakpoint|completion-before-edit)$","wire":"","docs":""},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WIRE":"{wire}","LR_DOCS":"{docs}"},
   "logs": "../out/drover/fold-hold",
   "needs": [{"tree":".."}],

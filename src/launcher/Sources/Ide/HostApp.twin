@@ -16,6 +16,8 @@
 ' The native dialogs are HostDialogs'; under --answer-dialogs they answer "" (cancelled).
 Class HostApp
 
+    Private Declare PtrSafe Function HaEnableWindow Lib "user32" Alias "EnableWindow" (ByVal hWnd As LongPtr, ByVal bEnable As Long) As Long
+
     Private Sub Note(ByVal Name As String, ByVal a As Variant, ByVal b As Variant, ByVal c As Variant, ByVal d As Variant, ByVal e As Variant)
         Dim s As String = Name & "("
         Dim parts As String
@@ -236,6 +238,8 @@ Class HostApp
     ' A file's bytes as base64; and from BETA 1042 the page's recent projects too, as three commands in place of a path
     ' (PROTOCOL-client.md section 5): "GetRecentsList", "AddRecentsList:<path>" and "RemoveRecentsList:<path>", in a list
     ' of IdeSettings.HistorySlots, as bin\twinBASIC_ide_win32_2.dll answers them. The two edits answer "".
+    ' From BETA 1067 "EnableWindow:<handle>" too, sent for each compiler that has loaded the project: enable the IDE's own
+    ' main window, as the shipped host does (jobs/ide-handle.job.json). It answers "".
     Public Function ReadFileDataBase64(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "ReadFileDataBase64", a, b, c, d, e
@@ -250,10 +254,27 @@ Class HostApp
             IdeSettings.EditRecents Mid$(t, 19), False, IdeSettings.HistorySlots()
             Return Answer("")
         End If
+        If Left$(t, 13) = "EnableWindow:" Then
+            EnableOwnWindow Mid$(t, 14)
+            Return Answer("")
+        End If
         Return Answer(HostFiles.ReadBase64(t))
     Failed:
         Return Oops("ReadFileDataBase64", "")
     End Function
+
+    ' Enables tblaunch's own form when Handle, in decimal, names it, and no other window: the text comes from the page. A
+    ' window handle is 32 bits wide in either arch, so only those are compared, whatever sign the compiler gave them.
+    Private Sub EnableOwnWindow(ByVal Handle As String)
+        Dim own As LongPtr = HostForm.hWnd
+        If IsNumeric(Handle) Then
+            If (CLngLng(Handle) And 4294967295^) = (CLngLng(own) And 4294967295^) Then
+                HaEnableWindow own, 1
+                Exit Sub
+            End If
+        End If
+        HostOpts.LogLine "  EnableWindow: not the IDE's own window, left alone"
+    End Sub
 
     ' The non-empty entries of the first Slots RecentlyOpened slots, newest first, joined by "?".
     Private Function RecentsText(ByVal Slots As Long) As String

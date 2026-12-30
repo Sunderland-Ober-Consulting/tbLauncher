@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "oracle-checks",
   "version": "0.10",
-  "params": { "beta": "1064" },
+  "params": { "beta": "1067" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/oracle-checks",
   "needs": [ { "tree": ".." } ],

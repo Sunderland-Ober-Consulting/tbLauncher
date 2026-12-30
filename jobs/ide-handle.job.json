@@ -1,0 +1,21 @@
+{
+  "project": "tbLauncher",
+  "job": "ide-handle",
+  "version": "0.11",
+  "params": { "beta": "1067" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/ide-handle",
+  "limits": { "wait": null },
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2], "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "shipped", "plain": true, "cwd": "..", "uses": ["tbbroker"], "run": ["node", "experiments/ide-handle/probe.mjs", "shipped"] },
+    { "name": "tblaunch", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["build"], "run": ["node", "experiments/ide-handle/probe.mjs", "tblaunch", "{jobdir}\\build\\launcher\\twinBASIC.exe"] }
+  ]
+}

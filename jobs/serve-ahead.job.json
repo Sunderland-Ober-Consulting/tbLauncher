@@ -3,7 +3,7 @@
   "job": "serve-ahead",
   "version": "0.11",
   "params": {
-    "beta": "1064",
+    "beta": "1067",
     "rounds": "10"
   },
   "env": {

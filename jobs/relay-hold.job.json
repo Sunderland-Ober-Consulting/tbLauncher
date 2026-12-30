@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "relay-hold",
   "version": "0.11",
-  "params": {"beta":"1064"},
+  "params": {"beta":"1067"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
   "logs": "../out/drover/relay-hold",
   "needs": [{"tree":".."}],

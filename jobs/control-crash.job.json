@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "control-crash",
   "version": "0.10",
-  "params": {"beta":"1064"},
+  "params": {"beta":"1067"},
   "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WV_OUT":"{jobdir}\\runs"},
   "logs": "../out/drover/control-crash",
   "needs": [{"tree":".."}],

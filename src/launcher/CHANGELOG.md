@@ -7,6 +7,16 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 75.0 (contract 75), 2026-12-29
+
+### Changed
+
+- BETA 1067 is a checked beta: a run on it no longer notes that this tblaunch was not checked against it.
+
+### Fixed
+
+- `ide` on BETA 1067: the IDE's window is enabled again when a new compiler has loaded the project, as in the shipped IDE.
+
 ## 74.0 (contract 74), 2026-12-29
 
 ### Added

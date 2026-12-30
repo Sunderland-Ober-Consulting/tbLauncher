@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "release-check",
   "version": "0.10",
-  "params": { "beta": "1064", "src": "src", "commit": "HEAD" },
+  "params": { "beta": "1067", "src": "src", "commit": "HEAD" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/release-check",
   "needs": [ { "tree": ".." } ],

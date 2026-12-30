@@ -1,0 +1,217 @@
+{
+  "project": "tbLauncher",
+  "job": "beta-controls",
+  "version": "0.11",
+  "params": {
+    "beta": "1067",
+    "before": "1064",
+    "id": "Reference/Contributed/VBCCR18/CommandButtonW.md#5",
+    "id2": "Reference/Contributed/VBFLXGRD18/index.md#1",
+    "pages": "Contributed/VBFLXGRD18/",
+    "pages2": "Contributed/VBCCR18/"
+  },
+  "env": {
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/beta-controls",
+  "limits": {
+    "wait": null
+  },
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "modules/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "new-1",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{beta}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "{id}"
+      ]
+    },
+    {
+      "name": "new-2",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{beta}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "{id2}"
+      ]
+    },
+    {
+      "name": "old-1",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{before}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "{id}"
+      ]
+    },
+    {
+      "name": "old-2",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{before}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "{id2}"
+      ]
+    },
+    {
+      "name": "tblaunch-one",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{beta}"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "out/launcher/tblaunch.exe",
+        "--only",
+        "VBCCR18/CommandButtonW|VBFLXGRD18/index",
+        "--ids",
+        "^(Reference/Contributed/VBCCR18/CommandButtonW\\.md#5|Reference/Contributed/VBFLXGRD18/index\\.md#1)$"
+      ]
+    },
+    {
+      "name": "tblaunch-old",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{before}"
+      },
+      "run": [
+        "node",
+        "phase3/3-run-check.mjs",
+        "--tblaunch",
+        "out/launcher/tblaunch.exe",
+        "--only",
+        "VBCCR18/CommandButtonW|VBFLXGRD18/index",
+        "--ids",
+        "^(Reference/Contributed/VBCCR18/CommandButtonW\\.md#5|Reference/Contributed/VBFLXGRD18/index\\.md#1)$"
+      ]
+    },
+    {
+      "name": "batch-new-1",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{beta}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "--pages",
+        "{pages}"
+      ]
+    },
+    {
+      "name": "batch-new-2",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{beta}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "--pages",
+        "{pages2}"
+      ]
+    },
+    {
+      "name": "batch-old-1",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{before}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "--pages",
+        "{pages}"
+      ]
+    },
+    {
+      "name": "batch-old-2",
+      "plain": true,
+      "cwd": "..",
+      "uses": [
+        "tbbroker"
+      ],
+      "env": {
+        "TB_BETA": "{before}"
+      },
+      "run": [
+        "node",
+        "experiments/beta-controls/probe.mjs",
+        "--pages",
+        "{pages2}"
+      ]
+    }
+  ]
+}

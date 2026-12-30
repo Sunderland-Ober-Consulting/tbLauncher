@@ -143,6 +143,7 @@ export const ROOT_OPS = {
   38: ["LoadProjectForImport", "raw"], 39: ["ReadFileDirect", "raw"], 40: ["StartCompiler", "raw"], 41: ["InMemoryFileSystemBase64", "none"],
   42: ["CreateProcessAndWait", "raw"], 43: ["CreateFusionExe", "none"], 44: ["TerminateLlvmCacheServer", "none"],
   45: ["QueueJob2", "job2"], 46: ["QueueJob3", "job3"],
+  48: ["GetIDEHandle", "none"],
 };
 // From BETA 1045 request 30 keeps its opcode in another layout (PROTOCOL-client.md 2.1): AppDecoder's `beta`.
 export const ROOT_OPS_1045 = { ...ROOT_OPS, 30: ["QueueJob", "job1"] };

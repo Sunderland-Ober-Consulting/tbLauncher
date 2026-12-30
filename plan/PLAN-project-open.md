@@ -210,7 +210,7 @@ skipped, none failed; `ide-tree` 26 of 26 (`20261229-193927-14480-f751`); `relay
 `20261229-200341-39696-0482`: it imported a module of the documentation repository that had moved that day (into
 `modules/twinDocs`), and does not now.
 
-Left: the commit and an install, at the owner's word.
+Installed as 74.0 from `d838834` (2026-12-29).
 
 ## How it is checked
 

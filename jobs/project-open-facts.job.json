@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "project-open-facts",
   "version": "0.11",
-  "params": { "beta": "1064", "out": "out/project-open-facts" },
+  "params": { "beta": "1067", "out": "out/project-open-facts" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
   "logs": "../out/drover/project-open-facts",
   "needs": [ { "tree": ".." } ],

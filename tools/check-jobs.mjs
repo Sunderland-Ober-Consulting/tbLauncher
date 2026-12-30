@@ -18,7 +18,7 @@ const PYTHON = path.join(ROOT, "modules", "PicoLanes", "python");
 
 // stand-ins for the parameters a job needs given; only expansion depends on them
 const NEEDED = {
-  beta: "1064",
+  beta: "1067",
   docs: DOCS,
   stage: path.join(os.tmpdir(), "check-jobs-stage"),
   out: "run0",

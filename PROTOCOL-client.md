@@ -188,6 +188,8 @@ Opcodes are `var Request* = N` constants. Root: main.js@990102-991480; fs: @4478
 | 44 | RequestTerminateLlvmCacheServer | none | - |
 | 45 | RequestQueueJob2 (BETA 1045) | `request2bX(seq, i, s, k, a, b)` (2.1), from `_RootConnection.sendJobInfo2` | none (PROTOCOL-verified 13) |
 | 46 | RequestQueueJob3 (BETA 1045) | `request2cX(seq, i, j, k, c, a, b)` (2.1), from `_RootConnection.sendJobInfo3` | none (PROTOCOL-verified 13) |
+| 47 | RequestLinkFile (in BETA 1064) | not looked at | not looked at |
+| 48 | RequestGetIDEHandle (BETA 1067) | none; from `_RootConnection.afterStartCompiler`, once for each compiler with the project loaded | UTF-8 text: the IDE's own main window's handle, in decimal. The page passes it to the host as `ReadFileDataBase64("EnableWindow:<handle>")` (topics/Betas.md, "BETA 1067") |
 | 21 | (no constant) | - | none (PROTOCOL-verified 13) |
 
 ### 3.2 Root channel (server -> client notifications; `requestId = -1`, `code` below; handler `_RootConnection.onNotification`, main.js@1035193)

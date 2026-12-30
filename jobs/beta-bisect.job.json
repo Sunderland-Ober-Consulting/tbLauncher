@@ -1,0 +1,20 @@
+{
+  "project": "tbLauncher",
+  "job": "beta-bisect",
+  "version": "0.11",
+  "params": { "beta": "1067", "control": "1064" },
+  "env": { "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/beta-bisect",
+  "limits": { "wait": null },
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "vbccr18", "plain": true, "cwd": "..", "uses": ["tbbroker"], "run": ["node", "experiments/beta-controls/bisect.mjs", "VBCCR18", "{beta}", "{control}", "out/launcher/tblaunch.exe"] },
+    { "name": "vbflxgrd18", "plain": true, "cwd": "..", "uses": ["tbbroker"], "run": ["node", "experiments/beta-controls/bisect.mjs", "VBFLXGRD18", "{beta}", "{control}", "out/launcher/tblaunch.exe"] }
+  ]
+}

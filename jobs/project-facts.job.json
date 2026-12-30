@@ -3,7 +3,7 @@
   "job": "project-facts",
   "version": "0.11",
   "params": {
-    "beta": "1064",
+    "beta": "1067",
     "out": "out/project-facts"
   },
   "env": {

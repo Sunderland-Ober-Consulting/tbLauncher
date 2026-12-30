@@ -183,11 +183,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.32.0`** (`3e8b2ee`, the owner, 2026-12-29; before,
-  `spec-0.31.0`, `6081705`), on PicoLanes' GitHub. The machine's Warden is 0.32.0 too. It adds no field of the job file and
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.33.0`** (`03a0c8a`, the owner, 2026-12-30; before,
+  `spec-0.32.0`, `3e8b2ee`), on PicoLanes' GitHub. The machine's Warden is 0.33.0 too. A unit that names no wall limit is
+  ended after 2 hours from it on. It adds no field of the job file and
   changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
   Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.32.0 every job file passes `tools/check-jobs.mjs`.
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.33.0 every job file passes `tools/check-jobs.mjs`.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -282,21 +283,43 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 1.1 s after the exit code (EPERM; `20261229-010133-24296-be5e`), in no run before or after it whose logs are kept.
 
 **74.0 is pushed and released**: its tag's run passed (`52593549100`), and the release's `.twinproj` has the install's SHA-256.
-Nothing is in hand. The library's session (tbIDEAutomation) was sent what 74.0 serves (2026-12-29).
+The library's session (tbIDEAutomation) was sent what 74.0 serves (2026-12-29).
 
-**Waiting on the owner (2026-12-29, after 74.0):**
-- **BETA 1067 is on the Desktop** (from 13:36 on 2026-12-29), and tblaunch is not checked against it. `build.mjs` compiles
-  with the newest install unless `--ide` or `--beta` names one; the jobs `install`, `release-check`, `automation`, `relay-hold`, `ide-tree` and `landing`
-  name their `beta`, 1064, and the others still build with the newest. The re-check of 1067 (topics/Betas.md) is the owner's word.
-- **What comes after contract 74**, on a newer tbIDEAutomation (its session's word, 2026-12-29): 0.42.0 (`0abac1f`, protocol
-  1.4) is tagged on its origin, as 0.40.0 and 0.41.0 are, and it suggests that one. Moving the pin is the owner's word.
-  - `projectOpens: "hold"`, from 0.40.0 (plan/PLAN-project-open.md, decision 1).
-  - `debugger.evaluate` in the `test` context, from 0.41.0 (SPEC.md 5.12, DESIGN.md decisions 33 and 34), which `tbrun
-    --tests` needs: the rest of the debugger domain withheld, the request `Session.EvaluateCase`'s, its operation completed
-    only when the case has ended. From 0.42.0 `compiler.restart` ends a case that has timed out, and `RestartCompiler` can be
-    called while its operation is open. The compiler sends `continued` for a case, which must not raise `run.started`; a
-    breakpoint or a `Stop` does not pause one; "main thread is busy" is the answer that it did not run. The suite's
-    `evaluate.test.mjs` checks it, so far against its stand-in only.
+**In hand: the check of BETA 1067** (the owner, 2026-12-29), [topics/Betas.md](topics/Betas.md), "BETA 1067, in hand": what
+was found, the runs, and what is left. In short: **contract 75** (75.0: 1067 checked, the page's host command
+`EnableWindow:`, and the job files' default `beta` 1067) is written, checked on 1067 and committed, not installed.
+`b1` and `b2` of `jobs/beta-recheck.job.json` found nothing of tblaunch's, and two faults of 1067's own: "No such interface
+supported" when a project uses two samples of VBCCR18 or of VBFLXGRD18, for which `landing`'s `3-run` fails on 1067
+(`--param beta=1064` passes), and a win64 compiler crash building 8 of the 20 Standard DLL projects. Left after the install:
+the baselines (`run-expect` and `rebaseline` name 1064 until 1067 has them), the About picture, and telling the documentation
+repository's session of the two faults.
+
+**Two units of `jobs/offline.job.json` fail, neither for a change here** (`20261230-003603-197504-fff1`): `rebaseline` reads commit
+`1f84335`, which `git show` does not give here, and `tb-std-source` expects a message of `captureScreenshot`'s that the
+documentation repository has since reworded.
+
+**After 74.0, decided by the owner (2026-12-30):**
+1. **Contract 75 first:** the check of BETA 1067 finished, then its commit and its install, each at the owner's word.
+2. **Contract 76, started once 75.0 is installed: `debugger.evaluate` in the `test` context only**, which `tbrun --tests` needs,
+   the rest of the debugger domain withheld. **The tbIDEAutomation pin moves from 0.38.0 to 0.42.0 with it** (`0abac1f`,
+   protocol 1.4). To read, in tbIDEAutomation at 0.42.0: spec/SPEC.md 5.12 and spec/DESIGN.md decisions 31, 33 and 34.
+   - The request is `Session.EvaluateCase`'s, its operation completed only when the case has ended. `compiler.restart` ends a
+     case that has timed out, and `RestartCompiler` can be called while its operation is open. The compiler sends
+     `continued` for a case, which must not raise `run.started`; a breakpoint or a `Stop` does not pause one; "main thread
+     is busy" is the answer that it did not run.
+   - What else changed for a backend since 0.38.0: `editor.text` and its neighbours answer through an `IaOperation`, and
+     `compiler.get`'s add-ins have `root` (both 0.39.0); `project.proceed` and `project.cancel` run before `ready` (0.40.0).
+   - The suite's `test/conformance/evaluate.test.mjs`, over `fixture/TestDemo`, has run against its stand-in only: a failure
+     against tblaunch may be the suite's, and its session wants to be told of one, and of 76's install.
+3. **`projectOpens: "hold"`, with `project.proceed` and `project.cancel`, is a contract of its own after 76**
+   (plan/PLAN-project-open.md, decision 1).
+4. **A tblaunch core without the IDE mode**, so without tbIDEAutomation compiled in, **waits until `impexp` has moved here and the
+   broker to PicoLanes** (item 4 below). Judged from the 74.0 sources, nothing built: outside `Sources/Ide` and
+   `Sources/Automation` only `Launcher.twin` uses them, in three calls (`HostOpts.IsTheIde`, `IdeCmd.Start`,
+   `RelayHoldCheck`), so a second target of `build.mjs` that stages the sources without those folders would do it, as a
+   contract of its own, with one more build of each arch to check.
+
+**Waiting on the owner:**
 - **The other candidates:** the console model's `console.input` (plan/PLAN-console-model.md,
   "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 

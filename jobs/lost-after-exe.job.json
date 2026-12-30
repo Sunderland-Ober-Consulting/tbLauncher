@@ -2,7 +2,7 @@
   "project": "tbLauncher",
   "job": "tblaunch-lost-after-exe",
   "version": "0.10",
-  "params": { "beta": "1064" },
+  "params": { "beta": "1067" },
   "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/lost-after-exe",
   "needs": [ { "tree": ".." } ],

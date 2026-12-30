@@ -3,7 +3,7 @@
   "job": "drop-probe",
   "version": "0.10",
   "params": {
-    "beta": "1064",
+    "beta": "1067",
     "out": "out/drop-probe"
   },
   "env": {
