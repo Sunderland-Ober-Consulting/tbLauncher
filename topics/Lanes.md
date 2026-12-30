@@ -45,8 +45,11 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.32.0` now (commit `3e8b2ee`, the owner, 2026-12-29;
-before, `spec-0.31.0`, `6081705`). 0.32.0 adds no field of the job file and changes no service: `drover status` says when a
+The Lanes release the job files are written for is a pin, `spec-0.33.0` now (commit `03a0c8a`, the owner, 2026-12-30;
+before, `spec-0.32.0`, `3e8b2ee`). **From 0.33.0 a unit that names no wall limit, in a job whose `limits` name no `wall`, is
+ended after 2 hours under Warden**, as an `error` that says so; `"limits": { "wall": null }` is no limit, and needs
+`"version": "0.33"`. No unit here has needed it: the longest on record but one took 28 minutes, and that one,
+`beta-recheck`'s `b2-build-mode` (1 h 59 min on one lane), is in parts now. It changes no service. 0.32.0 adds no field of the job file and changes no service: `drover status` says when a
 unit runs far past its longest run on record and may hang. 0.31.0 added `drover run --progress SECONDS` and
 `DROVER_PROGRESS`; 0.30.0 added job-file text 0.30 and its `{python}` placeholder, which no job file here
 uses;

@@ -101,6 +101,7 @@ const { values } = parseArgs({
     "skip-timing": { type: "boolean", default: false },
     baseline: { type: "string" },
     build: { type: "boolean", default: false },
+    part: { type: "string" }, // --build only: "<k>/<n>" or "guarded" (phase3/corpus-build-mode.mjs, "Parts")
     llvm: { type: "boolean", default: false },
     "llvm-one-lane": { type: "boolean", default: false },
     "cache-threads": { type: "string", default: "4" },
@@ -191,6 +192,17 @@ if (values.llvm && !values.build) {
 if (values["llvm-one-lane"] && !values.llvm) {
   console.error("--llvm-one-lane goes with --llvm");
   process.exit(2);
+}
+if (values.part !== undefined) {
+  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(values.part);
+  if (values.part !== "guarded" && !(m && Number(m[1]) <= Number(m[2]))) {
+    console.error("--part takes <k>/<n>, with k from 1 to n, or guarded");
+    process.exit(2);
+  }
+  if (!values.build || values.llvm || values.baseline) {
+    console.error("--part goes with a plain --build run against tbbuild: not with --llvm (its cache server is one run's) or --baseline");
+    process.exit(2);
+  }
 }
 const cacheThreads = Number(values["cache-threads"]);
 if (!Number.isInteger(cacheThreads) || cacheThreads < 1 || cacheThreads > 32) {

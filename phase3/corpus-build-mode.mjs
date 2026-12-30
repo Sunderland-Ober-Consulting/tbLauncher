@@ -21,6 +21,12 @@
 // ANY difference under what a registration touches (build-lib.mjs's classifier) STOPS THE RUN at once: nothing is deleted,
 // imported or repaired in the registry, the differing keys are printed and written to the results, exit 3.
 //
+// Parts. `--part <k>/<n>` runs only every n-th of the pairs that cannot register, from the k-th, and `--part guarded` only the
+// ones that can, so the n parts and the guarded one together are the whole corpus, each pair once. The parts run beside each
+// other as units of a job, each with its own install copy, --tb-port, --cache and --out; only the guarded one must be the sole
+// holder of the registry. Every part still compares the registry before and after itself, against the whole corpus's names.
+// phase3/build-parts-merge.mjs puts their results together and checks that no pair is missing or in two parts.
+//
 // Exit 0 every pair is the same or explained, 1 one is not, 2 the harness failed, 3 a registry difference stopped the run.
 //
 // --llvm (Phase 3 steps 2b and 2d; the options and the reasons are in cmp-corpus.mjs's header): `tbbuild --build --llvm` against `tblaunch
@@ -338,7 +344,8 @@ export function baselineWhy(key, b, t, problems, llvm) {
 export const explanationOf = (key, o, t, problems, llvm) => [...(llvm ? EXPLAINED_BUILD_LLVM : EXPLAINED_BUILD), CUT_SHORT_LOG].find((e) => e.re.test(key) && (!e.when || e.when(o, t, problems)))?.why;
 
 export async function runBuildMode(ctx) {
-  const { values, items, ide, tblaunchSha, docsHead, work, tbPort, runStart, collect, sha1 } = ctx;
+  const { values, ide, tblaunchSha, docsHead, work, tbPort, runStart, collect, sha1 } = ctx;
+  let items = ctx.items; // with --part, cut down to the part once each project's type is known
   // --llvm: by default several lanes against one cache server the harness starts; --llvm-one-lane: one tbbuild job and one tblaunch lane,
   // whatever --tb-jobs and --tl-jobs said (see the header)
   const llvm = !!values.llvm;
@@ -421,6 +428,7 @@ export async function runBuildMode(ctx) {
     copies.set(file, out);
     return out;
   };
+  const plainPart = values.part && values.part !== "guarded" ? values.part.split("/").map(Number) : null;
   const names = { projNames: new Set(), progIds: new Set() };
   const hist = {};
   for (const it of items) {
@@ -432,17 +440,23 @@ export async function runBuildMode(ctx) {
     if (it.needsReg) {
       if (info.settings["project.dllRegisterLocalMachine"] === true) it.skip = "project.dllRegisterLocalMachine is true: not built on either side";
       else {
-        it.bbFile = noRegisterCopy(it.file);
+        if (!plainPart) it.bbFile = noRegisterCopy(it.file);
         const pn = String(info.settings["project.name"] ?? "");
         names.projNames.add(pn.toLowerCase());
         for (const p of progIdsOf(info.dir, pn)) names.progIds.add(p.toLowerCase());
       }
     }
   }
+  const corpusKeys = items.map((it) => it.key);
+  if (values.part) {
+    items = items.filter((it) => it.needsReg === !plainPart);
+    if (plainPart) items = items.filter((_, i) => i % plainPart[1] === plainPart[0] - 1);
+    console.log(`part ${values.part}: ${items.length} of the ${corpusKeys.length} pairs`);
+  }
   const runnable = items.filter((it) => !it.skip);
   const par = runnable.filter((it) => !it.needsReg);
   const regItems = runnable.filter((it) => it.needsReg);
-  console.log(`project types over the ${items.length} pairs: ${JSON.stringify(hist)}`);
+  console.log(`project types over the ${corpusKeys.length} pairs: ${JSON.stringify(hist)}`);
   console.log(`${par.length} pairs run in parallel; ${regItems.length} need the registration guard (one at a time, last): ${regItems.map((i) => `${i.key} [${i.buildType}]`).join("; ") || "none"}`);
   for (const it of items.filter((i) => i.skip)) console.log(`NOT BUILT ${it.key}: ${it.skip}`);
   console.log(`ProgID candidates of the guarded projects: ${[...names.progIds].join(", ") || "none"}`);
@@ -1033,7 +1047,7 @@ export async function runBuildMode(ctx) {
   const totalMs = performance.now() - runStart;
   console.log(`total wall time of this run: ${(totalMs / 1000).toFixed(0)} s`);
   if (values.out) {
-    await writeJsonAtomic(values.out, { mode: llvm ? "build-llvm" : "build", ...(llvm ? { llvm: true, llvmMode: shared ? "shared-server" : "one-lane", ...(shared ? { cacheServer: { pid: server?.pid ?? null, threads: ctx.cacheThreads } } : {}), llvmTimes, nGuards, cacheLeft, foreignAtEnd } : shared ? { cacheServer: { pid: server?.pid ?? null, threads: ctx.cacheThreads }, nGuards } : { cacheLease: { held: !!lease?.held, serverPid: lease?.serverPid ?? null, started: !!lease?.started } }), ide, when: new Date().toISOString(), tblaunchSha, tbJobs, tlJobs, loadOracle, loadLaunch, loadTiming, oracleMs, verdictMs, timingMs, totalMs, types: hist, keptRoot, timing: timingSummary, registry: regLog, stopped, nSame, nExplained, nDiff, nSkipped, nNotRun, nStray, report });
+    await writeJsonAtomic(values.out, { mode: llvm ? "build-llvm" : "build", ...(llvm ? { llvm: true, llvmMode: shared ? "shared-server" : "one-lane", ...(shared ? { cacheServer: { pid: server?.pid ?? null, threads: ctx.cacheThreads } } : {}), llvmTimes, nGuards, cacheLeft, foreignAtEnd } : shared ? { cacheServer: { pid: server?.pid ?? null, threads: ctx.cacheThreads }, nGuards } : { cacheLease: { held: !!lease?.held, serverPid: lease?.serverPid ?? null, started: !!lease?.started } }), ide, when: new Date().toISOString(), ...(values.part ? { part: values.part, corpusKeys } : {}), tblaunchSha, tbJobs, tlJobs, loadOracle, loadLaunch, loadTiming, oracleMs, verdictMs, timingMs, totalMs, types: hist, keptRoot, timing: timingSummary, registry: regLog, stopped, nSame, nExplained, nDiff, nSkipped, nNotRun, nStray, report });
     console.log(`results: ${path.relative(LR, path.resolve(values.out))}`);
   }
   console.log(`tblaunch: ${path.relative(LR, TBLAUNCH)}`);

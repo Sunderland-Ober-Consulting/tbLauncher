@@ -1,7 +1,7 @@
 {
   "project": "tbLauncher",
   "job": "offline",
-  "version": "0.10",
+  "version": "0.11",
   "params": {},
   "env": { "NODE_NO_WARNINGS": "1" },
   "logs": "../out/drover/offline",
@@ -11,6 +11,8 @@
       "run": ["node", "--test", "phase3/rebaseline.test.mjs"] },
     { "name": "recheck", "plain": true, "cwd": "..",
       "run": ["node", "--test", "phase3/recheck.test.mjs"] },
+    { "name": "build-parts-merge", "plain": true, "cwd": "..",
+      "run": ["node", "--test", "phase3/build-parts-merge.test.mjs"] },
     { "name": "install-check", "plain": true, "cwd": "..",
       "run": ["node", "--test", "tools/install-check.test.mjs"] },
     { "name": "ia-library", "plain": true, "cwd": "..",
