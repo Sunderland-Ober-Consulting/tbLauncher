@@ -3497,3 +3497,24 @@ conformance 146 tests, 75 passed, 71 skipped, none failed, with project folders 
 down (SPEC.md section 6), and in a restart there is none between the old one's end and the next one's start. `onProject`'s `settled` now
 waits that out by `compiler.get`. The 15 units that use it then passed twice (`20261230-194251-136788-1f8a`,
 `20261230-194515-132092-c158`).
+
+## Contract 78: commands, dialog boxes and file pickers (2026-12-30, after tblaunch 77.0, BETA 1067)
+
+plan/PLAN-commands-boxes.md, its decisions, "Measured", "Built so far" and "Step 5, built". `BoxHook` and `CommandHook` are the page's halves,
+`PageBoxes` and `IdePickers` the host's, with `IdeWebViewBackend`'s `IaDialogModel` and `IaCommandTable`; tbIDEAutomation 0.43.0 (`4c34408`).
+
+- **A picker's host call does not wait.** Tried first with the wait inside it (`20261230-200003-83436-ee35`): the relay went on, but the WebView2
+  delivered no other host call of the page's until that one returned, and the page needs one to load a compiler. So the call answers with a ticket, a timer
+  waits for the client, and the page's `promiseCefWrapper` waits for the ticket's answer.
+- **The page decides whether a command is enabled**, as it is asked. A copy in the host could be behind: a box takes 135 commands away with no call of
+  the page's own setter. That is why the library's command model answers later from 0.43.0 on.
+- **`executeIdeCommand` is not used**: it returns the same for a disabled command as for one that ran, and gives a command no arguments. The hook tells the host
+  just before it runs the command, so one that throws or holds the page has been answered.
+- **The save prompt is tblaunch's own copy** of the page's box, by the page's text and buttons: the Save of the page's `closeProjectSafely` ends nowhere when the save fails.
+- **The page's `alert` stopped the page** under `--automation` from 59.0 to 77.0: the browser's own dialog was shown where nobody could close it. The checks of those
+  versions ran with `--answer-dialogs` wherever one came up.
+- **A race of the check's, not of tblaunch's** (`20261230-205752-131628-4d80`): after a command whose time had run out, the page's answer to the check came about 1 ms before
+  tblaunch had taken the command's line, and the next action was `busy`. The check asks again; one more time was enough.
+
+**Checked** on these sources but for the version's number, the changelog and this note: `automation` 72 of 72 (`20261230-205901-1532-64ab`) and its two load units (`20261230-212129-187696-9138`), conformance 146 tests, 75 passed,
+71 skipped, none failed; `relay-hold` 3 of 3 (`20261230-212156-192260-4f8e`).

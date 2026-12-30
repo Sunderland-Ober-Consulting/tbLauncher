@@ -896,11 +896,13 @@ tbIDEAutomation 0.31.0, and version 65 with 0.32.0; version 67 chooses the compi
 `Sources/Ide/IdeAddins.twin`, `PageHook`'s add-ins hook); version 69 is built with tbIDEAutomation 0.34.0; version 70
 serves the console model (`PageHook`'s console hook), built with 0.35.0; version 72 serves the build model
 (`Sources/Ide/BuildWatch.twin`), built with 0.37.0; version 73 serves the project model's reading half
-(`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0; version 74 opens, closes and saves a project:
+(`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0; version 74 opens, closes and saves a project;
+version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin` and `IdePickers.twin`) and the commands
+(`Sources/Ide/CommandHook.twin`), built with 0.43.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 3}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 4}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -915,7 +917,10 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   `project.readFile`, `project.settings`, `project.opening`, `project.opened`, `project.closed`, `project.saved` and
   `project.dirtyChanged`; from version 74 `project.open`, `project.close` and `project.saveAll`; from version 77
   `project.proceed`, `project.cancel`, `ide.setProjectOpens` and `projectOpens.hold`. From version 76
-  `debugger.evaluate`, alone of its domain.
+  `debugger.evaluate`, alone of its domain. From version 78 `command.list`, `command.get`, `command.execute`,
+  `notification.list`, `notification.press`, `notification.dismiss` and `notification.shown`; `dialog.list`, `dialog.wait`,
+  `dialog.answer`, `dialog.close`, `dialog.queueAnswer`, `dialog.opened` and `dialog.closed`, which the library listed before
+  then too, have something to tell from version 78 on (not `dialog.setField`).
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1116,8 +1121,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     restarting is answered by the next one; a close fails the reads still open with `noProject`.
   - `project.opening {path, source}` and `project.opened {path}` come for each project opened from a file, whatever opened
     it; for the command line's, both before `ready`. `source` is `commandLine`, `menu`, `recent` (the page's Open Recent
-    list), `startPage`, `dragDrop` or, from version 74, `api` (`project.open`); `menu` and `dragDrop` are not checked, since every file dialog is cancelled under
-    `--automation`. A restart, a crash or a change of target is no open and no close.
+    list), `startPage`, `dragDrop` or, from version 74, `api` (`project.open`); `menu` comes from version 78 on, where a
+    client answers File > Open's picker, which was cancelled before; `dragDrop` is not checked. A restart, a crash or a change of target is no open and no close.
   - `project.closed {path}` comes when the page has closed the project, also when another is opened over it, before that
     one's `project.opening`.
   - `project.saved {files}` comes once the compiler has written the project, and for a project folder with `--export` once
@@ -1128,16 +1133,22 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     can do it: no project loading or closing, no compiler restarting, no save under way, no dialog up (Safe Mode's own box
     does not count). The request's own `timeout` is the only limit; when it runs out while it waits, nothing has been
     done and nothing will be. An answer comes after its event. A dialog of the page's that a request brings up is not
-    shown: the request is `refused` with its text.
+    shown: the request is `refused` with its text. The save prompt is the one exception, from version 78 (below).
   - `project.open {path}` opens a project file or a project folder and is answered after `project.opened`. An open project with
-    nothing unsaved is closed first, the same one opened again included. `refused`, with nothing changed: an open project
-    with unsaved changes, no such file, a file or folder in use, a folder with no `Settings`, a `.vbp`, and `--no-relay`.
+    nothing unsaved is closed first, the same one opened again included. With unsaved changes the
+    IDE's save prompt comes first, from version 78 (below). `refused`, with nothing changed: no such file, a file or folder in use, a folder with no `Settings`, a `.vbp`, and `--no-relay`.
     `refused`, with the last project closed and none open: a file that is no project (`project.opening` and then
     `project.closed`), and a folder that cannot be packed. A folder is packed as it is on disk then, and followed as the
     command line's is, written back only with `--export`; opened again without it, the saves in `staged\` are not in it.
   - `project.close {discard?}` is answered after `project.closed`. With unsaved changes, `discard: true` drops them,
-    `false` saves them first and leaves the project open when that fails, and without `discard` it is `refused`, no box
-    being shown (SPEC.md's box waits for the dialog domain). With no project open, or one with no file, `noProject`.
+    `false` saves them first and leaves the project open when that fails, and without `discard` the IDE's save
+    prompt comes, from version 78 (below). With no project open, or one with no file, `noProject`.
+  - **The save prompt** (version 78; versions 74 to 77 answered `refused` and showed nothing): `project.close` without
+    `discard`, and `project.open`, over unsaved changes, bring up the IDE's own box, "Save", "Discard Changes" and "Cancel",
+    which the client answers with `dialog.answer`. After Save the project is saved and the request goes on, a save that fails being
+    `refused` with its reason and the project left open; after Discard Changes it goes on; after Cancel it is `refused`, the project
+    open with its changes. **A client that does not answer gets its request's `timeout`, and the box stays up**: other actions are
+    `busy` until it is answered, and Save or Discard Changes is then still carried out.
   - `project.saveAll {}` is answered once the project is on disk, a folder written back with `--export`. A project the
     system does not let be written is `refused` with Windows' reason, its changes still there. A folder not written back,
     as when something else changed it, is `refused` too, though its project was saved. `compilerDown {state}` when the
@@ -1166,8 +1177,39 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
 - **`--profile <dir>`** is required: the WebView2's user data goes in the folder (in place of `--udf`), and the IDE state is
   `--default-settings` and `--no-save` together, a fresh install's that nothing writes, unless `configure` gave a registry tree
   (version 60). The licence key is read as without it.
-- **No box is shown**: tblaunch's message boxes are not shown and the host's file dialogs are cancelled, as with `--answer-dialogs`.
-  A link the page asks to open is not opened, and the page is told that it was.
+- **The dialog domain** (version 78; plan/PLAN-commands-boxes.md): SPEC.md section 5.5, the page's own boxes and notifications as
+  `BoxHook` reports them, and the file pickers the page asks the host for (measured on BETA 1067, the plan's "Measured").
+  - `dialog.list` gives the page's boxes bottom to top, and over them the pickers waiting. A box's `kind` is `startPage`, `progress`,
+    `messageBox` or `dialog`; its `text` is all it shows, 27,120 characters for Project Settings. **`fields` is always empty**, and
+    `dialog.setField` is not served (withheld: not in `hello`).
+  - Only the topmost box takes a press, as for a person: the buttons of those beneath have `enabled` false, and pressing one is
+    `disabled`. `dialog.close` presses the close box, or does what Escape does where there is none. A progress box has neither, so
+    `dialog.close` is answered and the box stays.
+  - **The pickers**: each of the page's nine calls for a file or a folder is a dialog of kind `native`, by the names SPEC.md gives them,
+    with the title, the filter and the first folder it was asked with. The IDE goes on meanwhile: its compiler loads and compiles, and its
+    page works. **One that nobody answers is cancelled after 60 s**, where versions 59 to 77 cancelled each at once: a client that
+    makes the IDE ask for a file answers it, or gives the answer first with `dialog.queueAnswer`.
+  - `paths` for `openFiles` are files of one folder; files of different folders, which the page cannot take, are a cancel, with a line
+    in the log. A name given to `saveProjectAs` with no extension gets the project's.
+  - The page's `alert`, which it uses for its own internal errors, is accepted at once and told as a `messageBox` picker opened and
+    closed. Nothing waits for it.
+  - The notifications stay until they are pressed or dismissed. `notification.press` and `notification.dismiss` do what a click does.
+- **The commands** (version 78; plan/PLAN-commands-boxes.md, step 5): SPEC.md section 5.4's `command.list`, `command.get` and
+  `command.execute`, over the page's own table of commands (528 on BETA 1067), read by the page as each request comes.
+  - `id` is the page's (`tbDebug_StartOrContinue`, `tbProject_SaveAs`). **`caption` is the id too**: the table has no captions, and
+    the menus, which name some of the commands, are not served. `keys` are in the IDE's own words and language (`CTRL+S`), each
+    combination once, the user's own shortcuts included.
+  - `enabled` is what the page's own condition gives at that moment. It follows the focus: more commands are enabled with the editor
+    focused than without.
+  - `command.execute {id, args?}` works the condition out and runs the command in one turn of the page, as its menu does, and is answered
+    `{dispatched: true}` as the command starts, not as it ends: an event of what it does can come before the answer or after it, and a
+    command that fails is told of in the log alone. One whose `timeout` runs out while the page is held still runs once the page is free, and other
+    actions are `busy` until then. `disabled` when the condition does not hold, `unknownCommand` for an id the page does not have, nothing being run. `args` go to
+    the command as they are; on BETA 1067 `tbDebugConsole_ExecuteCode` alone takes one, the text to run, and does nothing without it.
+  - A command runs with a box up too, where a person could not reach the menu, and can put its own box over it.
+- **No box is shown that the client cannot answer**: tblaunch's own message boxes are not shown, and from version 78 the page's boxes and
+  the file pickers go through the dialog domain (above). In versions 59 to 77 the file dialogs were cancelled at once, and the page
+  stood still behind its `alert`. A link the page asks to open is not opened, and the page is told that it was.
 - With `--automation` there is no `--control`, `--script`, `--shot`, `--buildAndExit32/64`, `--exit-after`, `--settings` or `--udf`,
   and `--profile` is only with it (exit 2); from version 60 a project with it is not used with `--no-relay` (exit 2). A
   mistake in the command line is reported on standard error, as for every `ide`. From version 60, when the command line
@@ -1194,7 +1236,7 @@ The exit codes, with `--automation` (SPEC.md section 1):
 | `--default-settings` | (version 23) These keys of `IDESettings` read as a fresh install's, whatever any store holds, and are never written: `GENERAL` and `GENERAL2` (`{}`), `LAYOUT`, `LAYOUTv2`, `CUSTOM_PANEL_LAYOUTS`, `ACTIVE_PANEL_LAYOUT_NAME`, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS`, `ACTIVE_KEYBOARD_SHORTCUT_GROUPS`, `WEBPANEL_SETTINGS`, `FORMS_windowsPalette`, `FORMS_propertiesAlphabetic`, `targetArchitectureMemory`, `OBJECT_BROWSER` and `NEWFRONTPAGE` (`""`), `ALLOWERRORREPORTINGV3` (`DISAGREED_TOOLS`) and `BF_2026_1` (`1`). They are the docs repo's `BLANKED_KEYS` (`scripts/lib/tb-defaults.mjs`), the settings its tools give the shipped IDE; `tools/default-settings-check.mjs` compares the two lists. From version 37, every key of the sections `Window` (the window's rectangle and state, so the window takes `--size` or 1280x880), `ProjectState` (each project's open tabs, watches and console history) and `RecentlyOpened` (the recent projects, through every member the page reads or edits them with) reads as absent, as on a fresh install, and is never written; and the recent lists the page reads are the page's own, as the docs repo's tools give the shipped IDE's page (`pageHook`): twinBASIC's (`GetRecentsList`, and `ReadFileDataBase64("GetRecentsList")` from BETA 1042) is `window.__tbRecents` and VB6's (`GetVB6RecentProjects`) `window.__tbVb6Recents`, each paths joined by `?`, or none when the variable is not a string. A script sets them with `tb.evaluate`; each read takes the variable's value then. Every other key, the licence's included, reads as without it. It is not a state option for the rule below: a tool still passes `--no-save` or `--settings` |
 | `--udf <dir>` | The WebView2 profile. Default `%LOCALAPPDATA%\tblaunch\ide`. From version 45 the WEBPAGE panel's own is `<dir>\webpanel` |
 | `--log <file>` | The log (standard output) is also appended to the file. The licence key and the `PUBLISHER` entry are never in it |
-| `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either: they are cancelled, and from version 46 so they are with `--script` and `--buildAndExit32/64` |
+| `--answer-dialogs` | The page's alert, confirm and prompt boxes are accepted and logged, not shown. The host's own file dialogs are not shown either: they are cancelled, and from version 46 so they are with `--script` and `--buildAndExit32/64`; from version 78, with `--automation`, the client answers them, this option given or not |
 | `--exit-after <s>` | Ends the run after that many seconds, exit 0; with `--script` (version 13) or `--control`, exit 3 |
 | `--shot <png>` | With `--exit-after`: the page is captured to the file first (CDP `Page.captureScreenshot`, in process). Refused with `--script` (exit 2): the script captures what it needs |
 | `--size <w>x<h>` | The window's outer size in logical pixels. Without it, the window takes the rectangle and state the IDE saved (the `Window` key), else 1280x880, and saves them at the end unless `--no-save` is given |
@@ -1775,7 +1817,27 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 76.
+A build that reports none is version 1. The newest is 78.
+
+### Version 78 (2026-12-30)
+
+A client reads and answers the IDE's boxes and file pickers, and lists and runs its commands (plan/PLAN-commands-boxes.md), on
+tbIDEAutomation 0.43.0, where version 77 had 0.42.1. Asked for by the owner on 2026-12-30, who took the plan's five decisions as
+recommended. Changes from version 77:
+
+- **Added** (section 2.8, the automation channel, "The dialog domain"): the page's boxes and the file pickers in `dialog.list`,
+  `dialog.wait`, `dialog.answer`, `dialog.close`, `dialog.queueAnswer`, `dialog.opened` and `dialog.closed`, which `hello` listed before
+  and which had nothing to tell; and `notification.list`, `notification.press`, `notification.dismiss` and `notification.shown`.
+- **Added** (section 2.8, "The commands"): `command.list`, `command.get` and `command.execute`.
+- **Changed, and a client may have to answer** (section 2.8, "The dialog domain"): a file picker waits for the client, 60 s at most,
+  where versions 59 to 77 cancelled it at once.
+- **Changed, and a client may have to answer** (section 2.8, "The save prompt"): `project.close` without `discard`, and `project.open`,
+  over unsaved changes, bring up the IDE's save prompt, where versions 74 to 77 answered `refused`. A client that does not answer gets
+  its request's `timeout`, with the box still up. `project.close` with `discard` is as before.
+- **Fixed** (section 2.8): the page's `alert` no longer stops the page, as it did under `--automation` in versions 59 to 77 without
+  `--answer-dialogs`; and `project.saved` after a Save As names the new file, where from version 73 it could name the old one.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 78.0**, and
+  `contractVersion` is 78.
 
 ### Version 77 (2026-12-30)
 

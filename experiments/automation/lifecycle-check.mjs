@@ -100,6 +100,14 @@
 //              is written into each, the folder free for another run once it is closed, one changed by something else
 //   projectsave (the same) project.saveAll, and a close that saves, against the file on disk: refused by Windows, the
 //              compiler lost, nothing to save; and a project folder, written back or changed by something else
+//   boxes      (contract 78, plan/PLAN-commands-boxes.md) the page's boxes and notifications: listed, answered by a caption,
+//              closed, one over another, the start page, a progress box, the page's alert
+//   pickers, pickerlate (the same) the nine file pickers answered, cancelled and queued, the compiler and the page going on
+//              meanwhile, the client gone while one waits; and one nobody answers, cancelled after 60 s
+//   saveprompt (the same) each button of the save prompt of project.close and project.open, a save that fails, and a request
+//              whose time runs out with the prompt up
+//   commands   (the same, step 5) command.list against the page's table, command.get, and command.execute: unknown, disabled, a
+//              program run and stopped, an argument, boxes, a picker, one that throws, one that holds the page, one too late
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -2821,6 +2829,98 @@ async function pickerLate() {
     check("pickerlate: cancelled after 60 s", closed.params.answer === "" && ms >= 59000 && ms < 70000 && await v === "", { ms, params: closed.params });
   });
 }
+// the commands (contract 78, plan/PLAN-commands-boxes.md step 5), against the page's own table
+async function commandsCase() {
+  await onBuildFacts("commands", {}, async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("commands: " + n, ok, d);
+    const caps = x.hello.params?.capabilities ?? [];
+    const list = async () => (await c.request("command.list", {})).result;
+    const get = (id) => c.request("command.get", { id });
+    const run = (id, params = {}) => c.request("command.execute", { id, ...params }, 20000);
+    const ran = (r) => JSON.stringify(r.result) === '{"dispatched":true}';
+    const until = async (id, on) => {
+      for (let i = 0; i < 100; i++) {
+        if ((await get(id)).result.enabled === on) return;
+        await sleep(100);
+      }
+      throw new Error(id + " did not become " + (on ? "enabled" : "disabled") + " in 10 s");
+    };
+    say("hello lists the three", ["command.list", "command.get", "command.execute"].every((n) => caps.includes(n)));
+    // the whole table, against the page
+    const PAGE = "Object.keys(ideCommands).map((id) => { const c = ideCommands[id]; return [id, !c.defaultContext || !!evaluateExpression(c.defaultContext), GetIdeCommandShortcutDescription(id) || '']; })";
+    const l = await list();
+    const own = await page.evaluate(PAGE);
+    const wrong = own.filter(([id, on, keys], i) => { const m = l.commands[i]; return m?.id !== id || m.caption !== id || m.enabled !== on || m.keys.join(" / ") !== keys; });
+    say("command.list is the page's table: ids, order, enabled, keys", l.commands.length === own.length && own.length > 500 && wrong.length === 0, { mine: l.commands.length, page: own.length, wrong: wrong.slice(0, 3) });
+    say("some have keys, some are disabled", l.commands.some((m) => m.keys.length) && l.commands.some((m) => !m.enabled) && l.commands.some((m) => m.enabled), l.commands.find((m) => m.id === "tbProject_SaveAllChanges"));
+    let r = await get("tbProject_SaveAllChanges");
+    say("command.get: one of them", JSON.stringify(r.result) === JSON.stringify(l.commands.find((m) => m.id === "tbProject_SaveAllChanges")), r);
+    say("the same list again has the same version", (await list()).version === l.version);
+    for (const id of ["tbNoSuchCommand", "toString"]) {
+      const [g, e] = [await get(id), await run(id)];
+      say(id + ": unknownCommand for both", [g, e].every((a) => a.error?.code === "unknownCommand" && a.error.data?.id === id), { g, e });
+    }
+    // disabled: nothing is run
+    let stop = await run("tbDebug_Stop");
+    say("a disabled one: disabled, with its id", stop.error?.code === "disabled" && stop.error.data?.id === "tbDebug_Stop", stop);
+    // a program started and stopped
+    let at = c.lines.length;
+    r = await run("tbDebug_StartOrContinue");
+    await x.after(at, "run.ended");
+    say("F5's: the program ran", ran(r) && c.lines.slice(at).some((m) => m.event === "console.line" && m.params.line.text.startsWith("main ran")), r);
+    // the one that takes an argument
+    at = c.lines.length;
+    r = await run("tbDebugConsole_ExecuteCode", { args: ["Hello"] });
+    await c.when((m) => c.lines.indexOf(m) >= at && m.event === "console.line" && m.params.line.text.startsWith("(time taken"), 15000, "the end of the console's run");
+    say("an argument reaches the command", ran(r) && c.lines.slice(at).some((m) => m.event === "console.line" && m.params.line.kind === "print"), c.lines.slice(at).filter((m) => m.event === "console.line").map((m) => m.params.line.text));
+    r = await run("tbDebugConsole_ExecuteCode", { args: ["AfterEndless"] });
+    await until("tbDebug_Stop", true);
+    stop = await run("tbDebug_Stop");
+    await until("tbDebug_Stop", false);
+    say("enabled while something runs, and stopped by it", ran(r) && ran(stop), { r, stop });
+    // a box, and a command over a box
+    r = await run("tbHelp_ShowAboutWindow");
+    const about = (await c.request("dialog.wait", { kind: "dialog", timeout: 15000 }, 20000)).result.dialog;
+    await run("tbHelp_ShowAboutWindow");
+    let two = await c.request("dialog.list", {});
+    for (let i = 0; i < 50 && two.result.dialogs.length < 2; i++) {
+      await sleep(100);
+      two = await c.request("dialog.list", {});
+    }
+    say("a command's box, and one over it", ran(r) && about.title === "About twinBASIC..." && two.result.dialogs.length === 2, two.result.dialogs.map((d) => d.title));
+    for (const d of [...two.result.dialogs].reverse()) await c.request("dialog.close", { handle: d.handle });
+    // a command whose picker waits for the client
+    r = await run("tbProject_Open");
+    const pick = (await c.request("dialog.wait", { kind: "native", timeout: 15000 }, 20000)).result.dialog;
+    const cancel = await c.request("dialog.close", { handle: pick.handle });
+    say("a command that asks for a file is answered before its picker", ran(r) && pick.picker === "openProject" && isEmpty(cancel), { r, pick: pick.picker });
+    // commands of the check's own: one that throws, one that holds the page
+    await page.evaluate("ideCommands.tbCheckThrows = { internalAction: () => { throw new Error('the check threw'); } }; " +
+      "ideCommands.tbCheckHolds = { internalAction: () => { const t = performance.now(); while (performance.now() - t < 3000); window.__held = 1; } }; " +
+      "window.__late = 0; ideCommands.tbCheckLate = { internalAction: () => { window.__late++; } }; 0");
+    const more = await list();
+    say("a table that differs has a new version", more.version > l.version && more.commands.length === own.length + 3, { from: l.version, to: more.version });
+    r = await run("tbCheckThrows");
+    say("one that throws is answered", ran(r), r);
+    let t0 = Date.now();
+    r = await run("tbCheckHolds");
+    let ms = Date.now() - t0;
+    say("one that holds the page for 3 s is answered as it starts", ran(r) && ms < 2000, { r, ms });
+    // the page is held still: the request's time runs out, and it runs after all; then the next action goes on
+    r = await run("tbCheckLate", { timeout: 300 });
+    const late = await page.evaluate("[window.__held, window.__late]", 20000);
+    say("one whose time ran out before the page took it: timeout, and it still ran once", r.error?.code === "timeout" && JSON.stringify(late) === "[1,1]", { r, late });
+    // the page's own answer can come here before tblaunch has taken the late command's line: busy until it has
+    let busy = 0;
+    r = await run("tbCheckLate");
+    for (; r.error?.code === "busy" && busy < 100; busy++) {
+      await sleep(100);
+      r = await run("tbCheckLate");
+    }
+    say("and the next one goes on", ran(r) && await page.evaluate("window.__late") === 2, { r, busy });
+  });
+}
 // the save prompt of project.close and project.open, each of its buttons
 async function savePrompt() {
   let other;
@@ -2879,7 +2979,7 @@ async function savePrompt() {
   });
 }
 
-const CASES = { boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

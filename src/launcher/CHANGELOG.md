@@ -7,6 +7,32 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 78.0 (contract 78), 2026-12-30
+
+### Added
+
+- `ide --automation`: a client can read and answer the IDE's own boxes: `dialog.list`, `dialog.wait`, `dialog.answer` with a button's
+  caption, and `dialog.close`. The messages at the edge of the window are there too, by `notification.list`, `notification.press`
+  and `notification.dismiss`. The fields of a dialog are not given.
+- `ide --automation`: a client can answer the IDE's file pickers with a path, when one comes or before it, by `dialog.queueAnswer`. The IDE goes on
+  working while a picker waits.
+- `ide --automation`: a client can list the IDE's commands with their keys and whether each is enabled, and run one, by `command.list`,
+  `command.get` and `command.execute`. A command's caption is its id for now.
+
+### Changed
+
+- `ide --automation`: **a file picker waits for the client**, and is cancelled after 60 s without an answer. Before, each was cancelled at once. A client
+  that makes the IDE ask for a file now has to answer it.
+- `ide --automation`: **`project.close` without `discard`, and `project.open`, over unsaved changes show the IDE's save prompt**, which the client answers with
+  "Save", "Discard Changes" or "Cancel". Before, both were refused. A client that does not answer gets a timeout, with the box still up.
+- `ide --automation` is built with tbIDEAutomation 0.43.0.
+
+### Fixed
+
+- `ide --automation` without `--answer-dialogs`: an `alert` of the IDE's page, which it uses for its own internal errors, no longer stops the page. It is
+  accepted, and the client is told its text.
+- `ide --automation`: after a Save As, `project.saved` could name the old file. Now it names the new one.
+
 ## 77.0 (contract 77), 2026-12-30
 
 ### Added

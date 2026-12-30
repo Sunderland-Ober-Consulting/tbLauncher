@@ -4,7 +4,7 @@ Written 2026-12-30, after 77.0, on the owner's word ("Plan it"): the first part 
 ([BRIEF-ui.md](BRIEF-ui.md), slice 1 without its three settings). Written against tbIDEAutomation 0.42.3 (SPEC.md 5.4, 5.5 and 7,
 `IaMenu.twin`, `IaDialog.twin`, `IaServer.NativeCall`) and the page of BETA 1067, whose functions named here are the same in 1064.
 The owner took the five decisions as recommended (2026-12-30). **Steps 1 to 4 are built, checked and committed ("Built so far"); step 5, the commands,
-waits for tbIDEAutomation 0.43.0's tag; step 6 has not begun, so the sources still call themselves 77.0.**
+is built and checked ("Step 5, built"); step 6 is written, the sources are 78.0, and its jobs are still to run ("Left for step 6"). Not installed.**
 
 ## What a client gets
 
@@ -76,7 +76,7 @@ The system's own pickers do not do that: their loop dispatches the thread's mess
    dispatched, and the page needs one to load a compiler. So the call answers at once with a ticket, the wait runs from a timer, and the page's
    `promiseCefWrapper`, through which all nine answers go, waits for the ticket's answer (`IdePickers.twin`, `BoxHook.twin`).
 4. **`OpenFiles` with several paths**: the page takes one folder and names in it, so paths of different folders cannot be given. Those are answered as cancelled, with a line in the log.
-5. **The commands** run by the page's own `executeIdeCommand`, with its condition checked. `keys` are in the IDE's own words ("CTRL+S").
+5. **The commands** run by the page's own `executeIdeCommand`, with its condition checked (built otherwise: "Step 5, built"). `keys` are in the IDE's own words ("CTRL+S").
    **`caption` is the command's id** until the menus are served, and CONTRACT.md says so.
 6. **The notifications** are read from the page's three places.
 7. **`unlocked`** goes on as it is: the page's lock covers its boxes, and the library adds the pickers.
@@ -139,17 +139,16 @@ the suite's own cases of the domain need the editor and the menus.
 
 ### Left for step 6
 
-- **CONTRACT.md 2.8**: a new "The dialog domain" and "Commands" beside "The hold of opens"; `hello`'s names; and what is no longer true there: "**No box is shown**" (the file dialogs are cancelled), `project.close`
-  "without `discard` it is `refused`", `project.open`'s refusal over unsaved changes, and "every file dialog is cancelled under `--automation`" at `project.opening`'s sources. **A client that makes the IDE ask for a file and does not
-  answer now waits 60 s**: say so in the version's section and the changelog.
-- The two mended faults in CHANGELOG.md; NOTES.md, "Contract 78", with why the picker's call does not wait ("How it is to work", 3).
-- The version in `Harness.twin` and `Settings`; `lifecycle-check.mjs`'s header has no line for the four new cases yet.
-- The service declarations (topics/Lanes.md, "To do"), then every job: `automation`, `ide-tree`, `relay-hold`, `ide-handle`, `landing` with its 1064 control, and `release-check` on the commit.
+Written (2026-12-30): CONTRACT.md, CHANGELOG.md, NOTES.md's "Contract 78", the version 78.0, and the service declarations of every job file in their new form (topics/Lanes.md). On the 78.0 sources so far, only quick jobs, at the owner's word:
+`relay-hold` 3 of 3, its build of both arches included (`20261230-213746-118956-529b`), and `offline` 8 of 8 without the two units known to fail (`20261230-213720-57992-30a9`).
+
+**Left, when long jobs may run again:** `automation` with its two load units, `ide-tree`, `ide-handle`, `landing` with its 1064 control, and `release-check` on the commit. `automation` passed on these sources but for the version's
+number and the texts ("Step 5, built"); the other four have not run since the boxes were begun. No job has started the shared services by their new declarations yet, the LLVM cache's above all.
 
 ### Step 5, the commands: what the library gives
 
 tbIDEAutomation **0.43.0** has the command model decision 2 asked for (its session's message, 2026-12-30; protocol still 1.4; not committed, tagged or pushed then, and
-not run in tblaunch). **The pin moves once the tag `0.43.0` is on its origin, at the owner's word** (topics/Building.md has the steps). `IaCommandTable`
+not run in tblaunch). **The pin moves once the tag `0.43.0` is on its origin** (topics/Building.md has the steps): the owner gave the word on 2026-12-30, and the tag was not there yet. `IaCommandTable`
 (`IaMenu.twin`), each Sub finishing its `IaOperation` within the call or later:
 
 | member | what it answers |
@@ -165,8 +164,22 @@ not run in tblaunch). **The pin moves once the tag `0.43.0` is on its origin, at
 - `caption` as the id is agreed until the menus are served.
 - `command.execute` is an action: another action sent while it waits is `busy`.
 
-So the page answers all three, as `debugger.evaluate` is answered (`Runtime.evaluate` with a tag, `CdpResult`), or by a script and a line of the hook's. A command that
-runs on after it was dispatched, or throws, must not keep `Execute` open.
+So the page answers all three. A command that runs on after it was dispatched, or throws, must not keep `Execute` open.
+
+### Step 5, built (2026-12-30)
+
+The pin is at 0.43.0 (`4c34408`), moved once the owner had pushed the tag.
+- **`CommandHook.twin`**, the page's half: `tblaunchCommand(n, what, id, args)`, answered by a line `{command: {n, ...}}`; its header has the lines.
+- **It does not go through `executeIdeCommand`**, as "How it is to work", 5, had it: that function (the same in BETA 1064 and 1067) returns without a word when a command is disabled, and gives
+  the command no arguments. The hook works out the same condition, tells the host, and runs the command's own action, all in one turn of the page.
+- **`IdeWebViewBackend`** implements `IaCommandTable`: the requests kept by number, asked by `Runtime.evaluate`, whose error fails the request (`CommandLost`), and finished by the hook's line (`CommandAnswered`), also when their
+  time has run out. `HasCommand` answers False: the library asks it for `keymap.bind` alone, which tblaunch does not serve.
+- **An event of what a command does can come before its answer**: a box's line is taken within the page's call, a command's line a moment later.
+
+**Checks**, on BETA 1067: the new units `commands` and `commands-64` with every other of `jobs/automation.job.json` but its two load units, 72 of 72 (`20261230-205901-1532-64ab`); the two load units
+(`20261230-212129-187696-9138`); `relay-hold` 3 of 3 (`20261230-212156-192260-4f8e`). Conformance 146 tests, 75 passed, 71 skipped, none failed, as on 77.0.
+
+**Not checked:** a page that cannot answer for its commands (`CommandLost`); a command that needs a person's gesture, as one that uses the clipboard may.
 
 ## How it is checked
 

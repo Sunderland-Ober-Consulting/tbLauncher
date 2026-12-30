@@ -635,6 +635,7 @@ Class IdeWebViewBackend
     Implements IaProjectModel
     Implements IaDebuggerModel
     Implements IaDialogModel
+    Implements IaCommandTable
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -795,6 +796,11 @@ Class IdeWebViewBackend
         End If
         If Not v.Member("boxes") Is Nothing Then
             BoxesReport v, live
+            Exit Sub
+        End If
+        Dim asked As IaValue = v.Member("command")
+        If Not asked Is Nothing Then
+            If asked.Kind = iaObject Then CommandAnswered asked
             Exit Sub
         End If
         Dim con As IaValue = v.Member("console")
@@ -1006,6 +1012,94 @@ Class IdeWebViewBackend
 
     Private Sub IaDialogModel_DismissNotification(ByVal noteHandle As Long)
         AskBox "tblaunchNote", noteHandle, "close", ""
+    End Sub
+
+    ' ---- the commands (contract 78; plan/PLAN-commands-boxes.md, step 5) ----------------------------
+    ' The page answers each request by a line of CommandHook's, under the request's number; several can be open at once. A page
+    ' that cannot run the hook's function fails it (CommandLost). A request whose time has run out stays here until its line
+    ' comes, and is then ended as any other: until then the library answers other actions busy after a command.execute.
+    Private commandOps As New Collection     ' IaOperation, by the number
+    Private commandSerial As Long
+    Private Const COMMAND_TAG As String = "aut-command "
+
+    Private Sub AskCommand(ByVal what As String, ByVal id As String, ByVal args As String, ByVal op As IaOperation)
+        commandSerial += 1
+        commandOps.Add op, CStr(commandSerial)
+        Dim js As String = "tblaunchCommand(" & CStr(commandSerial) & ", '" & what & "', " & Fmt.JsonQuote(id) & ", " & args & ")"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & "}", COMMAND_TAG & CStr(commandSerial)
+    End Sub
+
+    ' The open request of that number, no longer open; Nothing for none.
+    Private Function TakeCommand(ByVal number As String) As IaOperation
+        Dim op As IaOperation
+        On Error Resume Next
+        Set op = commandOps(number)
+        On Error GoTo 0
+        If Not op Is Nothing Then commandOps.Remove number
+        Return op
+    End Function
+
+    Private Sub CommandAnswered(ByVal a As IaValue)
+        If Not a.Member("threw") Is Nothing Then
+            HostOpts.LogLine "automation: the command threw: " & HostOpts.Brief(StrOf(a, "threw"))
+            Exit Sub
+        End If
+        Dim op As IaOperation = TakeCommand(CStr(CLng(a.Member("n").DblValue)))
+        If op Is Nothing Then Exit Sub
+        If BoolOf(a, "unknown") Then
+            op.NotFound
+        ElseIf BoolOf(a, "disabled") Then
+            op.Disabled
+        ElseIf Not a.Member("list") Is Nothing Then
+            Dim list As IaValue = a.Member("list")
+            Dim i As Long
+            If op.Items Is Nothing Then Set op.Items = New Collection
+            For i = 0 To list.Count - 1
+                op.Items.Add CommandOf(list.ItemAt(i))
+            Next
+            op.Complete
+        Else
+            If Not a.Member("one") Is Nothing Then Set op.Command = CommandOf(a.Member("one"))
+            op.Complete
+        End If
+    End Sub
+
+    Private Sub CommandLost(ByVal number As String, ByVal why As String)
+        Dim op As IaOperation = TakeCommand(number)
+        HostOpts.LogLine "automation: the page did not take a request of its commands: " & HostOpts.Brief(why)
+        If Not op Is Nothing Then op.Fail IaWire.ErrRefused, "the IDE's page could not answer for its commands"
+    End Sub
+
+    ' The page's table has no captions, so the id stands for one.
+    Private Function CommandOf(ByVal v As IaValue) As IaCommand
+        Dim c As New IaCommand
+        c.Id = StrOf(v, "id")
+        c.Caption = c.Id
+        c.Enabled = BoolOf(v, "enabled")
+        Dim keys As IaValue = v.Member("keys")
+        Dim i As Long
+        For i = 0 To keys.Count - 1
+            c.Keys.Add keys.ItemAt(i).StrValue
+        Next
+        Return c
+    End Function
+
+    ' for keymap.bind alone, which is not served
+    Private Function IaCommandTable_HasCommand(ByVal id As String) As Boolean
+        Return False
+    End Function
+
+    Private Sub IaCommandTable_Commands(ByVal op As IaOperation)
+        AskCommand "list", "", "[]", op
+    End Sub
+
+    Private Sub IaCommandTable_CommandById(ByVal id As String, ByVal op As IaOperation)
+        AskCommand "get", id, "[]", op
+    End Sub
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue, ByVal op As IaOperation)
+        HostOpts.LogLine "automation: command.execute " & id
+        AskCommand "run", id, IaJson.Serialize(args), op
     End Sub
 
     ' ---- the project model (plan/PLAN-project-model.md) ---------------------------------------------
@@ -1647,6 +1741,10 @@ Class IdeWebViewBackend
     Public Sub CdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
         If Tag = EVALUATE_TAG & CStr(evalSerial) And Not evalOp Is Nothing Then
             CaseAnswered ErrorCode, JsonText
+            Exit Sub
+        End If
+        If Left$(Tag, Len(COMMAND_TAG)) = COMMAND_TAG Then
+            If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then CommandLost Mid$(Tag, Len(COMMAND_TAG) + 1), JsonText
             Exit Sub
         End If
         If Tag <> CONSOLE_TEXT_TAG & CStr(runSerial) Or runOp Is Nothing Then Exit Sub

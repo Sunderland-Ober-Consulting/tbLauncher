@@ -1,0 +1,43 @@
+' The page hook of the commands, under --automation (contract 78; plan/PLAN-commands-boxes.md, step 5): in main.htm, the IDE's
+' command table, ideCommands, read and run at the host's request. The page decides whether a command is enabled, at the
+' moment it is asked: no copy is kept in the host, since not every change of the page's context can be seen from outside.
+'
+' The host asks with tblaunchCommand(n, what, id, args), n the request's number, and is answered by one line
+' (HostApp.AutomationView):
+'   'list'  {command: {n, list: [{id, enabled, keys}, ...]}}   every command, in the table's order
+'   'get'   {command: {n, one: {id, enabled, keys}}}
+'   'run'   {command: {n, run: true}}, told just before the command runs, in the same turn of the page as its condition was
+'           worked out: a command that runs long, or throws, does not keep the answer
+'   or {command: {n, unknown: true}} for an id the table does not have, and {command: {n, disabled: true}} for 'run' of a
+'   command whose condition does not hold, with nothing run.
+' A command that throws is told by one more line, {command: {n, threw: '<why>'}}, for the log. A call the page does not have
+' (another page, a table of another shape) throws to the host's Runtime.evaluate.
+'
+' The page's own executeIdeCommand is not used: it returns the same whether the command ran or was disabled, and it gives the
+' command no arguments, which tbDebugConsole_ExecuteCode needs. Otherwise this does what it does. The keys are in the page's own
+' words, each combination once: the table binds a key's first press and its repeats apart.
+Module CommandHook
+
+    Public Function CommandHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const has = (id) => Object.prototype.hasOwnProperty.call(ideCommands, id);" & vbLf
+        s = s & "  const on = (c) => { try { return !!c.internalAction && (!c.defaultContext || !!evaluateExpression(c.defaultContext)); } catch (e) { return false; } };" & vbLf
+        s = s & "  const keysOf = (id) => [...new Set((activeKeyBindings[id] || []).map((k) => GetShortcutDescription(k)))].filter(Boolean);" & vbLf
+        s = s & "  const one = (id) => ({ id, enabled: on(ideCommands[id]), keys: keysOf(id) });" & vbLf
+        s = s & "  window.tblaunchCommand = (n, what, id, args) => {" & vbLf
+        s = s & "    const tell = (o) => window.hostAppObject.AutomationView(JSON.stringify({ command: { n, ...o } }));" & vbLf
+        s = s & "    if (what === 'list') { tell({ list: Object.keys(ideCommands).map(one) }); return; }" & vbLf
+        s = s & "    if (!has(id)) { tell({ unknown: true }); return; }" & vbLf
+        s = s & "    if (what === 'get') { tell({ one: one(id) }); return; }" & vbLf
+        s = s & "    const c = ideCommands[id];" & vbLf
+        s = s & "    if (!on(c)) { tell({ disabled: true }); return; }" & vbLf
+        s = s & "    tell({ run: true });" & vbLf
+        s = s & "    try { c.internalAction(...(args || [])); } catch (e) { tell({ threw: String((e && e.message) || e) }); }" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

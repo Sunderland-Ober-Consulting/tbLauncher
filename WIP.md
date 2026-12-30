@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.42.3 after 77.0).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 after 77.0).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -300,24 +300,27 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-30, after 77.0).** Contract 78 is half built (item 4). In this order:
+**Where to resume (2026-12-30, after 77.0).** Contract 78 is 78.0 in the sources, its long jobs not run (item 4). In this order:
 1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 77.0 is released (2026-12-30, run
    `52813474174`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **The tbIDEAutomation pin is at 0.42.3** (`08fc86c`, the owner, 2026-12-30; NOTES.md, "tbIDEAutomation pinned at 0.42.3"), checked and
-   not installed: the installed 77.0 has 0.42.1 compiled in, and only the library's version number differs, so it can wait for the
-   next contract's install, which has it.
+3. **The tbIDEAutomation pin is at 0.43.0** (`4c34408`, the owner, 2026-12-30), which contract 78's commands need; the installed 77.0 has 0.42.1 compiled in.
 4. **Contract 78, commands, dialog boxes and file pickers** ([plan/PLAN-commands-boxes.md](plan/PLAN-commands-boxes.md), its five decisions taken by
-   the owner as recommended on 2026-12-30). **The boxes, the notifications, the pickers and the save prompt are built, checked and committed** (the plan's "Built
-   so far"). Then:
-   - **the commands** (the plan's step 5), once the tag `0.43.0` is on tbIDEAutomation's origin (`git ls-remote origin refs/tags/0.43.0` in the
-     submodule): the pin moved at the owner's word (topics/Building.md), and `IaCommandTable` implemented over the page's command table;
-   - **the contract's text, the version and every job** (the plan's "Left for step 6"). **Until then the sources call themselves 77.0 and do more**, so they are not to be installed.
+   the owner as recommended on 2026-12-30). **It is built and written, and the sources are 78.0, not installed.** Left are the long jobs on them (the plan's "Left for step 6"), which the owner
+   put off on 2026-12-30 ("refrain from running long jobs (~10s) under Drover for now"): ask before running one. Then the install, at the owner's word.
    It is the first part of what the library's session proposes ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)); the order of the rest is the owner's, and "Waiting on
    the owner", below, has the other candidates.
 
-**Waiting on others:** the library's 0.43.0, whose command model was made for contract 78 (item 4). **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
+**For the parts after contract 78** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30; contract 78 does not need it, and moving the pin is the owner's word). Its SPEC.md 4, 5.4 and 5.8 and
+DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
+- `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
+- a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
+- an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
+- Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
+
+**Waiting on others:** nothing. PicoLanes 0.34.1 (tag `spec-0.34.1`, not on GitHub yet by its session's message of 2026-12-30) makes an idle Drover use no processor time,
+with a Warden of 0.34.1 too; moving the pin is the owner's word. **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
 name a lock file that Drover holds (spec/job-file.md section 6). Nothing here needs it; moving the pin is the owner's word.
 
 **Seen now and then, no fault of tblaunch's found:**

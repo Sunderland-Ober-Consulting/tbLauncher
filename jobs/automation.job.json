@@ -7,11 +7,11 @@
   "logs": "../out/drover/automation",
   "needs": [ { "tree": ".." } ],
   "services": [
-    { "name": "tbbroker", "cwd": "..",
-      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+    { "name": "tbbroker", "cwd": "/",
+      "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
       "scope": "machine", "version": "broker-hold-4",
       "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
-    {"name":"llvm-cache","cwd":"..","run":["python","modules/PicoLanes/services/llvm-cache/hold.py","2"],"scope":"machine","version":"lease-v6-t2-2","ready":{"line":"\"serverPid\""},"hold":15,"lanes":2,"busy":"start"}
+    {"name":"llvm-cache","cwd":"/","run":["python","{root}/../modules/PicoLanes/services/llvm-cache/hold.py","2"],"scope":"machine","version":"lease-v6-t2-2","ready":{"line":"\"serverPid\""},"hold":15,"lanes":2,"busy":"start"}
   ],
   "processes": [
     { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
@@ -86,6 +86,10 @@
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "projectopen"] },
     { "name": "projectopen-64", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe", "projectopen"] },
+    { "name": "commands", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "commands"] },
+    { "name": "commands-64", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe", "commands"] },
     { "name": "boxes", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "boxes"] },
     { "name": "boxes-64", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
