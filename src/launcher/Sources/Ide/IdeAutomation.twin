@@ -949,13 +949,14 @@ Class IdeWebViewBackend
                             Else
                                 Set m = op.Member("p")
                                 If Not m Is Nothing Then
-                                    If m.Kind = iaString Then RunPaused m.StrValue
                                     watch.ProcedureActed 0
                                 Else
                                     Set m = op.Member("n")
                                     If Not m Is Nothing Then
                                         HostOpts.LogLine "automation: the page's debugger stops: " & IaJson.Serialize(m)
-                                    Else
+                                    ElseIf Not op.Member("d") Is Nothing Then
+                                        DebugReport op.Member("d"), live
+                                    ElseIf Not MarksOp(op, live) Then
                                         BuildOp op
                                     End If
                                 End If
@@ -965,6 +966,11 @@ Class IdeWebViewBackend
                 End If
             End If
         Next
+        ' a [RunAfterBuild] procedure runs, or has ended: debugger.get's running
+        If watch.ProcedureRuns <> procedureWas Then
+            procedureWas = watch.ProcedureRuns
+            If live Then Server.Debugger.Changed
+        End If
     End Sub
 
     ' ---- the dialog model (contract 78; plan/PLAN-commands-boxes.md) --------------------------------
@@ -1040,6 +1046,8 @@ Class IdeWebViewBackend
     End Function
 
     Private Sub CommandAnswered(ByVal a As IaValue)
+        ' nothing was run: no state of the debugger's follows
+        If BoolOf(a, "unknown") Or BoolOf(a, "disabled") Then program.NotAsked
         If Not a.Member("threw") Is Nothing Then
             HostOpts.LogLine "automation: the command threw: " & HostOpts.Brief(StrOf(a, "threw"))
             Exit Sub
@@ -1066,6 +1074,7 @@ Class IdeWebViewBackend
 
     Private Sub CommandLost(ByVal number As String, ByVal why As String)
         Dim op As IaOperation = TakeCommand(number)
+        program.NotAsked
         HostOpts.LogLine "automation: the page did not take a request of its commands: " & HostOpts.Brief(why)
         If Not op Is Nothing Then op.Fail IaWire.ErrRefused, "the IDE's page could not answer for its commands"
     End Sub
@@ -1099,6 +1108,8 @@ Class IdeWebViewBackend
 
     Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue, ByVal op As IaOperation)
         HostOpts.LogLine "automation: command.execute " & id
+        ' the hook tells the debugger's state after each of these (CommandHook)
+        If id Like "tbDebug_*" Then program.Ask
         AskCommand "run", id, IaJson.Serialize(args), op
     End Sub
 
@@ -1743,6 +1754,17 @@ Class IdeWebViewBackend
             CaseAnswered ErrorCode, JsonText
             Exit Sub
         End If
+        If Tag = PRESS_TAG & CStr(pressSerial) And Not pressOp Is Nothing Then
+            PressAnswered ErrorCode, JsonText
+            Exit Sub
+        End If
+        If Left$(Tag, Len(MARK_TAG)) = MARK_TAG Then
+            If ErrorCode = 0 And InStr(JsonText, """exceptionDetails""") = 0 Then Exit Sub
+            Dim lost As IaOperation = TakeMark(Mid$(Tag, Len(MARK_TAG) + 1))
+            HostOpts.LogLine "automation: the page did not take a breakpoint: " & HostOpts.Brief(JsonText)
+            If Not lost Is Nothing Then lost.Fail IaWire.ErrRefused, "the IDE's page could not set a breakpoint"
+            Exit Sub
+        End If
         If Left$(Tag, Len(COMMAND_TAG)) = COMMAND_TAG Then
             If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then CommandLost Mid$(Tag, Len(COMMAND_TAG) + 1), JsonText
             Exit Sub
@@ -1760,23 +1782,12 @@ Class IdeWebViewBackend
         HostForm.PageCdp "Input.dispatchKeyEvent", "{""type"":""keyUp""," & key & "}", "aut-console"
     End Sub
 
-    ' The page's debugger paused (the hook's {p: name}, DAPSocket's event_<name>), after the lines before it: the run
-    ' that is open completes paused (protocol 1.3, tbIDEAutomation 0.35.0), with debugger.stopped's reason. Measured:
-    ' stopped_at_error, a runtime error (error). The others are taken by their names (breakpoint, step, a pause as
-    ' break) until they are measured.
-    Private Sub RunPaused(ByVal name As String)
-        HostOpts.LogLine "automation: the debugger paused (" & name & ")"
+    ' The page's debugger paused (DebugReport), after the lines before it: the run that is open completes paused (protocol
+    ' 1.3, tbIDEAutomation 0.35.0), with debugger.stopped's reason (contract 79; before it, breakpoint for every pause but
+    ' an error).
+    Private Sub RunPaused(ByVal reason As String)
+        HostOpts.LogLine "automation: the debugger paused (" & reason & ")"
         If runOp Is Nothing Or Not runEchoed Then Exit Sub
-        Dim reason As String = name
-        If InStr(1, name, "error", vbTextCompare) > 0 Then
-            reason = "error"
-        ElseIf InStr(1, name, "breakpoint", vbTextCompare) > 0 Then
-            reason = "breakpoint"
-        ElseIf InStr(1, name, "step", vbTextCompare) > 0 Then
-            reason = "step"
-        ElseIf InStr(1, name, "pause", vbTextCompare) > 0 Or InStr(1, name, "break", vbTextCompare) > 0 Then
-            reason = "break"
-        End If
         Dim op As IaOperation = runOp
         Set runOp = Nothing
         op.Paused = True
@@ -1821,7 +1832,8 @@ Class IdeWebViewBackend
     End Function
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
-    ' the project model, the actions and the explorer; of the debugger model, all but debugger.evaluate. The library's other
+    ' the project model, the actions and the explorer; of the debugger model, all that shows a value (the
+    ' variables, the watches, the hover, the memory). The library's other
     ' domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
@@ -1831,17 +1843,17 @@ Class IdeWebViewBackend
         For Each n In Array("project.setSettings", "project.new", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
                 "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
                 "explorer.reveal", "explorer.setMode", "explorer.setFilter", _
-                "debugger.get", "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
-                "debugger.expand", "debugger.setValue", "debugger.breakpoints", "debugger.setBreakpoint", "debugger.clearBreakpoint", _
-                "debugger.clearBreakpoints", "debugger.hover", "debugger.errorPanel.press", "debugger.memory.show", _
-                "debugger.memory.get", "debugger.changed", "debugger.stopped", "debugger.errorPanel")
+                "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
+                "debugger.expand", "debugger.setValue", "debugger.hover", "debugger.memory.show", _
+                "debugger.memory.get")
             a.AddItem IaJson.NewString(CStr(n))
         Next
         Return a
     End Function
 
     ' ---- the debugger model (contract 76; plan/PLAN-evaluate.md) ----------------------------------
-    ' debugger.evaluate in the "test" context alone; every other name of the domain is withheld (IaWithheld_Withheld).
+    ' Contract 79: debugger.get and its events from the page's debugger as its hook tells it (DebugHook, PageDebugger).
+    ' debugger.evaluate in the "test" context alone; the names not served are withheld (IaWithheld_Withheld).
     ' The page's own debugger socket sends the case, as the documentation repository's tb-tests.mjs has it do, and the
     ' answer is awaited in the page by Runtime.evaluate. Measured (jobs/evaluate-facts.job.json, BETA 1064 and 1067):
     ' success false is a case that did not run, with its message; a body with an error, one that failed; anything else, one
@@ -1932,36 +1944,68 @@ Class IdeWebViewBackend
             HostOpts.LogLine "automation: the console's run ended with its compiler (" & why & ")"
             op.Fail IaWire.ErrCompilerDown, "the compiler went while the run lasted: " & why, d
         End If
+        Dim open As Collection = markOps
+        Set markOps = New Collection
+        For Each op In open
+            op.Fail IaWire.ErrCompilerDown, "the compiler went before the breakpoint was set: " & why, d
+        Next
     End Sub
 
-    ' The rest of the model is withheld, and answers as a debugger with nothing running does.
+    Private program As New PageDebugger
+    Private procedureWas As Boolean      ' watch.ProcedureRuns as the library was last told
+
+    ' A {d: ...} of the hook's: each is given to the library by itself, since a step ends a pause and begins one, and only the
+    ' beginning of a pause is a debugger.stopped.
+    Private Sub DebugReport(ByVal d As IaValue, ByVal live As Boolean)
+        Dim was As Boolean = program.Paused
+        Dim ran As Boolean = program.Running
+        program.Take d
+        If live Then Server.Debugger.Changed
+        If program.Paused And Not was Then RunPaused program.Reason
+        If ran And Not program.Running Then RunGone
+    End Sub
+
+    ' The program has ended with a console.execute open: the page writes its "time taken" line before the end (RunLine), but
+    ' for a line that ended the program by an access violation, at a pause inside DoEvents, whose evaluate is never
+    ' answered. Up to 78.0 that kept every later action busy.
+    Private Sub RunGone()
+        If runOp Is Nothing Or Not runEchoed Then Exit Sub
+        Dim op As IaOperation = runOp
+        Set runOp = Nothing
+        HostOpts.LogLine "automation: the console's run ended with the program"
+        op.Complete
+    End Sub
+
+    ' A program runs, a [RunAfterBuild] procedure too.
     Private Function IaDebuggerModel_Running() As Boolean
-        Return False
+        Return program.Running Or watch.ProcedureRuns
     End Function
 
     Private Function IaDebuggerModel_Paused() As Boolean
-        Return False
+        Return program.Paused
     End Function
 
     Private Function IaDebuggerModel_StopPlace() As IaPlace
-        Return Nothing
+        Return program.Place()
     End Function
 
     Private Function IaDebuggerModel_StopReason() As String
-        Return ""
+        Return program.Reason
     End Function
 
     Private Function IaDebuggerModel_ErrorPanel() As IaErrorPanel
-        Return Nothing
+        Return program.Panel
     End Function
 
     Private Function IaDebuggerModel_CallStack() As Collection
-        Return New Collection
+        Return program.Stack
     End Function
 
     Private Function IaDebuggerModel_StackReady() As Boolean
-        Return True
+        Return program.Ready
     End Function
+
+    ' The rest of the model is withheld, and answers as a debugger with nothing to show does.
 
     Private Function IaDebuggerModel_Rows(ByVal panel As String) As Collection
         Return New Collection
@@ -1980,18 +2024,88 @@ Class IdeWebViewBackend
     Private Sub IaDebuggerModel_ClearWatches()
     End Sub
 
-    Private Function IaDebuggerModel_Breakpoints() As Collection
-        Return New Collection
+    ' The breakpoints (contract 79): those the compiler has, as the hook last sent them ({m}), and one set by the page, which
+    ' decides whether the line takes it and answers {k: [n, why]}. {y} is the editor at rest, for wait.idle.
+    Private marks As New Collection          ' IaPlace
+    Private markOps As New Collection        ' IaOperation, by the number
+    Private markSerial As Long
+    Private scannedPid As Long               ' the main compiler whose breakpoints were asked for
+    Private calmMs As Double = 0             ' the editor's rest began then; 0 from the page's load, -1 while it has none
+
+    ' True when Op was one of these.
+    Private Function MarksOp(ByVal o As IaValue, ByVal live As Boolean) As Boolean
+        Dim m As IaValue = o.Member("m")
+        Dim i As Long
+        If Not m Is Nothing Then
+            Dim f As Long
+            Dim p As IaPlace
+            Dim lines As IaValue
+            Set marks = New Collection
+            For f = 0 To m.Count - 1
+                Set lines = m.ItemAt(f).ItemAt(1)
+                For i = 0 To lines.Count - 1
+                    Set p = New IaPlace
+                    p.SetTo m.ItemAt(f).ItemAt(0).StrValue, CLng(lines.ItemAt(i).DblValue), 1
+                    marks.Add p
+                Next
+            Next
+            Dim scanned As IaValue = o.Member("scan")
+            If Not scanned Is Nothing Then HostOpts.LogLine "automation: the breakpoints of " & IaJson.Serialize(scanned) & ": " & CStr(marks.Count)
+            If live Then Server.Debugger.Changed
+            Return True
+        End If
+        Set m = o.Member("k")
+        If Not m Is Nothing Then
+            Dim op As IaOperation = TakeMark(CStr(CLng(m.ItemAt(0).DblValue)))
+            If Not op Is Nothing Then
+                If Len(m.ItemAt(1).StrValue) = 0 Then op.Complete Else op.Fail IaWire.ErrRefused, m.ItemAt(1).StrValue
+            End If
+            Return True
+        End If
+        Set m = o.Member("y")
+        If m Is Nothing Then Return False
+        calmMs = IIf(m.BoolValue, CDbl(GetTickCount64()), -1)
+        Return True
     End Function
 
-    Private Function IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
-        Return False
+    Private Function TakeMark(ByVal number As String) As IaOperation
+        Dim op As IaOperation
+        On Error Resume Next
+        Set op = markOps(number)
+        On Error GoTo 0
+        If Not op Is Nothing Then markOps.Remove number
+        Return op
     End Function
+
+    Private Function IaDebuggerModel_Breakpoints() As Collection
+        ' a project just closed has its compiler for a moment more
+        If Not prLoaded Then Return New Collection
+        Return marks
+    End Function
+
+    Private Sub AskMark(ByVal file As String, ByVal line As Long, ByVal turnOn As Boolean)
+        markSerial += 1
+        HostOpts.LogLine "automation: a breakpoint " & IIf(turnOn, "on", "off") & " " & file & ":" & CStr(line)
+        Dim js As String = "tblaunchDebugger.mark(" & CStr(markSerial) & ", " & Fmt.JsonQuote(file) & ", " & CStr(line) & ", " & IIf(turnOn, "true", "false") & ")"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & "}", MARK_TAG & CStr(markSerial)
+    End Sub
+    Private Const MARK_TAG As String = "aut-mark "
+
+    Private Sub IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long, ByVal op As IaOperation)
+        If Not HostState.MainCompilerStarted() Then
+            op.Fail IaWire.ErrRefused, "no project is open"
+            Exit Sub
+        End If
+        markOps.Add op, CStr(markSerial + 1)
+        AskMark file, line, True
+    End Sub
 
     Private Sub IaDebuggerModel_ClearBreakpoint(ByVal file As String, ByVal line As Long)
+        AskMark file, line, False
     End Sub
 
     Private Sub IaDebuggerModel_ClearBreakpoints()
+        PageCommand "tbDebug_BreakpointsClear"
     End Sub
 
     Private Sub IaDebuggerModel_Hover(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
@@ -1999,7 +2113,36 @@ Class IdeWebViewBackend
     End Sub
 
     Private Sub IaDebuggerModel_PressErrorButton(ByVal button As String, ByVal op As IaOperation)
-        op.Fail IaWire.ErrUnsupported, "debugger.errorPanel.press is not served"
+        Set pressOp = op
+        pressSerial += 1
+        program.Ask
+        HostOpts.LogLine "automation: debugger.errorPanel.press " & Fmt.JsonQuote(button)
+        Dim js As String = "tblaunchDebugger.press(" & Fmt.JsonQuote(button) & ")"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & ",""returnByValue"":true}", PRESS_TAG & CStr(pressSerial)
+    End Sub
+
+    ' The panel's button pressed in the page, by its click; the page's answer is whether the panel had it.
+    Private pressOp As IaOperation
+    Private pressSerial As Long
+    Private Const PRESS_TAG As String = "aut-press "
+
+    Private Sub PressAnswered(ByVal ErrorCode As Long, ByVal JsonText As String)
+        Dim op As IaOperation = pressOp
+        Set pressOp = Nothing
+        Dim doc As IaValue
+        Dim r As IaValue
+        Dim problem As String
+        If ErrorCode = 0 Then
+            If IaJson.TryParse(JsonText, doc, problem) Then Set r = doc.Member("result")
+        End If
+        Dim pressed As Boolean
+        If Not r Is Nothing Then pressed = BoolOf(r, "value")
+        If pressed Then
+            op.Complete
+            Exit Sub
+        End If
+        program.NotAsked
+        op.Fail IaWire.ErrRefused, "the error panel went before it was pressed"
     End Sub
 
     Private Sub IaDebuggerModel_ShowMemory(ByVal expression As String, ByVal op As IaOperation)
@@ -2012,6 +2155,14 @@ Class IdeWebViewBackend
 
     Private Function IaDebuggerModel_MemoryAddress() As String
         Return ""
+    End Function
+
+    Private Function IaDebuggerModel_MemoryExpression() As String
+        Return ""
+    End Function
+
+    Private Function IaDebuggerModel_MemoryValid() As Boolean
+        Return True
     End Function
 
     ' ---- the actions (plan/PLAN-compiler-model.md, "Where each part comes from", 3) ---------------
@@ -2082,6 +2233,11 @@ Class IdeWebViewBackend
     End Sub
 
     Friend Sub CompilerSettled(ByVal pid As Long)
+        ' each main compiler's first settle: its breakpoints are read (DebugHook's scan)
+        If pid = HostState.MainCompilerPid() And pid <> scannedPid Then
+            scannedPid = pid
+            HostFiles.Later "automation-script", "tblaunchDebugger.scan();"
+        End If
         If pendingOp Is Nothing Then Exit Sub
         If pendingSafe Or pid = pendingFrom Or pid <> HostState.MainCompilerPid() Then Exit Sub
         pendingSettled = True
@@ -2382,7 +2538,8 @@ Class IdeWebViewBackend
     ' of the followed compiler's, and without one from the page's load: a save, an import or an export is not seen yet.
     ' unlocked and licence hold from the page hook's report of them (HeldReport): the page's lock count at 0, and its
     ' licence flag set for the main compiler it has. The library adds its own half to unlocked, the native calls.
-    ' debugger and editor are not served yet, and cannot hold.
+    ' debugger (contract 79) holds while no program runs unpaused and none has been asked for, a pause with its variables
+    ' (PageDebugger). editor (contract 79) holds while the hook says the editor is at rest.
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
         Select Case condition
             Case "ui"
@@ -2395,6 +2552,14 @@ Class IdeWebViewBackend
                 End If
                 If treeMs < 0 Then Return IaSettle.iaHeldNot
                 Return treeMs
+            Case "debugger"
+                If uiMs < 0 Or watch.ProcedureRuns And Not program.Paused Then Return IaSettle.iaHeldNot
+                Dim restMs As Double = program.HeldSince(uiMs)
+                If restMs < 0 Then Return IaSettle.iaHeldNot
+                Return restMs
+            Case "editor"
+                If uiMs < 0 Or calmMs < 0 Then Return IaSettle.iaHeldNot
+                Return IIf(calmMs > uiMs, calmMs, uiMs)
             Case "unlocked"
                 If unlockedMs < 0 Then Return IaSettle.iaHeldNot
                 Return unlockedMs

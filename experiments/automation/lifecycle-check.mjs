@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.4 from debugger.evaluate's tbIDEAutomation 0.42.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.6 from tbIDEAutomation 0.46.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -223,8 +223,8 @@ async function lifecycle() {
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
     // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
-    // 1.4 from 0.42.0 (contract 76)
-    check("hello: protocol 1.4", p.protocol?.major === 1 && p.protocol?.minor === 4, p.protocol);
+    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79)
+    check("hello: protocol 1.6", p.protocol?.major === 1 && p.protocol?.minor === 6, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -968,6 +968,8 @@ async function addins() {
       const wantRoots = JSON.stringify(kind === "two" ? [A, B] : []);
       const rootsOk = (g) => JSON.stringify(g.addinsRoots) === wantRoots;
       check(`${caseName}: addinsRoots ${kind === "two" ? "[A, B]" : "[]"} (contract 69)`, rootsOk(g), g.addinsRoots);
+      // the page's report is what the check below reads, and compiler.get lists none before it too
+      for (let i = 0; i < 100 && !reportedAddins(log).some((r) => r.pid === g.pid); i++) await sleep(100);
       if (kind === "two") {
         const r = await c.request("compiler.restart", {}, 30000);
         const np = r.result?.pid;
@@ -1305,7 +1307,7 @@ async function evaluateCase() {
     const c = await connect(name, run, 30000);
     const caps = (await c.event("hello", 10000)).params?.capabilities ?? [];
     const mine = caps.filter((n) => /^debugger\./.test(n));
-    check("evaluate: hello lists debugger.evaluate alone of its domain", JSON.stringify(mine) === '["debugger.evaluate"]', mine);
+    check("evaluate: hello lists debugger.evaluate", mine.includes("debugger.evaluate"), mine);
     await c.request("configure", {});
     await c.event("ready", 60000);
     await c.request("subscribe", { events: ["run.started", "run.ended", "console.line", "compiler.crashed", "compiler.restarted"] });
@@ -2738,7 +2740,8 @@ async function boxesCase() {
 async function pickersCase() {
   let other;
   const runs = [
-    () => onProject("pickers", (dir) => { other = packProject(dir, "SecondDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
+    // its own folder, for `drover run --repeat`
+    () => onProject("pickers-" + process.pid, (dir) => { other = packProject(dir, "SecondDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
       const { c, page, dir } = x;
       const say = (n, ok, d) => check("pickers: " + n, ok, d);
       await c.request("subscribe", { events: ["dialog.*", "compile.*"] });
@@ -2787,10 +2790,13 @@ async function pickersCase() {
       await page.evaluate("executeIdeCommand('tbProject_SaveAs', true); 0");
       const saved = await x.after(at, "project.saved");
       const events = c.lines.slice(at).filter((m) => m.event?.startsWith("dialog.")).map((m) => m.event);
-      say("a queued answer: taken at once, saved with the extension added", isEmpty(r) && JSON.stringify(events.slice(0, 2)) === '["dialog.opened","dialog.closed"]' && saved.params.files[0] === named + ".twinproj" && existsSync(named + ".twinproj"), { events, saved: saved.params });
+      const there = existsSync(named + ".twinproj");
+      const told = Date.now();
+      while (!existsSync(named + ".twinproj") && Date.now() - told < 5000) await sleep(100);
+      say("a queued answer: taken at once, saved with the extension added", isEmpty(r) && JSON.stringify(events.slice(0, 2)) === '["dialog.opened","dialog.closed"]' && saved.params.files[0] === named + ".twinproj" && there, { r, events, saved: saved.params, there, thereLater: existsSync(named + ".twinproj"), waitedMs: Date.now() - told });
     }),
     async () => {
-      const caseName = "pickergone-" + path.basename(exe, ".exe");
+      const caseName = "pickergone-" + path.basename(exe, ".exe") + "-" + process.pid;
       const dir = path.join(OUT, caseName);
       mkdirSync(dir, { recursive: true });
       const page = await pageDriver(dir);
@@ -2979,7 +2985,302 @@ async function savePrompt() {
   });
 }
 
-const CASES = { commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// Contract 79 (plan/PLAN-debugger.md): debugger.get, its events and wait.idle's debugger condition over projects/debugger-facts,
+// each kind of pause by the client's commands, with its reason, its place and its events in order. The breakpoints are put in by the
+// page's own toggle.
+function packDebuggerFacts(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/debugger-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "DebuggerFacts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+const MAIN = "/DebuggerFacts/Sources/Startup.twin";
+const OTHER = "/DebuggerFacts/Sources/Other.twin";
+async function onDebuggerFacts(variant, then) {
+  await onProject(variant, packDebuggerFacts, async (x) => {
+    const { c, page } = x;
+    const sub = await c.request("subscribe", { events: ["debugger.*", "run.*", "console.line"] });
+    if (sub.error) throw new Error(JSON.stringify(sub));
+    const get = async () => (await c.request("debugger.get", {})).result;
+    const idle = async () => { const r = await c.request("wait.idle", { for: ["debugger"], quietMs: 0, timeout: 15000 }, 20000); if (!r.result?.idle) throw new Error("the debugger is not idle: " + JSON.stringify({ r, g: await get() })); return get(); };
+    // a command, and the state once the debugger condition holds: no wait of its own between the two
+    const go = async (id) => { const r = await c.request("command.execute", { id }); if (!r.result?.dispatched) throw new Error(id + ": " + JSON.stringify(r)); return idle(); };
+    const openAt = (file, line) => page.evaluate("new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:" + file + "'), false, false, false, " + line + ", 9, undefined, () => setTimeout(ok, 800)))");
+    await then({ ...x, get, idle, go, openAt,
+      toggle: (line) => page.evaluate("toggleBreakpointAtLine(" + line + "); new Promise((ok) => setTimeout(ok, 200))"),
+      clear: () => page.evaluate("executeIdeCommand('tbDebug_BreakpointsClear'); new Promise((ok) => setTimeout(ok, 200))"),
+      runAt: async (file, line) => { await openAt(file, line); return go("tbDebug_RunOrPreview"); },
+      told: (at) => c.lines.slice(at).filter((m) => /^debugger\./.test(m.event ?? "")).map((m) => m.event === "debugger.stopped" ? "stopped " + m.params.reason + " " + m.params.place?.line : m.event === "debugger.errorPanel" ? "panel " + m.params.shown : "changed " + (m.params.paused ? "paused " + m.params.place?.line : m.params.running ? "running" : "ended")).join(", "),
+    });
+  });
+}
+const atPlace = (g, file, line, reason) => g.running && g.paused && g.stackReady && g.reason === reason && g.place?.file === file && g.place.line === line && g.place.column === 1 && g.callStack[0]?.frame === 0 && g.callStack[0].place?.line === line;
+const atRest = (g) => !g.running && !g.paused && g.place === null && g.reason === null && g.errorPanel === null && g.callStack.length === 0 && g.stackReady;
+
+async function debuggerStops() {
+  await onDebuggerFacts("debugger", async (x) => {
+    const { c, get, go, told } = x;
+    const say = (n, ok, d) => check("debugger: " + n, ok, d);
+    const caps = x.hello.params?.capabilities ?? [];
+    say("hello lists what is served, and not the rest", ["debugger.get", "debugger.changed", "debugger.stopped", "debugger.errorPanel", "debugger.errorPanel.press", "debugger.evaluate", "debugger.breakpoints", "debugger.setBreakpoint", "debugger.clearBreakpoint", "debugger.clearBreakpoints"].every((n) => caps.includes(n)) && !caps.includes("debugger.variables") && !caps.includes("debugger.memory.get"), caps.filter((n) => /^debugger/.test(n)));
+    let g = await get();
+    say("at rest", atRest(g), g);
+    const v = g.version;
+    await x.openAt(MAIN, 11);
+    await x.toggle(11);
+    const step = async (what, id, line, reason, stack, events) => {
+      const at = c.lines.length;
+      const s = await go(id);
+      say(what, atPlace(s, MAIN, line, reason) && s.callStack.map((f) => f.text).join() === stack && told(at) === events, { told: told(at), s });
+      return s;
+    };
+    g = await step("F5 to a breakpoint", "tbDebug_StartOrContinue", 11, "breakpoint", "Main", "changed running, changed paused 11, stopped breakpoint 11");
+    say("the version has grown", g.version > v, { v, now: g.version });
+    await step("Step Into", "tbDebug_StepInto", 19, "step", "Square,Main", "changed running, changed paused 19, stopped step 19");
+    await step("Step Over", "tbDebug_StepOver", 21, "step", "Square,Main", "changed running, changed paused 21, stopped step 21");
+    await step("Step Out", "tbDebug_StepOut", 12, "step", "Main", "changed running, changed paused 12, stopped step 12");
+    await step("continued to the breakpoint", "tbDebug_StartOrContinue", 11, "breakpoint", "Main", "changed running, changed paused 11, stopped breakpoint 11");
+    await x.clear();
+    await step("continued to a Stop statement", "tbDebug_StartOrContinue", 13, "stop", "Main", "changed running, changed paused 13, stopped stop 13");
+    // a console line while paused (decision 4)
+    let at = c.lines.length;
+    let e = await c.request("console.execute", { text: "? total" }, 15000);
+    g = await x.idle();
+    say("a console line while paused: no event, the same pause", e.result?.paused === false && told(at) === "" && atPlace(g, MAIN, 13, "stop"), { e, told: told(at), g });
+    // one whose Sub has a breakpoint: a pause of its own, and back
+    await x.toggle(21);
+    at = c.lines.length;
+    e = await c.request("console.execute", { text: "? Square(4)" }, 15000);
+    g = await x.idle();
+    say("a breakpoint inside a console line's run: a pause of its own", e.result?.paused === true && e.result.reason === "breakpoint" && told(at) === "changed running, changed paused 21, stopped breakpoint 21" && atPlace(g, MAIN, 21, "breakpoint"), { e, told: told(at), g });
+    at = c.lines.length;
+    g = await go("tbDebug_StartOrContinue");
+    say("continued: back at the first pause, for its reason", told(at) === "changed running, changed paused 13, stopped stop 13" && atPlace(g, MAIN, 13, "stop"), { told: told(at), g });
+    await x.clear();
+    at = c.lines.length;
+    g = await go("tbDebug_StartOrContinue");
+    say("continued to the end", told(at) === "changed running, changed ended" && atRest(g), { told: told(at), g });
+    // a disabled command leaves the condition as it was
+    const off = await c.request("command.execute", { id: "tbDebug_StepInto" });
+    say("a disabled command: idle all the same", off.error?.code === "disabled" && atRest(await x.idle()), off);
+    // console.execute to a Stop, stopped there
+    e = await c.request("console.execute", { text: "Main" }, 15000);
+    g = await x.idle();
+    say("console.execute to a Stop statement: paused, stop", e.result?.paused === true && e.result.reason === "stop" && atPlace(g, MAIN, 13, "stop"), { e, g });
+    at = c.lines.length;
+    g = await go("tbDebug_Stop");
+    say("Stop ends it", told(at) === "changed running, changed ended" && atRest(g), { told: told(at), g });
+    // Break Into, in a loop and in DoEvents
+    const spin = async (line) => {
+      await x.openAt(MAIN, line);
+      at = c.lines.length;
+      await c.request("command.execute", { id: "tbDebug_RunOrPreview" });
+      await x.after(at, "run.started");
+      const w = await c.request("wait.idle", { for: ["debugger"], quietMs: 0, timeout: 1000 }, 5000);
+      const running = await get();
+      await sleep(300);
+      return { idle: w.result?.idle, running, s: await go("tbDebug_BreakInto") };
+    };
+    let b = await spin(27);
+    say("Break Into a loop: not idle while it runs, then paused, break", b.idle === false && b.running.running && !b.running.paused && b.s.paused && b.s.reason === "break" && b.s.callStack[0].text === "Spin" && [28, 29, 30].includes(b.s.place.line) && told(at).endsWith("stopped break " + b.s.place.line), b);
+    // an edit while paused ends the run
+    at = c.lines.length;
+    await x.page.evaluate("editor.executeEdits('check', [{ range: new monaco.Range(3, 1, 3, 1), text: '\\n' }]); 0");
+    await x.after(at, "run.ended");
+    say("an edit while paused ends the run", atRest(await x.idle()), told(at));
+    await x.settled();
+    // a break lands in DoEvents nearly always, and now and then on the loop's own lines: then once more
+    const spinIdle = async () => {
+      const r = await spin(38);
+      for (let i = 0; i < 20 && r.s.place?.file === MAIN; i++) {
+        await c.request("command.execute", { id: "tbDebug_StartOrContinue" });
+        await sleep(150);
+        r.s = await go("tbDebug_BreakInto");
+      }
+      return r;
+    };
+    b = await spinIdle();
+    say("Break Into DoEvents: the package's file, with the program's own below", b.s.reason === "break" && b.s.place.file.includes("/Packages/VB/") && b.s.callStack[1]?.text === "SpinIdle", b.s);
+    g = await go("tbDebug_StartOrContinue");
+    say("continued: the break takes effect in the program's own code", g.paused && g.reason === "break" && g.place.file === MAIN, g);
+    // the compiler lost while paused
+    at = c.lines.length;
+    await c.request("test.killCompiler", {});
+    await x.after(at, "run.ended");
+    say("the compiler killed while paused: at rest", atRest(await get()) && told(at) === "changed ended", { told: told(at) });
+    await x.settled();
+    say("and a run with the next compiler", (await go("tbDebug_StartOrContinue")).reason === "stop");
+    await go("tbDebug_Stop");
+    // a program that ends by an access violation at a pause, where the page goes on showing it paused
+    b = await spinIdle();
+    at = c.lines.length;
+    e = await c.request("console.execute", { text: "? 1" }, 5000);
+    await x.after(at, "run.ended");
+    say("an evaluation inside DoEvents ends the program: answered, at rest, whatever the page shows", b.s.place.file !== MAIN && e.result?.paused === false && atRest(await x.idle()), { told: told(at), page: await x.page.evaluate("context.atBreakpoint.value") });
+    // a test case raises nothing
+    at = c.lines.length;
+    await c.request("debugger.evaluate", { expression: "Startup.Fails", context: "test" }, 15000);
+    say("a test case raises no event of the debugger's", told(at) === "" && atRest(await get()), told(at));
+  });
+}
+
+// The breakpoints by request (contract 79), and wait.idle's editor condition.
+async function breakpointsCase() {
+  await onDebuggerFacts("breakpoints", async (x) => {
+    const { c, page, get, go, told } = x;
+    const say = (n, ok, d) => check("breakpoints: " + n, ok, d);
+    const at = (r) => (r.result?.breakpoints ?? [r.error?.code]).map((b) => (typeof b === "string" ? b : path.posix.basename(b.file, ".twin") + b.line + (b.column === 1 ? "" : "?"))).join();
+    const set = (file, line) => c.request("debugger.setBreakpoint", { file, line }, 20000);
+    const off = (file, line) => c.request("debugger.clearBreakpoint", { file, line }, 20000);
+    const all = async () => at(await c.request("debugger.breakpoints", {}));
+    const editor = (ms = 15000) => c.request("wait.idle", { for: ["editor"], quietMs: 0, timeout: ms }, ms + 5000);
+    const compilerHas = (file) => page.evaluate("new Promise((ok) => lspSocket.request('textDocument/getDecorations', { textDocument: { uri: 'twinbasic:" + file + "', version: 0 } }, (r) => ok(r.result.breakpoints.map((b) => b.line).join())))");
+    const margin = () => page.evaluate("currentBreakpointDecorations.map((d) => editor.getModel().getDecorationRange(d).startLineNumber).sort((a, b) => a - b).join()");
+    say("none at first, and the editor at rest", (await all()) === "" && (await editor()).result?.idle === true);
+    // in a file never opened
+    let r = await set(OTHER, 4);
+    say("one in a file never opened", at(r) === "Other4" && (await compilerHas(OTHER)) === "4", r);
+    r = await set(OTHER, 4);
+    say("again: answered, one still", at(r) === "Other4", r);
+    for (const [what, file, line] of [["a comment", MAIN, 2], ["a blank line", MAIN, 3], ["past the end", MAIN, 9999], ["no such file", "/DebuggerFacts/Sources/None.twin", 1], ["a folder", "/DebuggerFacts/Sources", 1]]) {
+      r = await set(file, line);
+      say(what + ": refused", r.error?.code === "refused", r.error ?? r);
+    }
+    say("the refused left none", (await all()) === "Other4");
+    let g = await go("tbDebug_StartOrContinue");
+    say("the program stops at its Stop first", g.reason === "stop", g.place);
+    g = await go("tbDebug_StartOrContinue");
+    say("and at the breakpoint, the file opened with it in the margin", atPlace(g, OTHER, 4, "breakpoint") && (await editor()).result?.idle === true && (await margin()) === "4", { g, margin: await margin() });
+    r = await off(OTHER, 4);
+    say("cleared while paused there", at(r) === "" && r.result && (await margin()) === "", r);
+    await go("tbDebug_Stop");
+    // in the active file
+    await x.openAt(MAIN, 9);
+    r = await set(MAIN, 14);
+    r = await set(MAIN, 11);
+    say("two in the active file, in the margin", at(r) === "Startup11,Startup14" && (await margin()) === "11,14", { r, margin: await margin() });
+    r = await set(OTHER, 5);
+    say("one in a file open behind it", at(r).split(",").sort().join() === "Other5,Startup11,Startup14", r);
+    await x.openAt(OTHER, 1);
+    say("in its margin once it is shown", (await editor()).result?.idle === true && (await margin()) === "5", await margin());
+    await x.openAt(MAIN, 9);
+    r = await off(MAIN, 11);
+    r = await off(MAIN, 11);
+    say("one cleared, and once more", at(r).split(",").sort().join() === "Other5,Startup14", r);
+    // an edit, and a breakpoint at once after it: neither is lost (the documentation repository's BUGS-TO-REPORT.md)
+    await page.evaluate("editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' one\\n' two\\n\" }]); 0");
+    r = await set(MAIN, 13);
+    await editor();
+    say("one set straight after an edit that moved another", at(r).split(",").sort().join() === "Other5,Startup13,Startup16" && (await margin()) === "13,16" && (await compilerHas(MAIN)) === "13,16", { r, margin: await margin(), compiler: await compilerHas(MAIN) });
+    // the editor condition: not while a file is on its way
+    await page.evaluate("openEditors.openFile(fs.tree.resolvePath('twinbasic:" + OTHER + "'), false, false, false, 9, 1); 0");
+    const t = Date.now();
+    const early = await editor(200);
+    const late = await editor();
+    say("wait.idle editor: not while an open reveals its line, and then", early.result?.idle === false && late.result?.idle === true && Date.now() - t >= 500, { early, late, ms: Date.now() - t });
+    // a restart: what the new compiler has is told
+    await c.request("compiler.restart", {}, 30000);
+    await x.settled();
+    await sleep(1000);
+    const kept = (await all()).split(",").sort().join();
+    say("a restart: those of the new compiler", kept === ["Other5", ...(await compilerHas(MAIN)).split(",").map((l) => "Startup" + l)].sort().join(), kept);
+    r = await c.request("debugger.clearBreakpoints", {}, 20000);
+    say("all cleared, in every file", JSON.stringify(r.result) === '{"breakpoints":[]}' && (await compilerHas(MAIN)) === "" && (await compilerHas(OTHER)) === "", r);
+    // saved with one, closed and opened again: read at the open
+    r = await set(OTHER, 4);
+    const saved = await c.request("project.saveAll", {}, 30000);
+    const closed = await c.request("project.close", {}, 30000);
+    const none = await all();
+    const opened = await c.request("project.open", { path: x.file }, 60000);
+    await x.settled();
+    await sleep(1000);
+    say("a saved project's is there at its next open", !saved.error && !closed.error && none === "" && !opened.error && (await all()) === "Other4", { saved, closed, none, opened, now: await all() });
+  });
+  logScan("breakpoints");
+}
+
+function logScan(variant) {
+  const log = readFileSync(path.join(OUT, variant + "-" + path.basename(exe, ".exe"), "ide.log"), "utf8");
+  for (const l of log.split(/\r?\n/)) if (l.includes("automation: the breakpoints of")) console.log("  scan: " + l.trim());
+}
+
+// What reading every file's breakpoints costs at the open of tblaunch's own project, the one the job's build packed.
+async function breakpointsOwn() {
+  await onProject("breakpointsown", (dir) => { const f = path.join(dir, "tblaunch.twinproj"); copyFileSync(path.join(path.dirname(exe), "tblaunch.twinproj"), f); return f; }, async (x) => {
+    await x.c.when(() => /automation: the breakpoints of/.test(readFileSync(x.log, "utf8")), 1, "").catch(() => null);
+    let m = null;
+    for (let i = 0; i < 200 && !m; i++) { await sleep(100); m = /the breakpoints of \{"files":(\d+),"ms":(\d+)\}/.exec(readFileSync(x.log, "utf8")); }
+    check("breakpointsown: tblaunch's own sources read", Number(m?.[1]) > 80, m?.[0]);
+    const t = Date.now();
+    const r = await x.c.request("debugger.setBreakpoint", { file: "/" + (await x.page.evaluate("Object.keys(fs.tree.rootFolder.entries)[0]")) + "/Sources/Session.twin", line: 700 }, 20000);
+    check("breakpointsown: one asked for in its largest file is answered", !!(r.result || r.error?.code === "refused"), { r, ms: Date.now() - t });
+  });
+}
+
+async function debuggerErrors() {
+  await onDebuggerFacts("debuggererrors", async (x) => {
+    const { c, get, go, told } = x;
+    const say = (n, ok, d) => check("debuggererrors: " + n, ok, d);
+    const press = (button) => c.request("debugger.errorPanel.press", { button }, 15000);
+    const isPanel = (p, header, text) => p?.header === header && p.text === text && p.frame === 0 && p.buttons.join("|") === "Try Again (Resume)|Ignore (Resume Next)|Stop|Search Online" && p.bounds?.w > 0 && p.bounds.h > 0;
+    const NINE = ["Run-time error 9 (00000009)", "Subscript out of range"];
+    let r = await press("Stop");
+    say("no panel: refused", r.error?.code === "refused", r);
+    let at = c.lines.length;
+    let g = await x.runAt(MAIN, 46);
+    const panel = async () => { for (let i = 0; i < 50 && !g.errorPanel; i++) { await sleep(100); g = await get(); } return g; };
+    await panel();
+    const printed = c.lines.findIndex((m, i) => i >= at && m.event === "console.line" && m.params.line.text === "failing");
+    say("an error: paused, error, its panel, the line printed first", atPlace(g, MAIN, 46, "error") && isPanel(g.errorPanel, ...NINE) && printed >= 0 && printed < c.lines.findIndex((m, i) => i >= at && m.event === "debugger.stopped"), { g, told: told(at) });
+    say("one stop and one panel told", (told(at).match(/stopped error 46/g) ?? []).length === 1 && (told(at).match(/panel true/g) ?? []).length === 1 && !told(at).includes("panel false"), told(at));
+    r = await press("Nope");
+    say("a button it has not: noSuchElement", r.error?.code === "noSuchElement" && r.error.data?.button === "Nope", r);
+    // another file shown: the panel goes, and comes back with the file
+    at = c.lines.length;
+    await x.openAt(OTHER, 1);
+    g = await get();
+    const away = { panel: g.errorPanel, ok: atPlace(g, MAIN, 46, "error") };
+    await x.openAt(MAIN, 46);
+    g = await get();
+    await panel();
+    say("another file shown and back: the panel gone and back, the pause the same", away.panel === null && away.ok && isPanel(g.errorPanel, ...NINE) && !told(at).includes("stopped"), { away, told: told(at) });
+    at = c.lines.length;
+    r = await press("Try Again (Resume)");
+    g = await x.idle();
+    await panel();
+    say("Try Again: the same error again, told as a stop", isEmpty(r) && atPlace(g, MAIN, 46, "error") && told(at).includes("stopped error 46"), { r, told: told(at) });
+    at = c.lines.length;
+    r = await press("Ignore (Resume Next)");
+    g = await x.idle();
+    say("Ignore: the program goes on to its end", isEmpty(r) && atRest(g) && told(at).includes("panel false") && c.lines.slice(at).some((m) => m.event === "console.line" && m.params.line.text === "after the error"), { r, told: told(at), g });
+    g = await x.runAt(MAIN, 57);
+    await panel();
+    say("an error with a source: the description alone", isPanel(g.errorPanel, "Run-time error -2147220991 (80040201)", "a described error"), g.errorPanel);
+    // Search Online opens no browser
+    r = await press("Search Online");
+    g = await x.idle();
+    say("Search Online: taken, and still paused", isEmpty(r) && g.paused && g.reason === "error", { r, g });
+    r = await press("Stop");
+    g = await x.idle();
+    say("Stop: ended", isEmpty(r) && atRest(g), { r, g });
+    // an error in another file, four calls deep, by console.execute
+    const e = await c.request("console.execute", { text: "FailsInOther" }, 15000);
+    g = await x.idle();
+    await panel();
+    say("an error in another file: its place and the whole stack", e.result?.reason === "error" && atPlace(g, OTHER, 13, "error") && g.callStack.map((f) => f.text + " " + f.place.line).join() === "Deep 13,Deep 10,Deep 10,FailsInOther 52", { e, g });
+    await x.page.evaluate("document.querySelector('.errorWidget .codicon-close').click(); new Promise((ok) => setTimeout(ok, 300))");
+    g = await get();
+    say("the panel closed by its cross: null, still paused for the error", g.errorPanel === null && atPlace(g, OTHER, 13, "error"), g);
+    say("the stop command ends it", atRest(await go("tbDebug_Stop")));
+    g = await x.runAt(MAIN, 61);
+    say("a failed Debug.Assert is an error", atPlace(g, MAIN, 61, "error"), g);
+    await go("tbDebug_Stop");
+  });
+}
+
+const CASES = { breakpoints: breakpointsCase, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

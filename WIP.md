@@ -210,12 +210,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.33.1`** (`2af410b`, the owner, 2026-12-30; before,
-  `spec-0.33.0`, `03a0c8a`), on PicoLanes' GitHub. Windows' error dialogs are off in every run from it on. A unit that names no wall limit is
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.34.2`** (`6e82cf0`, the owner, 2026-12-31; before,
+  `spec-0.33.1`, `2af410b`), on PicoLanes' GitHub. Windows' error dialogs are off in every run from it on. A unit that names no wall limit is
   ended after 2 hours from 0.33.0 on. It adds no field of the job file and
   changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
   Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.33.1 every job file passes `tools/check-jobs.mjs`.
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.34.2 every job file passes `tools/check-jobs.mjs`.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -311,9 +311,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    `52855004482`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **What comes after contract 78, the owner's to pick**; nothing is begun. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Contract 79 is the debugger's first piece**, the owner's pick (2026-12-31): [plan/PLAN-debugger.md](plan/PLAN-debugger.md) has its facts, measured by
+   `jobs/debugger-facts.job.json`, its four decisions, taken as recommended, and what is built (steps 2 to 5); left are the texts, the version, every job on them, and the install. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
-   - the debugger's first piece (`debugger.get`, the stops, the breakpoints), which with contract 78's commands is enough to run to a breakpoint, step and stop;
    - elements and input, the large one, and what the documentation's tests need most;
    - menus, which would give the commands their captions.
 
@@ -330,9 +330,7 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - for the debugger's first piece: the library's `topics/port.md`, "What the four debugger tests wait for". The first, `ide:assert`, needs `debugger.get`, `debugger.errorPanel.press` and `wait.idle` for `editor` beyond what 78.0 serves;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
-**Waiting on others:** nothing. PicoLanes 0.34.1 (tag `spec-0.34.1`, on GitHub since 2026-12-30; our pin is `spec-0.33.1`) makes an idle Drover use no processor time,
-with a Warden of 0.34.1 too; moving the pin is the owner's word. **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
-name a lock file that Drover holds (spec/job-file.md section 6). Nothing here needs it; moving the pin is the owner's word.
+**Waiting on others:** nothing.
 
 **Seen now and then, no fault of tblaunch's found:**
 - the conformance suite's "quit answers, exiting is the last line" found the profile still held 1.1 s after the exit code (EPERM;

@@ -48,6 +48,11 @@ Class BuildWatch
     ' build.start's operation, until its build starts or is known not to
     Private op As IaOperation
 
+    ' A [RunAfterBuild] procedure runs.
+    Public Property Get ProcedureRuns() As Boolean
+        Return procedureOn
+    End Property
+
     ' build.start: False, with op failed, while a build or its procedure is on. Else the caller runs the page's command.
     Public Function Ask(ByVal startOp As IaOperation) As Boolean
         If phase <> bwIdle Or nextId <> 0 Then

@@ -171,6 +171,8 @@ Class HostForm
         ' --automation (the console model): the DEBUG CONSOLE's lines and clears, and BETA 1042's second clear at open
         ' undone (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConsoleHookSource()
+        ' --automation (contract 79): the debugger's runs, pauses and error panel, through the console's hook (DebugHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated DebugHook.DebugHookSource()
         ' --automation (the build model): the page's UI lock and its licence flag, for wait.idle (PageHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated PageHook.ConditionsHookSource()
         ' --automation (the project model): the project's path, its unsaved changes, its opens and closes (PageHook)

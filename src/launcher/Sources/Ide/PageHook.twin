@@ -189,6 +189,7 @@ Module PageHook
     '                            false by then
     '   {t: on}                  the console shows its times, or not (debugPanelOptions.showTimestamps), after each
     '                            resyncDebugPanelOptions
+    '   {d: {...}}               the debugger's state (DebugHook), sent at once with what waits before it
     '   {p: name}                the debugger paused: DAPSocket's event_<name> ran (stopped_at_error measured), after
     '                            the lines before it; {n: [name, ...]} once, the stop handlers the page has
     '   {b: [id, kind, ms]}      a doBuild sent (the build model, plan/PLAN-build-model.md): kind build or clean, ms the
@@ -231,6 +232,9 @@ Module PageHook
         s = s & "  };" & vbLf
         s = s & "  const later = () => { if (!due) { due = true; setTimeout(flush, 100); } };" & vbLf
         s = s & "  const push = (op) => { queue.push(op); if (queue.length >= 5000) flush(); else later(); };" & vbLf
+        ' the debugger's hook (DebugHook) puts its lines among these, and sends them at once
+        s = s & "  window.tblaunchOp = (op) => { queue.push(op); flush(); };" & vbLf
+        s = s & "  const debug = (what, v) => { try { window.tblaunchDebugger[what](v); } catch (e) {} };" & vbLf
         ' text with no markup and no reference is its own text, past the entry's closing tag; only the rest is parsed (a
         ' flood's lines are the first kind, and a DOM parse a line cost the page seconds a hundred thousand lines)
         s = s & "  const decode = (html) => {" & vbLf
@@ -322,7 +326,7 @@ Module PageHook
         s = s & "      return r;" & vbLf
         s = s & "    };" & vbLf
         s = s & "  };" & vbLf
-        s = s & "  const gone = () => { open.clear(); run = null; push({ g: now() }); };" & vbLf
+        s = s & "  const gone = () => { open.clear(); run = null; push({ g: now() }); debug('gone'); };" & vbLf
         s = s & "  let connects = 0;" & vbLf
         s = s & "  const wrapConnect = (socket) => {" & vbLf
         s = s & "    const proto = Object.getPrototypeOf(socket);" & vbLf
@@ -341,7 +345,7 @@ Module PageHook
         s = s & "    get: () => socketNow," & vbLf
         s = s & "    set: (v) => {" & vbLf
         s = s & "      if (v && v !== socketNow) {" & vbLf
-        s = s & "        try { if (!buildsWrapped) { wrapBuilds(v); wrapConnect(v); wrapRuns(v); } } catch (e) {}" & vbLf
+        s = s & "        try { if (!buildsWrapped) { wrapBuilds(v); wrapConnect(v); wrapRuns(v); debug('wrap', v); } } catch (e) {}" & vbLf
         s = s & "      }" & vbLf
         s = s & "      socketNow = v;" & vbLf
         s = s & "    }," & vbLf

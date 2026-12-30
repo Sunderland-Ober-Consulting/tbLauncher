@@ -1,0 +1,118 @@
+' The page's debugger as its hook last told it (DebugHook), for the library's debugger model under --automation (contract 79;
+' plan/PLAN-debugger.md). IdeWebViewBackend gives it each line, and answers debugger.get and wait.idle's debugger condition from it.
+[COMCreatable(False)]
+Class PageDebugger
+
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+
+    Public Running As Boolean
+    Public Paused As Boolean
+    Public Ready As Boolean = True
+    Public Reason As String
+    Public Stack As New Collection        ' IaStackFrame, the innermost first
+    Public Panel As IaErrorPanel          ' Nothing while none is drawn
+
+    Private busy As Boolean
+    Private asked As Boolean              ' the host had the page act, and its state after that has not come
+    Private heldMs As Double = -1
+
+    ' A {d: ...} of the hook's.
+    Public Sub Take(ByVal v As IaValue)
+        Running = Flag(v, "running")
+        Paused = Flag(v, "paused")
+        Ready = Flag(v, "ready")
+        busy = Flag(v, "busy")
+        Reason = Text(v, "reason")
+        If Flag(v, "asked") Then asked = False
+        Set Stack = New Collection
+        Dim a As IaValue = v.Member("stack")
+        Dim i As Long
+        Dim f As IaStackFrame
+        If Not a Is Nothing Then
+            For i = 0 To a.Count - 1
+                Set f = New IaStackFrame
+                f.Frame = i
+                f.Text = Text(a.ItemAt(i), "name")
+                If Len(Text(a.ItemAt(i), "path")) > 0 Then
+                    Set f.Place = New IaPlace
+                    f.Place.SetTo Text(a.ItemAt(i), "path"), CLng(Number(a.ItemAt(i), "line")), CLng(Number(a.ItemAt(i), "column"))
+                End If
+                Stack.Add f
+            Next
+        End If
+        Set Panel = Nothing
+        Set a = v.Member("panel")
+        If Not a Is Nothing Then
+            If a.Kind = iaObject Then
+                Set Panel = New IaErrorPanel
+                Panel.Header = Text(a, "header")
+                Panel.Text = Text(a, "text")
+                Dim b As IaValue = a.Member("buttons")
+                For i = 0 To b.Count - 1
+                    Panel.Buttons.Add b.ItemAt(i).StrValue
+                Next
+                Set b = a.Member("bounds")
+                Set Panel.Bounds = New IaRect
+                Panel.Bounds.SetTo b.ItemAt(0).DblValue, b.ItemAt(1).DblValue, b.ItemAt(2).DblValue, b.ItemAt(3).DblValue
+            End If
+        End If
+        Judge
+    End Sub
+
+    ' Where the program is paused; Nothing when it is not.
+    Public Function Place() As IaPlace
+        If Not Paused Or Stack.Count = 0 Then Return Nothing
+        Dim f As IaStackFrame = Stack(1)
+        Return f.Place
+    End Function
+
+    ' The page is asked to act on the debugger (a command, the panel's button): the condition does not hold until its state
+    ' after that has come, or, by NotAsked, until it is known that nothing was done.
+    Public Sub Ask()
+        asked = True
+        Judge
+    End Sub
+
+    Public Sub NotAsked()
+        asked = False
+        Judge
+    End Sub
+
+    ' Since when nothing waits for a stop or an end and a pause has its variables; -1 when that is not so. Before the page's
+    ' first line nothing has run: since FromMs, the page's load.
+    Public Function HeldSince(ByVal FromMs As Double) As Double
+        If busy Or asked Or (Running And Not (Paused And Ready)) Then Return -1
+        Return IIf(heldMs < 0, FromMs, heldMs)
+    End Function
+
+    Private Sub Judge()
+        If busy Or asked Or (Running And Not (Paused And Ready)) Then
+            wasHeld = False
+        ElseIf Not wasHeld Then
+            wasHeld = True
+            heldMs = CDbl(GetTickCount64())
+        End If
+    End Sub
+    Private wasHeld As Boolean = True
+
+    Private Function Flag(ByVal o As IaValue, ByVal name As String) As Boolean
+        Dim m As IaValue = o.Member(name)
+        If m Is Nothing Then Return False
+        If m.Kind <> iaBool Then Return False
+        Return m.BoolValue
+    End Function
+
+    Private Function Text(ByVal o As IaValue, ByVal name As String) As String
+        Dim m As IaValue = o.Member(name)
+        If m Is Nothing Then Return ""
+        If m.Kind <> iaString Then Return ""
+        Return m.StrValue
+    End Function
+
+    Private Function Number(ByVal o As IaValue, ByVal name As String) As Double
+        Dim m As IaValue = o.Member(name)
+        If m Is Nothing Then Return 0
+        If m.Kind <> iaNumber Then Return 0
+        Return m.DblValue
+    End Function
+End Class

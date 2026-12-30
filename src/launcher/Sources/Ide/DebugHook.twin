@@ -1,0 +1,389 @@
+' The page hook of the debugger, under --automation (contract 79; plan/PLAN-debugger.md): in main.htm, what debugger.get and its
+' events rest on. The page's debugger socket (DAPSocket) says when a program starts, pauses, goes on and ends; this follows it by
+' its events and requests, and sends the whole state after each change, one line of the console hook's batch (PageHook's
+' tblaunchOp), so that a pause comes after the lines printed before it:
+'   {d: {running, paused, ready, busy, reason, stack: [{name, path, line, column}, ...], panel}}
+'     running  a program that F5, F6 or a console line started, or any that is paused. A test case is none, nor is a build
+'     paused   from the answer to the page's stackTrace on. A step ends one pause and begins the next: two lines
+'     ready    the local variables have been answered
+'     busy     a run, a step or a continue has been asked for, and nothing has come of it yet
+'     panel    {header, text, buttons, bounds} as the page draws it, or null; read again every 100 ms while it is there
+'   {m: [[path, [line, ...]], ...]}  the breakpoints the compiler has, by file, those with any; with scan: {files, ms} at the end of a scan
+'   {k: [n, why]}             the host's mark n done; why it was refused, or ''
+'   {y: calm}                 the editor at rest, or not (wait.idle's editor condition)
+'   In {d}, with asked: true, {d} is sent though nothing changed, in answer to the host (tell, press): the state counts what a command did.
+'
+' The page's own counts (context.atBreakpoint) are not used: they are wrong for a pause inside a console line's run, and after a
+' program that ended by an access violation (Measured, 5).
+'
+' The reason. Only a run-time error has an event of its own (Measured, 1). A pause after a step is step, and after Break Into break;
+' any other is breakpoint when the compiler has one on the line, stop when the line has a Stop statement, and else break (a break
+' that came inside DoEvents, continued, takes effect in the user's code). The breakpoints are the compiler's, by file, from what
+' the page and the compiler tell each other; a file not told of yet is asked for.
+'
+' A line entered in the DEBUG CONSOLE while paused resumes the thread and pauses it again at the same place: the state stays paused,
+' and only ready goes and comes. A pause inside what it runs is told as one of its own, and so is the return to the first.
+Module DebugHook
+
+    Public Function DebugHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const fresh = () => ({ running: false, paused: false, ready: true, busy: false, reason: '', stack: [], panel: null });" & vbLf
+        s = s & "  let st = fresh();" & vbLf
+        s = s & "  let last = '';" & vbLf
+        s = s & "  const tell = (asked) => {" & vbLf
+        s = s & "    const j = JSON.stringify(st);" & vbLf
+        s = s & "    if (j === last && !asked) return;" & vbLf
+        s = s & "    last = j;" & vbLf
+        s = s & "    window.tblaunchOp({ d: asked ? { ...st, asked: true } : { ...st } });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let serial = 0;" & vbLf
+        s = s & "  let act = 'run';" & vbLf
+        s = s & "  let execs = [];" & vbLf
+        s = s & "  let owner = null;" & vbLf
+        s = s & "  let returnTo = null;" & vbLf
+        s = s & "  let asking = 0;" & vbLf
+        s = s & "  let life = 0;" & vbLf
+        s = s & "  const marks = new Map();" & vbLf
+        s = s & "  const pathOf = (uri) => String(uri || '').replace(/^twinbasic:/i, '');" & vbLf
+        ' ---- the pauses
+        s = s & "  const resume = (how) => {" & vbLf
+        s = s & "    act = how;" & vbLf
+        s = s & "    serial++;" & vbLf
+        s = s & "    if (st.paused) st = { ...st, paused: false, ready: true, reason: '', stack: [], panel: null };" & vbLf
+        s = s & "    st.busy = true;" & vbLf
+        s = s & "    tell();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const shownText = (x) => (x ? x.innerText.trim() : '');" & vbLf
+        s = s & "  const readPanel = () => {" & vbLf
+        s = s & "    const e = document.querySelector('.errorWidget');" & vbLf
+        s = s & "    const r = e && e.isConnected ? e.getBoundingClientRect() : null;" & vbLf
+        s = s & "    if (!r || !r.width || !r.height) return null;" & vbLf
+        s = s & "    return { header: shownText(e.querySelector('.errorWidgetHeaderText')), text: shownText(e.querySelector('.errorWidgetTextRight'))," & vbLf
+        s = s & "      buttons: [...e.querySelectorAll('.errorWidgetButton')].map(shownText), bounds: [r.x, r.y, r.width, r.height] };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let panelTimer = 0;" & vbLf
+        s = s & "  const lookPanel = () => {" & vbLf
+        s = s & "    clearTimeout(panelTimer);" & vbLf
+        s = s & "    panelTimer = 0;" & vbLf
+        s = s & "    if (!st.paused) return;" & vbLf
+        s = s & "    st.panel = readPanel();" & vbLf
+        s = s & "    tell();" & vbLf
+        s = s & "    if (st.panel) panelTimer = setTimeout(lookPanel, 100);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const loaded = () => {" & vbLf
+        s = s & "    if (st.paused && !st.ready && asking === 0) { st.ready = true; tell(); }" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const pausedNow = (n, reason, stack) => {" & vbLf
+        s = s & "    if (n !== serial) return;" & vbLf
+        s = s & "    act = 'run';" & vbLf
+        s = s & "    st = { ...st, running: true, paused: true, busy: false, ready: false, reason, stack };" & vbLf
+        s = s & "    st.ready = asking === 0;" & vbLf
+        s = s & "    st.panel = readPanel();" & vbLf
+        s = s & "    tell();" & vbLf
+        s = s & "    if (st.panel) lookPanel();" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- why, when the event does not say
+        s = s & "  const STOP = /(^|[^.\w])Stop(?![\w.(]|\s*=)/i;" & vbLf
+        ' a line's code: its strings emptied, its comments gone, a block comment's lines too; undefined past the end
+        s = s & "  const codeOf = (text, line) => {" & vbLf
+        s = s & "    const lines = text.split(/\r\n|\r|\n/);" & vbLf
+        s = s & "    let block = false;" & vbLf
+        s = s & "    for (let i = 0; i < lines.length; i++) {" & vbLf
+        s = s & "      let out = '';" & vbLf
+        s = s & "      const l = lines[i];" & vbLf
+        s = s & "      for (let k = 0; k < l.length; k++) {" & vbLf
+        s = s & "        if (block) { if (l.startsWith('*/', k)) { block = false; k++; } continue; }" & vbLf
+        s = s & "        if (l.startsWith('/*', k)) { block = true; k++; out += ' '; continue; }" & vbLf
+        s = s & "        if (l[k] === ""'"") break;" & vbLf
+        s = s & "        if (l[k] === '""') { const e = l.indexOf('""', k + 1); out += '""""'; if (e < 0) break; k = e; continue; }" & vbLf
+        s = s & "        out += l[k];" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      if (i === line - 1) return /^\s*(\d+\s+)?Rem\b/i.test(out) ? '' : out;" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return undefined;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const nodeOf = (path) => {" & vbLf
+        s = s & "    let node = null;" & vbLf
+        s = s & "    try { node = fs.tree.resolvePath('twinbasic:' + path); } catch (e) {}" & vbLf
+        s = s & "    return node && !node.isFolder ? node : null;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const textOf = (node, then) => {" & vbLf
+        s = s & "    const model = node.openEditorNode && node.openEditorNode.monacoModelInstance;" & vbLf
+        s = s & "    if (model && model.getValueLength() > 0) return then(model.getValue());" & vbLf
+        s = s & "    fs.readFile(node, (code, data) => then(code >= 0 ? new TextDecoder().decode(new Uint8Array(data)) : null));" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const marksOf = (path, then) => {" & vbLf
+        s = s & "    if (marks.has(path)) return then(marks.get(path));" & vbLf
+        s = s & "    lspSocket.request('textDocument/getDecorations', { textDocument: { uri: 'twinbasic:' + path, version: 0 } }, () => then(marks.get(path) || []));" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const why = (n, top, then) => {" & vbLf
+        s = s & "    let told = false;" & vbLf
+        s = s & "    const once = (r) => { if (!told) { told = true; clearTimeout(late); then(r); } };" & vbLf
+        s = s & "    const late = setTimeout(once, 2000, 'breakpoint');" & vbLf
+        s = s & "    try {" & vbLf
+        s = s & "      marksOf(top.path, (lines) => {" & vbLf
+        s = s & "        if (lines.includes(top.line)) return once('breakpoint');" & vbLf
+        s = s & "        const node = nodeOf(top.path);" & vbLf
+        s = s & "        if (!node) return once('break');" & vbLf
+        s = s & "        textOf(node, (text) => once(text !== null && STOP.test(codeOf(text, top.line) || '') ? 'stop' : 'break'));" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    } catch (e) { once('breakpoint'); }" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const gotStack = (w, r) => {" & vbLf
+        s = s & "    if (w.n !== serial) return;" & vbLf
+        s = s & "    const frames = r && r.body && r.body.stackFrames ? r.body.stackFrames : [];" & vbLf
+        s = s & "    const stack = frames.map((f) => ({ name: String(f.name), path: pathOf(f.source && f.source.path), line: f.line, column: f.column || 1 }));" & vbLf
+        s = s & "    if (w.direct && st.paused) { st.stack = stack; loaded(); tell(); return; }" & vbLf
+        s = s & "    if (w.direct) return pausedNow(w.n, w.back || 'break', stack);" & vbLf
+        s = s & "    if (w.error) return pausedNow(w.n, 'error', stack);" & vbLf
+        s = s & "    if (w.act !== 'run' || !stack.length) return pausedNow(w.n, w.act === 'run' ? 'breakpoint' : w.act, stack);" & vbLf
+        s = s & "    why(w.n, stack[0], (reason) => pausedNow(w.n, reason, stack));" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- the debugger's socket
+        s = s & "  let atStop = '';" & vbLf
+        s = s & "  let waits = null;" & vbLf
+        s = s & "  const RESUMES = { stepIn: 'step', next: 'step', stepOut: 'step', setDebugExecutionLine: 'step', continue: 'run', ignoreAndResumeNext: 'run', terminate: 'run' };" & vbLf
+        s = s & "  const kindOf = (c, a) => {" & vbLf
+        s = s & "    if (c === 'evaluate') return a && a.context ? null : a && a.isTest ? 'test' : st.paused ? 'line' : 'run';" & vbLf
+        s = s & "    if (owner) return null;" & vbLf
+        s = s & "    return c === 'continue' || c === 'runCodeUnderCursor' ? 'run' : c === 'doBuild' ? 'build' : null;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const answered = (c, x, r) => {" & vbLf
+        s = s & "    if (c === 'continue') st.busy = false;" & vbLf
+        s = s & "    if (!x) return tell();" & vbLf
+        s = s & "    if (x.kind === 'line') { returnTo = x.reason; return; }" & vbLf
+        s = s & "    if (!x.on) { execs = execs.filter((y) => y !== x); if (x.kind === 'run') st.busy = false; }" & vbLf
+        s = s & "    tell();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const wrapDebugger = (socket) => {" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(socket);" & vbLf
+        s = s & "    const on = (name, before) => {" & vbLf
+        s = s & "      const f = proto[name];" & vbLf
+        s = s & "      if (typeof f !== 'function') return;" & vbLf
+        s = s & "      proto[name] = function (e) { try { before.call(this, e); } catch (x) {} return f.apply(this, arguments); };" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    on('event_started_execution', (e) => {" & vbLf
+        s = s & "      if (!e || !e.body) return;" & vbLf
+        s = s & "      const x = execs.find((y) => !y.on);" & vbLf
+        s = s & "      if (!x) return;" & vbLf
+        s = s & "      x.on = true;" & vbLf
+        s = s & "      owner = x;" & vbLf
+        s = s & "      if (x.kind === 'run') { st.running = true; st.busy = false; tell(); }" & vbLf
+        s = s & "    });" & vbLf
+        s = s & "    on('event_stopped_execution', (e) => {" & vbLf
+        s = s & "      if (!e || !e.body) return;" & vbLf
+        s = s & "      execs = execs.filter((y) => y !== owner);" & vbLf
+        s = s & "      owner = null;" & vbLf
+        s = s & "      returnTo = null;" & vbLf
+        s = s & "      serial++;" & vbLf
+        s = s & "      st = { ...fresh(), busy: execs.some((y) => y.kind === 'run') };" & vbLf
+        s = s & "      tell();" & vbLf
+        s = s & "    });" & vbLf
+        s = s & "    for (const name of ['event_stopped_at_breakpoint', 'event_stopped_at_error']) {" & vbLf
+        s = s & "      const f = proto[name];" & vbLf
+        s = s & "      if (typeof f === 'function') proto[name] = function () { atStop = name; try { return f.apply(this, arguments); } finally { atStop = ''; } };" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    on('event_stopped', () => {" & vbLf
+        s = s & "      if (atStop && st.paused) { st = { ...st, paused: false, ready: true, reason: '', stack: [], panel: null, busy: true }; tell(); }" & vbLf
+        s = s & "      const back = atStop ? null : returnTo;" & vbLf
+        s = s & "      if (!atStop) returnTo = null;" & vbLf
+        s = s & "      waits = { n: ++serial, direct: !atStop, error: atStop === 'event_stopped_at_error', act, back };" & vbLf
+        s = s & "    });" & vbLf
+        s = s & "    for (const name of ['continue', 'ignoreAndResumeNext']) on(name, function () { if (this.webSocket) resume('run'); });" & vbLf
+        s = s & "    const request = proto.request;" & vbLf
+        s = s & "    proto.request = function (c, a, done) {" & vbLf
+        s = s & "      if (!this.webSocket) return request.apply(this, arguments);" & vbLf
+        s = s & "      let x = null;" & vbLf
+        s = s & "      let w = null;" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        const kind = kindOf(c, a);" & vbLf
+        s = s & "        if (kind) {" & vbLf
+        s = s & "          x = { kind, on: false, reason: st.reason };" & vbLf
+        s = s & "          if (kind === 'line') { st.ready = false; tell(); } else execs.push(x);" & vbLf
+        s = s & "          if (kind === 'run') { act = 'run'; st.busy = true; tell(); }" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "        if (RESUMES[c] && st.paused) resume(RESUMES[c]);" & vbLf
+        s = s & "        if (c === 'pause' && !st.paused) act = 'break';" & vbLf
+        s = s & "        if (c === 'scopes' || c === 'variables') asking++;" & vbLf
+        s = s & "        if (c === 'stackTrace') { w = waits; waits = null; }" & vbLf
+        s = s & "      } catch (e) {}" & vbLf
+        s = s & "      return request.call(this, c, a, function (r) {" & vbLf
+        s = s & "        if (c === 'scopes' || c === 'variables') asking = Math.max(0, asking - 1);" & vbLf
+        s = s & "        if (c === 'clearAllBreakpoints' && r && r.success) { for (const k of marks.keys()) marks.set(k, []); tellMarks(); }" & vbLf
+        s = s & "        try { if (x || c === 'continue') answered(c, x, r); } catch (e) {}" & vbLf
+        s = s & "        try { return typeof done === 'function' ? done.apply(this, arguments) : undefined; } finally {" & vbLf
+        s = s & "          try {" & vbLf
+        s = s & "            if (w) gotStack(w, r);" & vbLf
+        s = s & "            if (c === 'scopes' || c === 'variables') setTimeout(loaded, 0);" & vbLf
+        s = s & "          } catch (e) {}" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    try { wrapEditor(); } catch (e) {}" & vbLf
+        s = s & "    for (const name of ['showErrorWidget', 'hideErrorWidget']) {" & vbLf
+        s = s & "      const f = window[name];" & vbLf
+        s = s & "      if (typeof f === 'function') window[name] = function () { queueMicrotask(lookPanel); return f.apply(this, arguments); };" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- the breakpoints the compiler has, by file, and the edits it has not answered
+        s = s & "  let lastMarks = '[]';" & vbLf
+        s = s & "  const tellMarks = (scan) => {" & vbLf
+        s = s & "    const m = [...marks].filter(([, lines]) => lines.length).map(([path, lines]) => [path, [...lines].sort((a, b) => a - b)]);" & vbLf
+        s = s & "    const j = JSON.stringify(m);" & vbLf
+        s = s & "    if (j === lastMarks && !scan) return;" & vbLf
+        s = s & "    lastMarks = j;" & vbLf
+        s = s & "    window.tblaunchOp(scan ? { m, scan } : { m });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const setMarks = (path, lines) => { marks.set(path, lines); tellMarks(); };" & vbLf
+        s = s & "  const edits = new Map();" & vbLf
+        s = s & "  let quiet = [];" & vbLf
+        s = s & "  const answeredEdit = (path) => {" & vbLf
+        s = s & "    edits.set(path, edits.get(path) - 1);" & vbLf
+        s = s & "    if (!edits.get(path)) edits.delete(path);" & vbLf
+        s = s & "    const now = quiet.filter((q) => q.path === path && !edits.has(path));" & vbLf
+        s = s & "    quiet = quiet.filter((q) => !now.includes(q));" & vbLf
+        s = s & "    for (const q of now) setTimeout(q.then, 0);" & vbLf
+        s = s & "  };" & vbLf
+        ' then, once the compiler has answered every edit of the file: a breakpoint set before that is lost (the page draws the answer's)
+        s = s & "  const whenQuiet = (path, then) => setTimeout(() => { if (edits.has(path)) quiet.push({ path, then }); else then(); }, 0);" & vbLf
+        s = s & "  const wrapLanguage = (socket) => {" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(socket);" & vbLf
+        s = s & "    const request = proto.request;" & vbLf
+        s = s & "    proto.request = function (c, a, done) {" & vbLf
+        s = s & "      const doc = a && a.textDocument && (c === 'textDocument/getDecorations' || c === 'textDocument/didChangeV2') ? pathOf(a.textDocument.uri) : '';" & vbLf
+        s = s & "      if (!doc) return request.apply(this, arguments);" & vbLf
+        s = s & "      if (Array.isArray(a.simpleBreakpoints)) setMarks(doc, a.simpleBreakpoints.slice());" & vbLf
+        s = s & "      const edit = c === 'textDocument/didChangeV2' && a.contentChanges !== null;" & vbLf
+        s = s & "      const mine = life;" & vbLf
+        s = s & "      if (edit) { edits.set(doc, (edits.get(doc) || 0) + 1); stirred(); }" & vbLf
+        s = s & "      return request.call(this, c, a, function (r) {" & vbLf
+        s = s & "        if (mine === life) {" & vbLf
+        s = s & "          try { if (r && r.result && Array.isArray(r.result.breakpoints)) setMarks(doc, r.result.breakpoints.map((b) => b.line)); } catch (e) {}" & vbLf
+        s = s & "          if (edit) answeredEdit(doc);" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "        if (typeof done === 'function') return done.apply(this, arguments);" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        ' every source file of the project's own that nothing was told of yet, one after another: a saved project has its breakpoints
+        s = s & "  const scan = () => {" & vbLf
+        s = s & "    const t0 = performance.now();" & vbLf
+        s = s & "    const mine = life;" & vbLf
+        s = s & "    const paths = [];" & vbLf
+        s = s & "    const walk = (f, path) => { for (const e of Object.values(f.entries || {})) { const p = path + '/' + e.name; if (e.isFolder) walk(e, p); else if (/\.(twin|bas|cls)$/i.test(e.name)) paths.push(p); } };" & vbLf
+        s = s & "    for (const project of Object.values(fs.tree.rootFolder.entries)) for (const e of Object.values(project.entries || {})) if (e.isFolder && e.name === 'Sources') walk(e, '/' + project.name + '/Sources');" & vbLf
+        s = s & "    const next = (i) => {" & vbLf
+        s = s & "      if (mine !== life) return;" & vbLf
+        s = s & "      while (i < paths.length && marks.has(paths[i])) i++;" & vbLf
+        s = s & "      if (i >= paths.length) return tellMarks({ files: paths.length, ms: Math.round(performance.now() - t0) });" & vbLf
+        s = s & "      marksOf(paths[i], () => next(i + 1));" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    next(0);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const active = (node) => { const e = openEditors.selectedEditorNode; return !!e && e.fileNode === node && !!e.monacoModelInstance && editor.getModel() === e.monacoModelInstance && !codePanelMainInnerMonacoContainer.classList.contains('hide'); };" & vbLf
+        ' one put on a line or taken off: in the active file as a click in the margin does, in another by the message the page itself sends for
+        ' one, with its record of it, by which a new compiler gets it
+        s = s & "  const put = (node, path, line, on, then) => {" & vbLf
+        s = s & "    marksOf(path, (lines) => {" & vbLf
+        s = s & "      if (lines.includes(line) === on) return then();" & vbLf
+        s = s & "      if (active(node)) {" & vbLf
+        s = s & "        if (awaitingDocumentDecorations) { setTimeout(put, 100, node, path, line, on, then); return; }" & vbLf
+        s = s & "        toggleBreakpointAtLine(line);" & vbLf
+        s = s & "        return whenSent(path, line, on, then);" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      const next = on ? [...lines, line].sort((a, b) => a - b) : lines.filter((l) => l !== line);" & vbLf
+        s = s & "      const uri = 'twinbasic:' + path;" & vbLf
+        s = s & "      if (node.openEditorNode && node.openEditorNode.monacoModelInstance) node.openEditorNode.monacoModelInstance.cachedBreakpointLines = next.slice();" & vbLf
+        s = s & "      g_SessionFilesystemTransactions.push({ type: TransactionChangedBreakpoints, ts: Date.now(), uri, simpleBreakpoints: next, confirmed: true });" & vbLf
+        s = s & "      if (!projectIsDirty) { projectIsDirty = true; syncTitleBar(); }" & vbLf
+        s = s & "      lspSocket.request('textDocument/didChangeV2', { textDocument: { uri, version: node.ideVersionId || 0 }, contentChanges: null, simpleBreakpoints: next, isActiveEditor: false, caretColumn: 0, caretLine: 0 }, () => then());" & vbLf
+        s = s & "    });" & vbLf
+        s = s & "  };" & vbLf
+        ' the page sends a toggle in its next turn
+        s = s & "  const whenSent = (path, line, on, then, n = 0) => {" & vbLf
+        s = s & "    if ((marks.get(path) || []).includes(line) === on || n > 50) return then();" & vbLf
+        s = s & "    setTimeout(whenSent, n ? 100 : 0, path, line, on, then, n + 1);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const mark = (n, path, line, on) => {" & vbLf
+        s = s & "    const end = (refused) => window.tblaunchOp({ k: [n, refused || ''] });" & vbLf
+        s = s & "    const no = path + ' has no line ' + line;" & vbLf
+        s = s & "    const node = nodeOf(path);" & vbLf
+        s = s & "    if (!node) return end('the project has no file ' + path);" & vbLf
+        s = s & "    whenQuiet(path, () => {" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        if (!on) return put(node, path, line, false, () => end());" & vbLf
+        s = s & "        textOf(node, (text) => {" & vbLf
+        s = s & "          try {" & vbLf
+        s = s & "            const code = text === null ? undefined : codeOf(text, line);" & vbLf
+        s = s & "            if (code === undefined) return end(no);" & vbLf
+        s = s & "            if (!code.trim()) return end('line ' + line + ' of ' + path + ' has no code: it is blank or a comment');" & vbLf
+        s = s & "            put(node, path, line, true, () => end());" & vbLf
+        s = s & "          } catch (e) { end('the page could not set it: ' + e.message); }" & vbLf
+        s = s & "        });" & vbLf
+        s = s & "      } catch (e) { end('the page could not set it: ' + e.message); }" & vbLf
+        s = s & "    });" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- the editor at rest: every edit answered, no file on its way into the editor, its decorations drawn, its reveal done (the page
+        ' moves the cursor back to a line it reveals for 700 ms). Looked at every 100 ms from the first thing that disturbs it
+        s = s & "  let opening = 0;" & vbLf
+        s = s & "  let calm = true;" & vbLf
+        s = s & "  const isCalm = () => edits.size === 0 && opening === 0 && !awaitingDocumentDecorations && !(performance.now() - revealedLineTime < 700);" & vbLf
+        s = s & "  const lookCalm = () => {" & vbLf
+        s = s & "    let now = false;" & vbLf
+        s = s & "    try { now = isCalm(); } catch (e) {}" & vbLf
+        s = s & "    if (!now) { setTimeout(lookCalm, 100); return; }" & vbLf
+        s = s & "    calm = true;" & vbLf
+        s = s & "    window.tblaunchOp({ y: true });" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const stirred = () => {" & vbLf
+        s = s & "    if (!calm) return;" & vbLf
+        s = s & "    calm = false;" & vbLf
+        s = s & "    window.tblaunchOp({ y: false });" & vbLf
+        s = s & "    setTimeout(lookCalm, 100);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const wrapEditor = () => {" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(openEditors);" & vbLf
+        s = s & "    const open = proto.openFile;" & vbLf
+        s = s & "    proto.openFile = function () {" & vbLf
+        s = s & "      const args = [...arguments];" & vbLf
+        s = s & "      if (!args[0]) return open.apply(this, args);" & vbLf
+        s = s & "      const done = args[7];" & vbLf
+        s = s & "      let left = true;" & vbLf
+        s = s & "      const end = () => { if (left) { left = false; opening--; clearTimeout(late); } };" & vbLf
+        s = s & "      const late = setTimeout(end, 5000);" & vbLf
+        s = s & "      opening++;" & vbLf
+        s = s & "      stirred();" & vbLf
+        s = s & "      while (args.length < 8) args.push(undefined);" & vbLf
+        s = s & "      args[7] = function () { end(); if (typeof done === 'function') return done.apply(this, arguments); };" & vbLf
+        s = s & "      return open.apply(this, args);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const reveal = window.revealLineInEditor;" & vbLf
+        s = s & "    window.revealLineInEditor = function () { const r = reveal.apply(this, arguments); stirred(); return r; };" & vbLf
+        s = s & "    const decorate = window.getSemanticTokensForCurrentFile;" & vbLf
+        s = s & "    window.getSemanticTokensForCurrentFile = function () { const r = decorate.apply(this, arguments); stirred(); return r; };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let language;" & vbLf
+        s = s & "  Object.defineProperty(window, 'lspSocket', { configurable: true, enumerable: true, get: () => language," & vbLf
+        s = s & "    set: (v) => { if (v && !language) { try { wrapLanguage(v); } catch (e) {} } language = v; } });" & vbLf
+        ' ---- what the other hooks and the host call
+        s = s & "  window.tblaunchDebugger = {" & vbLf
+        s = s & "    wrap: wrapDebugger," & vbLf
+        s = s & "    tell: () => tell(true)," & vbLf
+        s = s & "    gone: () => { st = fresh(); execs = []; owner = null; returnTo = null; waits = null; act = 'run'; asking = 0; life++; serial++; marks.clear(); edits.clear(); quiet = []; tell(); tellMarks(); }," & vbLf
+        s = s & "    scan," & vbLf
+        s = s & "    mark," & vbLf
+        s = s & "    clearMarks: () => executeIdeCommand('tbDebug_BreakpointsClear')," & vbLf
+        s = s & "    press: (caption) => {" & vbLf
+        s = s & "      const b = [...document.querySelectorAll('.errorWidget .errorWidgetButton')].find((e) => e.innerText.trim() === caption);" & vbLf
+        s = s & "      if (b) b.click();" & vbLf
+        s = s & "      tell(true);" & vbLf
+        s = s & "      return !!b;" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  };" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

@@ -35,6 +35,8 @@ Module CommandHook
         s = s & "    if (!on(c)) { tell({ disabled: true }); return; }" & vbLf
         s = s & "    tell({ run: true });" & vbLf
         s = s & "    try { c.internalAction(...(args || [])); } catch (e) { tell({ threw: String((e && e.message) || e) }); }" & vbLf
+        ' the debugger's state after one of its commands, which the host waits for (PageDebugger.Ask)
+        s = s & "    if (/^tbDebug_/.test(id)) window.tblaunchDebugger.tell();" & vbLf
         s = s & "  };" & vbLf
         s = s & "})();" & vbLf
         Return s
