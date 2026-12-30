@@ -1,0 +1,73 @@
+' jobs/evaluate-facts.job.json: what the compiler and the IDE's page do for a [TestCase] run by request
+' (plan/PLAN-evaluate.md, "To measure first").
+Module Startup
+    Public Sub Main()
+    End Sub
+End Module
+
+[TestFixture]
+Module Cases
+    [TestCase]
+    Public Sub Passes()
+        Debug.Print "case: passes"
+    End Sub
+
+    [TestCase]
+    Public Sub Asserts()
+        Debug.Print "case: asserts"
+        Assert.Strict.AreEqual 1, 2
+        Debug.Print "case: after the assertion"
+    End Sub
+
+    [TestCase]
+    Public Sub Raises()
+        Debug.Print "case: raises"
+        Err.Raise 5
+        Debug.Print "case: after the error"
+    End Sub
+
+    [TestCase]
+    Public Sub Stops()
+        Debug.Print "case: stops"
+        Stop
+        Debug.Print "case: after the stop"
+    End Sub
+
+    ' two seconds, answering messages
+    [TestCase]
+    Public Sub Lasts()
+        Dim t As Double = Timer
+        Do While Abs(Timer - t) < 2
+            DoEvents
+        Loop
+        Debug.Print "case: lasted"
+    End Sub
+
+    ' ten minutes, answering messages
+    [TestCase]
+    Public Sub Hangs()
+        Dim t As Double = Timer
+        Do While Abs(Timer - t) < 600
+            DoEvents
+        Loop
+    End Sub
+
+    ' ten minutes, answering none
+    [TestCase]
+    Public Sub HangsHard()
+        Dim t As Double = Timer
+        Do While Abs(Timer - t) < 600
+        Loop
+    End Sub
+
+    ' an access violation
+    [TestCase]
+    Public Sub Violates()
+        Dim n As Long
+        Debug.Print "case: violates"
+        CopyMemory n, ByVal CLngPtr(16), 4
+        Debug.Print "case: after the violation"
+    End Sub
+
+    Private Declare PtrSafe Sub CopyMemory Lib "kernel32" Alias "RtlMoveMemory" (ByRef dest As Any, ByRef src As Any, ByVal bytes As LongPtr)
+End Module

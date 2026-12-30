@@ -251,6 +251,7 @@ Module IdeAutomation
         p.SetMember "file", IaJson.NewNull()
         p.SetMember "restarts", IaJson.NewInt(Restarts)
         server.Emit "compiler.crashed", p
+        backend.CompilerGone "it ended by itself"
     End Sub
 
     Public Sub AutCompilerRestarted(ByVal Pid As Long, ByVal Arch As String, ByVal Why As String)
@@ -562,6 +563,7 @@ Class IdeWebViewBackend
     Implements IaConsoleModel
     Implements IaBuildModel
     Implements IaProjectModel
+    Implements IaDebuggerModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -581,6 +583,7 @@ Class IdeWebViewBackend
     ' set until its sockets to the new compiler are open, so the licence condition waits for the next report from here.
     ' And the add-ins it reported are the last compiler's: none until its own report.
     Friend Sub MainStarted()
+        CompilerGone "another has started"
         licenceMs = -1
         Set addinNames = New Collection
         ' project.get's target may be another
@@ -999,6 +1002,7 @@ Class IdeWebViewBackend
         Dim path As String = ProjectPath()
         actClosed = True
         actLost = prOpening
+        CompilerGone "the project was closed"
         ' a tree ends with its project, before the client is told: another run may take the folder then (contract 74)
         IdeTree.TreeFinish
         prPath = ""
@@ -1447,6 +1451,10 @@ Class IdeWebViewBackend
     ' The answer to a DevTools call of the page's (AutCdpResult). For the open run's text: Enter, now that the input
     ' has it.
     Public Sub CdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If Tag = EVALUATE_TAG & CStr(evalSerial) And Not evalOp Is Nothing Then
+            CaseAnswered ErrorCode, JsonText
+            Exit Sub
+        End If
         If Tag <> CONSOLE_TEXT_TAG & CStr(runSerial) Or runOp Is Nothing Then Exit Sub
         If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then
             HostOpts.LogLine "automation: the console's input did not take the text: " & HostOpts.Brief(JsonText)
@@ -1521,17 +1529,196 @@ Class IdeWebViewBackend
     End Function
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
-    ' the project model, the actions and the explorer. The library's other domains are not implemented, so not served either way.
+    ' the project model, the actions and the explorer; of the debugger model, all but debugger.evaluate. The library's other
+    ' domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         a.AddItem IaJson.NewString("console.input")
         Dim n As Variant
         For Each n In Array("project.setSettings", "project.new", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
                 "project.proceed", "project.cancel", "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
-                "explorer.reveal", "explorer.setMode", "explorer.setFilter", "ide.setProjectOpens", "projectOpens.hold")
+                "explorer.reveal", "explorer.setMode", "explorer.setFilter", "ide.setProjectOpens", "projectOpens.hold", _
+                "debugger.get", "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
+                "debugger.expand", "debugger.setValue", "debugger.breakpoints", "debugger.setBreakpoint", "debugger.clearBreakpoint", _
+                "debugger.clearBreakpoints", "debugger.hover", "debugger.errorPanel.press", "debugger.memory.show", _
+                "debugger.memory.get", "debugger.changed", "debugger.stopped", "debugger.errorPanel")
             a.AddItem IaJson.NewString(CStr(n))
         Next
         Return a
+    End Function
+
+    ' ---- the debugger model (contract 76; plan/PLAN-evaluate.md) ----------------------------------
+    ' debugger.evaluate in the "test" context alone; every other name of the domain is withheld (IaWithheld_Withheld).
+    ' The page's own debugger socket sends the case, as the documentation repository's tb-tests.mjs has it do, and the
+    ' answer is awaited in the page by Runtime.evaluate. Measured (jobs/evaluate-facts.job.json, BETA 1064 and 1067):
+    ' success false is a case that did not run, with its message; a body with an error, one that failed; anything else, one
+    ' that passed. A case never pauses, and the page's run hook takes none for a run. The compiler cannot be asked to stop
+    ' a case, so there is no limit here: the library answers the request's timeout. A case whose compiler has gone is
+    ' never answered: CompilerGone ends it.
+    Private evalOp As IaOperation
+    Private evalSerial As Long           ' the case's number, in its evaluate's tag: an answer for an older case is not its
+    Private Const EVALUATE_TAG As String = "aut-evaluate "
+
+    Private Sub IaDebuggerModel_Evaluate(ByVal expression As String, ByVal context As String, ByVal op As IaOperation)
+        If context <> "test" Then
+            op.Fail IaWire.ErrUnsupported, "this IDE evaluates in the test context only; console.execute runs a line of the DEBUG CONSOLE's"
+            Exit Sub
+        End If
+        If Not HostState.MainCompilerStarted() Then
+            op.Fail IaWire.ErrNoProject, "no project is open"
+            Exit Sub
+        End If
+        Set evalOp = op
+        evalSerial += 1
+        HostOpts.LogLine "automation: debugger.evaluate, the case " & Fmt.JsonQuote(expression)
+        Dim js As String = "new Promise((done) => {" & _
+            " if (typeof debugSocket === 'undefined' || !debugSocket || !debugSocket.webSocket) { done(''); return; }" & _
+            " debugSocket.request('evaluate', { expression: " & Fmt.JsonQuote(expression) & ", isTest: true }, (e) => {" & _
+            " const b = (e && e.body) || {};" & _
+            " done(JSON.stringify({ ran: !!(e && e.success), message: String((e && e.message) || ''), error: String(b.error || ''), line: Number(b.lineNumber) || 0 }));" & _
+            " }); })"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & ",""awaitPromise"":true,""returnByValue"":true}", EVALUATE_TAG & CStr(evalSerial)
+    End Sub
+
+    ' The page's answer to the open case (CdpResult): {"result":{"type":"string","value":"<the case's JSON>"}}, its value
+    ' empty when the page had no connection to the debugger.
+    Private Sub CaseAnswered(ByVal ErrorCode As Long, ByVal JsonText As String)
+        Dim op As IaOperation = evalOp
+        Set evalOp = Nothing
+        Dim doc As IaValue
+        Dim r As IaValue
+        Dim a As IaValue
+        Dim problem As String
+        Dim text As String
+        If ErrorCode = 0 Then
+            If IaJson.TryParse(JsonText, doc, problem) Then Set r = doc.Member("result")
+        End If
+        If Not r Is Nothing Then text = StrOf(r, "value")
+        If Len(text) > 0 Then
+            If Not IaJson.TryParse(text, a, problem) Then Set a = Nothing
+        End If
+        If a Is Nothing Then
+            HostOpts.LogLine "automation: the page did not run the case: " & HostOpts.Brief(JsonText)
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IaJson.NewString(IaCompilerModel_CompilerState())
+            op.Fail IaWire.ErrCompilerDown, "the page's debugger is not connected", d
+            Exit Sub
+        End If
+        With op.Evaluation
+            If Not BoolOf(a, "ran") Then
+                .HasMessage = True
+                .Message = StrOf(a, "message")
+                If Len(.Message) = 0 Then .Message = "the compiler refused to run it"
+            ElseIf Len(StrOf(a, "error")) > 0 Then
+                .HasError = True
+                .ErrorDescription = StrOf(a, "error")
+                Dim n As IaValue = a.Member("line")
+                If n.DblValue > 0 And n.DblValue < 2147483647 Then .ErrorLine = CLng(n.DblValue)
+            Else
+                .Ok = True
+            End If
+        End With
+        op.Complete
+    End Sub
+
+    ' The main compiler has gone (a crash, a restart, another target, the project closed), and with it what it ran: no
+    ' answer will come for a case, nor a "time taken" line for a console.execute. Without this either would hold every
+    ' later action busy.
+    Friend Sub CompilerGone(ByVal why As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "state", IaJson.NewString("down")
+        Dim op As IaOperation = evalOp
+        Set evalOp = Nothing
+        If Not op Is Nothing Then
+            HostOpts.LogLine "automation: the case ended with its compiler (" & why & ")"
+            op.Fail IaWire.ErrCompilerDown, "the compiler went while the case ran: " & why, d
+        End If
+        Set op = runOp
+        Set runOp = Nothing
+        If Not op Is Nothing Then
+            HostOpts.LogLine "automation: the console's run ended with its compiler (" & why & ")"
+            op.Fail IaWire.ErrCompilerDown, "the compiler went while the run lasted: " & why, d
+        End If
+    End Sub
+
+    ' The rest of the model is withheld, and answers as a debugger with nothing running does.
+    Private Function IaDebuggerModel_Running() As Boolean
+        Return False
+    End Function
+
+    Private Function IaDebuggerModel_Paused() As Boolean
+        Return False
+    End Function
+
+    Private Function IaDebuggerModel_StopPlace() As IaPlace
+        Return Nothing
+    End Function
+
+    Private Function IaDebuggerModel_StopReason() As String
+        Return ""
+    End Function
+
+    Private Function IaDebuggerModel_ErrorPanel() As IaErrorPanel
+        Return Nothing
+    End Function
+
+    Private Function IaDebuggerModel_CallStack() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaDebuggerModel_StackReady() As Boolean
+        Return True
+    End Function
+
+    Private Function IaDebuggerModel_Rows(ByVal panel As String) As Collection
+        Return New Collection
+    End Function
+
+    Private Sub IaDebuggerModel_ExpandRow(ByVal panel As String, ByVal path As Collection)
+    End Sub
+
+    Private Sub IaDebuggerModel_SetValue(ByVal panel As String, ByVal path As Collection, ByVal value As String, ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "debugger.setValue is not served"
+    End Sub
+
+    Private Sub IaDebuggerModel_AddWatch(ByVal expression As String)
+    End Sub
+
+    Private Sub IaDebuggerModel_ClearWatches()
+    End Sub
+
+    Private Function IaDebuggerModel_Breakpoints() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
+        Return False
+    End Function
+
+    Private Sub IaDebuggerModel_ClearBreakpoint(ByVal file As String, ByVal line As Long)
+    End Sub
+
+    Private Sub IaDebuggerModel_ClearBreakpoints()
+    End Sub
+
+    Private Sub IaDebuggerModel_Hover(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "debugger.hover is not served"
+    End Sub
+
+    Private Sub IaDebuggerModel_PressErrorButton(ByVal button As String, ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "debugger.errorPanel.press is not served"
+    End Sub
+
+    Private Sub IaDebuggerModel_ShowMemory(ByVal expression As String, ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "debugger.memory.show is not served"
+    End Sub
+
+    Private Function IaDebuggerModel_MemoryRows() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaDebuggerModel_MemoryAddress() As String
+        Return ""
     End Function
 
     ' ---- the actions (plan/PLAN-compiler-model.md, "Where each part comes from", 3) ---------------
@@ -1755,7 +1942,8 @@ Class IdeWebViewBackend
     End Function
 
     ' The add-ins root request 32 names, for the main compiler the page asked last: names alone, so no file, each
-    ' loaded, none with an error.
+    ' loaded, none with an error. Their folder (root, protocol 1.4, contract 76) is the one of --addins when it is the only
+    ' one; of several, the names do not say which (the owner, 2026-12-30).
     Private Function IaCompilerModel_Addins() As Collection
         Dim out As New Collection
         Dim n As Variant
@@ -1764,6 +1952,7 @@ Class IdeWebViewBackend
             Set a = New IaAddinInfo
             a.Name = CStr(n)
             a.Loaded = True
+            If HostOpts.AddinsDirs.Count = 1 Then a.Root = CStr(HostOpts.AddinsDirs.Item(1))
             out.Add a
         Next
         Return out

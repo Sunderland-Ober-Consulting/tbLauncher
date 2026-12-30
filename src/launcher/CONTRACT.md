@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -913,7 +913,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   (not `console.input`). From version 72 the build model's: `build.start`, `build.get`, `build.started`, `build.ended`,
   `run.started` and `run.ended`. From version 73 the project model's reading half: `project.get`, `project.files`,
   `project.readFile`, `project.settings`, `project.opening`, `project.opened`, `project.closed`, `project.saved` and
-  `project.dirtyChanged`; from version 74 `project.open`, `project.close` and `project.saveAll`.
+  `project.dirtyChanged`; from version 74 `project.open`, `project.close` and `project.saveAll`. From version 76
+  `debugger.evaluate`, alone of its domain.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -993,7 +994,9 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     badge says. `licence {set, edition}` is the page's licence badge, `edition` its text ("ULTIMATE EDITION") when set;
     the key is never read. `addins` are the names the compiler gives the page's add-ins request (`root.getAddinsList`),
     asked once per main compiler after its services first read operational and, from version 67, again once its
-    add-ins have loaded (the later answer is kept), each `{name, file: "", loaded: true}`. `addinsRoots`, from version 69,
+    add-ins have loaded (the later answer is kept), each `{name, file: "", root, loaded: true}`: `root`, from version 76, is
+    the `--addins` folder when only one is given, else null, since the names do not say which folder each came from.
+    `addinsRoots`, from version 69,
     is the `--addins` folders, each its full path with no trailing separator, in the order given, and `[]` with no
     `--addins`. `addinsRoot`, from version 67, is the first `--addins` folder's `win32` or `win64` folder, for the
     compiler's arch, and `""` with no `--addins`; in versions 63 to 66 it was the page's common folder and `addins\<arch>`
@@ -1043,8 +1046,20 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     `step` and `break` by the page's stop handlers' names, not yet measured), and the run stays paused. It fails
     `compilerDown {state}` while the compiler is starting, down or in Safe Mode, and when the page says its debugger is
     not connected; and `busy` while another runs. A run of "Debugger: Console Log Time Taken" off has no "time taken"
-    line and is not answered at its end.
+    line and is not answered at its end. From version 76 a run whose compiler goes away while it lasts fails
+    `compilerDown`, where before it was never answered and kept every later action `busy`.
   - `console.input` is not served (withheld: not in `hello`).
+- **Test cases by request** (version 76; plan/PLAN-evaluate.md): `debugger.evaluate {expression, context: "test"}`, SPEC.md
+  section 5.12, `expression` being `<Module>.<Sub>`. The page's own debugger connection sends it in the compiler's test mode,
+  as `run --tests` does without the IDE (measured on BETA 1064 and 1067, the plan's "Measured").
+  - A case that passed is `{ok: true}`; one that failed, by an assertion, a run-time error or an access violation,
+    `{ok: false, error: {description, lineNumber?}}`, `lineNumber` left out when the compiler gives none (an access violation);
+    one that did not run, `{ok: false, message}` (no such Sub, a Sub that does not compile, or "main thread is busy", when it
+    can be sent again). A `Stop` or an error does not pause, and no `run.*` event is raised. What it prints goes to the console.
+  - A case still running at the request's `timeout` goes on, and every later action is `busy` until it ends, but
+    `compiler.restart`, which ends it with its compiler. One whose compiler goes away otherwise fails `compilerDown`.
+  - `context` `repl` is `unsupported`; `console.execute` runs the same text. The rest of the domain is not served
+    (withheld: not in `hello`).
 - **The build model** (version 72; plan/PLAN-build-model.md): SPEC.md section 5.10, from the page's debugger connection and
   its DEBUG CONSOLE as `PageHook`'s console hook reports them (measured on BETA 1064, the plan's "Measured").
   - `build.start {kind?}` runs the page's own Build or Clean command and is answered `{started: true}` at the build's
@@ -1746,7 +1761,22 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 75.
+A build that reports none is version 1. The newest is 76.
+
+### Version 76 (2026-12-30)
+
+A client runs a test case by request (plan/PLAN-evaluate.md), on tbIDEAutomation 0.42.1, where version 75 had 0.38.0. Asked
+for by the owner on 2026-12-30, who took the plan's two decisions as recommended. Changes from version 75:
+
+- **Added** (section 2.8, the automation channel, "Test cases by request"): `debugger.evaluate` in the `test` context, listed
+  in `hello`; the rest of the debugger domain is not.
+- **Added** (section 2.8, the compiler model): each of `compiler.get`'s `addins` has `root`, the `--addins` folder when only
+  one is given, else null.
+- **Changed**: `hello`'s `protocol` is `{major: 1, minor: 4}`, where version 75 gave minor 3.
+- **Fixed** (section 2.8, "The console model"): a `console.execute` whose compiler goes away while it runs fails
+  `compilerDown`. In version 75 it was never answered, and kept every later action `busy`.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 76.0**, and
+  `contractVersion` is 76.
 
 ### Version 75 (2026-12-29)
 

@@ -3358,3 +3358,17 @@ in its "Built so far".
 later action as `busy` (`20261229-160203-93640-9999`).
 
 **Not checked**: a folder with includes or links opened by request; a project of tblaunch's own size.
+
+## Contract 76: a test case by request (2026-12-30, after tblaunch 75.0, BETA 1067)
+
+plan/PLAN-evaluate.md, its decisions, "Measured" and "Built so far". `IdeWebViewBackend` implements the library's
+`IaDebuggerModel` for `debugger.evaluate` in the `test` context alone, and withholds the rest of the domain.
+
+- **The page sends the case**, by its own `debugSocket.request`, awaited by `Runtime.evaluate` with `awaitPromise`, so the relay and the
+  page's own bookkeeping see a case as they see one the page asked for. There is no limit of tblaunch's: the compiler cannot
+  be asked to stop a case, and the library answers the request's `timeout`.
+- **A compiler that goes away answers nothing**, so `CompilerGone` ends what it ran: at a crash, at another main compiler's start, and
+  at the project's close. It ends a `console.execute` too, which up to 75.0 was never answered then and kept every later
+  action `busy`.
+- **The library's race** (0.42.0; 0.42.1 has the fix) was found by the `evaluate` check run 24 times under load, not by the 48
+  turns of the failing step alone.

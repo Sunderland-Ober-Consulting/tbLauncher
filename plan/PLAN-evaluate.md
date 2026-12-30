@@ -4,7 +4,7 @@ Written 2026-12-30, after 75.0. The owner decided (2026-12-30) that contract 76 
 only, the rest of the debugger domain withheld, and that the tbIDEAutomation pin moves from 0.38.0 to 0.42.0 (`0abac1f`,
 protocol 1.4) with it. Written against 0.42.0 (SPEC.md 5.12, DESIGN.md decisions 31 to 34, `IaDebugger.twin`,
 `test/conformance/evaluate.test.mjs`) and the documentation repository's `scripts/lib/tb-tests.mjs`. The owner took both decisions
-as recommended (2026-12-30). Steps 1 to 3 are built ("Measured").
+as recommended (2026-12-30), and then the pin at 0.42.1, for a fix ("Built so far").
 
 ## What a client gets
 
@@ -79,16 +79,18 @@ references (`20261230-135349-104016-920e`) it is `body.error` with its line, as 
 
 ## Built so far
 
-Steps 1 to 5 on the 76.0 sources, not committed and not installed (2026-12-30, BETA 1067): `automation` 61 of 61
-(`20261230-130617-170652-d140`), conformance 146 tests, 72 passed, 74 skipped, none failed; `relay-hold` 3 of 3, `ide-tree` 26 of
-26, `ide-handle` 3 of 3; `landing` 30 of 31 (`20261230-135419-176304-9e9d`), its `3-run` for 1067's own error in VBCCR18 and
-VBFLXGRD18, and passing on 1064.
+Steps 1 to 5 on the 76.0 sources with tbIDEAutomation 0.42.1 (`ab0fe3a`), not installed (2026-12-30, BETA 1067, PicoLanes 0.33.1):
+`automation` 61 of 61 (`20261230-144100-13988-93be`), conformance 146 tests, 72 passed, 74 skipped, none failed; `relay-hold` 3 of
+3, `ide-tree` 26 of 26, `ide-handle` 3 of 3; `landing` 30 of 31 (`20261230-142745-123508-feeb`), its `3-run` for 1067's own error in
+VBCCR18 and VBFLXGRD18, and passing on 1064 (`20261230-145519-65400-525b`).
 
-**Open: a race in the library, 0.42.0.** `compiler.restart` sent at once after a case's `timeout` can be refused `busy` (10 of 96
-restarts, `20261230-125647-108256-5473`, with a probe in the library since taken out). `IaPipe`'s worker answers the timeout by
-itself, and `IaCall.TimedOut`, which lets the restart through, is set only at the server's next `Tick`. Reported to its session on
-2026-12-30. The `evaluate` check keeps failing now and then until the pin has the fix, which is the owner's word;
-`jobs/evaluate-loop.job.json` repeats that step alone, and never met it (48 turns), so the check is what shows it.
+**A race in the library, 0.42.0, fixed in 0.42.1.** `compiler.restart` sent at once after a case's `timeout` could be refused
+`busy` (10 of 96 restarts, `20261230-125647-108256-5473`, with a probe in the library since taken out). `IaPipe`'s worker answers the
+timeout by itself, and `IaCall.TimedOut`, which lets the restart through, was set only at the server's next `Tick`. On 0.42.1 192 of
+192 were taken (`20261230-141955-105748-2818`, `20261230-145045-107844-7617`). A case whose time runs out before it has begun, on a busy
+machine, is dropped, and the next one runs: the `evaluate` check sends it again then.
+
+Not checked: a case sent while a build runs, or in a project of tblaunch's own size.
 
 ## Steps
 

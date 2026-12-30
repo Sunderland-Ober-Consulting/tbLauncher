@@ -1,0 +1,25 @@
+{
+  "project": "tbLauncher",
+  "job": "evaluate-facts",
+  "version": "0.11",
+  "params": { "beta": "1067", "out": "out/evaluate-facts" },
+  "env": { "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/evaluate-facts",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "prepare", "plain": true, "cwd": "..", "env": { "TB_BETA": "{beta}" },
+      "run": ["node", "experiments/webview-ide/wv-job.mjs", "prepare"] },
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2], "env": { "TB_BETA": "{beta}" },
+      "run": ["node", "build.mjs", "launcher", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "evaluate", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "{beta}" },
+      "run": ["node", "experiments/evaluate-facts/facts.mjs", "evaluate-{beta}", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "evaluate-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" },
+      "run": ["node", "experiments/evaluate-facts/facts.mjs", "evaluate-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+  ]
+}

@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.3 from the console model's tbIDEAutomation 0.35.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.4 from debugger.evaluate's tbIDEAutomation 0.42.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -59,6 +59,10 @@
 //   filterslate problems.setFilters asked for before the page has restored the project's state (a document script,
 //              TBLAUNCH_TEST_PAGE_SCRIPT, starts the restore 3 s late): the filters asked for hold after it. Up to
 //              71.0's fix the request was answered at once, and the restore undid it
+//   evaluate   (contract 76, plan/PLAN-evaluate.md) projects/evaluate-facts: debugger.evaluate in the test context, on win32
+//              and win64: a pass, a failed assertion, a run-time error, an access violation, a Stop, a Sub that is not
+//              there; no run event; one that hangs answered timeout, the actions busy, and ended by compiler.restart;
+//              the compiler killed during a case, and during a console.execute, and the next case answered
 //   consolebusy console.execute 40 times with the page's thread kept busy (a document script, TBLAUNCH_TEST_PAGE_SCRIPT,
 //              spinning 120 ms in each 140): each echoes its own text. Up to 71.0's fix the Enter could overtake the text
 //              and an empty line went in
@@ -206,8 +210,9 @@ async function lifecycle() {
     const hello = await c.event("hello", 10000);
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
-    // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0
-    check("hello: protocol 1.3", p.protocol?.major === 1 && p.protocol?.minor === 3, p.protocol);
+    // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
+    // 1.4 from 0.42.0 (contract 76)
+    check("hello: protocol 1.4", p.protocol?.major === 1 && p.protocol?.minor === 4, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -1269,6 +1274,117 @@ async function filtersLateCase() {
   logLines(log, from);
 }
 
+// debugger.evaluate in the test context (contract 76): evaluate, in the list above.
+async function evaluateCase() {
+  const from = bad;
+  const caseName = `evaluate-${path.basename(exe, ".exe")}-${process.pid}`; // its own, for `drover run --repeat`
+  const dir = path.join(OUT, caseName);
+  const tree = path.join(dir, "EvaluateFacts");
+  cpSync(path.resolve("projects/evaluate-facts/src"), tree, { recursive: true });
+  const file = path.join(dir, "evaluate-facts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) {
+    check("evaluate: tblaunch import", false, { code: imp.status, out: (imp.stdout || "") + (imp.stderr || "") });
+    return;
+  }
+  const log = path.join(dir, "ide.log");
+  const { run, name } = await start(caseName, [file, "--log", log]);
+  try {
+    const c = await connect(name, run, 30000);
+    const caps = (await c.event("hello", 10000)).params?.capabilities ?? [];
+    const mine = caps.filter((n) => /^debugger\./.test(n));
+    check("evaluate: hello lists debugger.evaluate alone of its domain", JSON.stringify(mine) === '["debugger.evaluate"]', mine);
+    await c.request("configure", {});
+    await c.event("ready", 60000);
+    await c.request("subscribe", { events: ["run.started", "run.ended", "console.line", "compiler.crashed", "compiler.restarted"] });
+    const idle = () => c.request("wait.idle", { for: ["compiler"], timeout: 30000 }, 35000);
+    const send = (sub, more = {}) => c.request("debugger.evaluate", { expression: `Cases.${sub}`, context: "test", ...more }, 20000);
+    // a case the compiler was too busy to take did not run, and is sent again
+    const run1 = async (sub, more) => {
+      for (let again = 5; ; again--) {
+        const r = await send(sub, more);
+        if (!/busy/i.test(r.result?.message ?? "") || !again) return r;
+        await sleep(300);
+      }
+    };
+    const same = (r, want) => JSON.stringify(r.result) === JSON.stringify(want);
+    const passes = async (label) => {
+      const r = await run1("Passes");
+      check(`evaluate: ${label}`, same(r, { ok: true }), r);
+    };
+    const failsAt = (label, r, re, line) => check(`evaluate: ${label}`, r.result?.ok === false && re.test(r.result.error?.description ?? "") && r.result.error.lineNumber === line && !("message" in r.result), r);
+    // the request's time runs out, and the case goes on: the actions are busy
+    const hangs = async (label, sub) => {
+      // on a busy machine the time can run out before the case has begun: the library then drops it, and the next
+      // one runs. That one passes, and the case is sent again
+      for (let again = 5; ; again--) {
+        const r = await run1(sub, { timeout: 500 });
+        const b = await send("Passes");
+        if (r.error?.code === "timeout" && same(b, { ok: true }) && again) continue;
+        check(`evaluate: ${label}: timeout`, r.error?.code === "timeout", r);
+        check(`evaluate: ${label}: the next is busy, with its id`, b.error?.code === "busy" && b.error.data?.id === r.id, b);
+        return;
+      }
+    };
+    for (const arch of ["win32", "win64"]) {
+      if (arch === "win64") {
+        const t = await c.request("compiler.setTarget", { target: arch }, 60000);
+        check("evaluate: the target win64", !!t.result, t);
+      }
+      await idle();
+      const at = c.lines.length;
+      await passes(`${arch}: a case that passes`);
+      failsAt(`${arch}: a failed assertion`, await run1("Asserts"), /./, 18);
+      failsAt(`${arch}: a run-time error`, await run1("Raises"), /runtime error 5/, 25);
+      const v = await run1("Violates");
+      check(`evaluate: ${arch}: an access violation, with no line`, v.result?.ok === false && /ACCESS_VIOLATION/.test(v.result.error?.description ?? "") && !("lineNumber" in v.result.error), v);
+      await idle();
+      const s = await run1("Stops");
+      check(`evaluate: ${arch}: a Stop does not pause a case`, same(s, { ok: true }), s);
+      const n = await run1("NoSuchCase");
+      check(`evaluate: ${arch}: a Sub that is not there: a message, no error`, n.result?.ok === false && /NoSuchCase/.test(n.result.message ?? "") && !("error" in n.result), n);
+      const p = await c.request("debugger.evaluate", { expression: "1+1", context: "repl" });
+      check(`evaluate: ${arch}: the repl context is unsupported`, p.error?.code === "unsupported", p);
+      await passes(`${arch}: one that passes after them`);
+      await sleep(300);
+      const got = c.lines.slice(at);
+      check(`evaluate: ${arch}: no run event`, !got.some((m) => /^run\./.test(m.event ?? "")), got.filter((m) => /^run\./.test(m.event ?? "")));
+      const texts = got.filter((m) => m.event === "console.line").map((m) => m.params.line.text);
+      check(`evaluate: ${arch}: what the cases print`, ["case: passes", "case: raises", "case: after the stop"].every((x) => texts.includes(x)) && !texts.includes("case: after the error"), texts);
+      for (const sub of ["Hangs", "HangsHard"]) {
+        await hangs(`${arch}: ${sub}`, sub);
+        const r = await c.request("compiler.restart", { timeout: 40000 }, 45000);
+        check(`evaluate: ${arch}: compiler.restart ends ${sub}`, r.result?.pid > 0, r);
+        await passes(`${arch}: a case in the compiler after ${sub}`);
+      }
+    }
+    // the compiler gone by itself while a case, and then a line of the console, runs: neither holds the actions after
+    for (const [label, begin] of [
+      ["a case", () => run1("Hangs", { timeout: 500 })],
+      ["a console run", () => c.request("console.execute", { text: "Cases.Hangs", timeout: 500 }, 20000)],
+    ]) {
+      await idle();
+      const r = await begin();
+      check(`evaluate: ${label} that hangs: timeout`, r.error?.code === "timeout", r);
+      const at = c.lines.length;
+      // test.killCompiler is an action, and so busy now: the process ended as a crash would end it
+      const pid = (await c.request("compiler.get")).result?.pid;
+      check(`evaluate: a compiler to end during ${label}`, pid > 0, pid);
+      process.kill(pid);
+      await c.when((m) => m.event === "compiler.restarted" && c.lines.indexOf(m) >= at, 30000, "compiler.restarted");
+      await idle();
+      await passes(`a case after a crash during ${label}`);
+    }
+    run.launcher.kill();
+    await run.exited;
+  } catch (e) {
+    check("evaluate ran", false, e.message);
+    run.launcher.kill();
+    await run.exited;
+  }
+  logLines(log, from);
+}
+
 async function consoleBusyCase() {
   const from = bad;
   const caseName = `consolebusy-${path.basename(exe, ".exe")}`;
@@ -2317,7 +2433,7 @@ async function projectTrees() {
 }
 
 const CASES = { projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
-  conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
+  conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
   if (!CASES[w]) {

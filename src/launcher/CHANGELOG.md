@@ -7,6 +7,24 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 76.0 (contract 76), 2026-12-30
+
+### Added
+
+- `ide --automation`: a client can run a project's test cases one at a time. `debugger.evaluate` with context `test` runs a
+  `[TestCase]` Sub and answers whether it passed, the error and its line when it failed, or why it did not run. A case that
+  never ends is ended by `compiler.restart`.
+- `ide --automation`: each add-in `compiler.get` lists names the `--addins` folder it came from, when one folder is given.
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.42.1. Its `hello` gives protocol 1.4, where before it gave 1.3.
+
+### Fixed
+
+- `ide --automation`: after the compiler crashed or was restarted during a `console.execute`, every later action was
+  answered `busy`. The run is now answered `compilerDown`, and the next action goes on.
+
 ## 75.0 (contract 75), 2026-12-29
 
 ### Changed

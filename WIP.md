@@ -305,11 +305,11 @@ documentation repository has since reworded.
 
 **After 74.0, decided by the owner (2026-12-30):**
 1. **Contract 75 first:** done, installed as 75.0 on 2026-12-30.
-2. **Contract 76, planned in [plan/PLAN-evaluate.md](plan/PLAN-evaluate.md) (built on the 76.0 sources, not committed, waiting
-   for a fix in the library; its "Built so far"):
+2. **Contract 76, planned in [plan/PLAN-evaluate.md](plan/PLAN-evaluate.md) (built and checked, not installed; its
+   "Built so far"):
    `debugger.evaluate` in the `test` context only**, which `tbrun --tests` needs,
-   the rest of the debugger domain withheld. **The tbIDEAutomation pin moves from 0.38.0 to 0.42.0 with it** (`0abac1f`,
-   protocol 1.4). To read, in tbIDEAutomation at 0.42.0: spec/SPEC.md 5.12 and spec/DESIGN.md decisions 31, 33 and 34.
+   the rest of the debugger domain withheld. **The tbIDEAutomation pin moves from 0.38.0 to 0.42.1 with it** (`ab0fe3a`,
+   protocol 1.4; the owner, 2026-12-30). To read, in tbIDEAutomation at 0.42.0: spec/SPEC.md 5.12 and spec/DESIGN.md decisions 31, 33 and 34.
    - The request is `Session.EvaluateCase`'s, its operation completed only when the case has ended. `compiler.restart` ends a
      case that has timed out, and `RestartCompiler` can be called while its operation is open. The compiler sends
      `continued` for a case, which must not raise `run.started`; a breakpoint or a `Stop` does not pause one; "main thread
