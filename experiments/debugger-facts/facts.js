@@ -83,8 +83,11 @@ const press = (caption) => tb.evaluate(`(() => { const b = [...document.querySel
 const cases = {
   async breakpoints() {
     const both = async (uri = STARTUP) => ({ margin: await tb.evaluate('window.__margin()'), compiler: await compilerHas(uri), dirty: await tb.evaluate('projectIsDirty') });
-    await at(STARTUP, 9);
-    await fact('at the open', () => both());
+    const send = (uri, lines) => tb.evaluate(`new Promise((done) => { setTimeout(() => done('no answer in 3 s'), 3000); lspSocket.request('textDocument/didChangeV2', { textDocument: { uri: 'twinbasic:${uri}', version: 0 }, contentChanges: null, simpleBreakpoints: ${J(lines)}, isActiveEditor: false, caretColumn: 0, caretLine: 0 }, (r) => done(r || null)); })`, { awaitPromise: true });
+    const tabs = () => tb.ide.editorTabs();
+    await fact('one set in a file that was never opened, by the message the page itself sends', async () => { const before = await tabs(); await send(OTHER, [4]); const compiler = await compilerHas(OTHER); await command('tbDebug_StartOrContinue'); await paused(); await command('tbDebug_StartOrContinue'); const s = await paused(); const margin = await tb.evaluate('window.__margin()'); await command('tbDebug_Stop'); await over(); return { tabsBefore: before.map((t) => t.name), compiler, stoppedAt: [s.file, s.line], margin }; });
+    await clearAll();
+    await fact('at the open', async () => { await at(STARTUP, 9); return both(); });
     for (const [what, line] of [['a statement', 9], ['a comment', 2], ['a blank line', 3], ['a module variable', 4], ['a Dim', 7], ['a Sub header', 6], ['Next', 12], ['End Sub', 17], ['past the end', 9999]]) {
       await fact(`a breakpoint on ${what} (${line})`, async () => { const threw = await tb.evaluate(`(() => { try { toggleBreakpointAtLine(${line}); return null; } catch (e) { return String(e); } })()`); await tb.sleep(300); return { threw, ...(await both()) }; });
     }
@@ -96,6 +99,7 @@ const cases = {
     await clearAll();
     await fact('one set in a file that is not the active one, by the message the page itself sends', async () => { const answer = await tb.evaluate(`new Promise((done) => { setTimeout(() => done('no answer in 3 s'), 3000); lspSocket.request('textDocument/didChangeV2', { textDocument: { uri: 'twinbasic:${OTHER}', version: 0 }, contentChanges: null, simpleBreakpoints: [4], isActiveEditor: false, caretColumn: 0, caretLine: 0 }, (r) => done(r || null)); })`, { awaitPromise: true }); const compiler = await compilerHas(OTHER); await command('tbDebug_StartOrContinue'); await paused(); await command('tbDebug_StartOrContinue'); const s = await paused(); await command('tbDebug_Stop'); await over(); return { answer, compiler, stoppedAt: [s.file, s.line], margin: await tb.evaluate('window.__margin()') }; });
     await fact('Clear All with one in each file', async () => { await at(STARTUP, 9); await toggle(9); await tb.sleep(300); await clearAll(); return { startup: await both(), other: await compilerHas(OTHER) }; });
+    await fact('a comment line and a blank line inside a procedure, each with one', async () => { await tb.evaluate(`editor.executeEdits('facts', [{ range: new monaco.Range(10, 1, 10, 1), text: "        ' a comment in Main\\n\\n" }]); 0`); await tb.sleep(1500); await toggle(10); await toggle(11); await tb.sleep(300); const set = await both(); await command('tbDebug_StartOrContinue'); const s = await paused(); await command('tbDebug_Stop'); await over(); await tb.evaluate(`editor.trigger('facts', 'undo'); 0`); await tb.sleep(1500); await clearAll(); return { set, firstStop: s.line, text: await tb.evaluate('editor.getModel().getLineContent(10)') }; });
     await fact('lines put in above one', async () => { await toggle(14); await tb.sleep(300); await tb.evaluate(`editor.executeEdits('facts', [{ range: new monaco.Range(1, 1, 1, 1), text: "' one\\n' two\\n" }]); 0`); await tb.sleep(1500); return both(); });
     await fact('the compiler restarted', async () => { const before = await tb.evaluate('compilerPassKey'); await command('tbCompiler_Restart'); await until('new compiler', `compilerPassKey !== ${J(before)} && !!context.projectLoaded.value && !lockUICount`); await tb.sleep(2500); await at(STARTUP, 9); await tb.sleep(500); return both(); });
   },

@@ -3,7 +3,7 @@
 //
 //   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/debugger-facts/facts.mjs <case>-<32|64> <tblaunch.exe>
 //
-// Cases: breakpoints (which lines take one, a file that is not open, Clear All, an edit, a restart), stops (each kind of
+// Cases: breakpoints (which lines take one, a file never opened, Clear All, an edit, a restart), stops (each kind of
 // stop, with its event and what came after it, in order), errors (the error panel: its text, its buttons, when it moves
 // and when it goes) and breaks (Break Into, a restart and a lost compiler while paused). One IDE each
 // (experiments/webview-ide/run-tbide.mjs: a private desktop, nothing saved); facts.js takes the steps over
