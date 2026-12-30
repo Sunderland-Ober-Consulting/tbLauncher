@@ -84,7 +84,7 @@ const ROOT = path.resolve(E, "../..");
 // the documentation repository's docs/ folder, its pages
 const DOCS = docsPath("docs");
 // the docs repo's library modules, for a script that loads them (s5/module-load.js)
-const SCRIPTS = path.resolve(ROOT, "../../scripts");
+const SCRIPTS = docsPath("scripts");
 const LIB = path.join(SCRIPTS, "lib");
 // the last --read of every script run: s5/shoot-lib.js loads the docs repo's capture rules from there
 const SHARED = ["--read", SCRIPTS];

@@ -41,6 +41,9 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 - **A job that waits 30 minutes for the checkout or a shared service gives up** (exit 4), unless its file says `"limits":
   { "wait": null }`. Waiting for lanes does not count.
 - A run whose result is a time is a job of priority `timing`.
+- **`--repeat N` is how a fault seen now and then is caught** (the library's race of contract 76: 2 of 26 runs). The tries run beside
+  each other and share `{jobdir}`, so a script that is repeated needs a work folder of its own for each
+  (`lifecycle-check.mjs`'s `evaluate` adds its pid).
 - Only one job at a time holds a checkout, so work meant to run beside another job's goes into the same job file.
 
 ## The pin

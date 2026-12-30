@@ -1,0 +1,16 @@
+{
+  "project": "tbLauncher",
+  "job": "dll-crash-recheck",
+  "version": "0.11",
+  "params": {"beta":"1067","tblaunch":"out/launcher/tblaunch.exe"},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1"},
+  "logs": "../out/drover/dll-crash-recheck",
+  "needs": [{"tree":".."}],
+  "resources": [{"name":"hkcu-registry-guard","count":1,"scope":"machine"}],
+  "services": [{"name":"tbbroker","cwd":"..","run":["python","modules/PicoLanes/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-4","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
+  "limits": {"wait":null},
+  "processes": [
+    {"name":"one","plain":true,"cwd":"..","holds":["hkcu-registry-guard"],"run":["node","phase2/cmp-corpus.mjs","--build","--baseline","out/recheck/{beta}/b2-build-full.json","--skip-timing","--tblaunch","{tblaunch}","--corpus","samples,bugs","--sample-archs","win64","--bug-archs","win64","--only","printtext-colorrgb-ignored\\.twinproj","--tl-jobs","1","--cache","{jobdir}\\oracle-one.json","--work-name","lr-one","--out","{jobdir}\\one.json"]},
+    {"name":"sequence","plain":true,"cwd":"..","holds":["hkcu-registry-guard"],"run":["node","phase2/cmp-corpus.mjs","--build","--baseline","out/recheck/{beta}/b2-build-full.json","--skip-timing","--tblaunch","{tblaunch}","--corpus","samples,bugs","--sample-archs","win64","--bug-archs","win64","--only","_ActiveX (Control|DLL)/|_Standard DLL|Sample (3|4|5|9|1[0-6]|2[4-7])\\.|vb6-attribute-lines-no-effect|two-members-one-dispid-typelib|addin-shortcut-ctrl-alt|on-property-ignored|printtext-colorrgb-ignored|raiseevent-plain-html-typeerror|rootfolder-parent-error|toolwindow-no-id|layout-loses-addin-toolwindow|toolwindow-show-suggested-size","--tl-jobs","1","--cache","{jobdir}\\oracle-sequence.json","--work-name","lr-sequence","--out","{jobdir}\\sequence.json"]}
+  ]
+}

@@ -1,5 +1,5 @@
 // The smallest set of a package's documentation samples that raises "No such interface supported" on a BETA. In BETA 1067
-// nearly every sample of VBCCR18 and VBFLXGRD18 raises it in a batch, and one by itself does not (topics/Betas.md).
+// nearly every sample of VBCCR18 and VBFLXGRD18 raises it in a batch, and one by itself does not (src/launcher/NOTES.md, "BETA 1067 re-check").
 //
 //   node experiments/beta-controls/bisect.mjs <package> <BETA> <control BETA> <tblaunch.exe>
 //

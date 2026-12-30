@@ -79,7 +79,7 @@ references (`20261230-135349-104016-920e`) it is `body.error` with its line, as 
 
 ## Built so far
 
-Steps 1 to 5 on the 76.0 sources with tbIDEAutomation 0.42.1 (`ab0fe3a`), not installed (2026-12-30, BETA 1067, PicoLanes 0.33.1):
+Steps 1 to 5, installed as 76.0 from `6bd749a`, with tbIDEAutomation 0.42.1 (`ab0fe3a`; 2026-12-30, BETA 1067, PicoLanes 0.33.1):
 `automation` 61 of 61 (`20261230-144100-13988-93be`), conformance 146 tests, 72 passed, 74 skipped, none failed; `relay-hold` 3 of
 3, `ide-tree` 26 of 26, `ide-handle` 3 of 3; `landing` 30 of 31 (`20261230-142745-123508-feeb`), its `3-run` for 1067's own error in
 VBCCR18 and VBFLXGRD18, and passing on 1064 (`20261230-145519-65400-525b`).
