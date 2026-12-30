@@ -31,6 +31,19 @@ The re-check is done (NOTES.md, "BETA 1067 re-check").
   (NOTES.md). It was told of a win64 compiler crash too, which neither it nor `jobs/dll-crash-recheck.job.json` could bring back: seen in one
   run, cause not known.
 
+## Faults of the IDE's met here
+
+Noted here so that they are not lost. Their home is the documentation repository's `WIP.BugHunt.md` ([Docs-Repo.md](Docs-Repo.md)); one that has gone there keeps
+only its name here. Look at each again on a new beta.
+
+- **A breakpoint moved by an edit goes back to its old line when the compiler restarts** (BETA 1064 and 1067, both arches; found 2026-12-31; **not reported**). Set one on line 14, put two lines in above
+  it: the margin and the compiler have it on line 16. Restart the compiler without saving (`tbCompiler_Restart`): both have it on 14, on another statement. The page's log of
+  breakpoint changes gets an entry when one is toggled or all are cleared, and none when an edit moves one, and it is replayed into the new compiler. Shown by the last step of
+  `jobs/debugger-facts.job.json`'s `breakpoints` units; the project is `projects/debugger-facts`.
+- **The page goes on showing a paused program after an access violation at a pause inside `DoEvents`** (BETA 995 to 1067): break into a loop of `DoEvents`, evaluate anything in the DEBUG CONSOLE, and the program ends, while
+  the count of pauses behind the debugger's buttons stays at 1. The documentation repository has the crash itself, as `bugs/break-in-doevents-evaluate-crash`; whether it tells of the buttons was not looked at.
+  Shown by the last step of the `breaks` units.
+
 ## Facts that wait
 
 Facts that wait for a reason to look: BETA 1064's compiler DLLs hold a pipe name prefix `\\.\pipe\twinBASIC.` that 1063's
