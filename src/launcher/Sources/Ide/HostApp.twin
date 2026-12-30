@@ -628,7 +628,8 @@ Class HostApp
         If IdeAutomation.AutActive() Then
             Dim line As String = Text(a)
             If Left$(line, 8) = "{""held"":" Or Left$(line, 11) = "{""project"":" Or Left$(line, 8) = "{""next"":" Then
-                IdeAutomation.AutPageView line
+                ' an open's line is answered: "hold", or nothing for one that goes on (contract 77)
+                Return IdeAutomation.AutPageView(line)
             Else
                 HostFiles.Later "automation-view", line
             End If

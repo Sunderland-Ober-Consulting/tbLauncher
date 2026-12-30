@@ -1,0 +1,25 @@
+{
+  "project": "tbLauncher",
+  "job": "project-hold-facts",
+  "version": "0.11",
+  "params": {"beta":"1067","out":"out/project-hold-facts"},
+  "env": {"TB_BETA":"{beta}","NODE_NO_WARNINGS":"1","LR_WV_OUT":"{root}\\..\\{out}"},
+  "logs": "../out/drover/project-hold-facts",
+  "needs": [{"tree":".."}],
+  "services": [{"name":"tbbroker","cwd":"..","run":["python","modules/PicoLanes/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-4","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
+  "processes": [
+    {"name":"prepare","plain":true,"cwd":"..","run":["node","experiments/webview-ide/wv-job.mjs","prepare"]},
+    {"name":"build","plain":true,"cwd":"..","width":[1,2],"run":["node","build.mjs","launcher","--beta","{beta}","--out","{jobdir}\\build","--jobs","{n}"]},
+    {"name":"none-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","none-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"none-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","none-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"go-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","go-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"go-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","go-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"drop-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","drop-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"drop-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","drop-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"later-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","later-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"later-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","later-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"poke-32","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","poke-32","{jobdir}\\build\\launcher\\tblaunch.exe"]},
+    {"name":"poke-64","plain":true,"cwd":"..","uses":["tbbroker"],"after":["prepare","build"],"run":["node","experiments/project-hold-facts/facts.mjs","poke-64","{jobdir}\\build\\launcher\\tblaunch64.exe"]},
+    {"name":"junk-installed","plain":true,"cwd":"..","uses":["tbbroker"],"env":{"LR_AUT_OUT":"{jobdir}\\junk"},"run":["node","experiments/automation/lifecycle-check.mjs","{root}\\..\\out\\launcher\\tblaunch.exe","holdjunk"]}
+  ]
+}

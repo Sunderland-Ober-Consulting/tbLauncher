@@ -17,6 +17,10 @@
 //              --automation names none: exit 2 at once
 //   registry   (contract 60) configure with a registry tree that holds the window's rectangle: applied has "registry",
 //              registry.read gives the tree back, and ready's window has the tree's size (the IDE read it from the tree)
+//   holdstart  (contract 77) the command line's open held: let go, cancelled before it is held, a folder's cancelled, a project
+//              that cannot be loaded (holdjunk, also a case of its own), and the client gone; five IDEs beside each other
+//   projecthold (contract 77) opens held after the start: by request, from the menu's and the start page's calls, a second
+//              one, a restart and a change of target meanwhile, a request whose time runs out, and honour again
 //   window     (contract 60) configure's window.clientSize: applied has "window", ready's clientSize is the one asked; with
 //              scale too, window is not in applied
 //   project    (contract 60) a project on the command line: ready names it, and comes after the compiler's file tree
@@ -1890,7 +1894,7 @@ async function buildRabStops() {
 
 // The project model (plan/PLAN-project-model.md, step 3), against the page's own state and its Project Explorer. The
 // project is the suite's DesignerDemo with a .bas that has an error, a .cls and a resource; packed, and as a folder.
-const PROJECT_SERVED = ["project.get", "project.settings", "project.files", "project.readFile", "project.open", "project.close", "project.saveAll", "project.opening", "project.opened", "project.closed", "project.saved", "project.dirtyChanged"];
+const PROJECT_SERVED = ["project.get", "project.settings", "project.files", "project.readFile", "project.open", "project.close", "project.saveAll", "project.proceed", "project.cancel", "project.opening", "project.opened", "project.closed", "project.saved", "project.dirtyChanged"];
 const PROJECT_ID = "{7D9C5B1E-3F64-4B0A-9C52-0E6A1D7F2B38}";
 function projectTree(dir, name) {
   const tree = path.join(dir, name);
@@ -1906,7 +1910,8 @@ function projectTree(dir, name) {
   writeFileSync(path.join(tree, "Resources", "NOTES", "words.txt"), "za\u017c\u00f3\u0142\u0107 \"\\ \u{1F600}\n");
   return tree;
 }
-async function onProject(variant, given, then, { args = [], exit = 0 } = {}) {
+// `configure` is its params, and `before(c, x)` runs once project.* is subscribed to, with ready still to come
+async function onProject(variant, given, then, { args = [], exit = 0, configure = {}, before = null } = {}) {
   const from = bad;
   const caseName = variant + "-" + path.basename(exe, ".exe");
   const dir = path.join(OUT, caseName);
@@ -1918,16 +1923,17 @@ async function onProject(variant, given, then, { args = [], exit = 0 } = {}) {
   try {
     const c = await connect(name, run);
     const hello = await c.event("hello", 10000);
-    await c.request("configure", {});
+    const configured = await c.request("configure", configure);
     await c.request("subscribe", { events: ["project.*"] });
+    if (before) await before(c, { page, dir, file, log, configured });
     const ready = await c.event("ready", 60000);
     const settled = async () => {
       const r = await c.request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: 30000 }, 40000);
       if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify(r));
     };
-    if (file) await settled();
+    if (file && ready.params.project) await settled();
     await then({
-      c, page, hello, ready, dir, file, settled,
+      c, page, hello, ready, dir, file, log, settled,
       get: async () => (await c.request("project.get", {})).result,
       files: async (folder) => (await c.request("project.files", folder ? { folder } : {})),
       events: (at) => c.lines.slice(at).filter((m) => /^project\./.test(m.event ?? "")),
@@ -2014,7 +2020,7 @@ async function projectModel() {
   await onProject("projectmodel", (dir) => { other = packProject(dir, "OtherDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
     const { c, page, get, files, events, after, file } = x;
     const caps = x.hello.params?.capabilities ?? [];
-    check("projectmodel: hello lists the names served, and none of the others", PROJECT_SERVED.every((n) => caps.includes(n)) && !caps.some((n) => /^(project|explorer)\./.test(n) && !PROJECT_SERVED.includes(n)) && !caps.includes("projectOpens.hold") && !caps.includes("ide.setProjectOpens"), caps.filter((n) => /^(project|explorer|projectOpens)/.test(n)));
+    check("projectmodel: hello lists the names served, and none of the others", PROJECT_SERVED.every((n) => caps.includes(n)) && !caps.some((n) => /^(project|explorer)\./.test(n) && !PROJECT_SERVED.includes(n)) && caps.includes("projectOpens.hold") && caps.includes("ide.setProjectOpens"), caps.filter((n) => /^(project|explorer|projectOpens)/.test(n)));
     const names = (at) => JSON.stringify(events(at).map((m) => m.event));
     const first = events(0);
     check("projectmodel: opening from the command line, then opened, before ready", names(0) === '["project.opening","project.opened"]' && first[0].params.source === "commandLine" && first.every((m) => m.params.path === file) && c.lines.indexOf(first[1]) < c.lines.indexOf(x.ready), first);
@@ -2432,7 +2438,202 @@ async function projectTrees() {
   });
 }
 
-const CASES = { projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// The hold of opens (contract 77, plan/PLAN-project-hold.md)
+const HOLD = { projectOpens: "hold" };
+const pause = (c, ms) => c.when((m) => m.event === "x", ms, "").catch(() => null);
+const sayStart = (n, ok, d) => check("holdstart: " + n, ok, d);
+const isEmpty = (r) => JSON.stringify(r.result) === "{}";
+const compilersIn = (log) => readFileSync(log, "utf8").split(/\r?\n/).filter((l) => /call (CreateCompilerInstance|StartCompiler)/.test(l)).length;
+const namesOf = (lines) => JSON.stringify(lines.filter((m) => /^project\./.test(m.event ?? "")).map((m) => m.event.slice(8)));
+// a command line's project that cannot be loaded: 76.0 and before never gave ready for one
+const holdJunk = () => onProject("holdjunk", (dir) => { const f = path.join(dir, "Junk.twinproj"); writeFileSync(f, "this is no project\r\n".repeat(50)); return f; }, async (x) => {
+  const { c, page, get } = x;
+  sayStart("a project that cannot be loaded, not held: ready with none", x.ready.params.project === null && (await get()).path === null, x.ready.params);
+  sayStart("opening and closed before it", namesOf(c.lines.slice(0, c.lines.indexOf(x.ready))) === '["opening","closed"]', namesOf(c.lines));
+  const idle = await c.request("wait.idle", { for: ["io", "unlocked"], timeout: 5000 }, 10000);
+  sayStart("its box is not left up, and io holds", idle.result?.idle === true && await page.evaluate("modalDialogs.length") === 0, idle);
+  const good = packProject(x.dir, "FirstDemo");
+  const r = await c.request("project.open", { path: good }, 60000);
+  sayStart("and another opens", isEmpty(r) && (await get()).path === good, r);
+});
+// the command line's open: let go, cancelled before it is held, a folder's cancelled, one that fails, and the client gone
+async function holdStart() {
+  const runs = [
+    () => onProject("holdgo", (dir) => packProject(dir, "FirstDemo"), async (x) => {
+      const opened = x.c.lines.findIndex((m) => m.event === "project.opened");
+      sayStart("let go: opened, and then ready names it", opened > 0 && opened < x.c.lines.indexOf(x.ready) && x.ready.params.project === x.file && (await x.get()).loaded, x.ready.params);
+    }, { configure: HOLD, before: async (c, { file, log, configured }) => {
+      sayStart("configure applies projectOpens", JSON.stringify(configured.result?.applied) === '["projectOpens"]', configured);
+      const m = await c.event("project.opening", 30000);
+      sayStart("the command line's project is held", m.params.source === "commandLine" && m.params.path === file, m.params);
+      await pause(c, 1500);
+      const view = await c.request("ide.get", {});
+      sayStart("ready waits, and no compiler is started", view.result?.ready === false && view.result.project === null && !c.lines.some((l) => l.event === "ready") && compilersIn(log) === 0, view);
+      const r = await c.request("project.proceed", {});
+      sayStart("project.proceed is answered", isEmpty(r), r);
+    } }),
+    () => onProject("holdcancel", (dir) => packProject(dir, "FirstDemo"), async (x) => {
+      const { c, page, get } = x;
+      const g = await get();
+      sayStart("cancelled by a request sent before it was held: ready with no project", x.ready.params.project === null && g.path === null && !g.loaded, { ready: x.ready.params, g });
+      const io = await c.request("wait.idle", { for: ["io"], timeout: 5000 }, 10000);
+      sayStart("io holds, and no compiler was started", io.result?.idle === true && compilersIn(x.log) === 0, io);
+      await pause(c, 4500);
+      sayStart("the start page comes up, as with no project", await page.evaluate("modalDialogs.length === 1 && !!document.querySelector('.frontPageXButton, .fp2-root, [class*=frontPage], [class*=fp2]')"), await page.evaluate("modalDialogs.map((d) => d.innerText.slice(0, 60))"));
+      sayStart("no event but the opening", namesOf(c.lines) === '["opening"]', namesOf(c.lines));
+      const none = await c.request("project.cancel", {});
+      sayStart("with none held: refused", refusedWith(none, "no open is held"), none);
+      const opening = c.request("project.open", { path: x.file }, 60000);
+      await c.when((m) => m.event === "project.opening" && m.params.source === "api", 20000, "the api's opening");
+      const go = await c.request("project.proceed", {});
+      const r = await opening;
+      sayStart("the same project opens by request after it", isEmpty(go) && isEmpty(r) && (await get()).path === x.file, { go, r });
+    }, { configure: HOLD, before: async (c) => {
+      const r = await c.request("project.cancel", { timeout: 60000 }, 60000);
+      sayStart("project.cancel waits for the open", isEmpty(r), r);
+    } }),
+    () => onProject("holdfolder", (dir) => projectTree(dir, "TreeA"), async (x) => {
+      const { c, get } = x;
+      sayStart("a folder cancelled: ready with no project", x.ready.params.project === null && (await get()).path === null, x.ready.params);
+      const s = await start("holdfolder-other-" + path.basename(exe, ".exe"), [x.file]);
+      const o = await connect(s.name, s.run);
+      await o.event("hello", 10000);
+      const refused = await o.event("exiting", 1500).catch(() => null);
+      if (!refused) {
+        await o.request("configure", {});
+        const ready = await o.event("ready", 60000);
+        sayStart("another run gets the folder", ready.params.project === x.file, ready.params);
+        await o.request("quit", { code: 0 });
+      } else sayStart("another run gets the folder", false, refused);
+      await within(s.run.exited, 15000, "the other run's end");
+      const again = c.request("project.open", { path: x.file }, 60000);
+      const m = await c.when((l) => l.event === "project.opening" && l.params.source === "api", 20000, "the api's opening");
+      const go = await c.request("project.proceed", {});
+      const r = await again;
+      sayStart("and it opens here after that, named as the folder", m.params.path === x.file && isEmpty(go) && isEmpty(r) && (await get()).path === x.file, { m: m.params, go, r });
+    }, { configure: HOLD, before: async (c, { file }) => {
+      const m = await c.event("project.opening", 30000);
+      sayStart("a folder is held, named as given", m.params.path === file, m.params);
+      const r = await c.request("project.cancel", {});
+      sayStart("and cancelled", isEmpty(r), r);
+    } }),
+    holdJunk,
+    async () => {
+      const caseName = "holdgone-" + path.basename(exe, ".exe");
+      const dir = path.join(OUT, caseName);
+      mkdirSync(dir, { recursive: true });
+      const log = path.join(dir, "ide.log");
+      const { run, name } = await start(caseName, [packProject(dir, "FirstDemo"), "--log", log]);
+      try {
+        const c = await connect(name, run);
+        await c.event("hello", 10000);
+        await c.request("configure", { ...HOLD, onDisconnect: "stay" });
+        await c.request("subscribe", { events: ["project.*"] });
+        await c.event("project.opening", 30000);
+        c.close();
+        let seen = false;
+        for (let i = 0; i < 100 && !seen; i++) { await sleep(200); seen = readFileSync(log, "utf8").includes("automation: project.opened"); }
+        sayStart("the client gone, under stay: the open goes on", seen);
+      } catch (e) {
+        sayStart("the client gone ran", false, e.message);
+      }
+      run.launcher.kill();
+      await run.exited;
+    },
+  ];
+  await Promise.all(runs.map((f) => f()));
+}
+// opens held after the start: by request, from the menu's and the start page's calls, a second one, and what the page does meanwhile
+async function projectHold() {
+  let other;
+  await onProject("projecthold", (dir) => { other = packProject(dir, "SecondDemo"); return packProject(dir, "FirstDemo"); }, async (x) => {
+    const { c, page, get, events, after, file } = x;
+    const say = (n, ok, d) => check("projecthold: " + n, ok, d);
+    const names = (at) => namesOf(c.lines.slice(at));
+    const proceed = () => c.request("project.proceed", {});
+    const cancel = () => c.request("project.cancel", {});
+    const menu = (p) => page.evaluate("closeProjectSafely(() => root.loadProject(" + JSON.stringify(p) + ")); 0");
+    const projects = () => page.evaluate("Object.keys(fs.tree.rootFolder.entries || {}).length");
+    say("hello lists the hold", ["ide.setProjectOpens", "project.proceed", "project.cancel", "projectOpens.hold"].every((n) => JSON.stringify(x.hello.params).includes('"' + n + '"')));
+    let r = await c.request("ide.setProjectOpens", { projectOpens: "hold" });
+    say("ide.setProjectOpens hold", isEmpty(r), r);
+    let at = c.lines.length;
+    let opening = c.request("project.open", { path: other }, 60000);
+    let m = await after(at, "project.opening");
+    let g = await get();
+    const compilers = compilersIn(x.log);
+    say("project.open over a project: closed, and held", names(at) === '["closed","opening"]' && m.params.source === "api" && m.params.path === other && g.path === null && !g.loaded, { names: names(at), g });
+    await page.evaluate("executeIdeCommand('tbCompiler_Restart'); 0");
+    await page.evaluate("executeIdeCommand('tbBuild_SwitchToWin64'); executeIdeCommand('tbBuild_SwitchToWin32'); 0");
+    await pause(c, 1500);
+    say("a restart and a change of target meanwhile: no event, no compiler", names(at) === '["closed","opening"]' && compilersIn(x.log) === compilers, { names: names(at) });
+    r = await proceed();
+    let o = await opening;
+    say("let go: opened, then the answer", isEmpty(r) && isEmpty(o) && names(at) === '["closed","opening","opened"]' && c.lines.findIndex((l, i) => i >= at && l.event === "project.opened") < c.lines.indexOf(o) && (await get()).path === other, { r, o, names: names(at) });
+    await x.settled();
+    at = c.lines.length;
+    opening = c.request("project.open", { path: file }, 60000);
+    await after(at, "project.opening");
+    r = await cancel();
+    o = await opening;
+    await pause(c, 1500);
+    g = await get();
+    say("cancelled: project.open refused, and no event of it", isEmpty(r) && refusedWith(o, "cancelled") && names(at) === '["closed","opening"]' && g.path === null && !g.loaded, { r, o, names: names(at) });
+    say("an empty IDE, not locked", await page.evaluate("modalDialogs.length === 0 && lockUICount === 0"));
+    r = await proceed();
+    say("nothing held then: refused", refusedWith(r, "no open is held"), r);
+    // a second open while one is held
+    at = c.lines.length;
+    await menu(file);
+    m = await after(at, "project.opening");
+    await menu(other);
+    await pause(c, 1000);
+    say("from the menu's call, and a second is not told of yet", m.params.source === "menu" && names(at) === '["opening"]', { m: m.params, names: names(at) });
+    let from = c.lines.length;
+    await cancel();
+    m = await after(from, "project.opening");
+    say("the first cancelled: the second is held", m.params.path === other, m.params);
+    await proceed();
+    await after(from, "project.opened");
+    await x.settled();
+    say("and let go", (await get()).path === other && await projects() === 1, names(at));
+    at = c.lines.length;
+    await menu(file);
+    await after(at, "project.opening");
+    await menu(other);
+    from = c.lines.length;
+    await proceed();
+    m = await after(from, "project.opening");
+    say("the first let go: opened, then closed for the second", names(at) === '["closed","opening","opened","closed","opening"]' && m.params.path === other, names(at));
+    await proceed();
+    await c.when((l) => l.event === "project.opened" && c.lines.indexOf(l) > c.lines.indexOf(m), 30000, "the second's opened");
+    await x.settled();
+    say("one project in the end", (await get()).path === other && await projects() === 1, { projects: await projects(), names: names(at) });
+    // the start page's
+    await page.evaluate("showFrontPageDialog(); 0");
+    at = c.lines.length;
+    await page.evaluate("frontPageOpenProject({ projectPath: " + JSON.stringify(file) + " }); 0");
+    m = await after(at, "project.opening");
+    await cancel();
+    await pause(c, 500);
+    say("from the start page, cancelled: no box left", m.params.source === "startPage" && await page.evaluate("modalDialogs.length") === 0 && (await get()).path === null, m.params);
+    // the request's time out while it is held
+    at = c.lines.length;
+    o = await c.request("project.open", { path: file, timeout: 1500 }, 20000);
+    r = await c.request("project.open", { path: other }, 20000);
+    say("held past its time: timeout, and other actions busy", o.error?.code === "timeout" && r.error?.code === "busy" && names(at) === '["opening"]', { o, r, names: names(at) });
+    await proceed();
+    await after(at, "project.opened");
+    await x.settled();
+    say("its answer still counts", (await get()).path === file, names(at));
+    r = await c.request("ide.setProjectOpens", { projectOpens: "honour" });
+    at = c.lines.length;
+    o = await c.request("project.open", { path: other }, 60000);
+    say("honour again: an open goes by itself", isEmpty(r) && isEmpty(o) && names(at) === '["closed","opening","opened"]', { r, o, names: names(at) });
+  });
+}
+
+const CASES = { holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

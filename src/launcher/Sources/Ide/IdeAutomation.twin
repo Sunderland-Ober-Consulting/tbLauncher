@@ -211,9 +211,20 @@ Module IdeAutomation
 
     ' A line of the page hook's (HostApp.AutomationView, contract 63), from the message loop: the badges, the filters or
     ' the add-ins, for the compiler model.
-    Public Sub AutPageView(ByVal Line As String)
-        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+    ' "hold" for an open that the client is to decide (contract 77), else "".
+    Public Function AutPageView(ByVal Line As String) As String
+        If backend Is Nothing Or server Is Nothing Or ending Then Return ""
         backend.PageView Line
+        Return IIf(backend.TakeHeld(), "hold", "")
+    End Function
+
+    ' The command line's project will not be opened (contract 77): the client cancelled it, or it could not be loaded. The
+    ' run is then one with no project, for ready too.
+    Public Sub AutNoProject(ByVal Why As String)
+        HostOpts.Project = ""
+        If server Is Nothing Or ending Then Exit Sub
+        HostOpts.LogLine "automation: the command line's project is not open: " & Why
+        TryReady
     End Sub
 
     ' The answer to a DevTools call of the page's (HostForm.PageCdp): console.execute waits for one.
@@ -933,7 +944,7 @@ Class IdeWebViewBackend
                 For i = 0 To ops.Count - 1
                     Dim opening As IaValue = ops.ItemAt(i).Member("opening")
                     If Not opening Is Nothing Then
-                        ProjectOpening StrOf(opening, "path"), StrOf(opening, "source"), live
+                        ProjectOpening StrOf(opening, "path"), StrOf(opening, "source"), CLng(opening.Member("n").DblValue), live
                     ElseIf Not ops.ItemAt(i).Member("closed") Is Nothing Then
                         ProjectClosed live
                     End If
@@ -977,17 +988,45 @@ Class IdeWebViewBackend
         End If
     End Sub
 
-    Private Sub ProjectOpening(ByVal path As String, ByVal source As String, ByVal live As Boolean)
+    ' The page asks for each open before it makes it. Held under projectOpens "hold" (contract 77), no project is open until
+    ' the client's answer (OpeningDecided); the page has one open at a time to ask for.
+    Private Sub ProjectOpening(ByVal path As String, ByVal source As String, ByVal serial As Long, ByVal live As Boolean)
         If FileDrop.WasDropped(path) Then source = "dragDrop"
         prSeen = True
-        prPath = path
-        prExpected = path
+        Dim shown As String = IdeTree.TreeNameOf(path)
+        HostOpts.LogLine "automation: project.opening " & shown & " (" & source & ")"
+        holdSerial = serial
+        holdPath = path
+        holdSource = source
+        Dim go As Boolean = True
+        If live Then go = Server.Projects.Opening(shown, source)
+        If go Then
+            OpeningGoes
+        Else
+            holdNew = True
+            HostOpts.LogLine "automation: held for the client"
+        End If
+    End Sub
+
+    Private holdSerial As Long        ' the page's number of the open held for the client, 0 for none
+    Private holdPath As String        ' its path, as the page has it
+    Private holdSource As String
+    Private holdNew As Boolean        ' it was held in the line being taken (TakeHeld)
+
+    ' The project of the open just asked for, or let go, is the one that opens.
+    Private Sub OpeningGoes()
+        prPath = holdPath
+        prExpected = holdPath
         prOpening = True
         prLoaded = False
-        HostOpts.LogLine "automation: project.opening " & ProjectPath() & " (" & source & ")"
-        ' True always: projectOpens "hold" is not served (projectOpens.hold is withheld)
-        If live Then Server.Projects.Opening ProjectPath(), source
+        holdSerial = 0
     End Sub
+
+    Friend Function TakeHeld() As Boolean
+        Dim was As Boolean = holdNew
+        holdNew = False
+        Return was
+    End Function
 
     Private Sub ProjectClosed(ByVal live As Boolean)
         ProjectTree.PtClear
@@ -1162,9 +1201,14 @@ Class IdeWebViewBackend
     End Sub
 
     Private Sub ActReport(ByVal v As IaValue)
-        If act Is Nothing Then Exit Sub
         Dim idv As IaValue = v.Member("id")
         If idv Is Nothing Then Exit Sub
+        If CLng(idv.DblValue) = 0 Then
+            ' the command line's project, which nobody asked for by request
+            IdeAutomation.AutNoProject OneLine(StrOf(v, "failed"))
+            Exit Sub
+        End If
+        If act Is Nothing Then Exit Sub
         If CLng(idv.DblValue) <> act.Id Then Exit Sub
         If BoolOf(v, "ready") Or BoolOf(v, "waiting") Then
             If act.Op.TimedOut Or Server.Ended Then
@@ -1292,7 +1336,26 @@ Class IdeWebViewBackend
         NotServed op
     End Sub
 
+    ' The client's answer to the open held, on a tick of the server's, or the connection's end, which lets it go.
     Private Sub IaProjectModel_OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
+        If holdSerial = 0 Then Exit Sub
+        Dim serial As Long = holdSerial
+        HostOpts.LogLine "automation: the held open " & IIf(proceed, "goes on: ", "is cancelled: ") & path
+        If proceed Then
+            OpeningGoes
+            HostFiles.Later "automation-script", "tblaunchOpen(" & CStr(serial) & ", true);"
+            Exit Sub
+        End If
+        holdSerial = 0
+        HostFiles.Later "automation-script", "tblaunchOpen(" & CStr(serial) & ", false);"
+        ' a project folder was packed for it: its locks and its work folder go, as at a close
+        If IdeTree.TreeNameOf(holdPath) <> holdPath Then IdeTree.TreeFinish
+        If StrComp(HostOpts.Project, holdPath, vbTextCompare) = 0 Then HostOpts.Project = ""
+        If Not Server.Ended Then Server.Changed "project.get"
+        If Not act Is Nothing Then
+            If act.Kind = "open" And act.Going And StrComp(act.Path, holdPath, vbTextCompare) = 0 Then ActFail IaWire.ErrRefused, "the open was cancelled"
+        End If
+        If holdSource = "commandLine" Then IdeAutomation.AutNoProject "the client cancelled it"
     End Sub
 
     Private Function IaProjectModel_ExplorerRows() As Collection
@@ -1536,8 +1599,8 @@ Class IdeWebViewBackend
         a.AddItem IaJson.NewString("console.input")
         Dim n As Variant
         For Each n In Array("project.setSettings", "project.new", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
-                "project.proceed", "project.cancel", "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
-                "explorer.reveal", "explorer.setMode", "explorer.setFilter", "ide.setProjectOpens", "projectOpens.hold", _
+                "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
+                "explorer.reveal", "explorer.setMode", "explorer.setFilter", _
                 "debugger.get", "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
                 "debugger.expand", "debugger.setValue", "debugger.breakpoints", "debugger.setBreakpoint", "debugger.clearBreakpoint", _
                 "debugger.clearBreakpoints", "debugger.hover", "debugger.errorPanel.press", "debugger.memory.show", _
@@ -2050,6 +2113,7 @@ Class IdeWebViewBackend
             Dim applied As IaValue = IaJson.NewArray()
             If Not c.Params.Member("onDisconnect") Is Nothing Then applied.AddItem IaJson.NewString("onDisconnect")
             If Registry.Active Then applied.AddItem IaJson.NewString("registry")
+            If Not c.Params.Member("projectOpens") Is Nothing Then applied.AddItem IaJson.NewString("projectOpens")
             Dim w As IaValue = c.Params.Member("window")
             If Not w Is Nothing Then
                 If w.Member("scale") Is Nothing Then applied.AddItem IaJson.NewString("window")

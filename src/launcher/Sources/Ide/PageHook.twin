@@ -485,6 +485,14 @@ Module PageHook
     ' {next: path} tells the host which project the page loads next, before it asks for a compiler: the page says so itself
     ' only without --no-update-recent-files. A project whose compiler was started with another DEP or large address setting is
     ' closed by the page and loaded again (loadProject's second argument is then true): that is one open, and no close.
+    '
+    ' The hold of opens (contract 77; plan/PLAN-project-hold.md). Every open is asked of the host before it is made: the line
+    ' that has {opening: {path, source, n}} is answered by AutomationView's own result, "hold" or anything else, which lets it go
+    ' (gate, decide). A held one is made or dropped by the host's tblaunchOpen(n, go), which can come before that result does.
+    ' While it waits no project is open (closed stays true), whatever the page calls projectClosed for. One is asked at a time: a
+    ' second one waits (opens) until the first was dropped, or has loaded and is then closed for it, or has failed
+    ' (nextOpen). A command line's project that is dropped leaves the page as it starts with none, by its own startNow; one that
+    ' fails is an act with the id 0, {id: 0, failed: text}, its box not shown either.
     Public Function ProjectHookSource() As String
         Dim s As String
         s = s & "(() => {" & vbLf
@@ -507,6 +515,34 @@ Module PageHook
         s = s & "  let began = false;" & vbLf
         s = s & "  let frontBox = null;" & vbLf
         s = s & "  let silent = null;" & vbLf
+        s = s & "  let gate = null;" & vbLf
+        s = s & "  let opens = [];" & vbLf
+        s = s & "  let openSerial = 0;" & vbLf
+        s = s & "  let moving = false;" & vbLf
+        s = s & "  const askHost = (o) => { moving = false; gate = o; o.n = ++openSerial; ops.push({ opening: { path: o.path, source: o.source, n: o.n } }); later(); };" & vbLf
+        s = s & "  const nextOpen = () => {" & vbLf
+        s = s & "    if (gate || moving || !opens.length || value.isClosingProject) return;" & vbLf
+        s = s & "    const open = !!context.projectLoaded.value;" & vbLf
+        s = s & "    if (!closed && !open) return;" & vbLf
+        s = s & "    const o = opens.shift();" & vbLf
+        s = s & "    if (!open) return askHost(o);" & vbLf
+        s = s & "    moving = true;" & vbLf
+        s = s & "    closeProjectSafely(() => askHost(o));" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const decide = (n, go) => {" & vbLf
+        s = s & "    if (!gate || gate.n !== n) return;" & vbLf
+        s = s & "    const o = gate;" & vbLf
+        s = s & "    gate = null;" & vbLf
+        s = s & "    if (go) {" & vbLf
+        s = s & "      if (o.source === 'commandLine') loading = 0;" & vbLf
+        s = s & "      if (context.projectLoaded.value) closeProjectSafely(o.run); else o.run();" & vbLf
+        s = s & "    } else {" & vbLf
+        s = s & "      if (o.source === 'api') loading = null;" & vbLf
+        s = s & "      if (o.source === 'commandLine') { began = false; startNow(); }" & vbLf
+        s = s & "      setTimeout(nextOpen, 0);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  window.tblaunchOpen = decide;" & vbLf
         s = s & "  const send = () => {" & vbLf
         s = s & "    due = false;" & vbLf
         s = s & "    const host = window.hostAppObject;" & vbLf
@@ -520,7 +556,9 @@ Module PageHook
         s = s & "    const batch = { state, ops, acts };" & vbLf
         s = s & "    ops = [];" & vbLf
         s = s & "    acts = [];" & vbLf
-        s = s & "    try { host.AutomationView(JSON.stringify({ project: batch })); } catch (e) {}" & vbLf
+        s = s & "    const asked = batch.ops.filter((o) => o.opening).map((o) => o.opening.n);" & vbLf
+        s = s & "    const go = () => { for (const n of asked) decide(n, true); };" & vbLf
+        s = s & "    try { Promise.resolve(host.AutomationView(JSON.stringify({ project: batch }))).then((r) => { if (r !== 'hold') go(); }, go); } catch (e) { go(); }" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
         s = s & "  const accessor = (name, onSet) => Object.defineProperty(window, name, { configurable: true, enumerable: true, get: () => value[name]," & vbLf
@@ -549,16 +587,20 @@ Module PageHook
         s = s & "      try { return now.apply(this, arguments); } finally { g_DontUpdateRecentFiles = kept; }" & vbLf
         s = s & "    };" & vbLf
         s = s & "    proto.loadProject = function (path, again, noFile) {" & vbLf
+        s = s & "      const run = () => { closed = false; done = false; load.apply(root, arguments); };" & vbLf
         s = s & "      done = false;" & vbLf
         s = s & "      began = true;" & vbLf
-        s = s & "      if (closed) {" & vbLf
-        s = s & "        closed = false;" & vbLf
-        s = s & "        if (again === true && ops.length && ops[ops.length - 1].closed) ops.pop();" & vbLf
-        s = s & "        else if (typeof path === 'string' && !noFile) ops.push({ opening: { path, source: source || 'menu' } });" & vbLf
-        s = s & "        source = null;" & vbLf
+        s = s & "      if (!closed) return load.apply(this, arguments);" & vbLf
+        s = s & "      const from = source || 'menu';" & vbLf
+        s = s & "      source = null;" & vbLf
+        s = s & "      if (again === true) {" & vbLf
+        s = s & "        if (ops.length && ops[ops.length - 1].closed) ops.pop();" & vbLf
         s = s & "        later();" & vbLf
+        s = s & "        return run();" & vbLf
         s = s & "      }" & vbLf
-        s = s & "      return load.apply(this, arguments);" & vbLf
+        s = s & "      if (typeof path !== 'string' || noFile) return run();" & vbLf
+        s = s & "      opens.push({ path, source: from, run });" & vbLf
+        s = s & "      if (!gate) nextOpen();" & vbLf
         s = s & "    };" & vbLf
         s = s & "  });" & vbLf
         s = s & "  const reads = new Map();" & vbLf
@@ -616,7 +658,7 @@ Module PageHook
         s = s & "  const tell = (o) => { acts.push(o); later(); };" & vbLf
         s = s & "  const up = (c) => !!(c && c.webSocket && c.webSocket.socket && c.webSocket.socket.readyState === 1);" & vbLf
         s = s & "  const able = () => {" & vbLf
-        s = s & "    if (value.isRestarting || value.isClosingProject || saving || lastDirtyChangeCompleteTime) return false;" & vbLf
+        s = s & "    if (gate || moving || value.isRestarting || value.isClosingProject || saving || lastDirtyChangeCompleteTime) return false;" & vbLf
         s = s & "    if (!context.projectLoaded.value && !value.projectFilePath) return (want.kind === 'open' || want.kind === 'clear') && began && !value.root.webSocket && (lockUICount === 0 || (modalDialogs.length === 1 && modalDialogs[0] === frontBox));" & vbLf
         s = s & "    return done && !!context.projectLoaded.value && up(value.root) && up(value.fs) && (lockUICount === 0 || (buildConfigSelector.value === 'nocompile' && modalDialogs.length > 0));" & vbLf
         s = s & "  };" & vbLf
@@ -675,7 +717,7 @@ Module PageHook
         s = s & "    if (open) closeProjectNow(load); else load();" & vbLf
         s = s & "  };" & vbLf
         s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
-        s = s & "    wrap('doneLoadingMetaState', () => { done = true; loading = null; });" & vbLf
+        s = s & "    wrap('doneLoadingMetaState', () => { done = true; loading = null; setTimeout(nextOpen, 0); });" & vbLf
         s = s & "    wrap('restartCompiler', () => { done = false; endSave({ lost: true }); });" & vbLf
         s = s & "    const alerted = window.alert;" & vbLf
         s = s & "    window.alert = function (m) { if (saving && /^save project failed/.test(String(m))) return endSave({ refused: String(m) }); return alerted.apply(this, arguments); };" & vbLf
@@ -694,7 +736,7 @@ Module PageHook
         s = s & "    wrap('openProject', () => { source = 'menu'; });" & vbLf
         s = s & "    wrapFront();" & vbLf
         s = s & "    wrap('frontPageOpenProject', () => { source = front; });" & vbLf
-        s = s & "    wrap('projectClosed', () => { closed = true; id = null; reads.clear(); done = false; ops.push({ closed: true }); if (failed) { acts.push(failed); failed = null; } later(); });" & vbLf
+        s = s & "    wrap('projectClosed', () => { closed = true; id = null; reads.clear(); done = false; ops.push({ closed: true }); if (failed) { acts.push(failed); failed = null; } later(); setTimeout(nextOpen, 0); });" & vbLf
         s = s & "  });" & vbLf
         s = s & "})();" & vbLf
         Return s

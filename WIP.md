@@ -299,7 +299,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **Contract 77, by the owner's order of 2026-12-30: `projectOpens: "hold"`, with `project.proceed` and `project.cancel`**
-   (why it was left out of 74: plan/PLAN-project-open.md, decision 1). In the next commit.
+   ([plan/PLAN-project-hold.md](plan/PLAN-project-hold.md)). Built, checked and committed as 77.0 on the four decisions
+   the owner took on 2026-12-30 (the plan's "Built so far"), **not installed**: the install is the owner's word, once
+   `jobs/release-check.job.json` has passed on the commit. **The tbIDEAutomation pin can then move from 0.42.1 to 0.42.3**, at the
+   owner's word and once its tag is on its origin: only the suite changed (`jobs/suite-next.job.json` runs it, and it passes), and
+   `experiments/automation/conformance.mjs`'s `PACKED` goes with the move.
 
 **Waiting on others:** tbIDEAutomation's session was told that 76.0 is installed (2026-12-30), and is to compare `tbrun --tests` with
 its CDP run over it; what it finds comes by message. **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
@@ -367,7 +371,7 @@ documentation repository has since reworded.
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
      owner sets; Status, "The clipboard"); `network`,
-     `clock`, `quiet`, `substitutions`/`forbidden`, `recents`, `exitRequests`, `projectOpens`, `compiler`, each needing
+     `clock`, `quiet`, `substitutions`/`forbidden`, `recents`, `exitRequests`, `compiler`, each needing
      the page intercepted; `shell`'s `shell.requested` event; `registry.addins`;
    - `io` beyond the file tree: a save, an import or an export;
    - a `ScriptedFeed` that replays `--wire` captures; the `--backend` form, which is a contract change;

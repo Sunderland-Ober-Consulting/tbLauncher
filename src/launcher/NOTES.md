@@ -3468,3 +3468,20 @@ plan/PLAN-evaluate.md, its decisions, "Measured" and "Built so far". `IdeWebView
   action `busy`.
 - **The library's race** (0.42.0; 0.42.1 has the fix) was found by the `evaluate` check run 24 times under load, not by the 48
   turns of the failing step alone.
+
+## Contract 77: a project held before it opens (2026-12-30, after tblaunch 76.0, BETA 1067)
+
+plan/PLAN-project-hold.md, its decisions, "Measured" and "Built so far". The page's project hook asks the host before each open
+(`gate`, `decide`), and `AutomationView`'s own result says whether it is held; `IdeWebViewBackend`'s `ProjectOpening` and
+`IaProjectModel_OpeningDecided` are the host's half.
+
+- **Asked, not told**: a flag in the page for `projectOpens` could be behind an `ide.setProjectOpens`. The question costs an open less than
+  a millisecond, where `loadProject` asks the host for a setting anyway.
+- **The answer can overtake the result** of the call it belongs to: `project.cancel` sent early runs on the next tick. So `decide` takes
+  the first of the two for that number, and the other finds nothing to do.
+- **While an open is held the page calls `projectClosed`** for a restart, a change of target and a second open. The host's project has no
+  path then, so none of them is a close to a client.
+- **`ready` for a project that cannot be loaded** never came in 76.0 (`20261230-160452-168616-e9b1`, 60 s): `TryReady` waited for a file
+  tree. It rests on `HostOpts.Project`, which `AutNoProject` empties, for a cancel too.
+- **The suite's three cases of the hold need a project file**: they start a second IDE on the project their file's first IDE has open,
+  and tblaunch refuses a folder that another run has. `conformance.mjs` gives project.test.mjs a packed one.

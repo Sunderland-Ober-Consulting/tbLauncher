@@ -1,0 +1,42 @@
+{
+  "project": "tbLauncher",
+  "job": "suite-next",
+  "version": "0.28",
+  "params": { "beta": "1067", "library": "../tbIDEAutomation" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/suite-next",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 },
+    {"name":"llvm-cache","cwd":"..","run":["python","modules/PicoLanes/services/llvm-cache/hold.py","2"],"scope":"machine","version":"lease-v6-t2-2","ready":{"line":"\"serverPid\""},"hold":15,"lanes":2,"busy":"start"}
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "suite-1", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--addins", "{jobdir}\\addins", "--part", "1/11"] },
+    { "name": "suite-2", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "2/11"] },
+    { "name": "suite-3", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "3/11"] },
+    { "name": "suite-4", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "4/11"] },
+    { "name": "suite-5", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "5/11"] },
+    { "name": "suite-6", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "6/11"] },
+    { "name": "suite-7", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "7/11"] },
+    { "name": "suite-8", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "8/11"] },
+    { "name": "suite-9", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "9/11"] },
+    { "name": "suite-10", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "10/11"] },
+    { "name": "suite-11", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker", "llvm-cache"],
+      "run": ["node", "experiments/automation/conformance.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "--library", "{library}", "--part", "11/11"] }
+  ]
+}

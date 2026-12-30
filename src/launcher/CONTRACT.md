@@ -913,7 +913,8 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   (not `console.input`). From version 72 the build model's: `build.start`, `build.get`, `build.started`, `build.ended`,
   `run.started` and `run.ended`. From version 73 the project model's reading half: `project.get`, `project.files`,
   `project.readFile`, `project.settings`, `project.opening`, `project.opened`, `project.closed`, `project.saved` and
-  `project.dirtyChanged`; from version 74 `project.open`, `project.close` and `project.saveAll`. From version 76
+  `project.dirtyChanged`; from version 74 `project.open`, `project.close` and `project.saveAll`; from version 77
+  `project.proceed`, `project.cancel`, `ide.setProjectOpens` and `projectOpens.hold`. From version 76
   `debugger.evaluate`, alone of its domain.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
@@ -921,12 +922,14 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
   every key the tree lacks reading as a fresh install's (SPEC.md section 3.3; no `passThrough` of tblaunch's own, and the
   licence key is read from the real registry as without a tree, so `licence: "none"` is not done); and `window`, whose
   `clientSize` (logical pixels, at the monitor's scale) and `state` the window has when it is first shown, listed only when
-  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done. From version 62
-  `projectOpens: "hold"` is answered `unsupported` (data `{capability: "projectOpens.hold"}`), and the request changes nothing;
-  before, it was taken and left out of `applied`.
+  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done. From version 77
+  `projectOpens` is one of them ("The hold of opens", below); in versions 62 to 76 `"hold"` was answered `unsupported` (data
+  `{capability: "projectOpens.hold"}`), and before it was taken and left out of `applied`.
 - **`ready`** is `{project, window: {bounds, clientSize, scale}}`, sent once the WebView2 is there and the IDE's page has loaded,
   and from version 60, for a project on the command line, once its compiler's file tree has been read (SPEC.md's `io`
-  condition). A project whose compiler cannot be started ends the run before `ready` (exit 3). `wait.idle` holds for `ui` from
+  condition). A project whose compiler cannot be started ends the run before `ready` (exit 3). From version 77
+  `project` is null, and the run one with no project, when the client cancels the held open of the command line's project or that project
+  cannot be loaded, whose box the page then does not show. `wait.idle` holds for `ui` from
   the page's load and, from version 60, for `io` from the latest file tree (from the page's load with no project); a save, an
   import or an export is not seen yet. From version 72 it holds for `unlocked` while the page's own UI lock is off (a modal
   dialog, a progress box and an open menu each set it), and for `licence` once the page has validated the licence for the
@@ -1139,8 +1142,19 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
     system does not let be written is `refused` with Windows' reason, its changes still there. A folder not written back,
     as when something else changed it, is `refused` too, though its project was saved. `compilerDown {state}` when the
     compiler goes away during the save; the changes are kept, and the next compiler has them.
+  - **The hold of opens** (version 77; plan/PLAN-project-hold.md): under `projectOpens: "hold"` each open that raises
+    `project.opening` waits after it, with no compiler started for it and no project open (`project.get`'s `path` null), until
+    `project.proceed`, which lets it go on, or `project.cancel`, which drops it. The command line's project is held too, and `ready`
+    waits for it; either request sent before it is held waits for it. A project open before has been closed by then, and a cancel does
+    not bring it back. A cancel raises no event: a `project.open` it was for is `refused` ("the open was cancelled"), and the IDE is left
+    empty, or for the command line's project with its start page, as with no project given. A project folder is packed before the hold
+    and let go by a cancel, so that another run can take it. A `project.open` whose `timeout` runs out while it is held is still the
+    client's to decide, and other actions are `busy` until it has. One open is held at a time: a second, which only a person or a
+    script in the page can make, is told of once the first was cancelled or has loaded, and is closed for it. Opens that raise no
+    `project.opening` are not held: a sample, a template, a `.vbp` and an imported folder. With the client gone (`onDisconnect: "stay"`) a
+    held open goes on.
   - Not served (withheld: not in `hello`): `project.saveAs`, `new`, `setSettings`, `import`, `export`, `setTraceMode`,
-    `proceed` and `cancel`, `projectOpens: "hold"` with `ide.setProjectOpens`, and `explorer.*`.
+    and `explorer.*`.
 - **`quit {code?}`** ends the run with that code; **`exiting {code, why, message?}`** is the last line: `why` is `quit`,
   `clientLeft`, `exit` (the page called `Exit`), `failure` (`message` says what failed), or from version 60 `commandLine`.
 - **A client that leaves ends the run** (exit 1), with every child, unless `configure` said `onDisconnect: "stay"`: the IDE then
@@ -1762,6 +1776,19 @@ written against it, beside the newest. So this file documents every version stil
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
 A build that reports none is version 1. The newest is 76.
+
+### Version 77 (2026-12-30)
+
+A client holds a project before it opens (plan/PLAN-project-hold.md), on tbIDEAutomation 0.42.1 as version 76. Asked for by the
+owner on 2026-12-30, who took the plan's four decisions as recommended. Changes from version 76:
+
+- **Added** (section 2.8, the automation channel, "The hold of opens"): `projectOpens: "hold"` in `configure`, which `applied` then
+  lists, `ide.setProjectOpens`, `project.proceed` and `project.cancel`, with `projectOpens.hold` in `hello`. In version 76
+  `projectOpens: "hold"` was answered `unsupported`.
+- **Fixed** (section 2.8, `ready`): with a command line's project that cannot be loaded, `ready` comes with `project` null, after
+  `project.opening` and `project.closed`, and the page's box is not shown. In versions 60 to 76 `ready` never came.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 77.0**, and
+  `contractVersion` is 77.
 
 ### Version 76 (2026-12-30)
 

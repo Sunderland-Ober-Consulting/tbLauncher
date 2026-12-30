@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 77.0 (contract 77), 2026-12-30
+
+### Added
+
+- `ide --automation`: a client can hold a project before it opens. With `projectOpens: "hold"` in `configure`, or by
+  `ide.setProjectOpens` later, each open of a project file or folder waits, the command line's included, until the client
+  sends `project.proceed` or `project.cancel`. A sample, a template, a `.vbp` and an imported folder are not held.
+
+### Fixed
+
+- `ide --automation` with a project that cannot be loaded: `ready` never came, and the IDE's box stayed up. Now the box is not
+  shown and `ready` comes with no project.
+
 ## 76.0 (contract 76), 2026-12-30
 
 ### Added
