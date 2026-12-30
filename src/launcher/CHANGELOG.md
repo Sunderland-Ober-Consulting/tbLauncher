@@ -7,6 +7,29 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 79.0 (contract 79), 2026-12-31
+
+### Added
+
+- `ide --automation`: a client can follow a program in the debugger: whether it runs or is paused, where and why, and its call stack, by
+  `debugger.get`, `debugger.changed` and `debugger.stopped`, which comes at every breakpoint, step, break, `Stop` statement and run-time error.
+- `ide --automation`: a client can read the panel the IDE shows at a run-time error and press its buttons, by `debugger.get` and
+  `debugger.errorPanel.press`.
+- `ide --automation`: a client can list, set and clear breakpoints in any source file of the project, open or not, by `debugger.breakpoints`,
+  `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`.
+- `ide --automation`: `wait.idle` holds for `debugger` and `editor`, and so for `all`.
+
+### Changed
+
+- `ide --automation`: **the reason `console.execute` gives for a pause** is `stop` at a `Stop` statement, and `step` or `break` where that is so. Before, each
+  was `breakpoint`.
+- `ide --automation` is built with tbIDEAutomation 0.47.0, and speaks protocol 1.6.
+
+### Fixed
+
+- `ide --automation`: a line run by `console.execute` while paused that ends the program is answered now. Before, it never was, and every later action
+  was refused as busy.
+
 ## 78.0 (contract 78), 2026-12-30
 
 ### Added

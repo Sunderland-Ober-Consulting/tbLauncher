@@ -3518,3 +3518,18 @@ plan/PLAN-commands-boxes.md, its decisions, "Measured", "Built so far" and "Step
 
 **Checked** on these sources but for the version's number, the changelog and this note: `automation` 72 of 72 (`20261230-205901-1532-64ab`) and its two load units (`20261230-212129-187696-9138`), conformance 146 tests, 75 passed,
 71 skipped, none failed; `relay-hold` 3 of 3 (`20261230-212156-192260-4f8e`).
+
+## Contract 79: the debugger's first piece (2026-12-31, after tblaunch 78.0, BETA 1067)
+
+plan/PLAN-debugger.md, its "Measured", decisions and "Built so far". `DebugHook` is the page's half, `PageDebugger` the host's copy, with `IdeWebViewBackend`'s
+`IaDebuggerModel`; tbIDEAutomation 0.47.0 (`a008e25`), whose `SetBreakpoint` answers later at this contract's asking.
+
+- **The state goes among the console hook's lines** (`tblaunchOp`), so that a pause is told after the lines printed before it, and is sent at once, not with the 100 ms batch: a client
+  waits for it.
+- **`wait.idle` straight after a command** needs more than the page's reports, which come after the command's answer. So the host holds the `debugger` condition back from
+  a `tbDebug_*` command, or a press on the panel, until the page has told its state after it (`asked`); a disabled command lets it go.
+- **The page's `context.atBreakpoint` is not used**: it is 2 at a pause inside a console line's run, and stays 1 after a program that ended by an access violation.
+- **The page's `pendingChangeConfirmation` is not used** for an edit under way: a save leaves it set. The hook counts the requests that carry text.
+- **A breakpoint set before an edit is answered would be lost** (the documentation repository's `BUGS-TO-REPORT.md`), so the hook waits for the answer first.
+- **The page's own count of open variable requests is not used**: a compiler that goes with one open leaves it above 0 for good.
+- **The compiler's word on a line is no help**: it takes a breakpoint on a comment. The hook reads the file's text, block comments and all.

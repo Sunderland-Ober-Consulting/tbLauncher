@@ -1895,8 +1895,15 @@ async function buildRabStops() {
       await x.after(at, "run.started");
       await x.page.evaluate("new Promise((r) => { const t = setInterval(() => { if (context.atBreakpoint.value) { clearInterval(t); r(0); } }, 100); })");
       check(variant + ": paused, the run is not over", !x.c.lines.slice(at).some((m) => m.event === "run.ended"));
+      // contract 79: the debugger's state at that pause, and after it
+      const calm = async () => (await x.c.request("wait.idle", { for: ["debugger"], quietMs: 0, timeout: 10000 }, 15000)).result?.idle;
+      const isIdle = await calm();
+      const g = (await x.c.request("debugger.get", {})).result;
+      check(variant + ": debugger.get: running, paused for an error, in the project's file", isIdle && g.running && g.paused && g.reason === "error" && g.place?.file.startsWith("/BuildFacts/Sources/"), g);
       await x.page.evaluate("executeIdeCommand('tbDebug_Stop'); 0");
       await x.after(at, "run.ended");
+      const end = (await x.c.request("debugger.get", {})).result;
+      check(variant + ": and at rest after its end", (await calm()) && atRest(end), end);
       check(variant + ": stopped: the events in their order", JSON.stringify(x.order(at)) === JSON.stringify(RAB_ORDER), x.order(at));
     });
   }

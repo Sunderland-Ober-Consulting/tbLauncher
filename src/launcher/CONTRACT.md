@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -898,11 +898,12 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
 (`Sources/Ide/BuildWatch.twin`), built with 0.37.0; version 73 serves the project model's reading half
 (`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0; version 74 opens, closes and saves a project;
 version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin` and `IdePickers.twin`) and the commands
-(`Sources/Ide/CommandHook.twin`), built with 0.43.0:
+(`Sources/Ide/CommandHook.twin`), built with 0.43.0; version 79 serves the debugger's state and its breakpoints
+(`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 4}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 6}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -920,7 +921,9 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   `debugger.evaluate`, alone of its domain. From version 78 `command.list`, `command.get`, `command.execute`,
   `notification.list`, `notification.press`, `notification.dismiss` and `notification.shown`; `dialog.list`, `dialog.wait`,
   `dialog.answer`, `dialog.close`, `dialog.queueAnswer`, `dialog.opened` and `dialog.closed`, which the library listed before
-  then too, have something to tell from version 78 on (not `dialog.setField`).
+  then too, have something to tell from version 78 on (not `dialog.setField`). From version 79 `debugger.get`,
+  `debugger.changed`, `debugger.stopped`, `debugger.errorPanel`, `debugger.errorPanel.press`, `debugger.breakpoints`,
+  `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -939,7 +942,8 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   import or an export is not seen yet. From version 72 it holds for `unlocked` while the page's own UI lock is off (a modal
   dialog, a progress box and an open menu each set it), and for `licence` once the page has validated the licence for the
   main compiler it has: each new compiler starts that again, and it can come up to about 0.4 s after the compile has
-  settled. `debugger` and `editor` are not served, so `all` cannot hold.
+  settled. From version 79 it holds for `debugger` and `editor` too ("The debugger", below), and so for `all`, where before
+  neither could hold.
   `project` is the command line's, or null (from version 68, for a project folder, the folder given, where 58 to 67 named
   the packed file in the work folder). `ide.get`'s `project` is the same path until version 72, and from version 73 the
   project open now, null after a close; `bounds` is the window's rectangle on the screen and `clientSize` its client area, both
@@ -1050,12 +1054,14 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
     shows.
   - `console.execute {text}` puts the text in the console's input and presses Enter as a key press does. It answers
     `{lines, paused, reason}` once the run has ended, at the "time taken" line the page writes, with `paused` false and
-    `reason` null; or at the run's first pause, with `paused` true and `reason` `error` for a runtime error (`breakpoint`,
-    `step` and `break` by the page's stop handlers' names, not yet measured), and the run stays paused. It fails
+    `reason` null; or at the run's first pause, with `paused` true and `reason` the one `debugger.stopped` gives ("The debugger", below; in versions 70
+    to 78 `error` for a run-time error and `breakpoint` for every other pause), and the run stays paused. It fails
     `compilerDown {state}` while the compiler is starting, down or in Safe Mode, and when the page says its debugger is
     not connected; and `busy` while another runs. A run of "Debugger: Console Log Time Taken" off has no "time taken"
     line and is not answered at its end. From version 76 a run whose compiler goes away while it lasts fails
-    `compilerDown`, where before it was never answered and kept every later action `busy`.
+    `compilerDown`, where before it was never answered and kept every later action `busy`. The same was so until version 78
+    of a line entered at a pause that ends the program (an evaluation inside `DoEvents` does, by an access violation); from
+    version 79 it is answered at the program's end, with `paused` false.
   - `console.input` is not served (withheld: not in `hello`).
 - **Test cases by request** (version 76; plan/PLAN-evaluate.md): `debugger.evaluate {expression, context: "test"}`, SPEC.md
   section 5.12, `expression` being `<Module>.<Sub>`. The page's own debugger connection sends it in the compiler's test mode,
@@ -1066,8 +1072,34 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
     can be sent again). A `Stop` or an error does not pause, and no `run.*` event is raised. What it prints goes to the console.
   - A case still running at the request's `timeout` goes on, and every later action is `busy` until it ends, but
     `compiler.restart`, which ends it with its compiler. One whose compiler goes away otherwise fails `compilerDown`.
-  - `context` `repl` is `unsupported`; `console.execute` runs the same text. The rest of the domain is not served
-    (withheld: not in `hello`).
+  - `context` `repl` is `unsupported`; `console.execute` runs the same text.
+- **The debugger** (version 79; plan/PLAN-debugger.md): SPEC.md section 5.12's state, stops, error panel and breakpoints, from the page's
+  debugger connection (`DebugHook`; measured on BETA 1064 and 1067, the plan's "Measured"). A program is run, continued, stepped and
+  stopped by `command.execute` of the IDE's `tbDebug_*` commands.
+  - `debugger.get {}` is `{running, paused, place, reason, errorPanel, callStack, stackReady, version}`. `running` is true for a program
+    that F5, F6 or a console line started and for a `[RunAfterBuild]` procedure, not for a test case or a build. A `place`'s `column` is 1. A
+    frame's `text` is its procedure's name alone. `stackReady` is true once the local variables have come.
+  - `debugger.stopped {place, reason}` comes at every pause, each step's included, after the lines printed before it. **`reason`** is `error`
+    for a run-time error, a failed `Debug.Assert` and code that cannot be generated; `step` after a step; `break` after Break Into; else `breakpoint` when the line has one, `stop`
+    when it has a `Stop` statement, and `break` when it has neither. The IDE tells only an error from the rest, so tblaunch works the others out.
+  - **A line entered in the console while paused** raises no event of the debugger's, and the pause stays as it was. A pause inside what
+    the line runs is one of its own, and continuing from it is a return to the first, told as a stop for its reason.
+  - Break Into a program that is in `DoEvents` stops in a file of the VB package, with the program's own procedure next on the call stack.
+    An evaluation there ends the program, and continuing pauses once more, in the program's own code. An edit while paused ends the run. Both are the IDE's.
+  - `errorPanel` is what the page draws: `header`, `text` the description alone, `frame` 0, `buttons` with the page's own captions (`Try Again (Resume)`,
+    `Ignore (Resume Next)`, `Stop`, `Search Online`) and `bounds`. **It can be null while the program is still paused with `reason` `error`**: the panel goes by
+    its cross, when another file is shown (and comes back with the file), and when another frame is picked. `debugger.errorPanel.press {button}` presses one;
+    Search Online opens no browser.
+  - `debugger.breakpoints {}` is those the compiler has, in every file of the project; a saved project's are read at its open, and those of a new compiler at its
+    first settle. `debugger.setBreakpoint {file, line}` takes any source file of the project, open or not, and waits for the compiler's answer to an edit under way. It
+    is `refused` for a file or a line that is not there, a blank line and a comment. **Another line on which the program never stops, as a `Dim`
+    with no value, is taken**, since the IDE takes it and says nothing. `clearBreakpoint` and `clearBreakpoints` take them off.
+  - **A breakpoint set or cleared is an unsaved change of the project's**, as in the IDE: `project.close` without `discard` then shows the save prompt. After an
+    edit that moved one, a restart of the compiler puts it back at its old line: a fault of the IDE's, and `debugger.breakpoints` says where it is.
+  - `wait.idle` holds for `debugger` while no program runs unpaused, a pause has its variables, and no command of the debugger's waits for what comes of it, so that a
+    client can wait for it straight after `command.execute`; and for `editor` while every edit has been answered, no file is on its way into the editor, and a line
+    revealed is no longer moved back to (the page's 700 ms).
+  - The variables, the watches, the hover and the memory pane are not served (withheld: not in `hello`).
 - **The build model** (version 72; plan/PLAN-build-model.md): SPEC.md section 5.10, from the page's debugger connection and
   its DEBUG CONSOLE as `PageHook`'s console hook reports them (measured on BETA 1064, the plan's "Measured").
   - `build.start {kind?}` runs the page's own Build or Clean command and is answered `{started: true}` at the build's
@@ -1817,7 +1849,23 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 78.
+A build that reports none is version 1. The newest is 79.
+
+### Version 79 (2026-12-31)
+
+A client follows a program in the debugger, answers its error panel, and sets breakpoints (plan/PLAN-debugger.md), on tbIDEAutomation 0.47.0,
+where version 78 had 0.43.0. Asked for by the owner on 2026-12-31, who took the plan's four decisions as recommended. Changes from version 78:
+
+- **Added** (section 2.8, the automation channel, "The debugger"): `debugger.get`, `debugger.changed`, `debugger.stopped`, `debugger.errorPanel`,
+  `debugger.errorPanel.press`, `debugger.breakpoints`, `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`; and `wait.idle` holds
+  for `debugger` and `editor`, and so for `all`.
+- **Changed** (section 2.8, "The console model"): `console.execute`'s `reason` at a pause is `debugger.stopped`'s: `stop` at a `Stop` statement, and `step` and `break`,
+  where versions 70 to 78 gave `breakpoint` for each of them.
+- **Fixed** (section 2.8, "The console model"): a `console.execute` at a pause whose line ends the program is answered. In versions 70 to 78 it never was, and
+  every later action was `busy`.
+- `hello` gives protocol 1.6, whose additions are for domains that tblaunch does not serve yet.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 79.0**, and
+  `contractVersion` is 79.
 
 ### Version 78 (2026-12-30)
 

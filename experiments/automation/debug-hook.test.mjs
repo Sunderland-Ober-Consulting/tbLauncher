@@ -39,7 +39,7 @@ function page(text = {}) {
   const values = async () => { dap.answer("scopes"); await tick(); dap.answer("variables"); await tick(); };
   return { w, dap, lsp, told, last: () => told.at(-1), values,
     start: async () => { dap.continue(); await tick(); dap.event_started_execution({ body: { threadId: 1 } }); dap.event_started_execution({}); dap.event_stopped_execution({}); },
-    stop: async (line, name = "event_stopped_at_breakpoint") => { dap[name]({ body: {} }); dap.answer("stackTrace", stack(line)); await tick(); } };
+    stop: async (line, name = "event_stopped_at_breakpoint", said = "") => { dap[name]({ body: { text: said } }); dap.answer("stackTrace", stack(line)); await tick(); } };
 }
 const brief = (s) => (s.paused ? `paused ${s.reason} ${s.stack[0]?.line}${s.ready ? "" : " unready"}` : s.running ? "running" : "rest") + (s.busy ? " busy" : "");
 
@@ -91,6 +91,13 @@ test("Break Into is break, an error is error", async () => {
   p.dap.continue();
   await tick();
   await p.stop(8, "event_stopped_at_error");
+  assert.equal(p.last().reason, "error");
+});
+
+test("a stop that carries a text is an error, whatever its event", async () => {
+  const p = page();
+  await p.start();
+  await p.stop(7, "event_stopped_at_breakpoint", "COMPILATION (CODEGEN) ERROR");
   assert.equal(p.last().reason, "error");
 });
 

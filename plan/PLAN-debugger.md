@@ -105,7 +105,9 @@ Steps 2 to 5, on BETA 1067, not committed and still versioned 78.0. The pin went
 **Checks**, on BETA 1067 with PicoLanes 0.34.2: every unit of `jobs/automation.job.json`, the two load units among them, 82 of 82 (`20261231-004329-118368-20de`), with the new `debughook`, `debugger`, `debuggererrors`, `breakpoints` (each of
 the last three on both arches) and `breakpointsown`; conformance 150 tests, 76 passed, 74 skipped, none failed. One `pickers` run before it failed for a reason its line did not say, and 24 repeats passed; the line says now.
 
-**Not checked:** a breakpoint in a project's `.bas` or `.cls` file; a pause in a `[RunAfterBuild]` procedure as `debugger.get` tells it; the library's port of `ide:assert`.
+**Found by a check added later:** a `[RunAfterBuild]` procedure whose code cannot be generated stops by a breakpoint's event, with a text and the error panel. A stop with a text is `error` now.
+
+**Not checked:** a breakpoint in a project's `.bas` or `.cls` file; the library's port of `ide:assert`.
 
 ### What the library's session answered (2026-12-31)
 

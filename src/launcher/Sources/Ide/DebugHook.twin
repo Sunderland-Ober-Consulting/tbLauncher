@@ -16,7 +16,8 @@
 ' The page's own counts (context.atBreakpoint) are not used: they are wrong for a pause inside a console line's run, and after a
 ' program that ended by an access violation (Measured, 5).
 '
-' The reason. Only a run-time error has an event of its own (Measured, 1). A pause after a step is step, and after Break Into break;
+' The reason. Only a run-time error has an event of its own (Measured, 1), and any stop that carries a text is an error, whose panel
+' the page draws: code that cannot be generated stops a [RunAfterBuild] procedure so, by the event of a breakpoint. A pause after a step is step, and after Break Into break;
 ' any other is breakpoint when the compiler has one on the line, stop when the line has a Stop statement, and else break (a break
 ' that came inside DoEvents, continued, takes effect in the user's code). The breakpoints are the compiler's, by file, from what
 ' the page and the compiler tell each other; a file not told of yet is asked for.
@@ -136,7 +137,7 @@ Module DebugHook
         s = s & "    const frames = r && r.body && r.body.stackFrames ? r.body.stackFrames : [];" & vbLf
         s = s & "    const stack = frames.map((f) => ({ name: String(f.name), path: pathOf(f.source && f.source.path), line: f.line, column: f.column || 1 }));" & vbLf
         s = s & "    if (w.direct && st.paused) { st.stack = stack; loaded(); tell(); return; }" & vbLf
-        s = s & "    if (w.direct) return pausedNow(w.n, w.back || 'break', stack);" & vbLf
+        s = s & "    if (w.direct) return pausedNow(w.n, w.back || (w.error ? 'error' : 'break'), stack);" & vbLf
         s = s & "    if (w.error) return pausedNow(w.n, 'error', stack);" & vbLf
         s = s & "    if (w.act !== 'run' || !stack.length) return pausedNow(w.n, w.act === 'run' ? 'breakpoint' : w.act, stack);" & vbLf
         s = s & "    why(w.n, stack[0], (reason) => pausedNow(w.n, reason, stack));" & vbLf
@@ -185,11 +186,11 @@ Module DebugHook
         s = s & "      const f = proto[name];" & vbLf
         s = s & "      if (typeof f === 'function') proto[name] = function () { atStop = name; try { return f.apply(this, arguments); } finally { atStop = ''; } };" & vbLf
         s = s & "    }" & vbLf
-        s = s & "    on('event_stopped', () => {" & vbLf
+        s = s & "    on('event_stopped', (e) => {" & vbLf
         s = s & "      if (atStop && st.paused) { st = { ...st, paused: false, ready: true, reason: '', stack: [], panel: null, busy: true }; tell(); }" & vbLf
         s = s & "      const back = atStop ? null : returnTo;" & vbLf
         s = s & "      if (!atStop) returnTo = null;" & vbLf
-        s = s & "      waits = { n: ++serial, direct: !atStop, error: atStop === 'event_stopped_at_error', act, back };" & vbLf
+        s = s & "      waits = { n: ++serial, direct: !atStop, error: atStop === 'event_stopped_at_error' || !!(e && e.body && e.body.text), act, back };" & vbLf
         s = s & "    });" & vbLf
         s = s & "    for (const name of ['continue', 'ignoreAndResumeNext']) on(name, function () { if (this.webSocket) resume('run'); });" & vbLf
         s = s & "    const request = proto.request;" & vbLf
