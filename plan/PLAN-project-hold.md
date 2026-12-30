@@ -108,14 +108,14 @@ it earlier would mean taking over each of the page's own ways to open; it is not
 
 ## Built so far
 
-Steps 2 to 6 (2026-12-30), on the 77.0 sources, not installed. On BETA 1067, PicoLanes 0.33.1:
+Steps 2 to 6 (2026-12-30), installed as 77.0 from `da9fb6d`. On the 77.0 sources, BETA 1067, PicoLanes 0.33.1:
 - `automation`: every unit passed, in `20261230-160636-71228-db7d` and, for the two load units, `20261230-162031-200896-a202`; conformance 146
   tests, 75 passed, 71 skipped, none failed, the three of the hold among the passes.
 - `ide-tree` 26 of 26 (`20261230-160942-109220-f1b6`), `relay-hold` 3 of 3 (`20261230-162010-110124-91db`), `ide-handle` 3 of 3
   (`20261230-162016-14016-6e05`).
 - `landing` 30 of 31 (`20261230-162049-156900-4678`), its `3-run` for 1067's own error: 253 findings, all in VBCCR18 and VBFLXGRD18,
   and none on 1064 (`20261230-162546-164056-a3a5`).
-- Left: `release-check`, which runs on a commit.
+- `release-check` 4 of 4 on the commit (`20261230-184319-65924-59b7`).
 
 **The suite's hold cases need a project file.** They start a second IDE on the project their file's first IDE still has open. With a
 folder tblaunch refuses that (contract 68), so `conformance.mjs` gives project.test.mjs a packed one.

@@ -16,7 +16,9 @@
   `IA_LIBRARY_WANTED`; `tools/ia-library.mjs`). To move the pin: in the submodule, `git fetch --tags origin` and
   `git checkout <tag>`; where this checkout has the library's own submodules, `git submodule update` there too, or the
   library shows as changed. Then set `IA_LIBRARY_WANTED`, add any new source to `tBLaunch.json`, and commit them with the
-  gitlink. A tag is moved to only once it has been pushed, and the install check refuses a submodule that has changes
+  gitlink. **To try a release before the pin moves**, `jobs/suite-next.job.json` runs the conformance suite of the library's own checkout
+  (`--param library=<dir>`, by default `../tbIDEAutomation`, as it stands) against today's sources, which keep the pinned library
+  compiled in: it tries the suite, not the library's code. A tag is moved to only once it has been pushed, and the install check refuses a submodule that has changes
   or is not at the commit recorded here (`installed.json`'s `moduleCommits`).
 - **A public name of a twinBASIC module is global to the project**: two modules' `State` clash (TB5134).
 - **The bootstrap pair** (`bootstrap/tblaunch.exe`, `tblaunch64.exe`: what a fresh checkout builds its first install

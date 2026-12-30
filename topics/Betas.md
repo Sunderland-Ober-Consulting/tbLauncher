@@ -10,7 +10,10 @@ The re-check of a new beta needs the owner's yes, since it runs `tbbuild`. NOTES
 3. The beta in both `CHECKED_BETAS` (`CompilerVersion.twin`, and the checks' own list), a check case, and the job files'
    default `beta`: a new contract.
 4. The second half of the re-check, then the landing job.
-5. The About picture against the noise rule's limits: About's border reached exactly 48 levels on 1055 and 1063, the band's
+   **A crash or failure is called the beta's own only once it has come back**: run again on that beta, alone and in the same order,
+   beside the control on the last one. 1067's win64 crash on eight Standard DLLs was reported after one run, and never came back.
+   `cmp-corpus.mjs --build --baseline <the run's results>` runs tblaunch alone, with no `tbbuild` (`jobs/dll-crash-recheck.job.json`).
+5. The About picture (`jobs/about-versions.job.json`) against the noise rule's limits: About's border reached exactly 48 levels on 1055 and 1063, the band's
    limit, with no margin. If a beta goes past it, About fails on every host; the documentation repository decides a wider
    band.
 

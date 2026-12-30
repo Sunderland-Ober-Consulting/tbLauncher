@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 76.0, contract 76**, installed in `out/launcher/` from `6bd749a` (2026-12-30; tagged `76.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261230-150755-117776-615c`, compiled with BETA 1067), with tbIDEAutomation 0.42.1 (`ab0fe3a`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 77.0, contract 77**, installed in `out/launcher/` from `da9fb6d` (2026-12-30; tagged `77.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261230-184550-71884-9033`, compiled with BETA 1067), with tbIDEAutomation 0.42.1 (`ab0fe3a`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -60,7 +60,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   this repository never had (found 2026-12-27): its `pack` fixtures (`experiments/webview-ide/crash-proj`, `exit-proj`,
   `diag-proj`, `repro-r1/proj-form/src`, and others) and the `--script` files of its `ck-*` units
   (`experiments/webview-ide/s6/bootstrap-dump.js`, `console-probe.js`, `drop-check.js`, and others), which stayed in the
-  private repository. To bring them over or retire those units is the owner's word.
+  private repository. To bring them over or retire those units is the owner's word. Not run since `3be2e5f` (2026-12-30), where
+  `wv-job.mjs` finds the documentation repository's `scripts` folder outside its `.claude/` too; that fault is not in that run's logs.
 - **Contract 62 is tbIDEAutomation pinned at 0.25.0, installed as 62.0** (plan/PLAN-pin-0.25.md, step 1; NOTES.md,
   "Contract 62"). The library's seven new domains (project and explorer, editor and language, problems and compiler,
   capture, build and run, console, debugger) are compiled in, and none of their models is implemented yet. hello lists
@@ -70,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -179,6 +180,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261230-144100-13988-93be`), conformance 146 tests, 72 passed, 74 skipped, none failed; `ide-tree` 26 of 26,
   `relay-hold` 3 of 3, `landing` 30 of 31 (`3-run`, 1067's own error), `release-check` 4 of 4
   (`20261230-150725-164948-9e95`). Not checked: a case sent while a build runs, a project of tblaunch's own size.
+- **Contract 77 is a project held before it opens, installed as 77.0** (plan/PLAN-project-hold.md, its four decisions taken by the
+  owner as recommended on 2026-12-30; CONTRACT.md 2.8, "The hold of opens"; NOTES.md, "Contract 77"; `PageHook`'s project hook,
+  `IdeWebViewBackend`'s `ProjectOpening`): `projectOpens: "hold"`, `ide.setProjectOpens`, `project.proceed`, `project.cancel`; and
+  `ready` with project null when the command line's cannot be loaded, which 76.0 never sent. On the 77.0 sources, on BETA 1067:
+  every unit of `automation` (`20261230-160636-71228-db7d`, `20261230-162031-200896-a202`), conformance 146 tests, 75 passed, 71 skipped,
+  none failed; `ide-tree` 26 of 26, `relay-hold` 3 of 3, `landing` 30 of 31 (`3-run`, 1067's own error), `release-check` 4 of 4
+  (`20261230-184319-65924-59b7`). Not checked: an open from File > Open or by a drop, a sample or template opened during a hold.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -292,23 +300,20 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-30, after 76.0).** In this order:
+**Where to resume (2026-12-30, after 77.0).** Nothing is half built. In this order:
 1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead, and `git ls-remote origin
-   refs/tags/76.0` whether the tag that starts 76.0's release is there. On 2026-12-30 `main` lacked `6bd749a`, and the tag was not
-   up. 75.0 is released (run `52741249915`).
+   refs/tags/77.0` whether the tag that starts 77.0's release is there. On 2026-12-30 `main` lacked `6bd749a`, `3be2e5f` and `da9fb6d`,
+   and `77.0` was not up. 76.0 is released (run `52773607856`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Contract 77, by the owner's order of 2026-12-30: `projectOpens: "hold"`, with `project.proceed` and `project.cancel`**
-   ([plan/PLAN-project-hold.md](plan/PLAN-project-hold.md)). Built, checked and committed as 77.0 on the four decisions
-   the owner took on 2026-12-30 (the plan's "Built so far"), **not installed**: the install is the owner's word, once
-   `jobs/release-check.job.json` has passed on the commit. **The tbIDEAutomation pin can then move from 0.42.1 to 0.42.3**, at the
-   owner's word and once its tag is on its origin: only the suite changed (`jobs/suite-next.job.json` runs it, and it passes), and
+3. **The tbIDEAutomation pin can move from 0.42.1 to 0.42.3**, at the owner's word and once its tag is on its origin (not on
+   2026-12-30): only the suite changed (`jobs/suite-next.job.json` runs it, and it passes on the 77.0 sources), and
    `experiments/automation/conformance.mjs`'s `PACKED` goes with the move.
+4. **What comes after contract 77 is the owner's to order**: "Waiting on the owner", below, has the candidates.
 
-**Waiting on others:** tbIDEAutomation's session was told that 76.0 is installed (2026-12-30), and is to compare `tbrun --tests` with
-its CDP run over it; what it finds comes by message. **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
-name a lock file that Drover holds (spec/job-file.md section 6). Nothing here needs it; moving the pin is the owner's word,
-and contract 77's checks would be the time.
+**Nothing is waited for from others.** tbIDEAutomation's session was told that 77.0 is installed (2026-12-30), and has compared `tbrun
+--tests` over 76.0 with its CDP run: they agree (its `topics/port.md`). **PicoLanes 0.34.0** (`92ad283`, tag `spec-0.34.0`) is on GitHub: a job's tree can
+name a lock file that Drover holds (spec/job-file.md section 6). Nothing here needs it; moving the pin is the owner's word.
 
 **Seen now and then, no fault of tblaunch's found:**
 - the conformance suite's "quit answers, exiting is the last line" found the profile still held 1.1 s after the exit code (EPERM;
@@ -365,8 +370,8 @@ documentation repository has since reworded.
    **Left, each a step at the owner's word** (NOTES.md, "Contract 60" and "Contract 61", "Left for later"):
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"), and the console model but its input (70.0;
-     Status, "Contract 70"), the build model (72.0; Status, "Contract 72"), the project model's reading half and its open, close
-     and save (73.0, 74.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0). Then the rest of the project
+     Status, "Contract 70"), the build model (72.0; Status, "Contract 72"), the project model's reading half, its open, close
+     and save, and the hold of opens (73.0, 74.0, 77.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0). Then the rest of the project
      model and of the debugger's, the editor's and capture's;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
