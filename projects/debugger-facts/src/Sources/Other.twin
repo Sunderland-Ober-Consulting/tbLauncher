@@ -1,0 +1,15 @@
+Module Other
+    Public Function Outer(ByVal n As Long) As Long
+        Dim twice As Long
+        twice = n * 2
+        Outer = twice
+    End Function
+
+    Public Sub Deep(ByVal n As Long)
+        If n > 0 Then
+            Deep n - 1
+            Exit Sub
+        End If
+        Err.Raise 11
+    End Sub
+End Module

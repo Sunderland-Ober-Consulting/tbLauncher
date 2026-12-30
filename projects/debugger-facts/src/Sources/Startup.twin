@@ -1,0 +1,64 @@
+Module Startup
+    ' a comment line, and a blank line after it
+
+    Public KeepGoing As Boolean
+
+    Public Sub Main()
+        Dim total As Long
+        Dim i As Long
+        Debug.Print "main start"
+        For i = 1 To 2
+            total = total + Square(i)
+        Next
+        Stop
+        Debug.Print "after stop " & total
+        total = total + Outer(3)
+        Debug.Print "main end " & total
+    End Sub
+
+    Private Function Square(ByVal n As Long) As Long
+        Dim result As Long
+        result = n * n
+        Square = result
+    End Function
+
+    Public Sub Spin()
+        Dim n As Long
+        KeepGoing = True
+        Do While KeepGoing
+            n = n + 1
+        Loop
+        Debug.Print "spin end"
+    End Sub
+
+    Public Sub SpinIdle()
+        Dim n As Long
+        KeepGoing = True
+        Do While KeepGoing
+            n = n + 1
+            DoEvents
+        Loop
+        Debug.Print "spin end"
+    End Sub
+
+    Public Sub Fails()
+        Debug.Print "failing"
+        Err.Raise 9
+        Debug.Print "after the error"
+    End Sub
+
+    Public Sub FailsInOther()
+        Debug.Print "calling"
+        Deep 2
+        Debug.Print "back"
+    End Sub
+
+    Public Sub FailsWithSource()
+        Err.Raise vbObjectError + 513, "Facts.Source", "a described error"
+    End Sub
+
+    Public Sub FailsAssert()
+        Debug.Assert 1 = 2
+        Debug.Print "after the assert"
+    End Sub
+End Module
