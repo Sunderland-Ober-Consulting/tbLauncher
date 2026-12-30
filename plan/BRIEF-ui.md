@@ -1,0 +1,52 @@
+# The user interface over the protocol: a brief from the library's session
+
+Received 2026-12-30 from tbIDEAutomation's session, sent as drafted on the owner's word. **A proposal: the owner has decided nothing in
+it, and it is no go-ahead** for a contract, a pin or an install. Kept here in short; what it says of the documentation's tools and of the
+library is that session's, not checked here. Section numbers are SPEC.md's (tbIDEAutomation 0.42.3).
+
+## Why this one
+
+By a script's count over the documentation's tools, 68 are still to be ported and 60 of them need this domain; all the other domains
+together, without it, open 4 more than today. With the private clipboard and the network it opens 10 more tools and 37 of `bug_repro`'s lane
+reproducers. The library does the aiming, waiting, matching and settling against a model the backend implements, and
+withholds what `IaWithheld` names, so each slice can be a contract of its own.
+
+## The slices
+
+1. **Commands, boxes, three settings.**
+   - `command.list`, `command.get`, `command.execute`: `IaCommandTable`, over the page's `executeIdeCommand` and its command list.
+     `command.execute` answers once the command is posted, not once it has run (5.4).
+   - `dialog.*` and `notification.*` for the page's own boxes: `IaDialogModel`. The suite's save prompt cases also need the editor
+     (`editor.open`, `editor.replace`).
+   - `dialog.*` for native pickers and message boxes: `IaServer.NativeCall`, at the host object's calls that open them. The suite's native
+     picker case also needs the menus.
+   - `clipboard.private`: the page's copy and paste through `IaServer.Clipboard`.
+   - `network` `"off"` and `"record"`, with `network.requested`: the WebView2's requests. With `test.requestPackageList`, the package-server case.
+   - `shell` `"intercept"`, with `shell.requested`: the host object's `Shell`. With `test.openLink`, the link case.
+   - It also lets `project.close` with unsaved changes and no `discard`, and `project.open` over unsaved changes, show the page's box for the
+     client to answer, where contract 74 refuses both.
+2. **Elements and input**: `element.*` and `input.*`, an `IaElementTree` over the page's document and an `IaInputSink` that sends pointer and
+   key events to the WebView2. The large one, and what the tests need most.
+3. **Menus**: `menu.*` over the bar, the context menus and their items. The suite finds "File", "Open Project" and "Close Project" by their
+   text, and the Build button as `toolbar.build`.
+
+**Beside them, if wanted early, a first piece of the debugger**: `debugger.get`, `debugger.changed`, `debugger.stopped`,
+`debugger.breakpoints`, and the three requests that set and clear them. With slice 1's commands that is enough to run to a breakpoint,
+step and stop, and it closes the one gap of the ported `tbrun`, an unhandled error's name and line. Variables, watches, hover and memory can stay withheld.
+
+## What it asks of a facts step
+
+- Which of the page's boxes can be read and pressed as `IaDialogModel` asks, and which cannot.
+- Whether every native picker goes through the host object, the VB6 import's among them.
+- Whether the page's document gives stable handles for `element.*` while it redraws, or needs a map of its own.
+- What input sent to a WebView2 on a private desktop does with focus and shortcuts.
+
+Where SPEC.md 5.2 to 5.5 does not fit the page, its session wants to be told before it is worked round.
+
+## The owner's to decide
+
+1. The slices and their order, and whether slice 1 is one contract or two.
+2. Whether the debugger's first piece comes after slice 1 or waits for slice 3.
+3. Whether the editor or the designer comes next after the three.
+
+After that, a plan as for contract 77 (plan/PLAN-project-hold.md): the facts measured by a job, its decisions put to the owner, then the build.

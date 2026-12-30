@@ -121,8 +121,8 @@ Steps 2 to 6 (2026-12-30), installed as 77.0 from `da9fb6d`. On the 77.0 sources
 folder tblaunch refuses that (contract 68), so `conformance.mjs` gives project.test.mjs a packed one.
 **tbIDEAutomation 0.42.3 (`08fc86c`) mends it**, each second IDE having a folder of its own. Its whole suite, run from its checkout
 with folders on the 77.0 sources (`jobs/suite-next.job.json`, `20261230-183933-13344-c041`): 146 tests, 75 passed, 71 skipped, none failed,
-the three of the hold among the passes. It changes no library code but the version. With the pin there, `conformance.mjs`'s `PACKED` goes;
-moving the pin is the owner's word, and its commit and tag were not on its origin yet on 2026-12-30.
+the three of the hold among the passes. It changes no library code but the version. The pin moved to it on 2026-12-30,
+after 77.0, and `conformance.mjs` gives the suite its folders again.
 
 **Not checked:** an open from File > Open or by a drop, whose dialog a check cannot drive; a sample, a template, a `.vbp` or an imported folder
 opened while another open is held, whose project the page then closes for the held one by `closeProjectSafely`, with its save box when it has

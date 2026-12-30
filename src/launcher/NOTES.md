@@ -3483,5 +3483,17 @@ plan/PLAN-project-hold.md, its decisions, "Measured" and "Built so far". The pag
   path then, so none of them is a close to a client.
 - **`ready` for a project that cannot be loaded** never came in 76.0 (`20261230-160452-168616-e9b1`, 60 s): `TryReady` waited for a file
   tree. It rests on `HostOpts.Project`, which `AutNoProject` empties, for a cancel too.
-- **The suite's three cases of the hold need a project file**: they start a second IDE on the project their file's first IDE has open,
-  and tblaunch refuses a folder that another run has. `conformance.mjs` gives project.test.mjs a packed one.
+- **The suite's three cases of the hold needed a project file** up to tbIDEAutomation 0.42.1: they started a second IDE on the project
+  their file's first IDE has open, and tblaunch refuses a folder that another run has. From 0.42.3 each second IDE has a folder of its own.
+
+## tbIDEAutomation pinned at 0.42.3 (2026-12-30, after tblaunch 77.0, BETA 1067)
+
+`08fc86c`. Its library sources differ from 0.42.1's in the version alone, so tblaunch does the same as before; the suite and the
+library's own tools changed. `automation` 62 of 63 (`20261230-193117-136272-3b43`) and its two load units (`20261230-194145-66848-fc9f`),
+conformance 146 tests, 75 passed, 71 skipped, none failed, with project folders throughout; `relay-hold` 3 of 3
+(`20261230-194135-120092-ee6b`).
+
+**The one that failed was a race of the check's**, `projectopen-64`: `wait.idle` ends at once with `idle: false` while the compiler is
+down (SPEC.md section 6), and in a restart there is none between the old one's end and the next one's start. `onProject`'s `settled` now
+waits that out by `compiler.get`. The 15 units that use it then passed twice (`20261230-194251-136788-1f8a`,
+`20261230-194515-132092-c158`).

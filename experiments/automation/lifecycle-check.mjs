@@ -1927,9 +1927,12 @@ async function onProject(variant, given, then, { args = [], exit = 0, configure 
     await c.request("subscribe", { events: ["project.*"] });
     if (before) await before(c, { page, dir, file, log, configured });
     const ready = await c.event("ready", 60000);
+    // in a restart there is no compiler between the old one's end and the next one's start, and wait.idle ends at once then, with
+    // idle false (SPEC.md section 6), so that is waited out first
     const settled = async () => {
+      const g = await compilerGetUntil(c, (s) => s.state !== "down", 30000);
       const r = await c.request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: 30000 }, 40000);
-      if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify(r));
+      if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify({ r, state: g.state }));
     };
     if (file && ready.params.project) await settled();
     await then({
