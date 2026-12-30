@@ -19,8 +19,8 @@
   "services": [
     {
       "name": "tbbroker",
-      "cwd": "..",
-      "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+      "cwd": "/",
+      "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
       "scope": "machine",
       "version": "broker-hold-4",
       "ready": {

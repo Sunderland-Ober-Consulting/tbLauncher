@@ -10,7 +10,7 @@
   "logs": "../out/drover/webpage-panel-probe",
   "needs": [ { "tree": ".." } ],
   "services": [
-    { "name": "tbbroker", "cwd": "..", "run": ["python", "modules/PicoLanes/services/tbbroker/hold.py"],
+    { "name": "tbbroker", "cwd": "/", "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
       "scope": "machine", "version": "broker-hold-4", "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
   ],
   "processes": [

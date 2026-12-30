@@ -7,7 +7,7 @@
   "logs": "../out/drover/dll-crash-recheck",
   "needs": [{"tree":".."}],
   "resources": [{"name":"hkcu-registry-guard","count":1,"scope":"machine"}],
-  "services": [{"name":"tbbroker","cwd":"..","run":["python","modules/PicoLanes/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-4","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
+  "services": [{"name":"tbbroker","cwd":"/","run":["python","{root}/../modules/PicoLanes/services/tbbroker/hold.py"],"scope":"machine","version":"broker-hold-4","ready":{"line":"\"broker\":\"ready\""},"hold":60}],
   "limits": {"wait":null},
   "processes": [
     {"name":"one","plain":true,"cwd":"..","holds":["hkcu-registry-guard"],"run":["node","phase2/cmp-corpus.mjs","--build","--baseline","out/recheck/{beta}/b2-build-full.json","--skip-timing","--tblaunch","{tblaunch}","--corpus","samples,bugs","--sample-archs","win64","--bug-archs","win64","--only","printtext-colorrgb-ignored\\.twinproj","--tl-jobs","1","--cache","{jobdir}\\oracle-one.json","--work-name","lr-one","--out","{jobdir}\\one.json"]},

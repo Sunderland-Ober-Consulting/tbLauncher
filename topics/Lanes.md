@@ -45,11 +45,10 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
   each other and share `{jobdir}`, so a script that is repeated needs a work folder of its own for each
   (`lifecycle-check.mjs`'s `evaluate` adds its pid).
 - Only one job at a time holds a checkout, so work meant to run beside another job's goes into the same job file.
-- **To do, at a time the owner sets** (the PicoLanes session, 2026-12-30): the shared services' declarations take `"cwd": "/"` and
-  `"{root}/../modules/PicoLanes/services/<name>/hold.py"` in place of `"cwd": ".."` and the relative path, both together, in every job file and in
-  `tools/run-expect-job.mjs`, which writes one. With `".."` the service works in the checkout whose job started it and can run on for hours for
-  other projects' jobs, and Windows then deletes no such checkout: it matters for one that is removed later, as a worktree is. The old form goes
-  on working beside the new, and no pin or version changes. `tbbroker` was tried so by that session, outside Warden; `llvm-cache` was not.
+- **A shared service is declared with `"cwd": "/"`** and `"{root}/../modules/PicoLanes/services/<name>/hold.py"`, both together, in every job file and in
+  `tools/run-expect-job.mjs`, which writes one (2026-12-30; before, `"cwd": ".."` and the relative path). With `".."` the service works in the checkout whose
+  job started it and can run on for hours for other projects' jobs, and Windows then deletes no such checkout: it matters for one that is removed later, as a
+  worktree is. The versions are the same, so both forms share one service. The PicoLanes session tried `tbbroker` so, outside Warden; `llvm-cache` had not been started so when these were changed.
 
 ## The pin
 

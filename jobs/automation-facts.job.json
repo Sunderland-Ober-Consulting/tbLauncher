@@ -22,10 +22,10 @@
   "services": [
     {
       "name": "tbbroker",
-      "cwd": "..",
+      "cwd": "/",
       "run": [
         "python",
-        "modules/PicoLanes/services/tbbroker/hold.py"
+        "{root}/../modules/PicoLanes/services/tbbroker/hold.py"
       ],
       "scope": "machine",
       "version": "broker-hold-4",
