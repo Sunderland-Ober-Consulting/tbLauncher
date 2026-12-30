@@ -52,8 +52,10 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.33.1` now (commit `2af410b`, the owner, 2026-12-30;
-before, `spec-0.33.0`, `03a0c8a`). 0.33.1 turns Windows' error dialogs off in every run, so a program Windows cannot start fails
+The Lanes release the job files are written for is a pin, `spec-0.34.2` now (commit `6e82cf0`, the owner, 2026-12-31;
+before, `spec-0.33.1`, `2af410b`). It changes no service, and every job file passes `tools/check-jobs.mjs` on it. **From 0.34.2 a Drover's standard input
+is its own**: a script that starts several, or one beside other programs, gives each an empty one (`stdio: ["ignore", ...]`). 0.34.1 makes an idle Drover use
+no processor time, and 0.34.0 lets a job's tree name a lock file. 0.33.1 turns Windows' error dialogs off in every run, so a program Windows cannot start fails
 at once and one that crashes ends, with no box on the desktop; no job file changes. **From 0.33.0 a unit that names no wall limit, in a job whose `limits` name no `wall`, is
 ended after 2 hours under Warden**, as an `error` that says so; `"limits": { "wall": null }` is no limit, and needs
 `"version": "0.33"`. No unit here has needed it: the longest on record but one took 28 minutes, and that one,
