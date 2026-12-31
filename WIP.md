@@ -315,9 +315,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    owner's pushes: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **What comes after contract 79, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Next: elements, then input, as contracts 80 and 81** ([plan/PLAN-elements.md](plan/PLAN-elements.md); the owner took its five decisions as recommended, 2026-12-31). The facts are measured (`jobs/element-facts.job.json`), nothing is
+   built, and its step 2, the questions to the library's session, comes first. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
-   - elements and input, the large one, and what the documentation's tests need most;
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
    **Not checked in 79.0, and small:** the library's `ide:assert` over it, and a breakpoint in a `.bas` or `.cls` file.
