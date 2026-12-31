@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in the sources since).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -333,10 +333,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    install and the release, each at the owner's word.
 
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
-DESIGN.md 35 to 51 (47 on from 0.51.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
+DESIGN.md 35 to 52 (47 on from 0.51.0, 52 from 0.52.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- **Our pin is 0.51.0**, the newest (`bb96631`, protocol 1.10; the owner, 2026-12-31). Before contract 81, on BETA 1067, 87 units of `automation` passed on it (`20261231-152233-50244-f2a9`), all but the two load units;
-  conformance 155 tests, 79 passed, 76 skipped, none failed;
+- **Our pin is 0.52.0 in the sources**, the newest (`0c64a40`, protocol 1.11; the owner, 2026-12-31), not installed: 81.0 has 0.51.0. On BETA 1067 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
+  the two load units; conformance 156 tests, 82 passed, 74 skipped, none failed. Once `editor.get` is served, `IaEditorState.OtherSelections` has the ranges of the cursors after
+  the main one, Nothing with one cursor;
+- the library's ported test `ide:quick-find-keys` needs Quick Find's widget in the element tree, inside the `editor` (its session, 2026-12-31): the boxes `Find` and `Replace` (`textBox`, with `value`, `focused` and
+  `visible`) and the button whose name begins with `Replace All`, each with its bounds. `ElementHook` gives only the caret and the error panel there. If the names do not suit the page, the port follows ours;
 - from 0.51.0 an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
@@ -365,6 +368,11 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    contract of its own, with one more build of each arch to check.
 
 **Waiting on the owner:**
+- **Two faults of 81.0 against SPEC.md, not mended** (told by tbIDEAutomation's session, 2026-12-31, and confirmed in the sources and BETA 1067's page):
+  - a page's box in `dialog.list` has `BoxHook`'s own number as its `handle`, where SPEC.md 5.5 has the handle of its element of role `dialog`: given to `element.tree` or a selector's `within` it names another element or none
+    (`PageBoxes`; a notification's number is the same). A picker's handle names no element and is right;
+  - a tick drawn by the page (`.tickIcon2`, `.tickIcon2empty`, and `.tickIconInProgress` after a press in the list of available references) is a `panel` with no state, where it is to be a `checkBox` with `checked`: the References page's
+    `.referencesListColEnabled`, and its ActiveX column.
 - **The other candidates:** the console model's `console.input` (plan/PLAN-console-model.md,
   "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 
