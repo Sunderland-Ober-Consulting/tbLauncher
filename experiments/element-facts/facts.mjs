@@ -7,7 +7,7 @@
 // rectangles), churn (what changes in the page, and whether an element stays the same object), input (mouse and keys
 // through the DevTools protocol on a private desktop: focus, shortcuts, drags, a minimized window) and focus (who has the
 // keyboard focus after an open). One IDE each (experiments/webview-ide/run-tbide.mjs: a private desktop, nothing saved);
-// facts.js takes the steps over projects/debugger-facts with a long file and 30 small ones added. Exit 0 when every step
+// facts.js takes the steps over projects/debugger-facts with a long file and 90 small ones added. Exit 0 when every step
 // was taken, whatever the facts are.
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,7 +41,7 @@ cpSync(path.join(root, "projects", "debugger-facts", "src"), tree, { recursive: 
 const sources = path.join(tree, "Sources");
 const procedures = Array.from({ length: 119 }, (_, i) => `    Public Function Number${i}() As Long\r\n        Dim value As Long\r\n        value = ${i}\r\n        Number${i} = value\r\n    End Function\r\n`);
 writeFileSync(path.join(sources, "Long.twin"), `Module LongModule\r\n${procedures.join("")}End Module\r\n`);
-for (let i = 1; i <= 30; i++) writeFileSync(path.join(sources, `Extra${i}.twin`), `Module Extra${i}\r\nEnd Module\r\n`);
+for (let i = 1; i <= 90; i++) writeFileSync(path.join(sources, `Extra${i}.twin`), `Module Extra${i}\r\nEnd Module\r\n`);
 const project = path.join(work, "DebuggerFacts", "DebuggerFacts.twinproj");
 const packed = spawnSync(exe, ["import", project, tree], { encoding: "utf8", windowsHide: true });
 if (packed.status !== 0) die(`tblaunch import exited ${packed.status}: ${(packed.stdout || "") + (packed.stderr || "")}`);
