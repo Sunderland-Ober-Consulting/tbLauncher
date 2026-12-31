@@ -65,6 +65,15 @@ All three taken by the owner as recommended (2026-12-31).
 2. **How much of Quick Find.** (a) Recommended: **all of it**, 14 controls: the same rule gives them as gives three, and a client can then look for a word with a person's own tools. (b) The three the library's test needs.
 3. **The pin at 0.53.0.** (a) Recommended: **moved first**: the library's code differs from 0.52.0's in its version alone, and our conformance units then have the suite's check of dialog handles. (b) Left at 0.52.0.
 
+### Built (2026-12-31)
+
+Steps 2 to 7 but the install. Every job on `68f8866`, on BETA 1067: `automation` 95 of 97 (`20261231-192620-78732-300b`, its load units `20261231-203648-117640-ee87`), conformance 157 tests, 83 passed, 73 skipped, 1 failed; `ide-tree` 26 of 26
+  (`20261231-192509-124500-87ee`, `20261231-200104-101388-526a`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-192417-128404-9928`), `landing` 30 of 31 (`20261231-193542-160500-5b8c`; `3-run`, 1067's own error, the samples 82.0's).
+  On BETA 1064 the units `menu*`, `quickfind`, `element*` and `commands` (`20261231-192548-73184-fc3f`). **The two that failed are no fault of 83.0's:** the suite's native picker case asked for `editor.get`, which 0.53.1 mends: that suite passes on 83.0 whole
+  (`20261231-195847-84820-9e30`: 157 tests, 84 passed, 73 skipped, none failed); and `projectmodel` counted its own edit's event, mended in the check (`4c88d7f`), and run again on both arches after it (`20261231-195909-160856-642b`, `20261231-201235-205952-6a4c`, `20261231-203723-17108-2f26`).
+
+**Not checked:** a menu that a real add-in adds to the bar (one put there by the check opened), and an add-in's items in the IDE's own menus; a submenu inside a submenu; a language of the IDE's other than English; a menu open while its compiler restarts.
+
 ## Steps
 
 1. The facts: done.
