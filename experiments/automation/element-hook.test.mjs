@@ -191,6 +191,13 @@ test("a tool window's elements have its name before their own id; an add-in's bu
   assert.deepEqual([by["addin//Search"].role, by["addin//Search"].text], ["button", "Search"]);
 });
 
+test("two add-ins' buttons of one id both have it, told apart by their name", () => {
+  const p = page(...["One", "Two"].map((text) => new El("div", { id: "addinButton-Go", cls: "icon", text })));
+  const ids = () => p.read().n.slice(1).map((e) => [e[2], e[4]]);
+  assert.deepEqual(ids(), [["addin//Go", "One"], ["addin//Go", "Two"]]);
+  assert.deepEqual(ids(), [["addin//Go", "One"], ["addin//Go", "Two"]]);
+});
+
 test("of the code editor: itself, its caret and the error panel", () => {
   const panel = new El("div", { cls: "errorWidget" }, new El("div", { cls: "errorWidgetButton", text: "Stop" }));
   const ed = new El("div", { cls: "monaco-editor", at: [100, 100, 300, 200] }, new El("div", { cls: "view-line", text: "Dim x" }), new El("div", { cls: "cursors-layer" }), panel);

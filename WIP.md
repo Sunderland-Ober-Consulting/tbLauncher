@@ -315,9 +315,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    owner's pushes: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Contract 80, the elements, is built at 80.0 and not installed** ([plan/PLAN-elements.md](plan/PLAN-elements.md), "Built so far"); its jobs on these sources are to be read, then the install and the
-   release at the owner's word. **Then contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), on the same plan. An add-in's button cannot be given its add-in's name when several are loaded
-   (NOTES.md, "Contract 80"), which the library's session is to be told. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Contract 80, the elements, is built at 80.0 and not installed** ([plan/PLAN-elements.md](plan/PLAN-elements.md), "Built so far"), every job on it run (the plan); the install and the
+   release are the owner's word. **Then contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), on the same plan. An add-in's button has no add-in's name when several are loaded
+   (NOTES.md, "Contract 80"), as SPEC.md allows from protocol 1.10, not released yet. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").

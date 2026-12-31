@@ -149,6 +149,8 @@ Module ElementHook
         s = s & "    else if (/^addinButton-/.test(e.id)) id = 'addin//' + e.id.slice(12);" & vbLf
         s = s & "    else if (isToolWindow(e)) id = 'toolWindow/' + (e.persistenceId || e.id);" & vbLf
         s = s & "    else if (e.id && !cls(e, 'treeItemInner')) id = scope ? scope + '/' + e.id : e.id;" & vbLf
+        ' the one id that two elements can have: two add-ins may give their buttons the same (SPEC.md section 4)
+        s = s & "    if (/^addin/.test(id)) return id;" & vbLf
         s = s & "    const was = ids.get(h);" & vbLf
         s = s & "    if (was && (!id || used.has(id))) return was;" & vbLf
         ' two of the page's elements can have one id: the first drawn has it

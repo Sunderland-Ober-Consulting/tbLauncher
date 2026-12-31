@@ -1109,10 +1109,11 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   - **An element is a control that means something in the IDE**: one with an id, a command, a text or an input of its own, a row of a tree, a tab, a panel.
     What only lays these out is left out, and an element's parent is the nearest one that is not. Of the code editor there are the editor, its caret and
     the error panel; its text is not an element.
-  - **`id`** is the page's own where it has one (`buildIcon`), and two elements never have the same. A tool window's is `toolWindow/<the add-in's id for it>`, and an element in it
+  - **`id`** is the page's own where it has one (`buildIcon`), and two elements never have the same, but for add-ins' buttons (next). A tool window's is `toolWindow/<the add-in's id for it>`, and an element in it
     `<that>/<the add-in's own id>`. Any other is `<parent's id>/<role>[<n>]`, kept while the handle lasts. The page's own ids are the IDE's and can change with a BETA: a
     client finds a control that runs a command by `command`.
-  - **An add-in's toolbar button** is `addin/<add-in>/<id>` when one add-in is loaded. **With several it is `addin//<id>`**: nothing the page is told says whose a button is.
+  - **An add-in's toolbar button** is `addin/<add-in>/<id>` when one add-in is loaded. **With several it is `addin//<id>`**: nothing the page is told says whose a button is, and two add-ins that
+    use one id have buttons of the same id, told apart by their `name`, the caption.
   - `properties` has `command` for a control bound to one (the one that would run now, where it has two), but **not for a menu's item**, on which the page has none; `value` for a text box and a
     drop-down, `checked`, `itemCount`, a tab's `file`, and the `path` of a row of the project tree. `states` are `selected`, `checked`, `expanded`, `collapsed`, `readOnly`,
     `modal` and `dropTarget`.

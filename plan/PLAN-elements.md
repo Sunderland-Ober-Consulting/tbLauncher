@@ -88,7 +88,9 @@ Steps 1 to 4: `ElementHook.twin`, `PageElements.twin` and `IaElementSource` in `
 arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the first commit (`994860c`) every unit of `automation` passed (`20261231-031834-30548-40f0`, its load units `20261231-033109-80288-9c8a`), and `elements` on BETA 1064
 (`20261231-031806-120704-1daf`); conformance 152 tests, 79 passed, 73 skipped, none failed.
 - **Decision 4 as built:** a row keeps its handle over a compile. A restart of the compiler empties the tree, so the rows are new after it.
-- **An add-in's button is `addin//<id>` when several add-ins are loaded**, short of SPEC.md section 4: the page is not told whose it is (NOTES.md, "Contract 80").
+- **An add-in's button is `addin//<id>` when several add-ins are loaded**: the page is not told whose it is (NOTES.md, "Contract 80"), and SPEC.md section 4 says so for such an IDE from protocol 1.10 (the owner, 2026-12-31).
+- **Every job on `fc0daed`**, on BETA 1067: `automation` 89 of 89, its load units among them (`20261231-034135-2120-2b43`), conformance 152 tests, 79 passed, 73 skipped, none failed; `ide-tree` 26 of 26, `ide-handle` and `relay-hold` 3 of 3,
+  `release-check` 4 of 4 (`20261231-033501-26480-840d`), `landing` 30 of 31 (`20261231-033651-78620-dbda`; `3-run`, 1067's own error, the samples 79.0's).
 
 ## Not measured, for the build
 
