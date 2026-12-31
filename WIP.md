@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in the sources since).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -320,7 +320,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **Next: contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), whose decisions are taken. **Start at [plan/PLAN-elements.md](plan/PLAN-elements.md), "Contract 81: where to start"**: what the library asks, what is
-   measured, what to look out for. The owner is to say when, and whether the pin goes to 0.51.0 first (recommended to them, not answered).
+   measured, what to look out for. Begun on 2026-12-31 at the owner's word, on the pin at 0.51.0, which they had moved first.
 4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
@@ -332,8 +332,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 51 (47 on from 0.51.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- **0.51.0 is the newest** (`bb96631`, protocol 1.10), not taken: it asks nothing of what tblaunch serves. With it, an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served;
-- **Our pin is 0.50.0** (`29e5616`, protocol 1.9; the owner, 2026-12-31). Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
+- **Our pin is 0.51.0 in the sources**, the newest (`bb96631`, protocol 1.10; the owner, 2026-12-31), not installed: 80.0 has 0.50.0. On BETA 1067 87 units of `automation` passed on it (`20261231-152233-50244-f2a9`), all but the two load units,
+  which have not run on it; conformance 155 tests, 79 passed, 76 skipped, none failed. CONTRACT.md still says 1.9 and changes with contract 81;
+- from 0.51.0 an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 - from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until `element.click` is served;

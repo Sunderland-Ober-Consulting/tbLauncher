@@ -9,5 +9,5 @@ Module AutomationLib
     ' The library's version that this tblaunch is written against. build.mjs refuses to build when the submodule's
     ' IaLibrary.IaLibraryVersion is another (tools/ia-library.mjs), so a moved pin moves this constant with it, in one
     ' commit.
-    Public Const IA_LIBRARY_WANTED As String = "0.50.0"
+    Public Const IA_LIBRARY_WANTED As String = "0.51.0"
 End Module
