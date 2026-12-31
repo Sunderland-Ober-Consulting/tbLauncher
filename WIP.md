@@ -206,6 +206,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   Every job on `83fa870`, on BETA 1067: `automation` 92 of 92 (`20261231-162315-89208-e55c`, its load units `20261231-165646-11916-4713`), conformance 155 tests, 82 passed, 73 skipped, none failed; `ide-tree` 26 of 26
     (`20261231-155316-96164-c711`, its `edit-load` `20261231-170505-72112-cc0d`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-155134-94360-9af7`), `landing` 30 of 31 (`20261231-161231-100976-88de`; `3-run`,
     1067's own error, the samples 80.0's). On BETA 1064 the units `input*` and `element*` (`20261231-161115-138896-d39a`).
+- **Contract 82 is two mends, built and not installed** (its sources `c7760de`, versioned 82.0; CONTRACT.md's Version 82; NOTES.md, "Contract 82"): the handle of one of the page's boxes is its element's, and a tick the page draws
+  itself is a `checkBox`; the first reading of a page of thousands of elements takes 0.5 s where it took 6; tbIDEAutomation 0.52.0, protocol 1.11. Every job on `c7760de`, on BETA 1067: `automation` 92 of 92
+  (`20261231-180329-171792-fcda`, its load units `20261231-185939-200992-8d66`), `ide-tree` 26 of 26 (`20261231-175956-127812-a2f9`, `20261231-183135-136196-bba9`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4
+  (`20261231-175740-47124-6b16`), `landing` 30 of 31 (`20261231-181940-115124-db34`; `3-run`, 1067's own error, the samples 81.0's). The library's suite of 0.53.0 passed on it (`jobs/suite-next.job.json`,
+  `20261231-181146-140204-4367`: 157 tests, 83 passed, 74 skipped, none failed), its case for a dialog's handle among them, which 81.0 fails.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -335,7 +340,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 52 (47 on from 0.51.0, 52 from 0.52.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- **Our pin is 0.52.0 in the sources**, the newest (`0c64a40`, protocol 1.11; the owner, 2026-12-31), not installed: 81.0 has 0.51.0. On BETA 1067 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
+- **0.53.0 is the newest** (`b2dcd62`, protocol 1.11), not taken: its code differs from 0.52.0's in the version alone, and its suite passes on 82.0;
+- **Our pin is 0.52.0 in the sources** (`0c64a40`, protocol 1.11; the owner, 2026-12-31), not installed: 81.0 has 0.51.0. On BETA 1067 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
   the two load units; conformance 156 tests, 82 passed, 74 skipped, none failed. Once `editor.get` is served, `IaEditorState.OtherSelections` has the ranges of the cursors after
   the main one, Nothing with one cursor;
 - the library's ported test `ide:quick-find-keys` needs Quick Find's widget in the element tree, inside the `editor` (its session, 2026-12-31): the boxes `Find` and `Replace` (`textBox`, with `value`, `focused` and
@@ -368,11 +374,6 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    contract of its own, with one more build of each arch to check.
 
 **Waiting on the owner:**
-- **Two faults of 81.0 against SPEC.md, not mended** (told by tbIDEAutomation's session, 2026-12-31, and confirmed in the sources and BETA 1067's page):
-  - a page's box in `dialog.list` has `BoxHook`'s own number as its `handle`, where SPEC.md 5.5 has the handle of its element of role `dialog`: given to `element.tree` or a selector's `within` it names another element or none
-    (`PageBoxes`; a notification's number is the same). A picker's handle names no element and is right;
-  - a tick drawn by the page (`.tickIcon2`, `.tickIcon2empty`, and `.tickIconInProgress` after a press in the list of available references) is a `panel` with no state, where it is to be a `checkBox` with `checked`: the References page's
-    `.referencesListColEnabled`, and its ActiveX column.
 - **The other candidates:** the console model's `console.input` (plan/PLAN-console-model.md,
   "Left"), and the backend's `State()` made cheap for a flood's cost (the pin it needs, 0.35.1 or later, is in).
 
