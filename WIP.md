@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 81.0, contract 81**, installed in `out/launcher/` from `627a26d` (2026-12-31; tagged `81.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261231-171900-70412-6b64`, compiled with BETA 1067), with tbIDEAutomation 0.51.0 (`bb96631`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 82.0, contract 82**, installed in `out/launcher/` from `4c7e951` (2026-12-31; tagged `82.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261231-190017-119904-724b`, compiled with BETA 1067), with tbIDEAutomation 0.52.0 (`0c64a40`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in the sources since).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -206,7 +206,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   Every job on `83fa870`, on BETA 1067: `automation` 92 of 92 (`20261231-162315-89208-e55c`, its load units `20261231-165646-11916-4713`), conformance 155 tests, 82 passed, 73 skipped, none failed; `ide-tree` 26 of 26
     (`20261231-155316-96164-c711`, its `edit-load` `20261231-170505-72112-cc0d`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-155134-94360-9af7`), `landing` 30 of 31 (`20261231-161231-100976-88de`; `3-run`,
     1067's own error, the samples 80.0's). On BETA 1064 the units `input*` and `element*` (`20261231-161115-138896-d39a`).
-- **Contract 82 is two mends, built and not installed** (its sources `c7760de`, versioned 82.0; CONTRACT.md's Version 82; NOTES.md, "Contract 82"): the handle of one of the page's boxes is its element's, and a tick the page draws
+- **Contract 82 is two mends, installed as 82.0** (its sources `c7760de`; CONTRACT.md's Version 82; NOTES.md, "Contract 82"): the handle of one of the page's boxes is its element's, and a tick the page draws
   itself is a `checkBox`; the first reading of a page of thousands of elements takes 0.5 s where it took 6; tbIDEAutomation 0.52.0, protocol 1.11. Every job on `c7760de`, on BETA 1067: `automation` 92 of 92
   (`20261231-180329-171792-fcda`, its load units `20261231-185939-200992-8d66`), `ide-tree` 26 of 26 (`20261231-175956-127812-a2f9`, `20261231-183135-136196-bba9`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4
   (`20261231-175740-47124-6b16`), `landing` 30 of 31 (`20261231-181940-115124-db34`; `3-run`, 1067's own error, the samples 81.0's). The library's suite of 0.53.0 passed on it (`jobs/suite-next.job.json`,
@@ -324,8 +324,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, after 81.0).** In this order:
-1. **Nothing is half done.** 81.0 is installed and tagged; its release comes with the tag's push. What is to go up is the
+**Where to resume (2026-12-31, after 82.0).** In this order:
+1. **Nothing is half done.** 82.0 is installed and tagged; its release comes with the tag's push. What is to go up is the
    owner's pushes, `main` first and then the tag on its own: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
@@ -341,7 +341,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 DESIGN.md 35 to 52 (47 on from 0.51.0, 52 from 0.52.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - **0.53.0 is the newest** (`b2dcd62`, protocol 1.11), not taken: its code differs from 0.52.0's in the version alone, and its suite passes on 82.0;
-- **Our pin is 0.52.0 in the sources** (`0c64a40`, protocol 1.11; the owner, 2026-12-31), not installed: 81.0 has 0.51.0. On BETA 1067 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
+- **Our pin is 0.52.0** (`0c64a40`, protocol 1.11; the owner, 2026-12-31). Before contract 82, on BETA 1067, 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
   the two load units; conformance 156 tests, 82 passed, 74 skipped, none failed. Once `editor.get` is served, `IaEditorState.OtherSelections` has the ranges of the cursors after
   the main one, Nothing with one cursor;
 - the library's ported test `ide:quick-find-keys` needs Quick Find's widget in the element tree, inside the `editor` (its session, 2026-12-31): the boxes `Find` and `Replace` (`textBox`, with `value`, `focused` and
