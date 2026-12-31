@@ -3007,8 +3007,8 @@ function packDebuggerFacts(dir) {
 }
 const MAIN = "/DebuggerFacts/Sources/Startup.twin";
 const OTHER = "/DebuggerFacts/Sources/Other.twin";
-async function onDebuggerFacts(variant, then) {
-  await onProject(variant, packDebuggerFacts, async (x) => {
+async function onDebuggerFacts(variant, then, pack = packDebuggerFacts) {
+  await onProject(variant, pack, async (x) => {
     const { c, page } = x;
     const sub = await c.request("subscribe", { events: ["debugger.*", "run.*", "console.line"] });
     if (sub.error) throw new Error(JSON.stringify(sub));
@@ -3215,6 +3215,89 @@ function logScan(variant) {
   for (const l of log.split(/\r?\n/)) if (l.includes("automation: the breakpoints of")) console.log("  scan: " + l.trim());
 }
 
+// The same in a project of .bas and .cls files, whose header lines (VERSION, BEGIN, Attribute) could put the lines out: each
+// place is checked by the text of its line too. projects/bas-only with these two files in place of its own.
+const BAS_LINES = ['Attribute VB_Name = "Module1"', "Option Explicit", "", "' a comment", "", "Public Sub Main()", "    Dim c As New Cls1", '    Debug.Print "main"', "    c.Touch", '    Debug.Print "end"', "End Sub"];
+const CLS_LINES = ["VERSION 1.0 CLASS", "BEGIN", "  MultiUse = -1  'True", "END", 'Attribute VB_Name = "Cls1"', "Attribute VB_GlobalNameSpace = False", "Attribute VB_Creatable = True", "Attribute VB_PredeclaredId = False",
+  "Attribute VB_Exposed = False", "Option Explicit", "", "' a comment", "Public Sub Touch()", '    Debug.Print "touch"', "End Sub"];
+function packBasOnly(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/bas-only/src"), tree, { recursive: true });
+  writeFileSync(path.join(tree, "Sources", "Module1.bas"), BAS_LINES.join("\r\n") + "\r\n");
+  writeFileSync(path.join(tree, "Sources", "Cls1.cls"), CLS_LINES.join("\r\n") + "\r\n");
+  const file = path.join(dir, "BasOnly.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+async function breakpointsBas() {
+  await onDebuggerFacts("breakpointsbas", async (x) => {
+    const { c, page, go, openAt } = x;
+    const say = (n, ok, d) => check("breakpointsbas: " + n, ok, d);
+    const files = (await c.request("project.files", {}, 20000)).result?.files ?? [];
+    const BAS = files.find((e) => /Module1\.bas$/.test(e.path))?.path;
+    const CLS = files.find((e) => /Cls1\.cls$/.test(e.path))?.path;
+    say("the two files are the project's", !!BAS && !!CLS, { BAS, CLS, files: files.slice(0, 5) });
+    const at = (r) => (r.result?.breakpoints ?? [r.error?.code]).map((b) => (typeof b === "string" ? b : path.posix.basename(b.file) + ":" + b.line)).sort().join();
+    const set = (file, line) => c.request("debugger.setBreakpoint", { file, line }, 20000);
+    const off = (file, line) => c.request("debugger.clearBreakpoint", { file, line }, 20000);
+    const all = async () => at(await c.request("debugger.breakpoints", {}));
+    const compilerHas = (file) => page.evaluate("new Promise((ok) => lspSocket.request('textDocument/getDecorations', { textDocument: { uri: 'twinbasic:" + file + "', version: 0 } }, (r) => ok(r.result.breakpoints.map((b) => b.line).join())))");
+    // the margin's lines, each with the text the editor shows there
+    const margin = () => page.evaluate("JSON.stringify(currentBreakpointDecorations.map((d) => { const m = editor.getModel(); const n = m.getDecorationRange(d).startLineNumber; return [n, m.getLineContent(n)]; }).sort((a, b) => a[0] - b[0]))");
+    const shows = async (lines, ...at) => (await margin()) === JSON.stringify(at.map((n) => [n, lines[n - 1]]));
+    const resting = () => c.request("wait.idle", { for: ["editor"], quietMs: 0, timeout: 15000 }, 20000);
+
+    // in files never opened
+    let r = await set(BAS, 8);
+    r = await set(CLS, 14);
+    say("one in each, neither ever opened", at(r) === "Cls1.cls:14,Module1.bas:8" && (await compilerHas(BAS)) === "8" && (await compilerHas(CLS)) === "14", { r, bas: await compilerHas(BAS), cls: await compilerHas(CLS) });
+    for (const [what, file, line] of [["a comment in the .bas", BAS, 4], ["a blank line in the .bas", BAS, 3], ["past the end of the .bas", BAS, 999], ["a comment in the .cls", CLS, 12], ["a blank line in the .cls", CLS, 11], ["past the end of the .cls", CLS, 999]]) {
+      r = await set(file, line);
+      say(what + ": refused", r.error?.code === "refused", r.error ?? r);
+    }
+    say("the refused left none", (await all()) === "Cls1.cls:14,Module1.bas:8", await all());
+    let g = await go("tbDebug_StartOrContinue");
+    await resting();
+    say("the program stops in the .bas, on that line", atPlace(g, BAS, 8, "breakpoint") && (await shows(BAS_LINES, 8)), { g, margin: await margin() });
+    g = await go("tbDebug_StartOrContinue");
+    await resting();
+    say("and in the .cls", atPlace(g, CLS, 14, "breakpoint") && (await shows(CLS_LINES, 14)), { g, margin: await margin() });
+    r = await off(CLS, 14);
+    say("cleared while paused there", at(r) === "Module1.bas:8" && (await margin()) === "[]", { r, margin: await margin() });
+    await go("tbDebug_Stop");
+
+    // in the active file, and after an edit above
+    await openAt(CLS, 14);
+    r = await set(CLS, 14);
+    say("one in the active .cls, in the margin", at(r) === "Cls1.cls:14,Module1.bas:8" && (await shows(CLS_LINES, 14)), { r, margin: await margin() });
+    await page.evaluate("editor.executeEdits('check', [{ range: new monaco.Range(12, 1, 12, 1), text: \"' one\\n' two\\n\" }]); 0");
+    r = await set(CLS, 15);
+    await resting();
+    say("lines put in above move it, and one is set at once after", at(r) === "Cls1.cls:15,Cls1.cls:16,Module1.bas:8" && (await compilerHas(CLS)) === "15,16", { r, margin: await margin(), compiler: await compilerHas(CLS) });
+    r = await off(CLS, 15);
+
+    // saved, closed and opened again
+    const saved = await c.request("project.saveAll", {}, 30000);
+    const closed = await c.request("project.close", {}, 30000);
+    const none = await all();
+    const opened = await c.request("project.open", { path: x.file }, 60000);
+    await x.settled();
+    await sleep(1000);
+    say("saved ones are there at the next open", !saved.error && !closed.error && none === "" && !opened.error && (await all()) === "Cls1.cls:16,Module1.bas:8", { saved, closed, none, opened, now: await all() });
+    r = await c.request("debugger.clearBreakpoints", {}, 20000);
+    say("all cleared", JSON.stringify(r.result) === '{"breakpoints":[]}' && (await compilerHas(BAS)) === "" && (await compilerHas(CLS)) === "", r);
+
+    // the header's lines: what comes of them is told, and only that one that is taken can be cleared is judged
+    for (const [what, file, line] of [["Attribute in the .bas", BAS, 1], ["VERSION", CLS, 1], ["END", CLS, 4], ["Attribute in the .cls", CLS, 6]]) {
+      r = await set(file, line);
+      console.log("  header: " + what + ": " + (r.error ? r.error.code + ", " + r.error.message : "taken, " + at(r)));
+      const back = r.error ? null : await off(file, line);
+      say("a header line, " + what + ": refused, or taken and cleared", r.error?.code === "refused" || (r.result && at(back) === ""), { r, back });
+    }
+  }, packBasOnly);
+}
+
 // What reading every file's breakpoints costs at the open of tblaunch's own project, the one the job's build packed.
 async function breakpointsOwn() {
   await onProject("breakpointsown", (dir) => { const f = path.join(dir, "tblaunch.twinproj"); copyFileSync(path.join(path.dirname(exe), "tblaunch.twinproj"), f); return f; }, async (x) => {
@@ -3289,7 +3372,7 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { breakpoints: breakpointsCase, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
