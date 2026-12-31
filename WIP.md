@@ -330,11 +330,12 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
 - an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
-- **Our pin is 0.48.0 in the sources** (`7c9f049`, protocol 1.7; the owner, 2026-12-31), not installed: 79.0 has 0.47.0. On BETA 1067 every unit of `automation` passed on it (`20261231-015959-55176-4f3a` but `runs-64`,
-  `20261231-021457-96776-8f4e` the two load units, `20261231-022714-113948-e316` `runs` and `runs-64` ten times each): `runs-64` had asked `wait.idle` in the gap between two compilers, and its helper waits that out now. Conformance
-  151 tests, 77 passed, 74 skipped, none failed; the new case, a box of the page's answered before `ready`, is among the passes. CONTRACT.md still says 1.6 and changes with the next version.
-  Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
-- **0.49.0 is the newest** (`5a247a8`, protocol 1.8), not taken: once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
+- **Our pin is 0.50.0 in the sources**, the newest (`29e5616`, protocol 1.9; the owner, 2026-12-31), not installed: 79.0 has 0.47.0. On BETA 1067 82 units of `automation` passed on it (`20261231-025857-126820-2be2`), all but
+  the two load units, which have not run on it; conformance 152 tests, 77 passed, 75 skipped, none failed. CONTRACT.md still says 1.6 and changes with contract 80. A box of the page's is answered before `ready` (0.48.0).
+  tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
+- **0.50.0 answers our three requests**: a tree read when asked (`IaElementSource`), which contract 80 is built on; `element.click` with `clickCount` n sends n presses, but `input.pointer` `click` one press that carries its count; and
+  the wheel's deltas are the event's own values, no distance. For contract 81: a down step's `Done` must name the element the press landed on;
+- from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 - from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
