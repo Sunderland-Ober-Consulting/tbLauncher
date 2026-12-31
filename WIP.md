@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -193,6 +193,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `project.close` and `project.open` over unsaved changes show the save prompt. On BETA 1067 every job passed but for 1067's own error in `landing` (30 of 31): the plan's
   "Step 6, done"; conformance 146 tests, 75 passed, 71 skipped, none failed. Not checked: a page that cannot answer for its commands, a command that needs a person's gesture, the Save As
   that the save prompt brings up for a project with no file.
+- **Contract 79 is the debugger's first piece, ready as 79.0 and not installed** (`ef96778`; plan/PLAN-debugger.md, its four decisions taken by the owner as recommended on 2026-12-31;
+  CONTRACT.md 2.8, "The debugger"; NOTES.md, "Contract 79"; `DebugHook.twin`, `PageDebugger.twin`): `debugger.get`, `debugger.changed`, `debugger.stopped`, the error panel and its press, the breakpoints, and `wait.idle` for `debugger` and
+  `editor`; tbIDEAutomation 0.47.0, protocol 1.6. Every job passed on BETA 1067 but for 1067's own error in `landing` (30 of 31): the plan's "Step 6, done but for the install"; conformance 150 tests, 76 passed, 74 skipped, none
+  failed. Not checked: a breakpoint in a `.bas` or `.cls` file, the library's port of `ide:assert`.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -306,28 +310,27 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-30, after 78.0).** In this order:
+**Where to resume (2026-12-31, 79.0 built and not installed).** In this order:
 1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 78.0 is released (2026-12-30, run
    `52855004482`), its `.twinproj` the install's bytes.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Contract 79 is the debugger's first piece**, the owner's pick (2026-12-31): [plan/PLAN-debugger.md](plan/PLAN-debugger.md) has its facts, measured by
-   `jobs/debugger-facts.job.json`, its four decisions, taken as recommended, and what is built (steps 2 to 5); left are the texts, the version, every job on them, and the install. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **79.0 waits for the owner's word to install and release** (Status, "Contract 79"): until then nothing in `src/launcher/` changes, since `release-check` has passed on it.
+4. **What comes after contract 79, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - elements and input, the large one, and what the documentation's tests need most;
    - menus, which would give the commands their captions.
 
    "Waiting on the owner", below, has the smaller candidates. Each goes as contract 78 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
-   install and the release, each at the owner's word. Elements, input and the editor are to be written against tbIDEAutomation 0.44.0 or later, so the pin moves first (next paragraph).
+   install and the release, each at the owner's word. Elements, input and the editor are to be written against tbIDEAutomation 0.44.0 or later, which the pin is past from 79.0 on (next paragraph).
 
-**For the parts after contract 78** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30; contract 78 does not need it, and moving the pin is the owner's word). Its SPEC.md 4, 5.4 and 5.8 and
+**For the parts after contract 79** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30). Its SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
 - an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
-- **0.45.0 is the newest** (`d1e1dbb`, on its origin, 2026-12-30): its library code is 0.44.0's but for the version. SPEC.md 5.12 says what `debugger.get`'s `errorPanel` holds: `header` the heading with the
-  error's number, "Run-time error 9 (00000009)", and `text` the description alone, without the panel's `DESCRIPTION:`. A new case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
-- for the debugger's first piece: the library's `topics/port.md`, "What the four debugger tests wait for". The first, `ide:assert`, needs `debugger.get`, `debugger.errorPanel.press` and `wait.idle` for `editor` beyond what 78.0 serves;
+- **0.47.0 is the newest and our pin** (`a008e25`, protocol 1.6); from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
+- the library's `topics/port.md`, "What the four debugger tests wait for": 79.0 serves what the first, `ide:assert`, needs, and it has not been tried;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
 **Waiting on others:** nothing.
@@ -368,7 +371,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    now waits on `input.key` alone: the console model serves its `console.wait`. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's

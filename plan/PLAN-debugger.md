@@ -2,7 +2,7 @@
 
 Written 2026-12-31, after 78.0. The owner picked it (2026-12-31) from what is left of [BRIEF-ui.md](BRIEF-ui.md). Written against tbIDEAutomation 0.45.0
 (SPEC.md 5.12 and 6, `IaDebugger.twin`) and the page of BETA 1067. **The facts are measured, the owner took the four decisions as
-recommended (2026-12-31), and steps 2 to 5 are built ("Built so far").**
+recommended (2026-12-31), and it is built as 79.0, every job run and not installed ("Step 6, done but for the install").**
 
 ## What a client gets
 
@@ -94,7 +94,7 @@ All four taken by the owner as recommended (2026-12-31).
 
 ### Built so far (2026-12-31)
 
-Steps 2 to 5, on BETA 1067, not committed and still versioned 78.0. The pin went to 0.45.0 and then to 0.47.0 (`a008e25`, protocol 1.6), which has decision 1's change.
+Steps 2 to 5, on BETA 1067 (`4654d07`). The pin went to 0.45.0 and then to 0.47.0 (`a008e25`, protocol 1.6), which has decision 1's change.
 - **`DebugHook.twin`**, the page's half: the debugger's state after each change, among the console hook's lines and sent at once; the reason; the panel; the breakpoints and the editor at rest. Its header has the lines.
   `experiments/automation/debug-hook.test.mjs` runs it against a stand-in for the page's sockets.
 - **`PageDebugger.twin`**, the host's copy, and `IdeWebViewBackend`'s `IaDebuggerModel`. After a `tbDebug_*` command, or a press on the panel, `wait.idle`'s `debugger` does not hold until the page's state after it has come.
@@ -108,6 +108,13 @@ the last three on both arches) and `breakpointsown`; conformance 150 tests, 76 p
 **Found by a check added later:** a `[RunAfterBuild]` procedure whose code cannot be generated stops by a breakpoint's event, with a text and the error panel. A stop with a text is `error` now.
 
 **Not checked:** a breakpoint in a project's `.bas` or `.cls` file; the library's port of `ide:assert`.
+
+### Step 6, done but for the install (2026-12-31)
+
+CONTRACT.md ("The debugger"), CHANGELOG.md, NOTES.md's "Contract 79" and the version 79.0 (`ef96778`). **Every job on `ef96778`**, on BETA 1067 with PicoLanes 0.34.2:
+- `automation` 82 of 82, its two load units among them (`20261231-010342-9484-c6f6`); conformance 150 tests, 76 passed, 74 skipped, none failed. The debugger's units and `build-rab-stops` on BETA 1064 too (`20261231-010302-41728-926b`);
+- `ide-tree` 26 of 26 (`20261231-005816-85300-c74d`), `ide-handle` 3 of 3 (`20261231-005744-86192-8785`), `relay-hold` 3 of 3 (`20261231-005808-200912-fa42`), `release-check` 4 of 4 (`20261231-005711-86604-fc2b`);
+- `landing` 30 of 31 (`20261231-011611-38044-b800`): `3-run`, 253 findings, the lines that name a sample the same as 78.0's, all in VBCCR18 and VBFLXGRD18 (1067's own error); it passes on 1064 (`20261231-012333-11184-3690`).
 
 ### What the library's session answered (2026-12-31)
 
