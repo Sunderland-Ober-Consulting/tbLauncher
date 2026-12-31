@@ -23,6 +23,8 @@ the record of each install.
 ### Fixed
 
 - `ide --automation`: a box that the IDE shows while the project of the command line loads can be answered. Before, the answer waited for `ready`, which waited for the box.
+- `ide --log`: writing the log no longer slows the IDE where an antivirus looks at each file as it is closed. A program that printed 20,000 lines took more than
+  40 seconds with a log there, and takes about one.
 
 ## 79.0 (contract 79), 2026-12-31
 

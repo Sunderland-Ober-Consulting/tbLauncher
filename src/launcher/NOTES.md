@@ -3546,3 +3546,7 @@ plan/PLAN-elements.md, its "Measured", decisions and "Built so far". `ElementHoo
 - **Whose a toolbar button is cannot be told**: `createToolbarIcon` brings `id`, `caption`, `threadJobs` and `threadJob`. `threadJobs` is one number for each add-in, but nothing gives its name, and the
   add-ins do not speak in the order in which the compiler lists them.
 - **What stands beside a tool window's shadow root is not drawn** (a text `myRoot`), so it is not read.
+- **The `--log` file is kept open** (`HostOpts.WriteLog`). It was opened and closed for each line, which cost 7 to 8 ms a line on 2026-12-31, for 79.0 as for this build, where it had been a fraction of one; `console`'s 20,000 lines then ran
+  out of its 30 s. Defender's real-time protection, off from 01:44, had come on again at 10:05, and used about a processor's time meanwhile: the likely cause, not proved. Beside 79.0 in one job (`20261231-145854-150820-4673`,
+  `jobs/console-control.job.json`): 1.2 s against no end in 40.
+- **A run during which the machine slept proves nothing**: `20261231-035535-163184-a5dc` had three units out of time that passed when run again; Windows' log (Kernel-Power 506 and 507) had the machine in standby from 04:06 on, awake for a moment each hour.

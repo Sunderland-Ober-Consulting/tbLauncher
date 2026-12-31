@@ -355,13 +355,28 @@ Module HostOpts
     Public Sub LogLine(ByVal Text As String)
         Dim line As String = Format$(NowMs() - t0, "0.0") & " " & Text
         If Not IsTheIde() Then WriteOut line & vbCrLf
-        If Len(LogFile) > 0 Then
-            On Error Resume Next
-            Dim f As Integer = FreeFile
-            Open LogFile For Append As #f
-            Print #f, line
-            Close #f
+        If Len(LogFile) > 0 Then WriteLog line & vbCrLf
+    End Sub
+
+    ' The --log file is opened once and kept: opened and closed for each line, as it was up to 79.0, a line took 7 to 8 ms with an
+    ' antivirus looking at each close (NOTES.md, "Contract 80"). Each line is written at once, at the file's end, and others may
+    ' read, write or remove the file meanwhile. A file that cannot be opened is tried again with the next line.
+    Private logHandle As LongPtr
+
+    Private Sub WriteLog(ByVal s As String)
+        Const FILE_APPEND_DATA As Long = 4
+        Const SHARE_ALL As Long = 7      ' FILE_SHARE_READ, FILE_SHARE_WRITE and FILE_SHARE_DELETE
+        Const OPEN_ALWAYS As Long = 4
+        Const FILE_ATTRIBUTE_NORMAL As Long = &H80
+        If logHandle = 0 Then
+            Dim h As LongPtr = CreateFileW(StrPtr(LogFile), FILE_APPEND_DATA, SHARE_ALL, 0, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+            If h = INVALID_HANDLE_VALUE Then Exit Sub
+            logHandle = h
         End If
+        ' the bytes Print # wrote: the system's code page
+        Dim b() As Byte = StrConv(s, vbFromUnicode)
+        Dim written As Long
+        WriteFile logHandle, VarPtr(b(0)), UBound(b) + 1, written, 0
     End Sub
 
     ' A shortened, one-line form of a value for the log.
