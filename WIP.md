@@ -214,12 +214,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   code (58.4; NOTES.md, "A compiler lost after the exe"; `jobs/lost-after-exe.job.json`).
 - **The release is the install's own project**, no longer a comment-stripped pack (`0f357aa`; topics/Building.md,
   "Releasing").
-- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.34.2`** (`6e82cf0`, the owner, 2026-12-31; before,
-  `spec-0.33.1`, `2af410b`), on PicoLanes' GitHub. Windows' error dialogs are off in every run from it on. A unit that names no wall limit is
+- **Lanes is PicoLanes, the submodule `modules/PicoLanes` at `spec-0.34.3`** (`56ea88d`, the owner, 2026-12-31; before,
+  `spec-0.34.2`, `6e82cf0`), on PicoLanes' GitHub. Windows' error dialogs are off in every run from it on. A unit that names no wall limit is
   ended after 2 hours from 0.33.0 on. It adds no field of the job file and
   changes no service, so the job files declare `broker-hold-4` and `lease-v6-t2-2` as before. From 0.29.3
   Drover and Warden need Python 3.12 (this machine's is 3.14). `landing` builds `handshake`'s stand-in itself, with the
-  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.34.2 every job file passes `tools/check-jobs.mjs`.
+  tblaunch it built ([topics/Lanes.md](topics/Lanes.md)). On 0.34.3 every job file passes `tools/check-jobs.mjs`.
 - **This repository was made from a private one** whose history it keeps as one commit per tblaunch version (from 1.0),
   with a commit before 1.0 and one after 57.1. Each version's commit carries the test scripts its job files run, as they
   were at that version, so every job file here has its scripts but `webview-ide`, which lacks some fixtures and scripts
@@ -311,16 +311,18 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2026-12-31, after 79.0).** In this order:
-1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 79.0 is installed and tagged, and its release waits for the push of
-   the tag, on its own, after `main` ([topics/Building.md](topics/Building.md), "Releasing"). 78.0 is released (run `52855004482`).
+1. **Nothing is half done.** 79.0 is installed, tagged and released (2026-12-31, run `52872685772`), its `.twinproj` the install's bytes. What is to go up is the
+   owner's pushes: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **What comes after contract 79, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - elements and input, the large one, and what the documentation's tests need most;
-   - menus, which would give the commands their captions.
+   - menus, which would give the commands their captions;
+   - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
+   **Not checked in 79.0, and small:** the library's `ide:assert` over it, and a breakpoint in a `.bas` or `.cls` file.
 
-   "Waiting on the owner", below, has the smaller candidates. Each goes as contract 78 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
+   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 and 79 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
    install and the release, each at the owner's word. Elements, input and the editor are to be written against tbIDEAutomation 0.44.0 or later, which the pin is past from 79.0 on (next paragraph).
 
 **For the parts after contract 79** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30). Its SPEC.md 4, 5.4 and 5.8 and
@@ -335,6 +337,8 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 **Waiting on others:** nothing.
 
 **Seen now and then, no fault of tblaunch's found:**
+- `automation`'s `pickers`, "a queued answer: taken at once, saved with the extension added", failed once (`20261231-002652-21720-d9f8`) and in none of 24 repeats; its line says from then on which
+  part of it did not hold (`r`, `there`, `thereLater`);
 - the conformance suite's "quit answers, exiting is the last line" found the profile still held 1.1 s after the exit code (EPERM;
   `20261229-010133-24296-be5e`), once in the runs whose logs are kept;
 - `landing`'s `3-run`: 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
@@ -377,9 +381,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    session recommends (2026-12-28, its `out/next-domain.md`): build next, now that the console is served, then a
    read-only project, then the editor and the UI; the order is the owner's.
    **Left by 70** (plan/PLAN-console-model.md, "Built so far", "Left"): `console.input`; a run with "Debugger: Console
-   Log Time Taken" off, which has no "time taken" line, so its end is the debugger channel's `stopped_execution`; the
-   pauses other than a runtime error (breakpoint, step, break), mapped by the page's stop handlers' names until a case
-   measures them; and a flood's cost. tbIDEAutomation 0.35.1 (tagged 2026-12-28) makes `AddLine` cheaper, and the
+   Log Time Taken" off, which has no "time taken" line (from 79.0 the program's end answers it: `RunGone`, not tried with the setting off); and a flood's cost. tbIDEAutomation 0.35.1 (tagged 2026-12-28) makes `AddLine` cheaper, and the
    backend's `State()`, which the pipe's `Publish` runs on every line, is to be made cheap with it.
    **Left by 67 and 68** (plan/PLAN-addins.md, "Open points"; plan/PLAN-tree-profile.md, "Related, and not in this
    plan"): `addins[].file`, empty until names can be paired with the DLLs loaded; the `--export` half of the `tree` check,
@@ -390,7 +392,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    - the library's models, in plan/PLAN-pin-0.25.md's order, each serving what it can and withholding the rest
      (`IaWithheld`). The compiler model is done (63.0; Status, "Contract 63"), and the console model but its input (70.0;
      Status, "Contract 70"), the build model (72.0; Status, "Contract 72"), the project model's reading half, its open, close
-     and save, and the hold of opens (73.0, 74.0, 77.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0), and the dialog domain but its fields, with the commands (78.0). Then the rest of the project
+     and save, and the hold of opens (73.0, 74.0, 77.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0), and the dialog domain but its fields, with the commands (78.0), and the debugger's state, stops, error panel and breakpoints (79.0). Then the rest of the project
      model and of the debugger's, the editor's and capture's;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
      `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the

@@ -134,6 +134,15 @@ Installed as 79.0 from `d611470`, whose `src/launcher/` is `ef96778`'s, by `jobs
 
 **To measure in the build:** what reading every file's breakpoints at an open costs in a project of tblaunch's own size, and a saved project's breakpoints at its open.
 
+## For whoever goes on with it
+
+- **`DebugHook.twin` is JavaScript in a string**, one line of it in each `s = s & "..." & vbLf`, quotes doubled. `experiments/automation/debug-hook.test.mjs` takes it out of the module and runs it against a stand-in for the
+  page's sockets in a second, with no build: change the hook and that test first.
+- **The page's code is one minified line** (`ide\main.js` of an install): cut a window of it around a name, and commit nothing of it.
+- **What the hook keeps is enough for the variables**: it sees every `scopes` and `variables` request and its answer. The panels' rows are a tree of the page's (`variablesPanel.tree`), whose nodes hold the compiler's row
+  (`customRenderData`). What an expansion, an edit and a watch do is not measured. The page's variable requests are answered 20 to 244 ms after a stop.
+- **An evaluation at a pause inside `DoEvents` ends the program**, a watch's and a hover's too, so a client that has a watch loses the program at a break there.
+
 ## Related, and not in this plan
 
 - The rest of the debugger: the variables, the watches, the hover, the memory pane, the `repl` context.
