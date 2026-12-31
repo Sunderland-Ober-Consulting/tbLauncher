@@ -67,7 +67,7 @@ All three taken by the owner as recommended (2026-12-31).
 
 ### Built (2026-12-31)
 
-Steps 2 to 7 but the install. Every job on `68f8866`, on BETA 1067: `automation` 95 of 97 (`20261231-192620-78732-300b`, its load units `20261231-203648-117640-ee87`), conformance 157 tests, 83 passed, 73 skipped, 1 failed; `ide-tree` 26 of 26
+Every step. **Installed as 83.0** from `d28f859` (`20261231-224728-10836-0d15`). Every job on `68f8866`, on BETA 1067: `automation` 95 of 97 (`20261231-192620-78732-300b`, its load units `20261231-203648-117640-ee87`), conformance 157 tests, 83 passed, 73 skipped, 1 failed; `ide-tree` 26 of 26
   (`20261231-192509-124500-87ee`, `20261231-200104-101388-526a`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-192417-128404-9928`), `landing` 30 of 31 (`20261231-193542-160500-5b8c`; `3-run`, 1067's own error, the samples 82.0's).
   On BETA 1064 the units `menu*`, `quickfind`, `element*` and `commands` (`20261231-192548-73184-fc3f`). **The two that failed are no fault of 83.0's:** the suite's native picker case asked for `editor.get`, which 0.53.1 mends: that suite passes on 83.0 whole
   (`20261231-195847-84820-9e30`: 157 tests, 84 passed, 73 skipped, none failed); and `projectmodel` counted its own edit's event, mended in the check (`4c88d7f`), and run again on both arches after it (`20261231-195909-160856-642b`, `20261231-201235-205952-6a4c`, `20261231-203723-17108-2f26`).

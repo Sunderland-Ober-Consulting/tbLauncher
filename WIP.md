@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 82.0, contract 82**, installed in `out/launcher/` from `4c7e951` (2026-12-31; tagged `82.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261231-190017-119904-724b`, compiled with BETA 1067), with tbIDEAutomation 0.52.0 (`0c64a40`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 83.0, contract 83**, installed in `out/launcher/` from `d28f859` (2026-12-31; tagged `83.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261231-224728-10836-0d15`, compiled with BETA 1067), with tbIDEAutomation 0.53.0 (`b2dcd62`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in the sources since).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -211,7 +211,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   (`20261231-180329-171792-fcda`, its load units `20261231-185939-200992-8d66`), `ide-tree` 26 of 26 (`20261231-175956-127812-a2f9`, `20261231-183135-136196-bba9`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4
   (`20261231-175740-47124-6b16`), `landing` 30 of 31 (`20261231-181940-115124-db34`; `3-run`, 1067's own error, the samples 81.0's). The library's suite of 0.53.0 passed on it (`jobs/suite-next.job.json`,
   `20261231-181146-140204-4367`: 157 tests, 83 passed, 74 skipped, none failed), its case for a dialog's handle among them, which 81.0 fails.
-- **Contract 83 is the menus, built and ready to install, not installed** (its sources `68f8866`, versioned 83.0; plan/PLAN-menus.md; CONTRACT.md 2.8, "The menus"; NOTES.md, "Contract 83"; `MenuHook.twin`, `PageMenus.twin`): `menu.*`, the commands' names
+- **Contract 83 is the menus, installed as 83.0** (its sources `68f8866`; plan/PLAN-menus.md; CONTRACT.md 2.8, "The menus"; NOTES.md, "Contract 83"; `MenuHook.twin`, `PageMenus.twin`): `menu.*`, the commands' names
   from the menus as `caption`, and Quick Find among the elements; tbIDEAutomation 0.53.0, protocol 1.11. Every job on `68f8866`, on BETA 1067: `automation` 95 of 97 (`20261231-192620-78732-300b`, its load units `20261231-203648-117640-ee87`), conformance 157 tests, 83 passed, 73 skipped, 1 failed; `ide-tree` 26 of 26
   (`20261231-192509-124500-87ee`, `20261231-200104-101388-526a`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-192417-128404-9928`), `landing` 30 of 31 (`20261231-193542-160500-5b8c`; `3-run`, 1067's own error, the samples 82.0's).
   On BETA 1064 the units `menu*`, `quickfind`, `element*` and `commands` (`20261231-192548-73184-fc3f`). **The two that failed are no fault of 83.0's:** the suite's native picker case asked for `editor.get`, which 0.53.1 mends: that suite passes on 83.0 whole
@@ -329,8 +329,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, stopped with 83.0 ready to install).** In this order:
-1. **83.0 is ready to install, and is not installed** (Status, "Contract 83"): the owner stopped the work there on 2026-12-31. The install, its tag and the push are the owner's word. 82.0 is installed, tagged, pushed and released.
+**Where to resume (2026-12-31, after 83.0).** In this order:
+1. **Nothing is half done**; the owner stopped the work here on 2026-12-31. 83.0 is installed and tagged; its release comes with the tag's push. What is to go up is the owner's pushes, `main` first and then the tag on its own:
    `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
@@ -346,7 +346,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 DESIGN.md 35 to 52 (47 on from 0.51.0, 52 from 0.52.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - **0.53.1 is the newest** (`50e4223`, protocol 1.11), not taken: its code differs from 0.53.0's in the version alone, and it mends the suite's native picker case, which fails on our pin. Moving to it is the owner's word;
-- **Our pin is 0.53.0 in the sources** (`b2dcd62`, protocol 1.11; the owner, 2026-12-31), not installed: 82.0 has 0.52.0 (`0c64a40`). Before contract 82, on BETA 1067, 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
+- **83.0 has 0.53.0** (`b2dcd62`, protocol 1.11). Before contract 82, on BETA 1067, 90 units of `automation` passed on it (`20261231-172253-140372-1ba6`), all but
   the two load units; conformance 156 tests, 82 passed, 74 skipped, none failed. Once `editor.get` is served, `IaEditorState.OtherSelections` has the ranges of the cursors after
   the main one, Nothing with one cursor;
 - from 0.51.0 an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
@@ -393,7 +393,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    waited on `input.key` alone, served from 81.0. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
