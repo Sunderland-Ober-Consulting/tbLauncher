@@ -107,7 +107,9 @@ the last three on both arches) and `breakpointsown`; conformance 150 tests, 76 p
 
 **Found by a check added later:** a `[RunAfterBuild]` procedure whose code cannot be generated stops by a breakpoint's event, with a text and the error panel. A stop with a text is `error` now.
 
-**Not checked:** a breakpoint in a project's `.bas` or `.cls` file; the library's port of `ide:assert`.
+**Checked after 79.0** (2026-12-31): a breakpoint in a project's `.bas` and `.cls` files, by the units `breakpointsbas` and `breakpointsbas-64` (`20261231-024630-118632-ff73` on BETA 1067, `20261231-024708-70028-bba3` on 1064): set in a file never opened and in the
+active one, stopped at, cleared, moved by an edit and saved, each at the line whose text the editor shows there, so that the header lines are counted as any other. A comment and a blank line are refused; **a header line (`VERSION`, `END`,
+`Attribute`) is taken**, as a `Dim` is; no program was run with one there. The library's port of `ide:assert` agrees with its CDP run in every case (its session's run).
 
 ### Step 6, done (2026-12-31)
 

@@ -196,7 +196,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 - **Contract 79 is the debugger's first piece, installed as 79.0** (its sources `ef96778`; plan/PLAN-debugger.md, its four decisions taken by the owner as recommended on 2026-12-31;
   CONTRACT.md 2.8, "The debugger"; NOTES.md, "Contract 79"; `DebugHook.twin`, `PageDebugger.twin`): `debugger.get`, `debugger.changed`, `debugger.stopped`, the error panel and its press, the breakpoints, and `wait.idle` for `debugger` and
   `editor`; tbIDEAutomation 0.47.0, protocol 1.6. Every job passed on BETA 1067 but for 1067's own error in `landing` (30 of 31): the plan's "Step 6, done"; conformance 150 tests, 76 passed, 74 skipped, none
-  failed. Not checked: a breakpoint in a `.bas` or `.cls` file, the library's port of `ide:assert`.
+  failed. A breakpoint in a `.bas` or `.cls` file and the library's `ide:assert` were checked after it ("Next", 3).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -316,11 +316,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **Next: elements, then input, as contracts 80 and 81** ([plan/PLAN-elements.md](plan/PLAN-elements.md); the owner took its five decisions as recommended, 2026-12-31). The facts are measured (`jobs/element-facts.job.json`), nothing is
-   built, and its step 2, the questions to the library's session, comes first. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+   built. Its step 2, the questions, went to the library's session on 2026-12-31: contract 80 waits for the owner's decision there on a tree that is read later, and no shape of it is to be built on before. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
-   **Not checked in 79.0, and small:** the library's `ide:assert` over it, and a breakpoint in a `.bas` or `.cls` file.
+   What 79.0 left unchecked is done (2026-12-31): a breakpoint in a `.bas` and a `.cls` file (`automation`'s `breakpointsbas`, plan/PLAN-debugger.md), and `ide:assert`, which the library's session ran on 79.0 and BETA 1067, every case as its CDP run.
 
    "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 and 79 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
    install and the release, each at the owner's word. Elements, input and the editor are to be written against tbIDEAutomation 0.44.0 or later, which the pin is past from 79.0 on (next paragraph).
@@ -337,7 +337,6 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - **0.49.0 is the newest** (`5a247a8`, protocol 1.8), not taken: once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 - from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
-- the library's `topics/port.md`, "What the four debugger tests wait for": 79.0 serves what the first, `ide:assert`, needs, and it has not been tried;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
 **Waiting on others:** nothing.
