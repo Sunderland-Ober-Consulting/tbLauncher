@@ -1,0 +1,22 @@
+{
+  "project": "tbLauncher",
+  "job": "console-control",
+  "version": "0.28",
+  "params": { "beta": "1067" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/console-control",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "/",
+      "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2], "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "installed", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"], "env": { "LR_AUT_OUT": "{jobdir}\\installed" },
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "out/launcher/tblaunch.exe", "console"] },
+    { "name": "built", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"], "env": { "LR_AUT_OUT": "{jobdir}\\built" },
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "console"] }
+  ]
+}
