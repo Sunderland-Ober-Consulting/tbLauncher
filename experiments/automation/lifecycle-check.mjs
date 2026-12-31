@@ -2100,8 +2100,10 @@ async function projectModel() {
     await after(at, "project.dirtyChanged");
     const clean = await get();
     check("projectmodel: saved: the event names the project, nothing unsaved", JSON.stringify(saved.params.files) === JSON.stringify([file]) && !clean.dirty && clean.unsavedTransactions === 0, { saved: saved.params, clean });
-    // a restart and a crash with an edit unsaved are no open, close or change
+    // a restart and a crash with an edit unsaved are no open, close or change; the edit's own event is waited for, since it can come after its answer
+    at = c.lines.length;
     await page.evaluate(EDIT);
+    await after(at, "project.dirtyChanged");
     at = c.lines.length;
     await c.request("compiler.restart", {}, 60000);
     await x.settled();
