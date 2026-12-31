@@ -7,7 +7,8 @@
 // rectangles), churn (what changes in the page, and whether an element stays the same object), input (mouse and keys
 // through the DevTools protocol on a private desktop: focus, shortcuts, drags, a minimized window), focus (who has the
 // keyboard focus after an open), drag (whether a tab, a file and a panel dropped land, the drag intercepted) and
-// dragplain (the same with the mouse alone). One IDE each (experiments/webview-ide/run-tbide.mjs: a private desktop, nothing saved);
+// dragplain (the same with the mouse alone), menus (the bar, the menus and submenus, what opens and closes them, the names they have
+// for commands) and find (Quick Find's widget). One IDE each (experiments/webview-ide/run-tbide.mjs: a private desktop, nothing saved);
 // facts.js takes the steps over projects/debugger-facts with a long file and 90 small ones added. Exit 0 when every step
 // was taken, whatever the facts are.
 import { spawn, spawnSync } from "node:child_process";
@@ -23,8 +24,8 @@ function die(text) {
   process.exit(1);
 }
 const [run, exeArg] = process.argv.slice(2);
-const m = /^(tree|churn|input|focus|drag|dragplain)-(32|64)$/.exec(run || "");
-if (!m || !exeArg) die("usage: facts.mjs <tree|churn|input|focus|drag|dragplain>-<32|64> <tblaunch.exe>");
+const m = /^(tree|churn|input|focus|drag|dragplain|menus|find)-(32|64)$/.exec(run || "");
+if (!m || !exeArg) die("usage: facts.mjs <tree|churn|input|focus|drag|dragplain|menus|find>-<32|64> <tblaunch.exe>");
 const exe = path.resolve(exeArg);
 if (!process.env.LR_WV_OUT) die("LR_WV_OUT is not set");
 const work = path.join(path.resolve(process.env.LR_WV_OUT), `${run}-work`);

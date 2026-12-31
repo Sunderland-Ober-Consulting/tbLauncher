@@ -365,6 +365,75 @@ async function drops(taken) {
 cases.drag = () => drops(true);
 cases.dragplain = () => drops(false);
 
+// Contract 83: the menus. What the bar and an open menu are in the page and in its own descriptors, when a submenu opens and what closes
+// it, what Escape and the pointer do, how many commands the menus name, and Quick Find's widget.
+const MENUHOOK = `(() => {
+  const say = (t) => { if (window.__log.length < 250) window.__log.push((Date.now() - window.__log0) + ' ' + t); };
+  for (const n of ['showContextMenu', 'showContextSubMenu', 'hideContextMenu', 'closeSubMenusFrom']) { const f = window[n]; if (typeof f !== 'function') { say(n + ' is no global'); continue; } window[n] = function () { const before = subMenuStack.length; const r = f.apply(this, arguments); if (n !== 'closeSubMenusFrom' || subMenuStack.length !== before) say(n + ' menu ' + context.activeMenu.value + ' subs ' + subMenuStack.length); return r; }; }
+  const flat = (d) => (d || []).filter(Boolean).flat();
+  const rect = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
+  // an open menu, from its descriptor beside what is drawn of it
+  window.__menu = (level) => {
+    const el = level ? subMenuStack[level - 1] && subMenuStack[level - 1].element : contextMenu;
+    const d = flat(level ? subMenuStack[level - 1] && subMenuStack[level - 1].descriptor : currentMenuDescriptor);
+    if (!el) return null;
+    return { shown: getComputedStyle(el).visibility, at: rect(el), scrolls: el.scrollHeight > el.clientHeight, window: [innerWidth, innerHeight], drawn: el.children.length, given: d.length, items: d.map((t) => { const e = t.domObject; const icon = e && e.querySelector('.contextMenuItemIcon'); const det = e && e.querySelector('.contextMenuItemDetail'); return { name: t.name, text: e && e.firstChild ? [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('') : null, whole: e ? e.innerText : null, tag: e && e.tagName, action: typeof t.action === 'string' ? t.action : typeof t.action, sub: !!t.hoverAction, detail: det ? det.innerText : null, icon: t.iconClass || t.codicon || null, iconClass: icon ? icon.className : null, off: !!e && e.classList.contains('contextMenuItemDisabled'), gone: !!e && e.classList.contains('contextMenuItemSuperHidden'), combo: !!t.comboOptions, at: e && e.isConnected ? rect(e) : null }; }) };
+  };
+  window.__open = () => ({ menu: !!context.activeMenu.value, subs: subMenuStack.length, top: currentSelectedTopMenu ? currentSelectedTopMenu.id : null });
+  return 'hooked';
+})()`;
+const openNow = () => tb.evaluate('window.__open()');
+const BAR = `[...document.querySelectorAll('#rootMenu1Inner > *')].map((e) => ({ what: window.__name(e), text: e.innerText.trim(), shown: window.__shown(e), at: [Math.round(e.getBoundingClientRect().x), Math.round(e.getBoundingClientRect().width)] }))`;
+const itemAt = (level, name) => tb.evaluate(`(() => { const i = window.__menu(${level}).items.find((x) => (x.text || '').trim() === ${J(name)} || (x.whole || '').startsWith(${J(name)})); return i && i.at ? { x: i.at[0] + i.at[2] / 2, y: i.at[1] + i.at[3] / 2 } : null; })()`);
+const barAt = (id) => need(id, `document.getElementById(${J(id)})`);
+const escape = () => key('Escape', 'Escape', 27);
+// closes what is open, and how many Escapes it took
+async function closeAll() { let n = 0; while ((await openNow()).menu && n < 6) { await escape(); n++; await tb.sleep(120); } return n; }
+// what is open every 50 ms until it is as wanted: the ms it took, or null
+async function takes(expression, ms = 3000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await tb.evaluate(expression)) return Date.now() - t0; await tb.sleep(20); } return null; }
+
+cases.menus = async () => {
+  await tb.evaluate(MENUHOOK);
+  await fact('the bar', () => tb.evaluate(BAR).then((bar) => ({ bar })));
+  await tb.ide.openFile(LONG, { line: 20, column: 5 });
+  const ids = (await tb.evaluate(BAR)).filter((b) => b.shown && /^div#rootMenu[A-Z]/.test(b.what) && !/Outer|Admin|DevTools/.test(b.what)).map((b) => b.what.replace(/^div#/, '').replace(/\..*/, ''));
+  for (const id of ids) await fact(`${id} pressed`, async () => { const b = await barAt(id); await mouse('mouseMoved', b.x, b.y); await mouse('mousePressed', b.x, b.y, { button: 'left', buttons: 1, clickCount: 1 }); const pressed = await openNow(); await mouse('mouseReleased', b.x, b.y, { button: 'left', buttons: 0, clickCount: 1 }); const released = await openNow(); const m = await tb.evaluate('window.__menu(0)'); return { pressed, released, menu: { ...m, items: m && m.items.map((i) => [i.text, i.action, i.sub ? 'sub' : '', i.detail, i.icon, i.off ? 'off' : '', i.gone ? 'gone' : '', i.tag].join('|')) }, escapes: await closeAll() }; });
+  await fact('one item whole, of each kind', async () => { const b = await barAt('rootMenuWindows'); await click(b.x, b.y); const items = (await tb.evaluate('window.__menu(0)')).items; await closeAll(); return { items }; });
+  await fact('a submenu: the hover, when it opens, and what is in it', async () => { const b = await barAt('rootMenuWindows'); await click(b.x, b.y); const i = await itemAt(0, 'Panel Features'); if (!i) return { none: true }; await mouse('mouseMoved', i.x, i.y); const ms = await takes('subMenuStack.length === 1'); const m = await tb.evaluate('window.__menu(1)'); return { opensAfterMs: ms, menu: m }; });
+  await fact('the pointer jumps into it, and it stays', async () => { const m = await tb.evaluate('window.__menu(1)'); if (!m) return { none: true }; const first = m.items.find((i) => i.at && !i.gone); await mouse('mouseMoved', first.at[0] + 20, first.at[1] + first.at[3] / 2); await tb.sleep(700); return { after700: await openNow() }; });
+  await fact('the pointer leaves for the editor: only the submenu closes', async () => { await mouse('mouseMoved', 700, 700); const ms = await takes('subMenuStack.length === 0'); return { closesAfterMs: ms, open: await openNow() }; });
+  await fact('Escape with a submenu open', async () => { const i = await itemAt(0, 'Panel Features'); if (i) { await mouse('mouseMoved', i.x, i.y); await takes('subMenuStack.length === 1'); } const before = await openNow(); await escape(); await tb.sleep(150); return { before, afterOne: await openNow(), more: await closeAll() }; });
+  await fact('a menu open, the pointer over the next bar item', async () => { const f = await barAt('rootMenuFile'); await click(f.x, f.y); const e = await barAt('rootMenuEdit'); await mouse('mouseMoved', e.x, e.y); await tb.sleep(150); return { open: await openNow() }; });
+  await fact('and a press on the item whose menu is open', async () => { const e = await barAt('rootMenuEdit'); await click(e.x, e.y); return { open: await openNow(), escapes: await closeAll() }; });
+  await fact('a press outside an open menu', async () => { const f = await barAt('rootMenuFile'); await click(f.x, f.y); const at = await lineAt(30, 8); const hit = await tb.evaluate(`window.__name(window.__at(${at.x}, ${at.y}))`); await click(at.x, at.y); await tb.sleep(150); return { hit, open: await openNow(), cursor: await cursor() }; });
+  await fact('an item pressed: Quick Find from Edit', async () => { const b = await barAt('rootMenuEdit'); await click(b.x, b.y); const i = await itemAt(0, 'Quick Find...'); if (!i) return { none: true }; await click(i.x, i.y); await tb.sleep(300); const r = { open: await openNow(), ...(await focus()) }; await escape(); return r; });
+  await fact('an item that is off, pressed', async () => { const b = await barAt('rootMenuFormat'); await click(b.x, b.y); const off = (await tb.evaluate('window.__menu(0)')).items.find((i) => i.off && i.at && !i.gone); if (!off) { await closeAll(); return { none: true }; } await click(off.at[0] + 20, off.at[1] + off.at[3] / 2); await tb.sleep(700); return { item: off.name, open: await openNow(), escapes: await closeAll() }; });
+  await fact('the editor\'s context menu', async () => { const e = await lineAt(30, 8); await click(e.x, e.y, { button: 'right' }); const ms = await takes('window.__open().menu'); const m = await tb.evaluate('window.__menu(0)'); return { ms, open: await openNow(), menu: { ...m, items: m.items.map((i) => [i.text, i.action, i.sub ? 'sub' : '', i.detail, i.off ? 'off' : '', i.gone ? 'gone' : ''].join('|')) }, focus: await focus(), escapes: await closeAll() }; });
+  await fact('the project tree\'s context menu', async () => { const e = await need('row', ROW); await click(e.x, e.y, { button: 'right' }); const ms = await takes('window.__open().menu'); const m = await tb.evaluate('window.__menu(0)'); return { ms, items: m && m.items.map((i) => [i.text, i.action, i.sub ? 'sub' : ''].join('|')), escapes: await closeAll() }; });
+  await fact('the list of tabs: a filter typed draws it anew', async () => { const e = await need('list button', 'codePanelTabDropDown'); await click(e.x, e.y); await takes('window.__open().menu'); const a = await tb.evaluate('window.__menu(0)'); await letter('l'); await tb.sleep(300); const b = await tb.evaluate('window.__menu(0)'); return { before: a && a.items.map((i) => i.text || i.whole), after: b && b.items.map((i) => i.text || i.whole), escapes: await closeAll() }; });
+  await fact('a menu open while the compiler restarts', async () => { const f = await barAt('rootMenuFile'); await click(f.x, f.y); const before = await tb.evaluate('compilerPassKey'); await tb.evaluate(`executeIdeCommand('tbCompiler_Restart'); 0`); const gone = await takes(`compilerPassKey !== ${J(before)} && !!context.projectLoaded.value`, 15000); await tb.sleep(500); return { newCompilerMs: gone, open: await openNow(), escapes: await closeAll() }; });
+  await fact('a small window: a menu taller than it', async () => { await tb.sleep(500); const before = await tb.evaluate('[innerWidth, innerHeight]'); await tb.cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 320, deviceScaleFactor: 1, mobile: false }); await tb.sleep(500); const b = await barAt('rootMenuView'); await click(b.x, b.y); const m = await tb.evaluate('window.__menu(0)'); const lastShown = m && m.items.filter((i) => i.at && !i.gone).at(-1); const r = { before, at: m && m.at, scrolls: m && m.scrolls, window: m && m.window, last: lastShown && { name: lastShown.name, at: lastShown.at }, escapes: await closeAll() }; await tb.cdp('Emulation.clearDeviceMetricsOverride'); return r; });
+  // the names the menus have for commands, read from the page's own source: nothing is opened
+  await fact('the commands the menus name', () => tb.evaluate(`(async () => {
+    const t0 = performance.now();
+    const src = [...document.scripts].map((s) => s.src).find((s) => /main\\.js/.test(s)); const text = await (await fetch(src)).text(); const t1 = performance.now();
+    const names = new Map(); for (const m of text.matchAll(/name:"((?:[^"\\\\]|\\\\.)*)"[^{}]*?action:"(tb\\w+)"/g)) { if (!names.has(m[2])) names.set(m[2], new Set()); names.get(m[2]).add(evaluateLocalizedString(m[1])); }
+    const t2 = performance.now(); const known = [...names.keys()].filter((k) => ideCommands[k]);
+    return { scripts: [...document.scripts].length, src: src && src.replace(/^.*\\//, ''), bytes: text.length, fetchMs: Math.round(t1 - t0), readMs: Math.round(t2 - t1), commands: names.size, known: known.length, all: Object.keys(ideCommands).length, several: [...names].filter((x) => x[1].size > 1).map((x) => x[0] + ': ' + [...x[1]].join(' / ')), few: [...names].slice(0, 12).map((x) => x[0] + ': ' + [...x[1]][0]), fields: Object.keys(ideCommands.tbBuild_Start) };
+  })()`, { awaitPromise: true }));
+};
+
+cases.find = async () => {
+  await tb.ide.openFile(LONG, { line: 20, column: 5 });
+  const widget = `(() => { const w = [...document.querySelectorAll('.find-widget')].filter((e) => window.__rect(e).w); const one = (e) => ({ what: window.__name(e), role: e.getAttribute('role'), label: e.getAttribute('aria-label'), title: e.title, text: window.__own(e).slice(0, 40), value: e.value, off: e.getAttribute('aria-disabled') || e.classList.contains('disabled'), checked: e.getAttribute('aria-checked'), at: window.__rect(e), shown: window.__shown(e), command: e.boundCommand || null });
+    return { widgets: document.querySelectorAll('.find-widget').length, active: window.__active(), found: w.map((e) => ({ it: one(e), hidden: e.getAttribute('aria-hidden'), cls: e.className, inEditor: !!e.closest('.monaco-editor'), inside: [...e.querySelectorAll('textarea, input, [role=button], [role=checkbox], .button, .matchesCount')].map(one) })) }; })()`;
+  const show = async (command) => { await tb.evaluate(`editor.focus(); executeIdeCommand(${J(command)}); 0`); await tb.sleep(700); return tb.evaluate(widget); };
+  await fact('Quick Find', () => show('tbFindWidget_ShowFind'));
+  await fact('text typed into it', async () => { for (const ch of 'dim') await letter(ch); await tb.sleep(500); return tb.evaluate(widget); });
+  await fact('Quick Replace', () => show('tbFindWidget_ShowReplace'));
+  await fact('Escape', async () => { await escape(); await tb.sleep(500); return { ...(await tb.evaluate(widget)), ...(await focus()) }; });
+};
+
 let failed = null;
 try {
   await until('loaded project', `!!context.projectLoaded.value && !lockUICount && typeof debugSocket !== 'undefined' && !!debugSocket && debugSocket.isConnected`, 40000);
