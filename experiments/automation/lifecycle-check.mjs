@@ -3307,7 +3307,7 @@ async function elementsCase() {
     const find = async (selector) => (await ask("find", { selector })).nodes?.[0] ?? null;
     const caps = x.hello.params?.capabilities ?? [];
     const names = ["find", "describe", "tree", "items", "bounds", "hitTest", "wait", "destroyed"].map((n) => "element." + n);
-    say("hello lists the element names, and not those that press", names.every((n) => caps.includes(n)) && !["element.click", "element.hover", "element.scrollIntoView", "input.pointer"].some((n) => caps.includes(n)), caps.filter((n) => /^(element|input)\./.test(n)));
+    say("hello lists the element names", names.every((n) => caps.includes(n)), caps.filter((n) => /^(element|input)\./.test(n)));
     await c.request("subscribe", { events: ["element.destroyed"] });
     const gone = (from) => c.lines.slice(from).filter((m) => m.event === "element.destroyed").map((m) => m.params.handle);
 
@@ -3403,6 +3403,194 @@ async function elementsCase() {
   });
   const log = readFileSync(path.join(OUT, "elements-" + path.basename(exe, ".exe"), "ide.log"), "utf8");
   for (const l of log.split(/\r?\n/)) if (l.includes("automation: a reading of")) console.log("  " + l.trim());
+}
+
+// Contract 81 (plan/PLAN-elements.md): the pointer and the keyboard over the protocol, and the element actions that use them.
+function packInput(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/debugger-facts/src"), tree, { recursive: true });
+  const sources = path.join(tree, "Sources");
+  // enough files for the project tree to scroll, a file to drop on a folder, and one long enough for the editor to scroll
+  for (let i = 1; i <= 70; i++) writeFileSync(path.join(sources, `Extra${String(i).padStart(2, "0")}.twin`), `Module Extra${i}\r\nEnd Module\r\n`);
+  mkdirSync(path.join(sources, "Inner"));
+  writeFileSync(path.join(sources, "Inner", "Within.twin"), "Module Within\r\nEnd Module\r\n");
+  writeFileSync(path.join(sources, "Along.twin"), "Module Along\r\nEnd Module\r\n");
+  writeFileSync(path.join(sources, "Long.twin"), "Module LongModule\r\n" + "    ' a word to pick\r\n".repeat(300) + "End Module\r\n");
+  const file = path.join(dir, "DebuggerFacts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+async function inputCase() {
+  await onDebuggerFacts("input", async (x) => {
+    const { c, page, openAt } = x;
+    const say = (n, ok, d) => check("input: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request(method, params, 30000); return r.result ?? { error: r.error?.code, message: r.error?.message, data: r.error?.data }; };
+    const find = async (selector) => (await ask("element.find", { selector })).nodes?.[0] ?? null;
+    const mid = (n) => ({ x: n.bounds.x + n.bounds.w / 2, y: n.bounds.y + n.bounds.h / 2 });
+    const caps = x.hello.params?.capabilities ?? [];
+    const names = ["input.pointer", "input.drag", "input.key", "input.text", "input.lastPress", "element.click", "element.hover", "element.scrollIntoView"];
+    say("hello lists the input names", names.every((n) => caps.includes(n)), caps.filter((n) => /^(element|input)\./.test(n)));
+    say("no press yet: input.lastPress is all null", Object.values(await ask("input.lastPress")).every((v) => v === null));
+    const LONG = "/DebuggerFacts/Sources/Long.twin";
+    await openAt(LONG, 20);
+    const lineAt = (line, column) => page.evaluate(`(() => { const v = editor.getScrolledVisiblePosition({ lineNumber: ${line}, column: ${column} }); const r = editor.getDomNode().getBoundingClientRect(); return { x: r.x + v.left + 2, y: r.y + v.top + v.height / 2 }; })()`);
+    const cursor = () => page.evaluate("(() => { const p = editor.getPosition(); return [p.lineNumber, p.column, editor.getModel().getLineContent(p.lineNumber)]; })()");
+    const picked = () => page.evaluate("editor.getModel().getValueInRange(editor.getSelection())");
+
+    // the pointer in the editor
+    let r = await ask("input.pointer", { action: "click", ...(await lineAt(22, 5)) });
+    let last = await ask("input.lastPress");
+    say("a click in the editor puts the caret there, and lands on the editor", !r.error && (await cursor())[0] === 22 && last.landedOn?.role === "editor" && last.when > 0, { r, last, at: await cursor() });
+    r = await ask("input.pointer", { action: "doubleClick", ...(await lineAt(24, 10)) });
+    say("a double click selects the word", (await picked()) === "word", { r, picked: await picked() });
+
+    // the keyboard
+    await ask("input.pointer", { action: "click", ...(await lineAt(26, 3)) });
+    await ask("input.key", { action: "press", key: "End", code: "End" });
+    r = await ask("input.text", { text: "Ab 1_,;?\n' zY" });
+    await sleep(300);
+    const typed = await page.evaluate("[26, 27].map((n) => editor.getModel().getLineContent(n).trim())");
+    say("a text with capitals, signs and a line end", !r.error && typed[0] === "' a word to pickAb 1_,;?" && typed[1] === "' zY", { r, typed });
+    await ask("input.key", { action: "press", key: "Home", code: "Home", modifiers: { shift: true } });
+    say("Shift+Home selects", (await picked()) === "' zY", await picked());
+    await ask("input.key", { action: "press", key: "Delete", code: "Delete" });
+    say("and Delete deletes", (await page.evaluate("editor.getModel().getLineContent(27).trim()")) === "");
+    say("a character that no key types is invalidParams", (await ask("input.text", { text: "ż" })).error === "invalidParams");
+    await openAt(MAIN, 11);
+    const at = (await x.get()).version;
+    await ask("input.key", { action: "press", key: "F9", code: "F9" });
+    let g = null;
+    for (let i = 0; i < 50 && !g; i++) { const b = (await ask("debugger.breakpoints")).breakpoints ?? []; if (b.length) g = b; else await sleep(100); }
+    say("F9 is the IDE's: a breakpoint", g?.length === 1 && g[0].line === 11, { g, at });
+
+    // element.click: a tab, a file's row two presses, one out of view
+    const tab = await find({ role: "tab", name: "Long.twin" });
+    r = await ask("element.click", { handle: tab.handle });
+    last = await ask("input.lastPress");
+    say("element.click on a tab shows its file, and says what the press landed on", r.node?.handle === tab.handle && !!r.landedOn && last.landedOn?.handle === r.landedOn.handle && (await page.evaluate("openEditors.selectedEditorNode.fileNode.getFullPath()")) === LONG, r);
+    // under the project tree's bottom edge
+    const far = "Extra70.twin";
+    const before = await find({ role: "treeItem", text: far });
+    const was = await ask("element.bounds", { handle: before.handle });
+    r = await ask("element.scrollIntoView", { handle: before.handle });
+    const now = await ask("element.bounds", { handle: before.handle });
+    say("element.scrollIntoView brings a row of the project tree into view", was.clipped && !now.clipped && JSON.stringify(r.bounds) === JSON.stringify(now.bounds), { was, r, now });
+    const where = now.bounds;
+    r = await ask("element.scrollIntoView", { handle: before.handle });
+    say("and moves nothing when it is in view", JSON.stringify(r.bounds) === JSON.stringify(where), r);
+    const top = await find({ role: "treeItem", text: "Along.twin" });
+    r = await ask("element.click", { handle: top.handle, clickCount: 2 });
+    await sleep(800);
+    say("a double click on a row out of view: scrolled to, and its file opened", r.node?.id === top.id && (await page.evaluate("openEditors.selectedEditorNode.fileNode.getFullPath()")).endsWith("/Along.twin"), r);
+    await x.settled();
+    // the caret of a line scrolled away
+    await openAt(LONG, 250);
+    await page.evaluate("editor.setScrollTop(0); editor.render(true); 0");
+    const caret = await find({ role: "caret" });
+    r = await ask("element.scrollIntoView", { handle: caret.handle });
+    await sleep(300);
+    const ed = await find({ role: "editor" });
+    const cb = (await ask("element.bounds", { handle: caret.handle })).bounds;
+    say("the editor's caret is scrolled back into view", !r.error && cb.y >= ed.bounds.y && cb.y + cb.h <= ed.bounds.y + ed.bounds.h, { r, cb, ed: ed.bounds });
+    const scrollTop = () => page.evaluate("editor.getScrollTop()");
+    const t0 = await scrollTop();
+    r = await ask("input.pointer", { action: "wheel", ...mid(ed), deltaY: -300 });
+    await sleep(500);
+    say("the wheel scrolls the editor up", !r.error && (await scrollTop()) < t0, { t0, now: await scrollTop() });
+
+    // element.hover, and what keeps a press from its target
+    const build = await find({ command: "tbBuild_Start" });
+    r = await ask("element.hover", { handle: build.handle });
+    say("element.hover: the pointer over the Build icon, no press", r.at?.x === mid(build).x && (await page.evaluate("document.getElementById('buildIcon').matches(':hover')")), r);
+    await page.evaluate("(() => { const e = document.createElement('div'); e.id = 'aCover'; Object.assign(e.style, { position: 'fixed', left: 0, top: 0, width: '100vw', height: '100vh', zIndex: 1e6 }); document.body.append(e); })()");
+    r = await ask("element.click", { handle: build.handle, waitMs: 400 });
+    say("a target under another element is covered, by that one", r.error === "covered" && r.data?.by?.id === "aCover", r);
+    // the cover comes as the pointer moves over the target, after the aim
+    await page.evaluate("(() => { const e = document.getElementById('aCover'); e.style.display = 'none'; window.addEventListener('mousemove', () => { e.style.display = ''; }, { capture: true, once: true }); })()");
+    r = await ask("element.click", { handle: build.handle, waitMs: 400 });
+    say("one that something covers between the aim and the press is landedElsewhere", r.error === "landedElsewhere" && r.data?.on?.id === "aCover", r);
+    await page.evaluate("document.getElementById('aCover').remove()");
+    await sleep(200);
+    say("nothing matches: noSuchElement", (await ask("element.click", { selector: { id: "no.such" }, waitMs: 200 })).error === "noSuchElement");
+    say("a handle that is gone: stale", (await ask("element.click", { handle: 99999999, waitMs: 200 })).error === "stale");
+
+    // a right press, and a key that closes what it opened
+    await ask("input.pointer", { action: "click", ...(await lineAt((await cursor())[0], 3)), button: "right" });
+    let menu = (await ask("element.wait", { selector: { id: "contextMenu" }, state: "visible", timeout: 5000 })).node;
+    say("a right press opens the editor's menu", menu?.role === "menu", menu);
+    await ask("input.key", { action: "press", key: "Escape", code: "Escape" });
+    say("and Escape closes it", (await ask("element.wait", { selector: { id: "contextMenu" }, state: "gone", timeout: 5000 })).node === null || !(await find({ id: "contextMenu" }))?.visible);
+    // a menu's item that opens a native picker: the press ends once the client has answered it
+    r = await ask("element.click", { selector: { id: "rootMenuFile" } });
+    menu = (await ask("element.wait", { selector: { id: "contextMenu" }, state: "visible", timeout: 5000 })).node;
+    const rows = ((await ask("element.find", { selector: { role: "menuItem", within: menu?.handle }, all: true })).nodes ?? []).map((n) => n.name || n.text);
+    say("element.click opens the File menu", !r.error && rows.length > 3, { r, rows });
+    const opens = ask("element.click", { selector: { role: "menuItem", within: menu?.handle, textStartsWith: "Open Project" } });
+    const native = (await ask("dialog.wait", { kind: "native", timeout: 10000 })).dialog;
+    say("a click on Open Project brings its picker", !!native, { native, rows });
+    if (native) await ask("dialog.answer", { handle: native.handle });
+    r = await opens;
+    say("and the click is answered once the picker is", !r.error && !!r.node, r);
+    await sleep(500);
+
+    // drags: a splitter, a tab, a file, a panel
+    const width = async () => (await find({ role: "editor" })).bounds.w;
+    const wide = await width();
+    const edge = (await find({ role: "editor" })).bounds.x;
+    const splits = (await ask("element.find", { selector: { role: "splitter" }, all: true })).nodes.filter((n) => n.visible && n.bounds.w < 20 && n.bounds.h > 100 && n.bounds.x <= edge);
+    const split = splits.sort((a, b) => b.bounds.x - a.bounds.x)[0];
+    r = await ask("input.drag", { from: mid(split), to: { x: mid(split).x + 60, y: mid(split).y } });
+    await sleep(400);
+    say("input.drag moves the splitter beside the editor", !r.error && Math.abs(wide - (await width()) - 60) < 12, { r, wide, now: await width(), split: split?.bounds });
+    const tabs = async () => ((await ask("element.find", { selector: { role: "tab" }, all: true })).nodes ?? []).filter((n) => n.visible).sort((a, b) => a.bounds.x - b.bounds.x);
+    let strip = await tabs();
+    const order = strip.map((n) => n.name);
+    const spot = (n, f) => ({ x: n.bounds.x + n.bounds.w * f, y: n.bounds.y + n.bounds.h / 2 });
+    r = await ask("input.drag", { from: spot(strip[0], 0.3), to: spot(strip.at(-1), 0.7) });
+    await sleep(400);
+    say("a tab dropped behind the last", !r.error && (await tabs()).map((n) => n.name).join() === [...order.slice(1), order[0]].join(), { r, order, now: (await tabs()).map((n) => n.name) });
+    strip = await tabs();
+    r = await ask("input.drag", { from: spot(strip[0], 0.3), to: spot(strip.at(-1), 0.7), steps: 1 });
+    await sleep(400);
+    say("and with a single move", !r.error && (await tabs()).at(-1).handle === strip[0].handle, { r, was: strip.map((n) => n.name), now: (await tabs()).map((n) => n.name) });
+
+    const innerRow = await find({ role: "treeItem", text: "Inner" });
+    await ask("element.scrollIntoView", { handle: innerRow.handle });
+    const inner = await find({ role: "treeItem", text: "Inner" });
+    const along = await find({ role: "treeItem", text: "Along.twin" });
+    const pointer = (action, p, more = {}) => ask("input.pointer", { action, ...p, ...more });
+    await pointer("move", spot(along, 0.3));
+    await pointer("down", spot(along, 0.3));
+    await pointer("move", { x: spot(along, 0.3).x, y: spot(along, 0.3).y - 6 });
+    await pointer("move", spot(inner, 0.3));
+    let marked = (await ask("element.tree")).nodes.filter((n) => n.states.includes("dropTarget")).map((n) => [n.role, n.text || n.name]);
+    say("a file held over a folder: the folder's row is the dropTarget", JSON.stringify(marked) === JSON.stringify([["treeItem", "Inner"]]), marked);
+    await pointer("up", spot(inner, 0.3));
+    const held = () => page.evaluate("Object.keys(fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources/Inner').entries)");
+    for (let i = 0; i < 30 && (await held()).length < 2; i++) await sleep(100);
+    say("and dropped there it is in the folder", (await held()).some((n) => /^along\.twin$/i.test(n)), await held());
+    marked = (await ask("element.tree")).nodes.filter((n) => n.states.includes("dropTarget"));
+    say("nothing is marked after the drop", marked.length === 0, marked);
+
+    const grip = await page.evaluate("(() => { const r = debugConsolePanel.sectionHeader.gripIcon.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+    const panelAt = () => page.evaluate("(() => { const r = debugConsolePanel.sectionRoot.getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y)]; })()");
+    const edNow = await find({ role: "editor" });
+    const stood = await panelAt();
+    await pointer("move", grip);
+    await pointer("down", grip);
+    await pointer("move", { x: grip.x + 5, y: grip.y - 5 });
+    await pointer("move", { x: edNow.bounds.x + edNow.bounds.w * 0.95, y: edNow.bounds.y + edNow.bounds.h / 2 });
+    marked = (await ask("element.tree")).nodes.filter((n) => n.states.includes("dropTarget")).map((n) => [n.role, n.id]);
+    say("a panel held over the editor's: that is the dropTarget", marked.length === 1, marked);
+    await pointer("up", { x: edNow.bounds.x + edNow.bounds.w * 0.95, y: edNow.bounds.y + edNow.bounds.h / 2 });
+    await sleep(500);
+    say("and dropped there it stands beside it", (await panelAt())[1] < stood[1] - 100, { stood, now: await panelAt() });
+    // the pointer is a plain one again
+    strip = await tabs();
+    r = await ask("element.click", { handle: strip[0].handle });
+    say("a click after the drags", !r.error && (await find({ role: "tab", name: strip[0].name })).states.includes("selected"), r);
+  }, packInput);
 }
 
 // Contract 80: what add-ins put in the page, several of the install's loaded: their toolbar buttons and tool windows.
@@ -3542,7 +3730,7 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { elements: elementsCase, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { elements: elementsCase, input: inputCase, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

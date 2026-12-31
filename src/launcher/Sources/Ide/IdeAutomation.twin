@@ -637,6 +637,7 @@ Class IdeWebViewBackend
     Implements IaDialogModel
     Implements IaCommandTable
     Implements IaElementSource
+    Implements IaInputSink
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -1755,6 +1756,10 @@ Class IdeWebViewBackend
     ' The answer to a DevTools call of the page's (AutCdpResult). For the open run's text: Enter, now that the input
     ' has it.
     Public Sub CdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If pageInput.Owns(Tag) Then
+            pageInput.Answered Tag, ErrorCode, JsonText
+            Exit Sub
+        End If
         If Left$(Tag, Len(ELEMENTS_TAG)) = ELEMENTS_TAG Then
             ElementsRead Mid$(Tag, Len(ELEMENTS_TAG) + 1), ErrorCode, JsonText
             Exit Sub
@@ -1913,6 +1918,22 @@ Class IdeWebViewBackend
             o.SetMember "handle", gone.ItemAt(i)
             Server.Emit "element.destroyed", o
         Next
+    End Sub
+
+    ' ---- the input (contract 81; plan/PLAN-elements.md) ---------------------------------------------
+    ' The library makes steps of each request, aims them by a reading of the elements, and hands them over one at a time.
+    Private pageInput As New PageInput
+
+    Private Sub IaInputSink_Pointer(ByVal s As IaInputStep)
+        pageInput.Pointer s
+    End Sub
+
+    Private Sub IaInputSink_Key(ByVal s As IaInputStep)
+        pageInput.Key s
+    End Sub
+
+    Private Sub IaInputSink_ScrollIntoView(ByVal s As IaInputStep)
+        pageInput.ScrollIntoView s
     End Sub
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
@@ -2676,6 +2697,7 @@ Class IdeWebViewBackend
         ' registry.changed has nowhere to go; under onDisconnect "stay" the IDE keeps reading and writing the tree
         Set Registry.Server = Nothing
         RelayFeed.FeedServerGone
+        If Not exitIde Then pageInput.LetGo
         IdeAutomation.BackendEnded code, exitIde
     End Sub
 End Class

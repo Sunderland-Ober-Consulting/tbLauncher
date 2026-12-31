@@ -1,0 +1,236 @@
+' The input steps of the automation channel (contract 81; plan/PLAN-elements.md): the library's pointer, key and scroll steps, given to
+' the page through the DevTools protocol, where the browser takes the operating system's events, before its hit test and focus.
+'
+' The library hands over one step at a time (IdeWebViewBackend's IaInputSink), and a step is done when its call is answered, since the
+' page has then been given the event (plan/PLAN-elements.md, fact 10). A press is done one call later: ElementHook notes the element
+' that the pointerdown lands on, and tblaunchElements.landed() gives its handle. A press that opens a native picker is answered only
+' once the picker is, which the client does meanwhile (dialog.answer runs beside the action that waits for it).
+'
+' A drag of the page's (a tab, a file, a panel) is the browser's from its first move on, and takes the same mouse calls. But a move onto
+' another element gives the page a dragenter alone, and what takes a drop says so at a dragover, which a mouse at rest goes on giving.
+' So a move of a drag is given again until the page has had a dragover at its point (tblaunchElements.dragAt).
+[COMCreatable(False)]
+Class PageInput
+
+    ' The start of the tag of each of this class's calls: then the step's number, and what its answer means.
+    Private Const TAG As String = "aut-input "
+    ' How often a move of a drag is given at the most: the first of a drag needs three.
+    Private Const MOVES_MAX As Long = 6
+
+    Private held As IaInputStep      ' the step the library waits for, or Nothing
+    Private serial As Long
+    Private buttons As Long          ' those held, as the protocol counts them: left 1, right 2, middle 4
+    Private keys As Long             ' the last step's modifiers, as the protocol counts them
+    Private moves As Long            ' how often the step's move has been given
+    Private dragging As Boolean      ' the last move with a button held was one of a drag
+    Private lastX As Double
+    Private lastY As Double
+
+    Public Function Owns(ByVal theTag As String) As Boolean
+        Return Left$(theTag, Len(TAG)) = TAG
+    End Function
+
+    ' ---- the pointer ------------------------------------------------------------------------------
+
+    Public Sub Pointer(ByVal s As IaInputStep)
+        Take s
+        lastX = s.X
+        lastY = s.Y
+        Select Case s.Kind
+            Case "move"
+                moves = 0
+                Move
+            Case "down"
+                buttons = buttons Or ButtonBit(s.Button)
+                Send "Input.dispatchMouseEvent", Mouse("mousePressed", s, s.Button), "pressed"
+            Case "up"
+                buttons = buttons And Not ButtonBit(s.Button)
+                dragging = False
+                Send "Input.dispatchMouseEvent", Mouse("mouseReleased", s, s.Button), "done"
+            Case Else
+                Dim p As IaValue = Mouse("mouseWheel", s, "none")
+                p.SetMember "deltaX", IaJson.NewDouble(s.DeltaX)
+                p.SetMember "deltaY", IaJson.NewDouble(s.DeltaY)
+                Send "Input.dispatchMouseEvent", p, "done"
+        End Select
+    End Sub
+
+    Private Function Mouse(ByVal kind As String, ByVal s As IaInputStep, ByVal button As String) As IaValue
+        Dim p As IaValue = At(kind)
+        p.SetMember "button", IaJson.NewString(button)
+        p.SetMember "buttons", IaJson.NewInt(buttons)
+        If s.ClickCount > 0 Then p.SetMember "clickCount", IaJson.NewInt(s.ClickCount)
+        Return p
+    End Function
+
+    Private Sub Move()
+        moves += 1
+        Send "Input.dispatchMouseEvent", Mouse("mouseMoved", held, HeldName()), IIf(buttons = 0, "done", "moved")
+    End Sub
+
+    Private Function At(ByVal kind As String) As IaValue
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "type", IaJson.NewString(kind)
+        p.SetMember "x", IaJson.NewDouble(lastX)
+        p.SetMember "y", IaJson.NewDouble(lastY)
+        p.SetMember "modifiers", IaJson.NewInt(keys)
+        Return p
+    End Function
+
+    Private Function ButtonBit(ByVal button As String) As Long
+        Select Case button
+            Case "left": Return 1
+            Case "right": Return 2
+            Case "middle": Return 4
+        End Select
+        Return 0
+    End Function
+
+    ' The button a move is given: one that is held, the left before the others.
+    Private Function HeldName() As String
+        If (buttons And 1) <> 0 Then Return "left"
+        If (buttons And 2) <> 0 Then Return "right"
+        If (buttons And 4) <> 0 Then Return "middle"
+        Return "none"
+    End Function
+
+    ' ---- the keyboard, and a scroll ---------------------------------------------------------------
+
+    Public Sub Key(ByVal s As IaInputStep)
+        Take s
+        Dim p As IaValue = IaJson.NewObject()
+        Dim kind As String = "keyUp"
+        If s.Kind = "down" Then
+            kind = "rawKeyDown"
+            If Len(s.Text) > 0 Then
+                kind = "keyDown"
+                p.SetMember "text", IaJson.NewString(s.Text)
+                p.SetMember "unmodifiedText", IaJson.NewString(s.Text)
+            End If
+        End If
+        p.SetMember "type", IaJson.NewString(kind)
+        p.SetMember "key", IaJson.NewString(s.Key)
+        p.SetMember "code", IaJson.NewString(s.Code)
+        p.SetMember "windowsVirtualKeyCode", IaJson.NewInt(s.Vk)
+        p.SetMember "nativeVirtualKeyCode", IaJson.NewInt(s.Vk)
+        p.SetMember "modifiers", IaJson.NewInt(keys)
+        Send "Input.dispatchKeyEvent", p, "done"
+    End Sub
+
+    Public Sub ScrollIntoView(ByVal s As IaInputStep)
+        Take s
+        Ask "scroll(" & CStr(s.Handle) & ")", "scrolled"
+    End Sub
+
+    ' ---- the calls and their answers --------------------------------------------------------------
+
+    Private Sub Take(ByVal s As IaInputStep)
+        Set held = s
+        serial += 1
+        ' the library's ctrl 1, shift 2, alt 4, win 8 are the protocol's alt 1, ctrl 2, meta 4, shift 8
+        keys = 0
+        If (s.Modifiers And iaModCtrl) <> 0 Then keys = keys Or 2
+        If (s.Modifiers And iaModShift) <> 0 Then keys = keys Or 8
+        If (s.Modifiers And iaModAlt) <> 0 Then keys = keys Or 1
+        If (s.Modifiers And iaModWin) <> 0 Then keys = keys Or 4
+    End Sub
+
+    Private Sub Send(ByVal method As String, ByVal params As IaValue, ByVal what As String)
+        HostForm.PageCdp method, IaJson.Serialize(params), TAG & CStr(serial) & " " & what
+    End Sub
+
+    ' A function of ElementHook's.
+    Private Sub Ask(ByVal js As String, ByVal what As String)
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "expression", IaJson.NewString("tblaunchElements." & js)
+        p.SetMember "returnByValue", IaJson.NewBool(True)
+        p.SetMember "awaitPromise", IaJson.NewBool(True)
+        Send "Runtime.evaluate", p, what
+    End Sub
+
+    Public Sub Answered(ByVal theTag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        Dim parts() As String = Split(theTag, " ")
+        Dim what As String = parts(2)
+        If ErrorCode <> 0 Then HostOpts.LogLine "automation: the page did not take input (" & what & "): " & HostOpts.Brief(JsonText)
+        If what = "beside" Or held Is Nothing Or parts(1) <> CStr(serial) Then Exit Sub
+        If ErrorCode <> 0 Then
+            Ends 0, "the IDE's page did not take the input"
+            Exit Sub
+        End If
+        Dim v As IaValue
+        Select Case what
+            Case "moved"
+                Ask "dragAt(" & IaJson.Serialize(IaJson.NewDouble(lastX)) & ", " & IaJson.Serialize(IaJson.NewDouble(lastY)) & ")", "dragged"
+            Case "dragged"
+                ' "none" for no drag, "over" once the page has had its dragover there, "due" until then
+                Set v = ValueOf(JsonText)
+                Dim over As String
+                If Not v Is Nothing Then over = v.StrValue
+                dragging = over = "due" Or over = "over"
+                If over = "due" And moves < MOVES_MAX Then
+                    Move
+                Else
+                    If over = "due" Then HostOpts.LogLine "automation: the page had no dragover after " & CStr(moves) & " moves"
+                    Ends 0, ""
+                End If
+            Case "pressed"
+                Ask "landed()", "landed"
+            Case "landed"
+                Set v = ValueOf(JsonText)
+                Dim landed As Long
+                If Not v Is Nothing Then landed = CLng(v.IntValue)
+                Ends landed, ""
+            Case "scrolled"
+                Set v = ValueOf(JsonText)
+                If v Is Nothing Then Ends 0, "the IDE's page could not scroll" Else Ends 0, v.StrValue
+            Case Else
+                Ends 0, ""
+        End Select
+    End Sub
+
+    ' The value of a Runtime.evaluate's answer; Nothing when the page threw.
+    Private Function ValueOf(ByVal JsonText As String) As IaValue
+        Dim v As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(JsonText, v, problem) Then Return Nothing
+        If Not v.Member("exceptionDetails") Is Nothing Then Return Nothing
+        Set v = v.Member("result")
+        If v Is Nothing Then Return Nothing
+        Return v.Member("value")
+    End Function
+
+    ' The step is done, or failed with why. The library may hand over the next one inside this.
+    Private Sub Ends(ByVal landed As Long, ByVal why As String)
+        Dim s As IaInputStep = held
+        Set held = Nothing
+        If Len(why) = 0 Then s.Done landed Else s.Fail why
+    End Sub
+
+    ' The client has gone and the IDE goes on (onDisconnect "stay"): a button it held is let go, outside the window for a drag, which
+    ' then drops nothing.
+    Public Sub LetGo()
+        Set held = Nothing
+        serial += 1
+        If buttons = 0 Then Exit Sub
+        Dim p As IaValue
+        Dim name As String = HeldName()
+        If dragging Then
+            lastX = -10
+            lastY = -10
+            Set p = At("mouseMoved")
+            p.SetMember "button", IaJson.NewString(name)
+            p.SetMember "buttons", IaJson.NewInt(buttons)
+            Send "Input.dispatchMouseEvent", p, "beside"
+            dragging = False
+        End If
+        Do While name <> "none"
+            buttons = buttons And Not ButtonBit(name)
+            Set p = At("mouseReleased")
+            p.SetMember "button", IaJson.NewString(name)
+            p.SetMember "buttons", IaJson.NewInt(buttons)
+            p.SetMember "clickCount", IaJson.NewInt(1)
+            Send "Input.dispatchMouseEvent", p, "beside"
+            name = HeldName()
+        Loop
+    End Sub
+End Class

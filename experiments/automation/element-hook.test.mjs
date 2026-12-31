@@ -1,5 +1,5 @@
 // The page's half of the element model (src/launcher/Sources/Ide/ElementHook.twin), run against a stand-in for the page: what is kept,
-// the handles and ids over a redraw, what has gone, the hit test and a tree's items. No IDE.
+// the handles and ids over a redraw, what has gone, the hit test, a tree's items, where a press lands and a scroll into view. No IDE.
 //   node --test experiments/automation/element-hook.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,7 +23,12 @@ class El {
   get isConnected() { for (let e = this; e; e = e.parentElement || e.host) if (e === El.page?.body) return true; return false; }
   get innerText() { return this.childNodes.map((c) => (c instanceof El ? c.innerText : c.data)).join(""); }
   getAttribute() { return null; }
-  getRootNode() { return {}; }
+  getRootNode() { return El.page.w; }
+  get clientLeft() { return 0; }
+  get clientTop() { return 0; }
+  get clientWidth() { return this.at[2]; }
+  get clientHeight() { return this.at[3]; }
+  scrollIntoView() { this.scrolled = (this.scrolled ?? 0) + 1; this.onScroll?.(); }
   getBoundingClientRect() { const [x, y, width, height] = this.at; return { x, y, width, height }; }
   contains(o) { for (let e = o; e; e = e.parentElement) if (e === this) return true; return false; }
   *all() { for (const c of this.children) { yield c; yield* c.all(); } }
@@ -52,10 +57,14 @@ function page(...content) {
   const told = [];
   const body = new El("body", { at: [0, 0, 800, 600] }, ...content);
   const seen = [];
-  const w = { location: { pathname: "/main.htm" }, setTimeout, clearTimeout, getComputedStyle: (e) => ({ display: "block", visibility: "visible", ...e.style }),
+  const w = { location: { pathname: "/main.htm" }, setTimeout, clearTimeout, getComputedStyle: (e) => ({ display: "block", visibility: "visible", overflowX: "visible", overflowY: "visible", ...e.style }), innerWidth: 800, innerHeight: 600,
     MutationObserver: class { constructor(f) { this.f = f; } observe() { seen.push(this.f); } },
     hostAppObject: { AutomationView: (t) => told.push(JSON.parse(t)) } };
-  El.page = { body, changed: (r) => seen.forEach((f) => f([r])) };
+  const heard = {};
+  w.addEventListener = (t, f) => (heard[t] ??= new Set()).add(f);
+  w.removeEventListener = (t, f) => heard[t]?.delete(f);
+  const fire = (t, e = {}) => { for (const f of [...(heard[t] ?? [])]) f(e); };
+  El.page = { w, body, changed: (r) => seen.forEach((f) => f([r])) };
   let loaded = () => {};
   w.document = { body, addEventListener: (_, f) => { loaded = f; }, activeElement: body, querySelectorAll: (s) => body.querySelectorAll(s),
     elementFromPoint: (x, y) => [body, ...body.all()].filter((e) => { const [a, b, c, d] = e.at; return x >= a && y >= b && x < a + c && y < b + d; }).sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).at(-1) ?? null };
@@ -66,7 +75,8 @@ function page(...content) {
   loaded();
   w.draw = vm.runInContext("(function (draw) { return treeViewItem.prototype.render.call(this, draw); })", w);
   const read = (ask = {}) => { const r = JSON.parse(JSON.stringify(w.tblaunchElements.read(ask))); r.by = Object.fromEntries(r.n.map((e) => [e[2], { h: e[0], parent: e[1], role: e[3], name: e[4], text: e[5], at: e[6], visible: !!(e[7] & 1), enabled: !!(e[7] & 2), focused: !!(e[7] & 4), states: e[8], props: e[9] }])); return r; };
-  return { w, body, told, read };
+  const press = (e) => { fire("pointerdown", { composedPath: () => [e] }); return w.tblaunchElements.landed(); };
+  return { w, body, told, read, fire, press };
 }
 const button = (more = {}) => new El("div", { id: "buildIcon", cls: "icon", boundCommand: "tbBuild_Start", unalteredTitle: "Build", at: [20, 30, 16, 16], ...more });
 
@@ -208,4 +218,87 @@ test("of the code editor: itself, its caret and the error panel", () => {
   assert.deepEqual(r.n.slice(1).map((e) => e[3]), ["panel", "editor", "caret", "button"]);
   const [, , e, c, b] = r.n;
   assert.deepEqual([e[7], c[1] === e[0], c[6], b[5], b[1] === e[0]], [7, true, [140, 105, 2, 18], "Stop", true]);
+});
+
+test("a press lands on the nearest element kept, as the hit test says, told once; a new element's handle is the one it is read with", () => {
+  const p = page(button({}), new El("div", { id: "cover", at: [100, 28, 4, 4] }, new El("div", { at: [100, 28, 4, 4] })));
+  const { by } = p.read();
+  assert.equal(p.press(p.body.children[0]), by.buildIcon.h);
+  assert.equal(p.w.tblaunchElements.landed(), 0);
+  assert.equal(p.press(p.body.children[1].children[0]), by.cover.h);
+  assert.equal(p.press(p.body), by.window.h);
+  const late = p.body.add(new El("div", { id: "late" }));
+  const h = p.press(late);
+  assert.ok(h > by.cover.h);
+  assert.equal(p.read().by.late.h, h);
+});
+
+test("a press in a tree's row is the row's, in the code editor the editor's, and on its error panel the button's", () => {
+  const stop = new El("div", { cls: "errorWidgetButton", text: "Stop" });
+  const line = new El("div", { cls: "view-line", text: "Dim x", id: "aLine" });
+  const ed = new El("div", { cls: "monaco-editor" }, line, new El("div", { cls: "cursors-layer" }), new El("div", { cls: "errorWidget" }, stop));
+  const box = new El("div", { cls: "tree", id: "explorer" });
+  const p = page(box, ed);
+  const t = treeOf(["A.twin"], p.w);
+  t.draw(box);
+  const r = p.read();
+  const of = (role, text = "") => r.n.find((e) => e[3] === role && e[5] === text)[0];
+  assert.equal(p.press(t.src.entries["A.twin"].innerDiv.children[0]), of("treeItem", "A.twin"));
+  assert.equal(p.press(line), of("editor"));
+  assert.equal(p.press(stop), of("button", "Stop"));
+});
+
+test("a drag: from the browser's own dragstart, unless the page refuses it, to its end; over once the page has had a dragover there", () => {
+  const p = page(button({}));
+  const at = (x, y) => p.w.tblaunchElements.dragAt(x, y);
+  p.fire("dragstart", { isTrusted: false });
+  p.fire("dragstart", { isTrusted: true, defaultPrevented: true });
+  assert.equal(at(5, 5), "none");
+  p.fire("dragstart", { isTrusted: true, defaultPrevented: false });
+  assert.equal(at(5, 5), "due");
+  p.fire("dragover", { isTrusted: true, clientX: 5, clientY: 5 });
+  assert.deepEqual([at(5.4, 5), at(50, 5)], ["over", "due"]);
+  p.fire("dragend", { isTrusted: true });
+  assert.equal(at(5, 5), "none");
+});
+
+test("what a drop would land on has the state dropTarget: a tab's side, a folder's row, a panel's side", () => {
+  const box = new El("div", { cls: "tree", id: "explorer" });
+  const p = page(box, new El("div", { cls: "tabItem tabDropZoneRight", id: "aTab" }), new El("div", { cls: "toolWindowContainer dockWithinLeft" }, new El("div", { cls: "sectionRoot", id: "aPanel" })));
+  const t = treeOf(["A.twin"], p.w);
+  t.src.domObject = new El("div", { cls: "treeItem folderDropZone" });
+  t.draw(box);
+  assert.deepEqual(p.read().n.filter((e) => e[8].includes("dropTarget")).map((e) => e[3]), ["treeItem", "tab", "panel"]);
+});
+
+test("a scroll into view: none for what is in full view, its end awaited, and why not for what cannot be shown", async () => {
+  const row = new El("div", { id: "row", at: [10, 500, 50, 20] });
+  const pane = new El("div", { id: "pane", at: [0, 0, 200, 300], style: { overflowY: "auto" } }, new El("div", { id: "first", at: [10, 10, 50, 20] }), row);
+  const p = page(pane, new El("div", { id: "flat", at: [0, 0, 0, 0] }));
+  const { by } = p.read();
+  const scroll = (h) => p.w.tblaunchElements.scroll(h);
+  assert.equal(await scroll(by.first.h), "");
+  assert.equal(pane.children[0].scrolled, undefined);
+  let ended = false;
+  row.onScroll = () => { row.at = [10, 140, 50, 20]; };
+  const s = Promise.resolve(scroll(by.row.h)).then((r) => { ended = true; return r; });
+  await tick(30);
+  assert.deepEqual([row.scrolled, ended], [1, false]);
+  p.fire("scrollend");
+  assert.equal(await s, "");
+  row.at = [10, 500, 50, 20];
+  row.onScroll = undefined;
+  assert.match(await scroll(by.row.h), /cannot be scrolled/);
+  assert.match(await scroll(by.flat.h), /not drawn/);
+  assert.match(await scroll(9999), /gone/);
+});
+
+test("what the code editor holds is brought into view by the editor's own scroll", () => {
+  const stop = new El("div", { cls: "errorWidgetButton", text: "Stop", at: [120, 400, 50, 20] });
+  const ed = new El("div", { cls: "monaco-editor", at: [100, 100, 300, 200], style: { overflowX: "hidden", overflowY: "hidden" } }, new El("div", { cls: "errorWidget" }, stop));
+  const p = page(ed);
+  let to = null;
+  p.w.editor = { getDomNode: () => ed, getPosition: () => null, getScrollTop: () => 1000, getScrollLeft: () => 0, setScrollPosition: (o) => { to = o; stop.at = [120, 280, 50, 20]; }, render() {} };
+  assert.equal(p.w.tblaunchElements.scroll(p.read().n.find((e) => e[5] === "Stop")[0]), "");
+  assert.deepEqual([to.scrollTop, to.scrollLeft, stop.scrolled], [1120, 0, undefined]);
 });
