@@ -352,7 +352,8 @@ DESIGN.md 35 to 52 (47 on from 0.51.0, 52 from 0.52.0) have the owner's decision
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 
-**Waiting on others:** nothing. PicoLanes 0.35.0 is out (tag `spec-0.35.0`, `76d0efa`, on GitHub), not taken: no job file changes, and the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md)).
+**Waiting on others:** nothing. PicoLanes 0.36.0 is out (tag `spec-0.36.0`, told by its session on 2027-01-01, before the owner had pushed the tag), not taken, nor was 0.35.0: by its session's word no job file changes, and the pin moves at the owner's word
+([topics/Lanes.md](topics/Lanes.md)). The machine's Warden runs 0.36.0 already. With the pin at it, a job file that gives a key twice in one object is refused (exit 2): that session read the committed ones and found none, so `tools/run-expect-job.mjs`, which writes one, is to be looked at then.
 
 **Seen now and then, no fault of tblaunch's found:**
 - `automation`'s `pickers`, "a queued answer: taken at once, saved with the extension added", failed once (`20261231-002652-21720-d9f8`) and in none of 24 repeats; its line says from then on which
