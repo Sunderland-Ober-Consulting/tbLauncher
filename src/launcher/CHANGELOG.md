@@ -7,6 +7,21 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 81.0 (contract 81), 2026-12-31
+
+### Added
+
+- `ide --automation`: a client can press, move, drag and turn the wheel with the mouse, by `input.pointer` and `input.drag`, and type and use shortcuts, by `input.text` and
+  `input.key`. The window can be on a desktop nobody sees, or minimized.
+- `ide --automation`: a client can click a control it names, by `element.click`: tblaunch waits for the control, scrolls it into view when it has to, and says what the
+  press landed on, or what covers the control. `element.hover` and `element.scrollIntoView` do the first parts alone, and `input.lastPress` tells of the last press.
+- `ide --automation`: tabs, files and panels can be dragged and dropped, and in the middle of a drag `element.find` says what a drop would land on.
+
+### Changed
+
+- `ide --automation`: `dialog.answer` with a button presses it with the mouse, and is answered once it has.
+- `ide --automation` is built with tbIDEAutomation 0.51.0, and speaks protocol 1.10.
+
 ## 80.0 (contract 80), 2026-12-31
 
 ### Added

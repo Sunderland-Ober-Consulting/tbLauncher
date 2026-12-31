@@ -3550,3 +3550,17 @@ plan/PLAN-elements.md, its "Measured", decisions and "Built so far". `ElementHoo
   out of its 30 s. Defender's real-time protection, off from 01:44, had come on again at 10:05, and used about a processor's time meanwhile: the likely cause, not proved. Beside 79.0 in one job (`20261231-145854-150820-4673`,
   `jobs/console-control.job.json`): 1.2 s against no end in 40.
 - **A run during which the machine slept proves nothing**: `20261231-035535-163184-a5dc` had three units out of time that passed when run again; Windows' log (Kernel-Power 506 and 507) had the machine in standby from 04:06 on, awake for a moment each hour.
+
+## Contract 81: the mouse and the keyboard (2026-12-31, after tblaunch 80.0, BETA 1067)
+
+plan/PLAN-elements.md, its "Measured" (facts 9 to 19) and "Built so far, contract 81". `PageInput` is the host's half (`IdeWebViewBackend`'s `IaInputSink`), `ElementHook`'s `landed`, `dragAt` and
+`scroll` the page's; tbIDEAutomation 0.51.0 (`bb96631`).
+
+- **A step is done when its DevTools call is answered**, since the page has been given the event by then. A press takes one call more, for the element it landed on: a listener in the window's capture phase
+  notes it at the `pointerdown`, before the page can draw anything anew.
+- **A drag needs no interception.** The browser runs a drag that the DevTools mouse began by itself, and nothing is held up. Taken over with `Input.setInterceptDrags`, the drops land too, but the page
+  then has a `pointerup` and a `mouseup` after the drop, which a person's drag never gives, and the event that hands over the drag came after the move's answer in 3 of 8 drags.
+- **What takes a drop says so at a `dragover`, and a move onto another element gives a `dragenter` alone.** A mouse at rest goes on giving `dragover`; the DevTools mouse does not. So a tab dropped by the
+  mouse alone went nowhere (`20261231-152507-47588-37b8`), while a file landed, its last two moves having been over one row. `PageInput` gives a drag's move again until the page has had a `dragover` at the point.
+- **The code editor is scrolled by its own call**: the browser's `scrollIntoView` would move the boxes the editor draws its lines in.
+- **The library presses a box's button through the sink** once there is one (`dialog.answer`), and no longer by `IaDialogModel.PressButton`.

@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -900,11 +900,12 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
 version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin` and `IdePickers.twin`) and the commands
 (`Sources/Ide/CommandHook.twin`), built with 0.43.0; version 79 serves the debugger's state and its breakpoints
 (`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0; version 80 serves the IDE's elements
-(`Sources/Ide/ElementHook.twin` and `PageElements.twin`), built with 0.50.0:
+(`Sources/Ide/ElementHook.twin` and `PageElements.twin`), built with 0.50.0; version 81 gives the page input
+(`Sources/Ide/PageInput.twin`), built with 0.51.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 9}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 10}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -925,8 +926,9 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   then too, have something to tell from version 78 on (not `dialog.setField`). From version 79 `debugger.get`,
   `debugger.changed`, `debugger.stopped`, `debugger.errorPanel`, `debugger.errorPanel.press`, `debugger.breakpoints`,
   `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`. From version 80 `element.find`,
-  `element.describe`, `element.tree`, `element.items`, `element.bounds`, `element.hitTest`, `element.wait` and `element.destroyed`
-  (not `element.click`, `element.hover` or `element.scrollIntoView`, nor `input.*`).
+  `element.describe`, `element.tree`, `element.items`, `element.bounds`, `element.hitTest`, `element.wait` and `element.destroyed`;
+  from version 81 `input.pointer`, `input.drag`, `input.key`, `input.text`, `input.lastPress`, `element.click`, `element.hover` and
+  `element.scrollIntoView`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1103,7 +1105,7 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
     client can wait for it straight after `command.execute`; and for `editor` while every edit has been answered, no file is on its way into the editor, and a line
     revealed is no longer moved back to (the page's 700 ms).
   - The variables, the watches, the hover and the memory pane are not served (withheld: not in `hello`).
-- **The elements** (version 80; plan/PLAN-elements.md): SPEC.md section 5.2 but the three actions, over the controls of the IDE's page
+- **The elements** (version 80; plan/PLAN-elements.md): SPEC.md section 5.2 but the three actions ("The input", next), over the controls of the IDE's page
   (`ElementHook`; measured on BETA 1064 and 1067, the plan's "Measured"). Each request reads the page as it is then, 0.05 s or so, and up
   to about 0.5 s with the project's settings open; an `element.wait` reads it again and again until it ends.
   - **An element is a control that means something in the IDE**: one with an id, a command, a text or an input of its own, a row of a tree, a tab, a panel.
@@ -1124,6 +1126,22 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   - `element.items` takes a tree, a list or a drop-down, with the rows of folders that are closed (`bounds` null); `data.path` is a project tree row's. A list that an
     add-in draws by itself (a virtual list view) has none.
   - A tooltip of a toolbar's is the browser's own, and is no element.
+- **The input** (version 81; plan/PLAN-elements.md): SPEC.md section 5.3, and section 5.2's `element.click`, `element.hover` and
+  `element.scrollIntoView` (`PageInput`, and `ElementHook` in the page; measured on BETA 1064 and 1067, the plan's "Measured"). The browser takes each event
+  where it takes the operating system's, so the page cannot tell it from a person's. The window needs neither the foreground nor a visible desktop, and can be minimized.
+  - **A request is answered once the page has been given its last event**, not once the IDE has done what the event asks for: a client waits for that by
+    `element.wait`, `wait.idle` or an event. The keys are the IDE's: F9 sets a breakpoint, F5 runs the project.
+  - **A double click is `element.click` with `clickCount` 2, or `input.pointer` `doubleClick`**: two presses. `input.pointer` `click` with `clickCount` 2 is one press that carries the count, as
+    SPEC.md says, and the code editor selects no word at it.
+  - **The wheel moves the code editor by the same step** (50 pixels) whatever `deltaY` is.
+  - **`landedOn`** is the element the page itself gave the press, noted before any of its handlers ran. It is the nearest one there is, as for `element.hitTest`: a press on a tab lands on the
+    label in it, and one in the code editor on the editor. In web content that is a page of its own (a frame), it is the frame's element.
+  - `element.scrollIntoView`, and the scroll of `element.click` and `element.hover`, bring the element to the middle of what scrolls it, and move nothing when all of it is in view. In the code editor
+    they are the editor's own scroll. `notVisible` for an element that is not drawn.
+  - **A press that opens a file picker is answered only once the picker is**: the client answers it meanwhile (`dialog.wait`, `dialog.answer`), or before with `dialog.queueAnswer`.
+  - **Drags land**: a tab beside another, a file or a folder in another folder of the project tree, a panel beside another by its grip. A client that makes a drag of `input.pointer`'s
+    `down`, `move` and `up` can read, while the button is held, which element has the state `dropTarget`: the tab, the folder's row, the panel.
+  - A client that leaves with a button held, under `onDisconnect` `"stay"`, has it let go; a drag then drops nothing.
 - **The build model** (version 72; plan/PLAN-build-model.md): SPEC.md section 5.10, from the page's debugger connection and
   its DEBUG CONSOLE as `PageHook`'s console hook reports them (measured on BETA 1064, the plan's "Measured").
   - `build.start {kind?}` runs the page's own Build or Clean command and is answered `{started: true}` at the build's
@@ -1239,7 +1257,8 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
     `messageBox` or `dialog`; its `text` is all it shows, 27,120 characters for Project Settings. **`fields` is always empty**, and
     `dialog.setField` is not served (withheld: not in `hello`).
   - Only the topmost box takes a press, as for a person: the buttons of those beneath have `enabled` false, and pressing one is
-    `disabled`. `dialog.close` presses the close box, or does what Escape does where there is none. A progress box has neither, so
+    `disabled`. From version 81 `dialog.answer {button}` is a press of the pointer at the button's middle, answered once it is made, where versions 78 to 80 had the page press
+    it and answered before. `dialog.close` presses the close box, or does what Escape does where there is none. A progress box has neither, so
     `dialog.close` is answered and the box stays.
   - **The pickers**: each of the page's nine calls for a file or a folder is a dialog of kind `native`, by the names SPEC.md gives them,
     with the title, the filter and the first folder it was asked with. The IDE goes on meanwhile: its compiler loads and compiles, and its
@@ -1873,7 +1892,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 80.
+A build that reports none is version 1. The newest is 81.
+
+### Version 81 (2026-12-31)
+
+A client operates the IDE with the mouse and the keyboard, as a person does (plan/PLAN-elements.md), on tbIDEAutomation 0.51.0, where version 80 had 0.50.0.
+Asked for by the owner on 2026-12-31, with version 80's. Changes from version 80:
+
+- **Added** (section 2.8, the automation channel, "The input"): `input.pointer`, `input.drag`, `input.key`, `input.text`, `input.lastPress`, `element.click`,
+  `element.hover` and `element.scrollIntoView`; and an element's state `dropTarget` in a drag of a tab, a file or a panel.
+- **Changed** (section 2.8, "The dialog domain"): `dialog.answer {button}` of one of the page's boxes presses the button with the pointer, and is answered once it has. It fails with `notVisible` for
+  a button that is not drawn.
+- `hello` gives protocol 1.10, whose additions are for domains that tblaunch does not serve yet, but for one: SPEC.md now has the id `addin//<id>`, which version 80 gave already.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 81.0**, and
+  `contractVersion` is 81.
 
 ### Version 80 (2026-12-31)
 

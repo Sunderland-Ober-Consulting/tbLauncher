@@ -47,6 +47,13 @@ tree's facts (7, and the double click in 16) are BETA 1067's alone.
 16. **An open gives the editor the focus before it says it is open**, from the page's rest, from the DEBUG CONSOLE and during a compile, and nothing took it away in the 2.5 s after. A letter typed at once went to
     the line opened. A double click in the project tree does the same; a single press there leaves the focus in the tree. A restart takes it for 3 ms and gives it back.
 
+**Drops** (`jobs/element-facts.job.json`'s `drag` and `dragplain`, `20261231-152507-47588-37b8`, BETA 1067, win32 and win64 alike)
+17. **A drop lands**: a tab beside another, a file in a folder (the file is moved), a panel beside another. Nothing is held, no box comes, and a click works after it.
+18. **The mouse alone does it, and as a person's does**: `dragstart`, `drop`, `dragend`, and no `pointerup`. With the drag intercepted (`Input.setInterceptDrags`) and its data sent back, the drops land too, with a
+    `pointerup` and a `mouseup` after them; the browser's word of the drag came after the move's answer in 3 of 8 drags.
+19. **A drop needs a `dragover` at its place, and a move onto another element gives only a `dragenter`.** The tab dropped by the mouse alone went nowhere for that. In a drag the page marks a tab (`tabDropZoneLeft`,
+    `tabDropZoneRight`), a folder (`folderDropZone`, on the row's outer element) or a panel (`dockWithinLeft` and its like).
+
 ## How it is to work
 
 1. **A hook in the page keeps the handles**: a number for each element it has told of, for as long as the element is in the page, and `element.destroyed` when it goes.
@@ -117,7 +124,7 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
 
 ## Contract 81: where to start
 
-Written 2026-12-31 for a session that has none of this in mind. Nothing of it is built.
+Written 2026-12-31 for a session that has none of this in mind. **It is built since** ("Built so far, contract 81", below); this is what it was built from.
 
 **What is asked of the backend.** `IdeWebViewBackend` implements `IaInputSink` (`IaInput.twin`) beside `IaElementSource`: `Pointer`, `Key` and `ScrollIntoView`, each given one step, whose `Done` or `Fail` it calls once, then or later. The library
 does the rest: the aim, the waits, the modifiers' own presses, the text's keys, `input.lastPress`; and it lists `input.*`, `element.click`, `element.hover` and `element.scrollIntoView` by itself once the sink is there.
