@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 80.0, contract 80**, installed in `out/launcher/` from `26a2012` (2026-12-31; tagged `80.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261231-151045-114904-1f0c`, compiled with BETA 1067), with tbIDEAutomation 0.50.0 (`29e5616`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 81.0, contract 81**, installed in `out/launcher/` from `627a26d` (2026-12-31; tagged `81.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261231-171900-70412-6b64`, compiled with BETA 1067), with tbIDEAutomation 0.51.0 (`bb96631`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in the sources since).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -201,7 +201,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `ElementHook.twin`, `PageElements.twin`): `element.find`, `describe`, `tree`, `items`, `bounds`, `hitTest`, `wait` and `element.destroyed`, the page read for each request; tbIDEAutomation 0.50.0, protocol 1.9. `--log` keeps its file open. Every job passed on
   BETA 1067 but for 1067's own error in `landing` (30 of 31, `20261231-150121-193280-2a42`): `automation` 89 of 89 (`20261231-150532-123632-4c7b`), conformance 152 tests, 79 passed, 73 skipped, none failed; `ide-tree` 26 of 26, `relay-hold` and `ide-handle` 3 of 3, `release-check`
   4 of 4 (`20261231-145955-75720-c939`). Not checked: an add-in's button with one add-in loaded, whose id has the add-in's name; a list drawn on a canvas or by an add-in's virtual list view; `dropTarget`.
-- **Contract 81 is the mouse and the keyboard, built and not installed** (its sources `83fa870`, versioned 81.0; plan/PLAN-elements.md, "Built so far, contract 81"; CONTRACT.md 2.8, "The input"; NOTES.md, "Contract 81";
+- **Contract 81 is the mouse and the keyboard, installed as 81.0** (its sources `83fa870`; plan/PLAN-elements.md, "Built so far, contract 81"; CONTRACT.md 2.8, "The input"; NOTES.md, "Contract 81";
   `PageInput.twin`, `ElementHook.twin`): `input.*`, `element.click`, `hover` and `scrollIntoView`, and `dropTarget` in a drag; tbIDEAutomation 0.51.0, protocol 1.10. `dialog.answer` with a button is a press of the mouse from it on.
   Every job on `83fa870`, on BETA 1067: `automation` 92 of 92 (`20261231-162315-89208-e55c`, its load units `20261231-165646-11916-4713`), conformance 155 tests, 82 passed, 73 skipped, none failed; `ide-tree` 26 of 26
     (`20261231-155316-96164-c711`, its `edit-load` `20261231-170505-72112-cc0d`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-155134-94360-9af7`), `landing` 30 of 31 (`20261231-161231-100976-88de`; `3-run`,
@@ -319,8 +319,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, with 81.0 built).** In this order:
-1. **Contract 81 is built and not installed** (Status, "Contract 81"): the install, its tag and the release are the owner's word. 80.0 is installed, tagged, pushed and released (2026-12-31). What is to go up is the
+**Where to resume (2026-12-31, after 81.0).** In this order:
+1. **Nothing is half done.** 81.0 is installed and tagged; its release comes with the tag's push. What is to go up is the
    owner's pushes, `main` first and then the tag on its own: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
@@ -335,7 +335,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 51 (47 on from 0.51.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- **Our pin is 0.51.0 in the sources**, the newest (`bb96631`, protocol 1.10; the owner, 2026-12-31), not installed: 80.0 has 0.50.0. Before contract 81, on BETA 1067, 87 units of `automation` passed on it (`20261231-152233-50244-f2a9`), all but the two load units;
+- **Our pin is 0.51.0**, the newest (`bb96631`, protocol 1.10; the owner, 2026-12-31). Before contract 81, on BETA 1067, 87 units of `automation` passed on it (`20261231-152233-50244-f2a9`), all but the two load units;
   conformance 155 tests, 79 passed, 76 skipped, none failed;
 - from 0.51.0 an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
@@ -382,9 +382,9 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
-   now waits on `input.key` alone: the console model serves its `console.wait`. A project folder's work folder in
+   waited on `input.key` alone, served from 81.0. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
    session recommends (2026-12-28, its `out/next-domain.md`): build next, now that the console is served, then a
    read-only project, then the editor and the UI; the order is the owner's.

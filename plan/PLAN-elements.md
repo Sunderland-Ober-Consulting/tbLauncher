@@ -1,7 +1,7 @@
 # Elements and input over the automation channel (contracts 80 and 81)
 
 Written 2026-12-31 after 79.0. The owner picked the piece and had its facts measured (2026-12-31). Written against tbIDEAutomation 0.48.0 (SPEC.md 4, 5.2, 5.3
-and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), contract 80 is built, on 0.50.0, and installed as 80.0, and contract 81 is built, on 0.51.0, and not installed.**
+and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), contract 80 is built, on 0.50.0, and installed as 80.0, and contract 81 is built, on 0.51.0, and installed as 81.0.**
 
 ## What a client gets
 
@@ -110,6 +110,8 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
   (`20261231-155316-96164-c711`, its `edit-load` `20261231-170505-72112-cc0d`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-155134-94360-9af7`), `landing` 30 of 31 (`20261231-161231-100976-88de`; `3-run`,
   1067's own error, the samples 80.0's). On BETA 1064 the units `input*` and `element*` (`20261231-161115-138896-d39a`).
 
+**Installed as 81.0** from `627a26d` (`20261231-171900-70412-6b64`).
+
 **Not checked:** a folder dropped in a folder; a drag in the property sheet or the project's references; a splitter that is horizontal; the wheel's `deltaX`; Alt and Win held; a press in web content; a scroll in an add-in's tool window.
 
 ## Not measured, for the build
@@ -121,7 +123,7 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
 
 ## Steps
 
-**Steps 1 to 5 are done (80.0), and step 6 is built.**
+**Every step is done (80.0 and 81.0).**
 
 1. The facts: done.
 2. The questions to the library's session, by decisions 2 and 5.
