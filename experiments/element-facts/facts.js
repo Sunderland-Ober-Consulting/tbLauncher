@@ -54,6 +54,13 @@ const HOOK = `(() => {
   // a row of the project tree, not the editor's tab of the same name
   const row = (t) => { for (const [e] of walk()) if (e.classList.contains('itemNode') && own(e) === t && shown(e)) return e; return null; };
 
+  // the project tree's file rows that a person sees, other than the active tab's file; and the one the churn follows by its text
+  const rowsShown = () => walk().map((x) => x[0]).filter((e) => { if (!e.classList.contains('itemNode') || !/\\.twin$/.test(own(e)) || !shown(e)) return false; const r = e.getBoundingClientRect(); return e.contains(at(r.x + Math.min(20, r.width / 2), r.y + r.height / 2)); });
+  const activeName = () => { const t = document.querySelector('.tabItemSelected .tabItemText'); return t ? t.textContent.trim() : ''; };
+  let followed = '';
+  window.__free = () => rowsShown().filter((e) => own(e) !== activeName());
+  window.__follow = () => { const e = window.__free()[0]; followed = e ? own(e) : ''; return followed; };
+
   Object.assign(window, { __name: name, __walk: walk, __own: own, __at: at, __rect: rect, __shown: shown, __up: up, __row: row, __active: () => name(active()) });
 
   window.__counts = () => {
@@ -95,7 +102,7 @@ const HOOK = `(() => {
   // whether an element stays the same object
   const ids = new WeakMap(); let next = 1;
   const idOf = (e) => { if (!e) return 0; if (!ids.has(e)) ids.set(e, next++); return ids.get(e); };
-  const spots = () => ({ build: document.getElementById('buildIcon'), tab: document.querySelector('.tabItem'), lineCol: document.getElementById('statusLineCol'), tree: row('Extra1.twin'), console: debugConsoleEntry, editor: document.querySelector('.monaco-editor'), editorInput: document.querySelector('.monaco-editor textarea'), line: document.querySelector('.monaco-editor .view-line') });
+  const spots = () => ({ build: document.getElementById('buildIcon'), tab: document.querySelector('.tabItem'), lineCol: document.getElementById('statusLineCol'), tree: row(followed), console: debugConsoleEntry, editor: document.querySelector('.monaco-editor'), editorInput: document.querySelector('.monaco-editor textarea'), line: document.querySelector('.monaco-editor .view-line') });
   let watch = null;
   window.__watch = () => {
     const held = spots(); const was = Object.fromEntries(Object.entries(held).map(([k, e]) => [k, idOf(e)]));
@@ -174,9 +181,8 @@ const letter = (ch, mods, o) => key(ch, 'Key' + ch.toUpperCase(), ch.toUpperCase
 const centreOf = (expression) => tb.evaluate(`(() => { const e = ${expression}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: Math.round(r.width), h: Math.round(r.height), what: window.__name(e) }; })()`);
 const lineAt = (line, column) => tb.evaluate(`(() => { const v = editor.getScrolledVisiblePosition({ lineNumber: ${line}, column: ${column} }); const r = editor.getDomNode().getBoundingClientRect(); return v && { x: Math.round(r.x + v.left + 2), y: Math.round(r.y + v.top + v.height / 2) }; })()`);
 const EDITOR = `document.querySelector('.monaco-editor .view-lines')`;
-const ROW = `window.__row('Extra1.twin')`;
-const ROWS = `[...document.querySelectorAll('.itemNode')].filter((e) => /\\.twin$/.test(window.__own(e)))`;
-const rows = () => tb.evaluate(`({ inThePage: ${ROWS}.length, shown: ${ROWS}.filter((e) => { const r = e.getBoundingClientRect(); return window.__at(r.x + 3, r.y + r.height / 2) === e; }).map((e) => window.__own(e)).filter((t, i, a) => i === 0 || i === a.length - 1) })`);
+const ROW = `window.__free()[0]`;
+const rows = () => tb.evaluate(`(() => { const all = [...document.querySelectorAll('.itemNode')].filter((e) => /\\.twin$/.test(window.__own(e))); const seen = window.__free().map((e) => window.__own(e)); return { inThePage: all.length, seen: seen.length, first: seen[0], last: seen[seen.length - 1] }; })()`);
 // where the pointer goes to scroll the tree: the row's place, whatever is there later
 let treeAt = null;
 const MENU = `(() => { const e = document.getElementById('contextMenu'); return !!e && e.children.length > 0 && window.__shown(e); })()`;
@@ -202,13 +208,13 @@ const cases = {
   async churn() {
     await tb.ide.openFile(LONG, { line: 20, column: 1 });
     await tb.sleep(1500);
-    const watched = (name, act, after = 1200) => fact(name, async () => { await tb.evaluate('window.__watch()'); let threw, more; try { more = await act(); } catch (e) { threw = String(e.message); } await tb.sleep(after); return { ...(threw ? { threw } : {}), ...(more && typeof more === 'object' ? more : {}), ...(await tb.evaluate('window.__watched()')) }; });
+    const watched = (name, act, after = 1200) => fact(name, async () => { const following = await tb.evaluate('window.__follow()'); await tb.evaluate('window.__watch()'); let threw, more; try { more = await act(); } catch (e) { threw = String(e.message); } await tb.sleep(after); return { following, ...(threw ? { threw } : {}), ...(more && typeof more === 'object' ? more : {}), ...(await tb.evaluate('window.__watched()')) }; });
     await watched('nothing done for 3 s', async () => {}, 3000);
     await watched('the pointer over the Build icon', async () => { const b = await need('Build icon', `document.getElementById('buildIcon')`); await mouse('mouseMoved', b.x, b.y); });
     await watched('ten characters typed in the editor, then the compile', async () => { await tb.evaluate('editor.setPosition({ lineNumber: 21, column: 1 }); editor.focus(); 0'); for (const ch of "'abcdefghi") await (ch === "'" ? key("'", 'Quote', 222) : letter(ch)); }, 3000);
     await watched('the editor scrolled by the wheel', async () => { const e = await need('editor', `document.querySelector('.monaco-editor')`); for (let i = 0; i < 5; i++) await mouse('mouseWheel', e.x, e.y, { deltaX: 0, deltaY: 300 }); });
-    await watched('the project tree scrolled by the wheel', async () => { treeAt = await need('row', ROW); const before = await rows(); for (let i = 0; i < 5; i++) await mouse('mouseWheel', treeAt.x, treeAt.y, { deltaX: 0, deltaY: 300 }); await tb.sleep(500); return { before, after: await rows() }; });
-    await watched('and back', async () => { for (let i = 0; i < 12; i++) await mouse('mouseWheel', treeAt.x, treeAt.y, { deltaX: 0, deltaY: -300 }); await tb.sleep(500); return { after: await rows() }; });
+    await watched('the project tree scrolled by the wheel', async () => { treeAt = await need('row', ROW); const before = await rows(); for (let i = 0; i < 5; i++) await mouse('mouseWheel', treeAt.x, treeAt.y, { deltaX: 0, deltaY: -300 }); await tb.sleep(500); return { before, after: await rows() }; });
+    await watched('and back', async () => { for (let i = 0; i < 12; i++) await mouse('mouseWheel', treeAt.x, treeAt.y, { deltaX: 0, deltaY: 300 }); await tb.sleep(500); return { after: await rows() }; });
     await watched('another file opened', () => tb.ide.openFile(OTHER, { line: 2, column: 1 }));
     await watched('a menu opened and closed', async () => { await tb.ide.menu('File'); await tb.ide.closeMenus(); });
     await watched('the theme switched', async () => { await tb.ide.theme((await tb.ide.theme()) === 'dark' ? 'light' : 'dark'); });
@@ -286,7 +292,7 @@ const cases = {
     await fact('opened from the DEBUG CONSOLE, then the editor given the focus', () => after(async () => { await tb.evaluate('debugConsoleEntry.focus(); 0'); await quick(LONG, 60); await tb.evaluate('editor.focus(); 0'); }));
     await fact('a letter typed at once after an open at line 150', async () => { await tb.evaluate('debugConsoleEntry.focus(); 0'); await quick(LONG, 150); await tb.evaluate('editor.focus(); 0'); await letter('q'); await tb.sleep(1200); return { at: await cursor(), line150: await tb.evaluate('editor.getModel().getLineContent(150)'), console: await tb.evaluate('debugConsoleEntry.value') }; });
     await fact('a double click on a file in the project tree', () => after(async () => { const e = await need('row', ROW); await click(e.x, e.y); await click(e.x, e.y, { count: 2 }); }));
-    await fact('one press on a file in the project tree', () => after(async () => { const e = await need('row', `window.__row('Extra10.twin')`); await click(e.x, e.y); }));
+    await fact('one press on a file in the project tree', () => after(async () => { const e = await need('row', `window.__free()[1]`); await click(e.x, e.y); }));
     await fact('a press on the tab of another file', () => after(async () => { const e = await need('tab', `[...document.querySelectorAll('.tabItem')].find((t) => !t.classList.contains('tabItemSelected'))`); await click(e.x, e.y); }));
     await fact('an edit, an open while it compiles, and the settle', () => after(async () => { await tb.evaluate(`editor.executeEdits('facts', [{ range: new monaco.Range(1, 1, 1, 1), text: "' an edit\\n" }]); 0`); await quick(LONG, 40); await tb.evaluate('editor.focus(); 0'); }));
     await fact('the compiler restarted with the focus in the editor', async () => { const before = await tb.evaluate('compilerPassKey'); await tb.evaluate('editor.focus(); 0'); await command('tbCompiler_Restart'); await until('new compiler', `compilerPassKey !== ${J(before)} && !!context.projectLoaded.value && !lockUICount`); await tb.sleep(2500); return focus(); });
