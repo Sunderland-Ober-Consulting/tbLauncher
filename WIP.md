@@ -319,33 +319,27 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    owner's pushes, `main` first and then the tag on its own: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Next: contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), on [plan/PLAN-elements.md](plan/PLAN-elements.md). Its first step can be the pin at 0.51.0, at the owner's word. An add-in's button has no add-in's name when several are loaded
-   (NOTES.md, "Contract 80"), as SPEC.md allows from protocol 1.10. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Next: contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), whose decisions are taken. **Start at [plan/PLAN-elements.md](plan/PLAN-elements.md), "Contract 81: where to start"**: what the library asks, what is
+   measured, what to look out for. The owner is to say when, and whether the pin goes to 0.51.0 first (recommended to them, not answered).
+4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
-   What 79.0 left unchecked is done (2026-12-31): a breakpoint in a `.bas` and a `.cls` file (`automation`'s `breakpointsbas`, plan/PLAN-debugger.md), and `ide:assert`, which the library's session ran on 79.0 and BETA 1067, every case as its CDP run.
 
-   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 and 79 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
-   install and the release, each at the owner's word. Elements, input and the editor are to be written against tbIDEAutomation 0.44.0 or later, which the pin is past from 79.0 on (next paragraph).
+   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 to 80 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
+   install and the release, each at the owner's word.
 
-**For the parts after contract 79** (tbIDEAutomation 0.44.0, protocol 1.5, by its session's message of 2026-12-30). Its SPEC.md 4, 5.4 and 5.8 and
-DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
+**What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
+DESIGN.md 35 to 51 (47 on from 0.51.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
-- an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
 - **0.51.0 is the newest** (`bb96631`, protocol 1.10), not taken: it asks nothing of what tblaunch serves. With it, an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served;
-- **Our pin is 0.50.0** (`29e5616`, protocol 1.9; the owner, 2026-12-31). On BETA 1067 82 units of `automation` passed on it (`20261231-025857-126820-2be2`), all but
-  the two load units, which have not run on it; conformance 152 tests, 77 passed, 75 skipped, none failed. A box of the page's is answered before `ready` (0.48.0).
-  tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
-- **0.50.0 answers our three requests**: a tree read when asked (`IaElementSource`), which contract 80 is built on; `element.click` with `clickCount` n sends n presses, but `input.pointer` `click` one press that carries its count; and
-  the wheel's deltas are the event's own values, no distance. For contract 81: a down step's `Done` must name the element the press landed on;
+- **Our pin is 0.50.0** (`29e5616`, protocol 1.9; the owner, 2026-12-31). Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
-- from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
+- from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until `element.click` is served;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
-**Waiting on others:** nothing.
+**Waiting on others:** nothing. PicoLanes 0.35.0 is out (tag `spec-0.35.0`, `76d0efa`, on GitHub), not taken: no job file changes, and the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md)).
 
 **Seen now and then, no fault of tblaunch's found:**
 - `automation`'s `pickers`, "a queued answer: taken at once, saved with the extension added", failed once (`20261231-002652-21720-d9f8`) and in none of 24 repeats; its line says from then on which
@@ -385,7 +379,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    now waits on `input.key` alone: the console model serves its `console.wait`. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's

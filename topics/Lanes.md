@@ -48,7 +48,11 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
   each BETA (as `evaluate-facts` does), since two runs with `--param beta=` go one after the other (`debugger-facts` was run so, and took twice the time).
 - **To see one part of `automation` quickly**, `--only 'debugger*' --only 'breakpoints*'` and the like: a build and a few units take half a minute to two; the whole job takes 7 to 13 minutes, and more when another job
   holds `system-load`.
-- **`addins` cannot be repeated** with `--repeat`: its folders have fixed names. `pickers` and `evaluate` can.
+- **A unit that ran out of time while the machine slept proves nothing.** A log whose clock jumps, or a run far longer than the last, is the sign; Windows' system log says when (Kernel-Power 506 to sleep, 507 to wake). Run those units
+  again. Before a long run that nobody watches, ask the owner whether the machine may sleep.
+- **To tell a change of tblaunch's from one of the machine's**, run the installed tblaunch beside the build in one job: `jobs/console-control.job.json` does it for `console`. It showed that a check that had begun to fail failed on 79.0 as well
+  (NOTES.md, "Contract 80"). Defender's real-time protection comes and goes on this machine, and what opens and closes many files is slow while it is on.
+- **`addins` cannot be repeated** with `--repeat`: its folders have fixed names. `pickers`, `evaluate` and `runs` can, and the `build-*` units have a folder for each try too, though none has been repeated.
 - **A shared service is declared with `"cwd": "/"`** and `"{root}/../modules/PicoLanes/services/<name>/hold.py"`, both together, in every job file and in
   `tools/run-expect-job.mjs`, which writes one (2026-12-30; before, `"cwd": ".."` and the relative path). With `".."` the service works in the checkout whose
   job started it and can run on for hours for other projects' jobs, and Windows then deletes no such checkout: it matters for one that is removed later, as a
@@ -67,6 +71,7 @@ ended after 2 hours under Warden**, as an `error` that says so; `"limits": { "wa
 unit runs far past its longest run on record and may hang. 0.31.0 added `drover run --progress SECONDS` and
 `DROVER_PROGRESS`; 0.30.0 added job-file text 0.30 and its `{python}` placeholder, which no job file here
 uses;
+**0.35.0 is out** (`spec-0.35.0`, `76d0efa`, 2026-12-31), and not taken: by its session's word no job file changes and the services keep their versions; what is new is for `--alone` and Linux, and some warnings.
 Drover and Warden need Python 3.12 or later from 0.29.3;
 moving it is the owner's word. A tag the Lanes session has made and the owner has not pushed yet can be fetched from
 its checkout instead (`git fetch --no-tags <its folder> refs/tags/<tag>:refs/tags/<tag>`); a fresh checkout's

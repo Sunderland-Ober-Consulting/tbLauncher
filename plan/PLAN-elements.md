@@ -74,7 +74,7 @@ All five taken by the owner as recommended (2026-12-31).
 5. **The two places where SPEC.md does not fit the page** (facts 12 and 13). (a) Recommended: **tell the library's session, and ask that a double click be two presses**, and what `deltaY` is to mean where the IDE moves by
    steps. (b) Work round both in tblaunch: a press of 2 sent as two, and a long wheel as several events.
 
-**Taken before them:** the pin at 0.48.0, protocol 1.7 (the owner, 2026-12-31), and checked (WIP.md, "For the parts after contract 79").
+**Taken before them:** the pin at 0.48.0, protocol 1.7 (the owner, 2026-12-31), and checked.
 
 ### What the library answered (0.50.0, protocol 1.9, 2026-12-31)
 
@@ -96,12 +96,15 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
 
 ## Not measured, for the build
 
+- An add-in's button with **one** add-in loaded: its id is to have the add-in's name (`PageElements`), and `elementaddins` loads four. The suite's own add-in case is the other place to see it.
 - The lists drawn on a canvas, or by an add-in's virtual list view; a submenu. The form designer opens and is read, its controls as the page's own elements.
 - A drop that lands, and `dropTarget`; what the page shows of either.
-- What a reading costs from the host's side, the message to and from the page included; the settings page's first 2 s, which may be the page's own drawing.
+- The settings page's first 2 s, which may be the page's own drawing. From the host's side a reading of 269 elements took about 46 ms, and one of 1,157, with the settings open, 60 to 500 ms.
 - `wait.idle`'s `ui` with `except`, which needs the changed area of a frame.
 
 ## Steps
+
+**Steps 1 to 5 are done (80.0).**
 
 1. The facts: done.
 2. The questions to the library's session, by decisions 2 and 5.
@@ -110,4 +113,33 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
 5. CONTRACT.md, CHANGELOG.md, NOTES.md, contract 80 and the version; every job on those sources. An install at the owner's word.
 6. The input and the three actions, as contract 81, the same way.
 
-**Beside it, small:** the library's `ide:assert`, which needs only 79.0, and its `ide:build-path-appdata`, which needs the least of its eight new tests.
+**Beside it, small:** the library's `ide:build-path-appdata`, which needs the least of its eight new tests (its `topics/port.md`, "What the eight kit tests wait for").
+
+## Contract 81: where to start
+
+Written 2026-12-31 for a session that has none of this in mind. Nothing of it is built.
+
+**What is asked of the backend.** `IdeWebViewBackend` implements `IaInputSink` (`IaInput.twin`) beside `IaElementSource`: `Pointer`, `Key` and `ScrollIntoView`, each given one step, whose `Done` or `Fail` it calls once, then or later. The library
+does the rest: the aim, the waits, the modifiers' own presses, the text's keys, `input.lastPress`; and it lists `input.*`, `element.click`, `element.hover` and `element.scrollIntoView` by itself once the sink is there.
+1. **Pointer and Key** go by `HostForm.PageCdp` as `Input.dispatchMouseEvent` and `Input.dispatchKeyEvent`, a tag for each step, and `Done` when `CdpResult` has the answer (fact 10). `IaConsoleModel_Execute`'s Enter is the pattern.
+   - The modifier bits differ: the library's are ctrl 1, shift 2, alt 4, win 8; the protocol's alt 1, ctrl 2, meta 4, shift 8.
+   - A key with a text goes as `keyDown` with `text` and `unmodifiedText`, one without as `rawKeyDown`. `buttons` is the buttons held, which a drag needs on its moves.
+   - `experiments/element-facts/facts.js` has all of it working (`mouse`, `click`, `key`), and so has the documentation's `scripts/lib/tb-input.mjs`.
+2. **A down step's `Done` names the element the press landed on.** To be worked out: a listener of `ElementHook`'s in the page's capture phase notes the `pointerdown`'s innermost element (`composedPath()[0]`), climbs to the nearest one kept,
+   as the hit test does, and gives it a handle; the host must have it before it calls `Done`. When the reading does not hold that handle the library reads once more.
+3. **ScrollIntoView**: the page's own `scrollIntoView` on the handle's element, only when it is not in full view, and `Done` once the scroll has ended. The documentation's `tb-click.mjs` says why (Sample 10, the error panel).
+
+**What is measured** (above, facts 9 to 16): all of it on a private desktop, with the window minimized too.
+- `element.click` with `clickCount` 2 is two presses from 0.50.0; `input.pointer` `click` with 2 is one, which selects no word in the editor. CONTRACT.md is to say so.
+- One wheel event moves the editor 50 px whatever its delta. That conforms: no event is repeated to reach a distance.
+- A tab's drag begins and ends without holding anything. **Whether a drop lands is not known**, and it is what `input.drag` and `dropTarget` are for: measure it first, for a tab, for a file in the project tree and for a panel.
+
+**How it is checked.** The suite's `input.test.mjs` (the Build button clicked) and `addin.test.mjs` (the add-in's button, with one add-in) stop skipping. Our own units go beside `elements` in `jobs/automation.job.json`; `--only 'element*'` builds and runs
+the ones there are in 25 s. The check of `hello` in `elementsCase` says that `element.click` and `input.pointer` are not listed, and has to change.
+
+**Working on the hook.**
+- `ElementHook.twin` is JavaScript in a string, a line of it in each `s = s & "..." & vbLf`, quotes doubled, its comments lines of twinBASIC between them. Change it in place, and `experiments/automation/element-hook.test.mjs` with it, which takes the
+  JavaScript out and runs it in under a second.
+- **The stand-in page is only as true as what it copies**: it had file rows marked as folder rows are, and hid the first build's one real fault. See a thing in the real page before it goes in there.
+- The page's code is one minified line (`ide\main.js` of an install): cut a window of it round a name, and commit nothing of it.
+
