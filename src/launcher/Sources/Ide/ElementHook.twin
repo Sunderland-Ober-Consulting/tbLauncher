@@ -15,6 +15,7 @@
 ' An id is the page's own where it has one; a tool window's is toolWindow/<its add-in's id for it>, and what is in it <that id>/<its
 ' own>; an add-in's button addin//<id>, in which the host puts the add-in; any other <parent's id>/<role>[<n>], kept with the handle.
 ' The command of a control is what the page bound to it (boundCommand).
+' handleOf(element) is the element's handle, for BoxHook's boxes.
 ' For input (contract 81; PageInput) landed() gives the handle of the element the last press landed on; dragAt(x, y) is 'none' with no
 ' drag of the page's under way, 'over' once the page has had a dragover at that point, else 'due'; and scroll(handle) brings an element
 ' into view, answering '' once the scroll has ended, or why it cannot be.
@@ -66,7 +67,7 @@ Module ElementHook
         s = s & "      if (o.k.rows) o.k.rows.delete(o.k.path);" & vbLf
         s = s & "      numbers.delete(o.k);" & vbLf
         s = s & "      const id = ids.get(h);" & vbLf
-        s = s & "      if (id) { ids.delete(h); used.delete(id); }" & vbLf
+        s = s & "      if (id) { ids.delete(h); used.delete(id); nextFree.clear(); }" & vbLf
         s = s & "    }" & vbLf
         s = s & "    return gone;" & vbLf
         s = s & "  };" & vbLf
@@ -111,6 +112,9 @@ Module ElementHook
         s = s & "    const c = e.contextAwareBoundCommand || e.boundCommand;" & vbLf
         s = s & "    return Array.isArray(c) ? c[0] : typeof c === 'string' ? c : '';" & vbLf
         s = s & "  };" & vbLf
+        ' a tick the page draws itself, alone in its cell: ticked, not, or asked for and not answered yet; '' for any other element
+        s = s & "  const TICKS = { tickIcon2: 'checked', tickIcon2empty: 'clear', tickIconInProgress: 'loading' };" & vbLf
+        s = s & "  const tickOf = (e) => { const k = e.children.length === 1 && e.children[0]; return (k && TICKS[Object.keys(TICKS).find((c) => cls(k, c))]) || ''; };" & vbLf
         s = s & "  const roleOf = (e, p) => {" & vbLf
         s = s & "    if (e === document.body) return 'window';" & vbLf
         s = s & "    const t = e.tagName;" & vbLf
@@ -120,6 +124,7 @@ Module ElementHook
         s = s & "    if (e.id === 'contextMenu' || e.id === 'contextMenuSUB') return 'menu';" & vbLf
         s = s & "    if (cls(e, 'contextMenuItem')) return 'menuItem';" & vbLf
         s = s & "    if (e.id === 'rootMenu1Inner') return 'menuBar';" & vbLf
+        s = s & "    if (tickOf(e)) return 'checkBox';" & vbLf
         s = s & "    if (t === 'SELECT') return 'comboBox';" & vbLf
         s = s & "    if (t === 'TEXTAREA') return 'textBox';" & vbLf
         s = s & "    if (t === 'INPUT') return /^(checkbox|radio)$/i.test(e.type) ? 'checkBox' : /^(button|submit)$/i.test(e.type) ? 'button' : 'textBox';" & vbLf
@@ -143,9 +148,11 @@ Module ElementHook
         s = s & "    return own(e) ? 'label' : 'panel';" & vbLf
         s = s & "  };" & vbLf
         ' an element the IDE's user would name: it has an id, a command, a text or an input of its own, or is one of the known kinds
-        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e)" & vbLf
+        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e) || tickOf(e)" & vbLf
         s = s & "    || cls(e, 'tree') || cls(e, 'treeItemInner') || cls(e, 'tabItem') || cls(e, 'contextMenuItem') || cls(e, 'modalDialogContainer') || cls(e, 'msgBoxButton') || cls(e, 'sectionRoot') || cls(e, 'dockElementResizer') || cls(e, 'errorWidgetButton') || own(e));" & vbLf
         s = s & "  const used = new Set();" & vbLf
+        ' the first number that may be free for each made id, so that thousands of like siblings are not counted from 0 each; none once an id is free again
+        s = s & "  const nextFree = new Map();" & vbLf
         s = s & "  const idOf = (e, h, role, parentId, scope) => {" & vbLf
         s = s & "    let id = '';" & vbLf
         s = s & "    if (e === document.body) id = 'window';" & vbLf
@@ -157,8 +164,8 @@ Module ElementHook
         s = s & "    const was = ids.get(h);" & vbLf
         s = s & "    if (was && (!id || used.has(id))) return was;" & vbLf
         ' two of the page's elements can have one id: the first drawn has it
-        s = s & "    if (!id || used.has(id)) { let n = 0; const base = parentId + '/' + role; while (used.has(base + '[' + n + ']')) n++; id = base + '[' + n + ']'; }" & vbLf
-        s = s & "    if (was) used.delete(was);" & vbLf
+        s = s & "    if (!id || used.has(id)) { const base = parentId + '/' + role; let n = nextFree.get(base) || 0; while (used.has(base + '[' + n + ']')) n++; nextFree.set(base, n + 1); id = base + '[' + n + ']'; }" & vbLf
+        s = s & "    if (was) { used.delete(was); nextFree.clear(); }" & vbLf
         s = s & "    used.add(id);" & vbLf
         s = s & "    ids.set(h, id);" & vbLf
         s = s & "    return id;" & vbLf
@@ -177,7 +184,9 @@ Module ElementHook
         s = s & "    const s = [];" & vbLf
         s = s & "    const t = nodeOf(e);" & vbLf
         s = s & "    if (cls(e, 'tabItemSelected') || cls(e, 'treeItemSelected') || cls(e, 'isMenuItemSelected')) s.push('selected');" & vbLf
-        s = s & "    if (role === 'checkBox' && e.checked) s.push('checked');" & vbLf
+        s = s & "    const tick = tickOf(e);" & vbLf
+        s = s & "    if (role === 'checkBox' && (e.checked || tick === 'checked')) s.push('checked');" & vbLf
+        s = s & "    if (tick === 'loading') s.push('loading');" & vbLf
         s = s & "    if (t && t.isFolder) s.push(t.isCollapsed ? 'collapsed' : 'expanded');" & vbLf
         s = s & "    if (role === 'textBox' && e.readOnly) s.push('readOnly');" & vbLf
         s = s & "    if (role === 'dialog') s.push('modal');" & vbLf
@@ -191,7 +200,8 @@ Module ElementHook
         s = s & "    if (c) o.command = c;" & vbLf
         s = s & "    if (role === 'textBox') o.value = e.value;" & vbLf
         s = s & "    if (role === 'comboBox') { o.value = e.selectedOptions && e.selectedOptions[0] ? e.selectedOptions[0].text : ''; o.itemCount = e.options ? e.options.length : 0; }" & vbLf
-        s = s & "    if (role === 'checkBox') o.checked = !!e.checked;" & vbLf
+        s = s & "    const tick = tickOf(e);" & vbLf
+        s = s & "    if (role === 'checkBox' && tick !== 'loading') o.checked = !!e.checked || tick === 'checked';" & vbLf
         s = s & "    if (role === 'tab') { const f = e.editorNode && pathOf(e.editorNode.fileNode); if (f) o.file = f; }" & vbLf
         s = s & "    if (role === 'tree') { const t = treeOf(e); if (t) o.itemCount = entriesOf(t.rootFolder).length; }" & vbLf
         s = s & "    const n = role === 'treeItem' && nodeOf(e);" & vbLf
@@ -362,6 +372,7 @@ Module ElementHook
         ' the handle of the element the last press landed on, told once; 0 for none, as for a press in a frame of the page
         s = s & "    landed() { const h = pressed; pressed = 0; return h; }," & vbLf
         s = s & "    dragAt," & vbLf
+        s = s & "    handleOf," & vbLf
         s = s & "    scroll: scrollTo," & vbLf
         s = s & "  };" & vbLf
         s = s & "})();" & vbLf

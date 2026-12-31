@@ -20,7 +20,7 @@ Module BoxHook
         Dim s As String
         s = s & "(() => {" & vbLf
         s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
-        s = s & "  const numbers = new WeakMap();" & vbLf
+        s = s & "  const seen = new WeakSet();" & vbLf
         s = s & "  let noted = new Map();" & vbLf
         s = s & "  let serial = 0;" & vbLf
         s = s & "  let last = '';" & vbLf
@@ -31,9 +31,11 @@ Module BoxHook
         s = s & "  const kindOf = (d) => kid(d, 'pleaseWaitDialog') ? 'progress' : kid(d, 'fp2-dialog') || kid(d, 'simpleMsgBoxNoImageNoPadding') ? 'startPage' : kid(d, 'simpleMsgBox') ? 'messageBox' : 'dialog';" & vbLf
         s = s & "  const buttonsOf = (d) => { const f = kid(d, 'msgBoxButtons'); return f ? [...f.querySelectorAll('.msgBoxButton')] : []; };" & vbLf
         s = s & "  const inside = new MutationObserver(() => soon());" & vbLf
+        ' a box's number is the handle of its element of role dialog (ElementHook), so a client can go on with it in element.*; a
+        ' notification's is this hook's own, since the page moves it from one element to another
         s = s & "  const numberOf = (d) => {" & vbLf
-        s = s & "    if (!numbers.has(d)) { numbers.set(d, ++serial); inside.observe(d, { childList: true, characterData: true, subtree: true }); }" & vbLf
-        s = s & "    return numbers.get(d);" & vbLf
+        s = s & "    if (!seen.has(d)) { seen.add(d); inside.observe(d, { childList: true, characterData: true, subtree: true }); }" & vbLf
+        s = s & "    return tblaunchElements.handleOf(d);" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const boxes = () => modalDialogs.map((d, i) => {" & vbLf
         s = s & "    const bar = kid(d, 'modalTitleBar');" & vbLf
@@ -73,7 +75,7 @@ Module BoxHook
         s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
         s = s & "  window.tblaunchBox = (n, what, caption) => {" & vbLf
         s = s & "    const d = modalDialogs[modalDialogs.length - 1];" & vbLf
-        s = s & "    if (!d || numbers.get(d) !== n) return;" & vbLf
+        s = s & "    if (!d || numberOf(d) !== n) return;" & vbLf
         s = s & "    if (what === 'press') { const b = buttonsOf(d).find((e) => e.innerText === caption); if (b) b.click(); return; }" & vbLf
         s = s & "    const bar = kid(d, 'modalTitleBar');" & vbLf
         s = s & "    const x = bar && bar.querySelector('.modalTitleBarCloseBtn');" & vbLf

@@ -7,6 +7,18 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 82.0 (contract 82), 2026-12-31
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.52.0, and speaks protocol 1.11.
+
+### Fixed
+
+- `ide --automation`: the handle that `dialog.list` gives for one of the IDE's boxes is its element's, so a client can look for controls inside the box with it. Before, it named another element.
+- `ide --automation`: the ticks on Project Settings' References page are check boxes that say whether they are ticked. Before, they were panels with no state.
+- `ide --automation`: the first look at a page with thousands of controls, as the References page, no longer takes seconds: 0.5 s where it took 6.
+
 ## 81.0 (contract 81), 2026-12-31
 
 ### Added

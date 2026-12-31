@@ -248,6 +248,13 @@ test("a press in a tree's row is the row's, in the code editor the editor's, and
   assert.equal(p.press(stop), of("button", "Stop"));
 });
 
+test("a tick the page draws is a check box: ticked, clear, or waiting for its answer", () => {
+  const cell = (cls) => new El("div", { cls: "referencesListColEnabled", id: cls, onclick() {} }, new El("div", { cls }));
+  const { by } = page(cell("tickIcon2"), cell("tickIcon2empty"), cell("tickIconInProgress"), new El("div", { id: "plain", onclick() {} }, new El("div", { cls: "other" }))).read();
+  const of = (id) => [by[id].role, by[id].props.checked, by[id].states.join()];
+  assert.deepEqual(["tickIcon2", "tickIcon2empty", "tickIconInProgress", "plain"].map(of), [["checkBox", true, "checked"], ["checkBox", false, ""], ["checkBox", undefined, "loading"], ["panel", undefined, ""]]);
+});
+
 test("a drag: from the browser's own dragstart, unless the page refuses it, to its end; over once the page has had a dragover there", () => {
   const p = page(button({}));
   const at = (x, y) => p.w.tblaunchElements.dragAt(x, y);

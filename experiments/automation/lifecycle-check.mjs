@@ -3395,6 +3395,7 @@ async function elementsCase() {
     console.log("  the settings open: " + large.nodes?.length + " elements in " + (Date.now() - t) + " ms");
     say("the whole tree with the settings open", large.nodes?.length > all.nodes.length, large.error);
     const list = (await c.request("dialog.list", {})).result?.dialogs ?? [];
+    say("its handle in dialog.list is its element's", list.at(-1)?.handle === box?.handle, { list: list.map((d) => [d.handle, d.kind, d.title]), box: box?.handle });
     await c.request("dialog.close", { handle: list.at(-1)?.handle }, 20000);
     const end = await c.request("element.wait", { selector: { role: "dialog" }, state: "gone", timeout: 20000 }, 25000);
     await sleep(400);
@@ -3402,6 +3403,32 @@ async function elementsCase() {
     say("its handle is stale", (await ask("describe", { handle: box?.handle ?? 0 })).error === "stale");
     const none = await c.request("element.wait", { selector: { role: "dialog" }, timeout: 500 }, 5000);
     say("a wait for what does not come: null at its timeout", none.result?.node === null, none);
+
+    // the References page: its ticks are the page's own drawing
+    await c.request("command.execute", { id: "tbProject_ShowReferences" });
+    const refs = (await c.request("dialog.wait", { kind: "dialog", timeout: 15000 }, 20000)).result?.dialog;
+    await c.request("element.wait", { selector: { role: "checkBox", within: refs?.handle }, state: "visible", timeout: 10000 }, 15000);
+    const ticks = async () => ((await ask("find", { selector: { role: "checkBox", within: refs.handle }, all: true })).nodes ?? []).filter((n) => n.visible);
+    const told = await ticks();
+    const good = (n) => typeof n.properties.checked === "boolean" && n.states.includes("checked") === n.properties.checked;
+    const drawnTicks = await page.evaluate("(() => { const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }; return ['.tickIcon2', '.tickIcon2empty'].map((c) => [...document.querySelectorAll('.referencesListNew ' + c)].filter((e) => shown(e.parentElement)).length); })()");
+    say("the References page's ticks are check boxes, in the dialog by its handle", told.length > 0 && told.every(good) && told.length >= drawnTicks[0] + drawnTicks[1] && told.some((n) => n.properties.checked), { count: told.length, checked: told.filter((n) => n.properties.checked).length, drawnTicks, first: told[0] });
+    // of the first column, a reference's own tick, the lowest; brought into view first, since a click that scrolls would move its place
+    // the page draws the list anew as the references load, and what was read is stale then: chosen again
+    let free = null;
+    for (let i = 0; i < 20 && !free; i++) {
+      const all = await ticks();
+      const lowest = all.filter((n) => n.bounds.x === Math.min(...all.map((t) => t.bounds.x))).at(-1);
+      await ask("scrollIntoView", { handle: lowest?.handle ?? 0 });
+      free = (await ask("describe", { handle: lowest?.handle ?? 0 })).node ?? null;
+      if (!free) await sleep(100);
+    }
+    const flip = async (n) => { const from = n.properties.checked; const k = (await ticks()).findIndex((t) => t.bounds.x === n.bounds.x && t.bounds.y === n.bounds.y); await c.request("element.click", { handle: (await ticks())[k]?.handle ?? 0 }, 20000); for (let i = 0; i < 30; i++) { const t = (await ticks()).find((t) => t.bounds.x === n.bounds.x && t.bounds.y === n.bounds.y); if (t && t.properties.checked === !from) return t; await sleep(100); } return null; };
+    const turned = await flip(free);
+    say("a click turns one", !!turned && good(turned), { free, turned });
+    say("and another turns it back", !!turned && !!(await flip(turned)));
+    await c.request("dialog.close", { handle: refs.handle }, 20000);
+    for (let i = 0; i < 20; i++) { const up = (await c.request("dialog.list", {})).result?.dialogs ?? []; if (!up.length) break; console.log("  after the References page: " + JSON.stringify(up.map((d) => [d.kind, d.title, d.text.slice(0, 80), d.buttons.map((b) => b.caption)]))); await c.request("dialog.close", { handle: up.at(-1).handle }, 20000); await sleep(200); }
     say("the Build icon has been the same all along", (await find({ command: "tbBuild_Start" }))?.handle === build.handle && !gone(0).includes(build.handle));
   });
   const log = readFileSync(path.join(OUT, "elements-" + path.basename(exe, ".exe"), "ide.log"), "utf8");

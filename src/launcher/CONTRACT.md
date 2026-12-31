@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.11 from version 82, 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -901,11 +901,11 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
 (`Sources/Ide/CommandHook.twin`), built with 0.43.0; version 79 serves the debugger's state and its breakpoints
 (`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0; version 80 serves the IDE's elements
 (`Sources/Ide/ElementHook.twin` and `PageElements.twin`), built with 0.50.0; version 81 gives the page input
-(`Sources/Ide/PageInput.twin`), built with 0.51.0:
+(`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 10}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 11}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -1119,6 +1119,8 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   - `properties` has `command` for a control bound to one (the one that would run now, where it has two), but **not for a menu's item**, on which the page has none; `value` for a text box and a
     drop-down, `checked`, `itemCount`, a tab's `file`, and the `path` of a row of the project tree. `states` are `selected`, `checked`, `expanded`, `collapsed`, `readOnly`,
     `modal` and `dropTarget`.
+  - A tick that the page draws itself, as on Project Settings' References page, is a `checkBox` with `checked` from version 82 (a `panel` with no state in 80 and 81). While the page waits for the
+    answer to a press on it, it has the state `loading` and no `checked`. The page may draw the list anew after a press, and the tick is then another element.
   - **A handle** lasts while its element is in the page, and a row of a tree keeps its own when the page draws the rows anew, as it does after a compile. A restart of the
     compiler empties the project tree, so its rows have new handles after one. `element.destroyed` comes about 0.1 s after an element has gone, or with the next request.
     An element not yet read has no handle, and none is told of when it goes.
@@ -1253,7 +1255,8 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   (version 60). The licence key is read as without it.
 - **The dialog domain** (version 78; plan/PLAN-commands-boxes.md): SPEC.md section 5.5, the page's own boxes and notifications as
   `BoxHook` reports them, and the file pickers the page asks the host for (measured on BETA 1067, the plan's "Measured").
-  - `dialog.list` gives the page's boxes bottom to top, and over them the pickers waiting. A box's `kind` is `startPage`, `progress`,
+  - `dialog.list` gives the page's boxes bottom to top, and over them the pickers waiting. **A box's `handle` is that of its element of role `dialog` from version 82**, so it can be the `root` of `element.tree` or a
+    selector's `within`; in versions 78 to 81 it was a number of its own, good for the `dialog.*` requests alone. A picker's names no element, and neither does a notification's. A box's `kind` is `startPage`, `progress`,
     `messageBox` or `dialog`; its `text` is all it shows, 27,120 characters for Project Settings. **`fields` is always empty**, and
     `dialog.setField` is not served (withheld: not in `hello`).
   - Only the topmost box takes a press, as for a person: the buttons of those beneath have `enabled` false, and pressing one is
@@ -1892,7 +1895,17 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 81.
+A build that reports none is version 1. The newest is 82.
+
+### Version 82 (2026-12-31)
+
+Two mends where version 81 did not do as SPEC.md says, told by the library's session, and tbIDEAutomation 0.52.0, where version 81 had 0.51.0. Asked for by the owner on 2026-12-31. Changes from version 81:
+
+- **Changed** (section 2.8, "The dialog domain"): the `handle` of one of the page's boxes, in `dialog.list`, `dialog.wait`, `dialog.opened` and `dialog.closed`, is its element's. Before, `element.*` took it for another element.
+- **Changed** (section 2.8, "The elements"): a tick that the page draws itself is a `checkBox` with `checked`, where it was a `panel`.
+- `hello` gives protocol 1.11, whose addition is for a domain that tblaunch does not serve yet.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 82.0**, and
+  `contractVersion` is 82.
 
 ### Version 81 (2026-12-31)
 

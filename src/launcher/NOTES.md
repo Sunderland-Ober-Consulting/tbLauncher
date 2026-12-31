@@ -3564,3 +3564,13 @@ plan/PLAN-elements.md, its "Measured" (facts 9 to 19) and "Built so far, contrac
   mouse alone went nowhere (`20261231-152507-47588-37b8`), while a file landed, its last two moves having been over one row. `PageInput` gives a drag's move again until the page has had a `dragover` at the point.
 - **The code editor is scrolled by its own call**: the browser's `scrollIntoView` would move the boxes the editor draws its lines in.
 - **The library presses a box's button through the sink** once there is one (`dialog.answer`), and no longer by `IaDialogModel.PressButton`.
+
+## Contract 82: a box's handle and the page's own ticks (2026-12-31, after tblaunch 81.0, BETA 1067)
+
+Both met by the library's lane test `addin:references`, the first that clicks in Project Settings over the protocol; tbIDEAutomation 0.52.0 (`0c64a40`).
+
+- **Two hooks counted for themselves.** `BoxHook` numbered the boxes and `ElementHook` the elements, and both went out as handles: `dialog.list` gave Project Settings 4, which was a panel round the whole page. `BoxHook` asks
+  `ElementHook` now (`handleOf`). A notification keeps a number of `BoxHook`'s: the page moves a notification from one element to the next, so an element's handle would not be its own.
+- **A tick is told by what is drawn in the cell** (`tickIcon2`, `tickIcon2empty`, `tickIconInProgress`), alone in it. The page puts the last in after a press in one of its lists, whatever the tick is to be, so it says `loading` and no `checked`.
+- **Made ids were counted from 0 for each element**: `<parent>/checkBox[n]` over thousands of rows made the first reading of the References page, 12,323 elements, 5.8 to 6.1 s of the page's time. With the next free number remembered, 0.4 to 0.5 s
+  (`20261231-175456-40364-5b14`, `20261231-175627-89528-54ac`).
