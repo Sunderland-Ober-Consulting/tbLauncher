@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.6 from tbIDEAutomation 0.46.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.7 from tbIDEAutomation 0.48.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -223,8 +223,8 @@ async function lifecycle() {
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
     // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
-    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79)
-    check("hello: protocol 1.6", p.protocol?.major === 1 && p.protocol?.minor === 6, p.protocol);
+    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0
+    check("hello: protocol 1.7", p.protocol?.major === 1 && p.protocol?.minor === 7, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -1604,7 +1604,7 @@ const LLVM_EXE = { "compiler.buildOptions": "+llvm" };
 const LLVM_RUN = { "compiler.debugOptions": "+llvm" };
 async function onBuildFacts(variant, { on = [], settings = {} }, then) {
   const from = bad;
-  const caseName = variant + "-" + path.basename(exe, ".exe");
+  const caseName = variant + "-" + path.basename(exe, ".exe") + "-" + process.pid; // its own, for `drover run --repeat`
   const dir = path.join(OUT, caseName);
   const tree = path.join(dir, "BuildFacts");
   cpSync(path.resolve("projects/build-facts/src"), tree, { recursive: true });
@@ -1633,9 +1633,11 @@ async function onBuildFacts(variant, { on = [], settings = {} }, then) {
     await c.request("configure", {});
     await c.request("subscribe", { events: ["build.*", "run.*", "console.*"] });
     await c.event("ready", 60000);
+    // a restart's gap with no compiler is waited out first, as onProject's does: wait.idle ends at once in it (SPEC.md section 6)
     const settled = async () => {
+      const g = await compilerGetUntil(c, (s) => s.state !== "down", 30000);
       const r = await c.request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: 30000 }, 40000);
-      if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify(r));
+      if (!r.result?.idle) throw new Error("not idle: " + JSON.stringify({ r, state: g.state }));
     };
     await settled();
     const output = path.join(dir, "Build", "BuildFacts_win32.exe");

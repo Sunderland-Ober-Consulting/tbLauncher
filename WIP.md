@@ -330,7 +330,13 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
 - an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
-- **0.47.0 is the newest and our pin** (`a008e25`, protocol 1.6); from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
+- **Our pin is 0.48.0 in the sources** (`7c9f049`, protocol 1.7; the owner, 2026-12-31), not installed: 79.0 has 0.47.0. On BETA 1067 every unit of `automation` passed on it (`20261231-015959-55176-4f3a` but `runs-64`,
+  `20261231-021457-96776-8f4e` the two load units, `20261231-022714-113948-e316` `runs` and `runs-64` ten times each): `runs-64` had asked `wait.idle` in the gap between two compilers, and its helper waits that out now. Conformance
+  151 tests, 77 passed, 74 skipped, none failed; the new case, a box of the page's answered before `ready`, is among the passes. CONTRACT.md still says 1.6 and changes with the next version.
+  Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
+- **0.49.0 is the newest** (`5a247a8`, protocol 1.8), not taken: once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
+  `Changed "explorer.get"` is called when either changes;
+- from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until elements are served;
 - the library's `topics/port.md`, "What the four debugger tests wait for": 79.0 serves what the first, `ide:assert`, needs, and it has not been tried;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
