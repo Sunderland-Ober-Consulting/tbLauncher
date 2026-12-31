@@ -44,7 +44,11 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 - **`--repeat N` is how a fault seen now and then is caught** (the library's race of contract 76: 2 of 26 runs). The tries run beside
   each other and share `{jobdir}`, so a script that is repeated needs a work folder of its own for each
   (`lifecycle-check.mjs`'s `evaluate` adds its pid).
-- Only one job at a time holds a checkout, so work meant to run beside another job's goes into the same job file.
+- Only one job at a time holds a checkout, so work meant to run beside another job's goes into the same job file. So does a second BETA: give a facts job a unit for
+  each BETA (as `evaluate-facts` does), since two runs with `--param beta=` go one after the other (`debugger-facts` was run so, and took twice the time).
+- **To see one part of `automation` quickly**, `--only 'debugger*' --only 'breakpoints*'` and the like: a build and a few units take half a minute to two; the whole job takes 7 to 13 minutes, and more when another job
+  holds `system-load`.
+- **`addins` cannot be repeated** with `--repeat`: its folders have fixed names. `pickers` and `evaluate` can.
 - **A shared service is declared with `"cwd": "/"`** and `"{root}/../modules/PicoLanes/services/<name>/hold.py"`, both together, in every job file and in
   `tools/run-expect-job.mjs`, which writes one (2026-12-30; before, `"cwd": ".."` and the relative path). With `".."` the service works in the checkout whose
   job started it and can run on for hours for other projects' jobs, and Windows then deletes no such checkout: it matters for one that is removed later, as a
@@ -52,8 +56,8 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 
 ## The pin
 
-The Lanes release the job files are written for is a pin, `spec-0.34.2` now (commit `6e82cf0`, the owner, 2026-12-31;
-before, `spec-0.33.1`, `2af410b`). It changes no service, and every job file passes `tools/check-jobs.mjs` on it. **From 0.34.2 a Drover's standard input
+The Lanes release the job files are written for is a pin, `spec-0.34.3` now (commit `56ea88d`, the owner, 2026-12-31;
+before, `spec-0.34.2`, `6e82cf0`). It changes no service, and every job file passes `tools/check-jobs.mjs` on it. 0.34.3 is Drover's alone, for Linux, WSL and an affinity mask. **From 0.34.2 a Drover's standard input
 is its own**: a script that starts several, or one beside other programs, gives each an empty one (`stdio: ["ignore", ...]`). 0.34.1 makes an idle Drover use
 no processor time, and 0.34.0 lets a job's tree name a lock file. 0.33.1 turns Windows' error dialogs off in every run, so a program Windows cannot start fails
 at once and one that crashes ends, with no box on the desktop; no job file changes. **From 0.33.0 a unit that names no wall limit, in a job whose `limits` name no `wall`, is
