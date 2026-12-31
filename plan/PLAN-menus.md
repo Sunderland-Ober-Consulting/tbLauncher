@@ -22,7 +22,7 @@ the page's that make its menus are the same in 1064. **The decisions are the own
 2. **The bar has 11 items**, File to Help; an add-in that adds a menu puts it after them. Two more are hidden (`DEVTOOLS`, and one shown for an elevated IDE).
 3. **Edit has each name twice, one of the two hidden**: `Undo` for the code editor and `Undo` for the form designer. The library takes the first item that has the name, so a hidden one listed would make `Edit > Undo` `disabled`.
    With the hidden ones left out no name came twice.
-4. **What is on follows the focus.** With the focus not in the code editor, 32 items of Edit are off; with it there, they are on.
+4. **What is on follows the focus.** With the focus not in the code editor, `Find In Project...` alone is on in Edit; with it there, 29 items are.
 5. An item's keys are drawn beside it, in the IDE's words, several of them together (`CTRL+X / SHIFT+DELETE`).
 6. **A tick is told in two ways**: `tickIcon` or `noTickIcon`, and a `check` icon that is empty when the item is not ticked. An add-in's own item has a picture of a tick, which is not told apart from any other picture.
 
