@@ -329,12 +329,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, after 83.0).** In this order:
-1. **Nothing is half done**; the owner stopped the work here on 2026-12-31. 83.0 is installed and tagged; its release comes with the tag's push. What is to go up is the owner's pushes, `main` first and then the tag on its own:
-   `git status -sb` says whether `main` is ahead.
+**Where to resume (2027-01-01, after 83.0).** In this order:
+1. **83.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes. Since it the sources have only the pin at 0.53.1, not installed. `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Next: the editor** (SPEC.md 5.8; the owner's choice of 2026-12-31, by the library's session). Start at [plan/BRIEF-editor.md](plan/BRIEF-editor.md): the slices proposed, what is easy to miss, and what is to be measured first. Nothing is built, and when to begin is the owner's to say.
+3. **Next: the editor** (SPEC.md 5.8; the owner's choice of 2026-12-31, by the library's session). Start at [plan/BRIEF-editor.md](plan/BRIEF-editor.md): "Where this stands" has what the page's code showed and the next step: **run `jobs/editor-facts.job.json`, which is written and has never run**,
+   then a plan with its decisions for the owner. Nothing is built. The owner began it on 2027-01-01 and stopped there for a new session.
 4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
