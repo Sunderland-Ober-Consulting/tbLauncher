@@ -3234,7 +3234,7 @@ async function breakpointsBas() {
   await onDebuggerFacts("breakpointsbas", async (x) => {
     const { c, page, go, openAt } = x;
     const say = (n, ok, d) => check("breakpointsbas: " + n, ok, d);
-    const files = (await c.request("project.files", {}, 20000)).result?.files ?? [];
+    const files = (await c.request("project.files", {}, 20000)).result?.items ?? [];
     const BAS = files.find((e) => /Module1\.bas$/.test(e.path))?.path;
     const CLS = files.find((e) => /Cls1\.cls$/.test(e.path))?.path;
     say("the two files are the project's", !!BAS && !!CLS, { BAS, CLS, files: files.slice(0, 5) });
