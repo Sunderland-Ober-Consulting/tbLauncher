@@ -22,6 +22,10 @@
     { "name": "input-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "input-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
     { "name": "input-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "input-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
     { "name": "focus-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "focus-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
-    { "name": "focus-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "focus-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] }
+    { "name": "focus-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "focus-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "drag-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "drag-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "drag-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "drag-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "dragplain-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "dragplain-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "dragplain-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/element-facts/facts.mjs", "dragplain-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] }
   ]
 }

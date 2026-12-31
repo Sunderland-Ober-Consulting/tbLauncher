@@ -131,7 +131,7 @@ const HOOK = `(() => {
   };
 
   const of = (e) => e.composedPath && e.composedPath()[0] || e.target;
-  for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'dragstart', 'dragend', 'drop', 'gotpointercapture'])
+  for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'dragstart', 'dragenter', 'dragend', 'drop', 'pointercancel', 'gotpointercapture'])
     window.addEventListener(t, (e) => say(t + ' ' + name(of(e)) + ' ' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + (e.detail ? ' x' + e.detail : '') + (e.isTrusted ? '' : ' UNTRUSTED')), true);
   window.addEventListener('wheel', (e) => say('wheel ' + e.deltaY + ' ' + name(of(e))), { capture: true, passive: true });
   for (const t of ['keydown', 'keyup']) window.addEventListener(t, (e) => { const s = [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt'].filter(Boolean).join('+'); say(t + ' ' + e.key + '/' + e.code + ' ' + s + ' at ' + name(of(e)) + (e.isTrusted ? '' : ' UNTRUSTED')); }, true);
@@ -298,6 +298,72 @@ const cases = {
     await fact('the compiler restarted with the focus in the editor', async () => { const before = await tb.evaluate('compilerPassKey'); await tb.evaluate('editor.focus(); 0'); await command('tbCompiler_Restart'); await until('new compiler', `compilerPassKey !== ${J(before)} && !!context.projectLoaded.value && !lockUICount`); await tb.sleep(2500); return focus(); });
   },
 };
+
+// Contract 81: whether a drop lands. taken: with the drag intercepted (Input.setInterceptDrags), the page's own data sent
+// back as drag events and dropped; otherwise the mouse alone, which leaves the drag to the browser and the system.
+const TABS = `[...document.querySelectorAll('.tabItem')].map((t) => t.innerText.trim())`;
+const MARKS = `(() => { const marks = ['tabDropZoneLeft', 'tabDropZoneRight', 'folderDropZone', 'dockWithinLeft', 'dockWithinRight', 'dockWithinTop', 'dockWithinBottom', 'panelMoveTarget', 'dropTarget']; return window.__walk().map((x) => x[0]).filter((e) => marks.some((m) => e.classList.contains(m))).map((e) => window.__name(e) + ' ' + marks.filter((m) => e.classList.contains(m)).join('+') + ' ' + JSON.stringify((e.innerText || '').trim().slice(0, 30))); })()`;
+const BOXES = `[...document.querySelectorAll('.modalDialogContainer')].filter((e) => window.__shown(e)).map((e) => e.innerText.trim().slice(0, 200))`;
+async function drag(from, to, taken) {
+  const r = { from, to, moves: [] };
+  if (taken) { await tb.subscribe('Input.dragIntercepted'); await tb.cdp('Input.setInterceptDrags', { enabled: true }); }
+  const since = tb.seq();
+  const caught = () => tb.events(since).filter((m) => m.event === 'cdp' && m.name === 'Input.dragIntercepted');
+  await mouse('mouseMoved', from.x, from.y);
+  await mouse('mousePressed', from.x, from.y, { button: 'left', buttons: 1, clickCount: 1 });
+  let data = null;
+  const STEPS = 6;
+  for (let i = 1; i <= STEPS; i++) {
+    const x = Math.round(from.x + ((to.x - from.x) * i) / STEPS), y = Math.round(from.y + ((to.y - from.y) * i) / STEPS);
+    if (data) { r.moves.push(await send('Input.dispatchDragEvent', { type: 'dragOver', x, y, data })); continue; }
+    const how = await mouse('mouseMoved', x, y, { button: 'left', buttons: 1 });
+    r.moves.push(how);
+    if (how !== 'answered') break;
+    if (!taken) continue;
+    // whether the event is there as soon as the move is answered is what a backend has to know
+    const atOnce = caught().length;
+    if (!atOnce) await tb.sleep(150);
+    if (caught().length) {
+      data = caught()[0].params.data;
+      r.caught = { atMove: i, asTheMoveWasAnswered: !!atOnce, data };
+      r.moves.push(await send('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data }));
+    }
+  }
+  await tb.sleep(200);
+  r.marked = await tb.evaluate(MARKS);
+  if (data) { r.dropped = await send('Input.dispatchDragEvent', { type: 'drop', x: to.x, y: to.y, data }); await tb.sleep(300); r.endedByTheDrop = await tb.evaluate(`window.__log.some((l) => / dragend /.test(l))`); }
+  r.released = await mouse('mouseReleased', to.x, to.y, { button: 'left', buttons: 0, clickCount: 1 });
+  await tb.sleep(700);
+  r.ended = await tb.evaluate(`window.__log.some((l) => / dragend /.test(l))`);
+  r.markedAfter = await tb.evaluate(MARKS);
+  r.boxes = await tb.evaluate(BOXES);
+  r.page = await same();
+  if (taken) await tb.cdp('Input.setInterceptDrags', { enabled: false });
+  return r;
+}
+const part = async (what, expression, fx, fy) => { const c = await need(what, expression); return { x: Math.round(c.x + (fx - 0.5) * c.w), y: Math.round(c.y + (fy - 0.5) * c.h), what: c.what }; };
+const PANELS = `[...document.querySelectorAll('.toolWindowContainer')].filter((e) => window.__shown(e) && e.sectionHeader).map((e) => { const r = e.getBoundingClientRect(); return [e.sectionHeader.innerText.trim().slice(0, 30), Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; })`;
+const FILES = `(() => { const out = []; const go = (f) => { for (const k of Object.keys(f.entries || {})) { const e = f.entries[k]; if (e.isFolder) go(e); else if (/Move|Within/.test(e.name)) out.push(e.getFullPath()); } }; go(fs.tree.rootFolder); return out; })()`;
+async function drops(taken) {
+  await tb.ide.openFile(LONG, { line: 20, column: 1 });
+  await tb.ide.openFile(OTHER, { line: 2, column: 1 });
+  await tb.ide.openFile(STARTUP, { line: 2, column: 1 });
+  await tb.sleep(1500);
+  await fact('the first tab dropped on the right half of the last', async () => { const before = await tb.evaluate(TABS); const r = await drag(await part('tab', `document.querySelector('.tabItem')`, 0.3, 0.5), await part('last tab', `[...document.querySelectorAll('.tabItem')].pop()`, 0.8, 0.5), taken); return { before, after: await tb.evaluate(TABS), ...r }; });
+  await fact('a tab dropped on the status bar, which takes none', async () => { const before = await tb.evaluate(TABS); const r = await drag(await part('tab', `document.querySelector('.tabItem')`, 0.3, 0.5), await part('status bar', `document.getElementById('rootStatusBar')`, 0.5, 0.5), taken); return { before, after: await tb.evaluate(TABS), ...r }; });
+  await fact('a press on a tab after the drops', async () => { const e = await part('tab', `document.querySelector('.tabItem')`, 0.3, 0.5); await click(e.x, e.y); await tb.sleep(500); return { file: (await cursor()).file, tabs: await tb.evaluate(TABS) }; });
+  await fact('a file dropped on a folder', async () => { const before = await tb.evaluate(FILES); const r = await drag(await part('file row', `window.__row('MoveMe.twin')`, 0.5, 0.5), await part('folder row', `window.__row('Inner')`, 0.5, 0.5), taken); await tb.sleep(1500); return { before, after: await tb.evaluate(FILES), ...r }; });
+  await fact('a panel dropped on the left part of another', async () => {
+    const before = await tb.evaluate(PANELS);
+    const grips = await tb.evaluate(`[...document.querySelectorAll('.toolWindowContainer')].filter((e) => window.__shown(e) && e.sectionHeader).map((e) => [e.sectionHeader.innerText.trim().slice(0, 30), !!e.sectionHeader.gripIcon && window.__shown(e.sectionHeader.gripIcon)])`);
+    const from = await part('panel grip', `(debugConsolePanel.sectionHeader.gripIcon)`, 0.5, 0.5);
+    const to = await part('another panel', `[...document.querySelectorAll('.toolWindowContainer')].filter((e) => window.__shown(e) && e.sectionHeader && e.sectionHeader !== debugConsolePanel.sectionHeader).sort((a, b) => b.getBoundingClientRect().height - a.getBoundingClientRect().height)[0]`, 0.2, 0.5);
+    const r = await drag(from, to, taken);
+    return { grips, before, after: await tb.evaluate(PANELS), ...r };
+  });
+}
+cases.drag = () => drops(true);
+cases.dragplain = () => drops(false);
 
 let failed = null;
 try {
