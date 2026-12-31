@@ -95,6 +95,8 @@
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "input"] },
     { "name": "input-64", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch64.exe", "input"] },
+    { "name": "inputleft", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
+      "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "inputleft"] },
     { "name": "elementaddins", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],
       "run": ["node", "experiments/automation/lifecycle-check.mjs", "{jobdir}\\build\\launcher\\tblaunch.exe", "elementaddins"] },
     { "name": "elementform", "plain": true, "after": ["build"], "cwd": "..", "uses": ["tbbroker"],

@@ -9,6 +9,9 @@
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
+//   input      (contract 81, plan/PLAN-elements.md) the pointer, the keyboard, element.click, hover and scrollIntoView, what keeps a
+//              press from its target, a press that opens a native picker, and drags: a splitter, a tab, a file, a panel
+//   inputleft  (contract 81) the client gone in the middle of a drag, under onDisconnect stay: nothing dropped, no button held
 //   noclient   nobody connects: exit 1 after the 20 s, standard error says so
 //   inuse      the pipe's name is taken: exit 2, standard error says so, no window
 //   refusals   --automation without --profile, with --control, with --script, a project with --no-relay, --profile that is
@@ -3456,6 +3459,8 @@ async function inputCase() {
     say("Shift+Home selects", (await picked()) === "' zY", await picked());
     await ask("input.key", { action: "press", key: "Delete", code: "Delete" });
     say("and Delete deletes", (await page.evaluate("editor.getModel().getLineContent(27).trim()")) === "");
+    await ask("input.key", { action: "press", key: "a", code: "KeyA", modifiers: { ctrl: true } });
+    say("Ctrl+A selects all", (await picked()).length > 5000, (await picked()).length);
     say("a character that no key types is invalidParams", (await ask("input.text", { text: "ż" })).error === "invalidParams");
     await openAt(MAIN, 11);
     const at = (await x.get()).version;
@@ -3469,9 +3474,10 @@ async function inputCase() {
     r = await ask("element.click", { handle: tab.handle });
     last = await ask("input.lastPress");
     say("element.click on a tab shows its file, and says what the press landed on", r.node?.handle === tab.handle && !!r.landedOn && last.landedOn?.handle === r.landedOn.handle && (await page.evaluate("openEditors.selectedEditorNode.fileNode.getFullPath()")) === LONG, r);
-    // under the project tree's bottom edge
-    const far = "Extra70.twin";
-    const before = await find({ role: "treeItem", text: far });
+    // the first row and the last: the tree shows the open file's by itself, and one of the two is out of view then
+    const clipped = async (n) => (await ask("element.bounds", { handle: n.handle })).clipped;
+    const ends = [await find({ role: "treeItem", text: "Along.twin" }), await find({ role: "treeItem", text: "Startup.twin" })];
+    const before = (await clipped(ends[0])) ? ends[0] : ends[1];
     const was = await ask("element.bounds", { handle: before.handle });
     r = await ask("element.scrollIntoView", { handle: before.handle });
     const now = await ask("element.bounds", { handle: before.handle });
@@ -3479,10 +3485,12 @@ async function inputCase() {
     const where = now.bounds;
     r = await ask("element.scrollIntoView", { handle: before.handle });
     say("and moves nothing when it is in view", JSON.stringify(r.bounds) === JSON.stringify(where), r);
-    const top = await find({ role: "treeItem", text: "Along.twin" });
-    r = await ask("element.click", { handle: top.handle, clickCount: 2 });
+    const other = before === ends[0] ? ends[1] : ends[0];
+    const hidden = await clipped(other);
+    r = await ask("element.click", { handle: other.handle, clickCount: 2 });
     await sleep(800);
-    say("a double click on a row out of view: scrolled to, and its file opened", r.node?.id === top.id && (await page.evaluate("openEditors.selectedEditorNode.fileNode.getFullPath()")).endsWith("/Along.twin"), r);
+    say("a double click on a row out of view: scrolled to, and its file opened", hidden && r.node?.id === other.id && (await page.evaluate("openEditors.selectedEditorNode.fileNode.getFullPath()")).endsWith("/" + other.text), { hidden, r });
+    await openAt("/DebuggerFacts/Sources/Along.twin", 1);
     await x.settled();
     // the caret of a line scrolled away
     await openAt(LONG, 250);
@@ -3501,8 +3509,11 @@ async function inputCase() {
 
     // element.hover, and what keeps a press from its target
     const build = await find({ command: "tbBuild_Start" });
+    // :hover does not hold over the icons (plan/PLAN-elements.md, fact 15)
+    await page.evaluate("window.__entered = 0; document.getElementById('buildIcon').addEventListener('mouseenter', () => { window.__entered++; }); 0");
+    const presses = JSON.stringify(await ask("input.lastPress"));
     r = await ask("element.hover", { handle: build.handle });
-    say("element.hover: the pointer over the Build icon, no press", r.at?.x === mid(build).x && (await page.evaluate("document.getElementById('buildIcon').matches(':hover')")), r);
+    say("element.hover: the pointer over the Build icon, no press", r.at?.x === mid(build).x && (await page.evaluate("window.__entered")) === 1 && JSON.stringify(await ask("input.lastPress")) === presses, r);
     await page.evaluate("(() => { const e = document.createElement('div'); e.id = 'aCover'; Object.assign(e.style, { position: 'fixed', left: 0, top: 0, width: '100vw', height: '100vh', zIndex: 1e6 }); document.body.append(e); })()");
     r = await ask("element.click", { handle: build.handle, waitMs: 400 });
     say("a target under another element is covered, by that one", r.error === "covered" && r.data?.by?.id === "aCover", r);
@@ -3591,6 +3602,46 @@ async function inputCase() {
     r = await ask("element.click", { handle: strip[0].handle });
     say("a click after the drags", !r.error && (await find({ role: "tab", name: strip[0].name })).states.includes("selected"), r);
   }, packInput);
+}
+
+// Contract 81: the client leaves with a file held over a folder, and the IDE goes on.
+async function inputLeft() {
+  const dir = path.join(OUT, "inputleft-" + path.basename(exe, ".exe"));
+  mkdirSync(dir, { recursive: true });
+  const file = packInput(dir);
+  const page = await pageDriver(dir);
+  const { run, name } = await start("inputleft", [file, "--log", path.join(dir, "ide.log")], { TBLAUNCH_TEST_PAGE_SCRIPT: page.script });
+  const say = (n, ok, d) => check("inputleft: " + n, ok, d);
+  try {
+    const c = await connect(name, run);
+    await c.request("configure", { onDisconnect: "stay" });
+    await c.event("ready", 60000);
+    await page.evaluate("fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources').expand(); 0");
+    await sleep(500);
+    const row = async (text) => (await c.request("element.wait", { selector: { role: "treeItem", text }, state: "visible", timeout: 10000 }, 15000)).result.node;
+    const spot = (n) => ({ x: n.bounds.x + n.bounds.w * 0.3, y: n.bounds.y + n.bounds.h / 2 });
+    await c.request("element.scrollIntoView", { handle: (await row("Inner")).handle });
+    const [from, to] = [spot(await row("Along.twin")), spot(await row("Inner"))];
+    await page.evaluate("window.__told = []; for (const t of ['dragstart', 'drop', 'dragend', 'mouseup']) window.addEventListener(t, (e) => { if (e.isTrusted) window.__told.push(t); }, true); 0");
+    await c.request("input.pointer", { action: "move", ...from });
+    await c.request("input.pointer", { action: "down", ...from });
+    await c.request("input.pointer", { action: "move", x: from.x, y: from.y - 6 });
+    await c.request("input.pointer", { action: "move", ...to });
+    say("the file is held over the folder", (await row("Inner")).states.includes("dropTarget"));
+    c.close();
+    let told = [];
+    for (let i = 0; i < 50 && !told.includes("dragend"); i++) { await sleep(100); told = await page.evaluate("window.__told"); }
+    say("the drag ends with nothing dropped", told.join() === "dragstart,dragend", told);
+    const held = await page.evaluate("Object.keys(fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources/Inner').entries)");
+    say("the file is where it was", held.length === 1, held);
+    say("tblaunch goes on", run.exited && !(await Promise.race([run.exited.then(() => true), sleep(500).then(() => false)])));
+  } catch (e) {
+    say("ran", false, e.message);
+  } finally {
+    run.launcher.kill();
+    await run.exited;
+    page.close();
+  }
 }
 
 // Contract 80: what add-ins put in the page, several of the install's loaded: their toolbar buttons and tool windows.
@@ -3730,7 +3781,7 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { elements: elementsCase, input: inputCase, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { elements: elementsCase, input: inputCase, inputleft: inputLeft, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
