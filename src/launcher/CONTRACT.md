@@ -1139,7 +1139,7 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   - `element.scrollIntoView`, and the scroll of `element.click` and `element.hover`, bring the element to the middle of what scrolls it, and move nothing when all of it is in view. In the code editor
     they are the editor's own scroll. `notVisible` for an element that is not drawn.
   - **A press that opens a file picker is answered only once the picker is**: the client answers it meanwhile (`dialog.wait`, `dialog.answer`), or before with `dialog.queueAnswer`.
-  - **Drags land**: a tab beside another, a file or a folder in another folder of the project tree, a panel beside another by its grip. A client that makes a drag of `input.pointer`'s
+  - **Drags land**: a tab beside another, a file in another folder of the project tree, a panel beside another by its grip. A client that makes a drag of `input.pointer`'s
     `down`, `move` and `up` can read, while the button is held, which element has the state `dropTarget`: the tab, the folder's row, the panel.
   - A client that leaves with a button held, under `onDisconnect` `"stay"`, has it let go; a drag then drops nothing.
 - **The build model** (version 72; plan/PLAN-build-model.md): SPEC.md section 5.10, from the page's debugger connection and

@@ -201,6 +201,11 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `ElementHook.twin`, `PageElements.twin`): `element.find`, `describe`, `tree`, `items`, `bounds`, `hitTest`, `wait` and `element.destroyed`, the page read for each request; tbIDEAutomation 0.50.0, protocol 1.9. `--log` keeps its file open. Every job passed on
   BETA 1067 but for 1067's own error in `landing` (30 of 31, `20261231-150121-193280-2a42`): `automation` 89 of 89 (`20261231-150532-123632-4c7b`), conformance 152 tests, 79 passed, 73 skipped, none failed; `ide-tree` 26 of 26, `relay-hold` and `ide-handle` 3 of 3, `release-check`
   4 of 4 (`20261231-145955-75720-c939`). Not checked: an add-in's button with one add-in loaded, whose id has the add-in's name; a list drawn on a canvas or by an add-in's virtual list view; `dropTarget`.
+- **Contract 81 is the mouse and the keyboard, built and not installed** (its sources `83fa870`, versioned 81.0; plan/PLAN-elements.md, "Built so far, contract 81"; CONTRACT.md 2.8, "The input"; NOTES.md, "Contract 81";
+  `PageInput.twin`, `ElementHook.twin`): `input.*`, `element.click`, `hover` and `scrollIntoView`, and `dropTarget` in a drag; tbIDEAutomation 0.51.0, protocol 1.10. `dialog.answer` with a button is a press of the mouse from it on.
+  Every job on `83fa870`, on BETA 1067: `automation` 92 of 92 (`20261231-162315-89208-e55c`, its load units `20261231-165646-11916-4713`), conformance 155 tests, 82 passed, 73 skipped, none failed; `ide-tree` 26 of 26
+    (`20261231-155316-96164-c711`, its `edit-load` `20261231-170505-72112-cc0d`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-155134-94360-9af7`), `landing` 30 of 31 (`20261231-161231-100976-88de`; `3-run`,
+    1067's own error, the samples 80.0's). On BETA 1064 the units `input*` and `element*` (`20261231-161115-138896-d39a`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -314,30 +319,27 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, after 80.0).** In this order:
-1. **Nothing is half done.** 80.0 is installed and tagged; its release comes with the tag's push. What is to go up is the
+**Where to resume (2026-12-31, with 81.0 built).** In this order:
+1. **Contract 81 is built and not installed** (Status, "Contract 81"): the install, its tag and the release are the owner's word. 80.0 is installed, tagged, pushed and released (2026-12-31). What is to go up is the
    owner's pushes, `main` first and then the tag on its own: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Next: contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), whose decisions are taken. **Start at [plan/PLAN-elements.md](plan/PLAN-elements.md), "Contract 81: where to start"**: what the library asks, what is
-   measured, what to look out for. Begun on 2026-12-31 at the owner's word, on the pin at 0.51.0, which they had moved first.
-4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Next, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
 
-   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 to 80 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
+   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 to 81 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
    install and the release, each at the owner's word.
 
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 51 (47 on from 0.51.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- **Our pin is 0.51.0 in the sources**, the newest (`bb96631`, protocol 1.10; the owner, 2026-12-31), not installed: 80.0 has 0.50.0. On BETA 1067 87 units of `automation` passed on it (`20261231-152233-50244-f2a9`), all but the two load units,
-  which have not run on it; conformance 155 tests, 79 passed, 76 skipped, none failed. CONTRACT.md still says 1.9 and changes with contract 81;
+- **Our pin is 0.51.0 in the sources**, the newest (`bb96631`, protocol 1.10; the owner, 2026-12-31), not installed: 80.0 has 0.50.0. Before contract 81, on BETA 1067, 87 units of `automation` passed on it (`20261231-152233-50244-f2a9`), all but the two load units;
+  conformance 155 tests, 79 passed, 76 skipped, none failed;
 - from 0.51.0 an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
-- from 0.45.0 a case of the suite clicks an add-in's toolbar button, and skips that part until `element.click` is served;
 - Once menus are served, `jobs/suite-next.job.json` and the conformance units give the suite's `run.mjs` `--picker-file <ConformanceDemo packed>` (on the library's `main`, `9a40ed3`, for 0.44.1).
 
 **Waiting on others:** nothing. PicoLanes 0.35.0 is out (tag `spec-0.35.0`, `76d0efa`, on GitHub), not taken: no job file changes, and the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md)).

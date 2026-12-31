@@ -1,7 +1,7 @@
 # Elements and input over the automation channel (contracts 80 and 81)
 
 Written 2026-12-31 after 79.0. The owner picked the piece and had its facts measured (2026-12-31). Written against tbIDEAutomation 0.48.0 (SPEC.md 4, 5.2, 5.3
-and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), and contract 80 is built, on 0.50.0, and installed as 80.0; contract 81 is next.**
+and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), contract 80 is built, on 0.50.0, and installed as 80.0, and contract 81 is built, on 0.51.0, and not installed.**
 
 ## What a client gets
 
@@ -101,17 +101,27 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
 
 **Installed as 80.0** from `26a2012` (`20261231-151045-114904-1f0c`), after every job again on it: WIP.md, "Contract 80".
 
+### Built so far, contract 81 (2026-12-31)
+
+`PageInput.twin` (`IaInputSink`), and in `ElementHook.twin` `landed`, `dragAt` and `scroll`, with their cases in `element-hook.test.mjs` and the units `input` (both arches) and `inputleft` of `jobs/automation.job.json`.
+- A press's element is noted by the page at the `pointerdown` and fetched by one call more before the step is done.
+- A drag is the mouse's alone, by facts 18 and 19: its move is given again until the page has had a `dragover` at the point, six times at the most.
+- Every job on `83fa870`, on BETA 1067: `automation` 92 of 92 (`20261231-162315-89208-e55c`, its load units `20261231-165646-11916-4713`), conformance 155 tests, 82 passed, 73 skipped, none failed; `ide-tree` 26 of 26
+  (`20261231-155316-96164-c711`, its `edit-load` `20261231-170505-72112-cc0d`), `relay-hold` and `ide-handle` 3 of 3, `release-check` 4 of 4 (`20261231-155134-94360-9af7`), `landing` 30 of 31 (`20261231-161231-100976-88de`; `3-run`,
+  1067's own error, the samples 80.0's). On BETA 1064 the units `input*` and `element*` (`20261231-161115-138896-d39a`).
+
+**Not checked:** a folder dropped in a folder; a drag in the property sheet or the project's references; a splitter that is horizontal; the wheel's `deltaX`; Alt and Win held; a press in web content; a scroll in an add-in's tool window.
+
 ## Not measured, for the build
 
-- An add-in's button with **one** add-in loaded: its id is to have the add-in's name (`PageElements`), and `elementaddins` loads four. The suite's own add-in case is the other place to see it.
+- An add-in's button with **one** add-in loaded has the add-in's name in its id: seen by the suite's own add-in case, which clicks it, from contract 81 on.
 - The lists drawn on a canvas, or by an add-in's virtual list view; a submenu. The form designer opens and is read, its controls as the page's own elements.
-- A drop that lands, and `dropTarget`; what the page shows of either.
 - The settings page's first 2 s, which may be the page's own drawing. From the host's side a reading of 269 elements took about 46 ms, and one of 1,157, with the settings open, 60 to 500 ms.
 - `wait.idle`'s `ui` with `except`, which needs the changed area of a frame.
 
 ## Steps
 
-**Steps 1 to 5 are done (80.0).**
+**Steps 1 to 5 are done (80.0), and step 6 is built.**
 
 1. The facts: done.
 2. The questions to the library's session, by decisions 2 and 5.
