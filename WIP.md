@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 78.0, contract 78**, installed in `out/launcher/` from `1017cd0` (2026-12-30; tagged `78.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261230-233947-107540-d14d`, compiled with BETA 1067), with tbIDEAutomation 0.43.0 (`4c34408`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 79.0, contract 79**, installed in `out/launcher/` from `d611470` (2026-12-31; tagged `79.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261231-012803-179392-fbc2`, compiled with BETA 1067), with tbIDEAutomation 0.47.0 (`a008e25`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -193,9 +193,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `project.close` and `project.open` over unsaved changes show the save prompt. On BETA 1067 every job passed but for 1067's own error in `landing` (30 of 31): the plan's
   "Step 6, done"; conformance 146 tests, 75 passed, 71 skipped, none failed. Not checked: a page that cannot answer for its commands, a command that needs a person's gesture, the Save As
   that the save prompt brings up for a project with no file.
-- **Contract 79 is the debugger's first piece, ready as 79.0 and not installed** (`ef96778`; plan/PLAN-debugger.md, its four decisions taken by the owner as recommended on 2026-12-31;
+- **Contract 79 is the debugger's first piece, installed as 79.0** (its sources `ef96778`; plan/PLAN-debugger.md, its four decisions taken by the owner as recommended on 2026-12-31;
   CONTRACT.md 2.8, "The debugger"; NOTES.md, "Contract 79"; `DebugHook.twin`, `PageDebugger.twin`): `debugger.get`, `debugger.changed`, `debugger.stopped`, the error panel and its press, the breakpoints, and `wait.idle` for `debugger` and
-  `editor`; tbIDEAutomation 0.47.0, protocol 1.6. Every job passed on BETA 1067 but for 1067's own error in `landing` (30 of 31): the plan's "Step 6, done but for the install"; conformance 150 tests, 76 passed, 74 skipped, none
+  `editor`; tbIDEAutomation 0.47.0, protocol 1.6. Every job passed on BETA 1067 but for 1067's own error in `landing` (30 of 31): the plan's "Step 6, done"; conformance 150 tests, 76 passed, 74 skipped, none
   failed. Not checked: a breakpoint in a `.bas` or `.cls` file, the library's port of `ide:assert`.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
@@ -310,13 +310,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, 79.0 built and not installed).** In this order:
-1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 78.0 is released (2026-12-30, run
-   `52855004482`), its `.twinproj` the install's bytes.
+**Where to resume (2026-12-31, after 79.0).** In this order:
+1. **What is to go up**, the owner's pushes: `git status -sb` says whether `main` is ahead. 79.0 is installed and tagged, and its release waits for the push of
+   the tag, on its own, after `main` ([topics/Building.md](topics/Building.md), "Releasing"). 78.0 is released (run `52855004482`).
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **79.0 waits for the owner's word to install and release** (Status, "Contract 79"): until then nothing in `src/launcher/` changes, since `release-check` has passed on it.
-4. **What comes after contract 79, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **What comes after contract 79, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - elements and input, the large one, and what the documentation's tests need most;
    - menus, which would give the commands their captions.
