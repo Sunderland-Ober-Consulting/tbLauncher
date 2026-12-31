@@ -1,0 +1,188 @@
+' One reading of the IDE's controls (contract 80; plan/PLAN-elements.md): what ElementHook gave for it, as the library's IaElementTree.
+' The library asks for a reading for each request (IdeWebViewBackend's IaElementSource) and keeps it for as long as it needs it, so
+' nothing here changes once Take has returned. Each node is made when it is first asked for.
+[COMCreatable(False)]
+Class PageElements
+    Implements IaElementTree
+
+    ' the elements in the page's order, a parent before its children; index 0 is the window
+    Private rows As IaValue
+    Private nodes() As IaNode
+    ' by handle, from lowest on: the element's index + 1, 0 for none
+    Private lowest As Long
+    Private places() As Long
+    ' by index: the parent's index, the first child's, the last's and the next sibling's, -1 for none
+    Private above() As Long
+    Private firstKid() As Long
+    Private lastKid() As Long
+    Private nextKid() As Long
+
+    Private hit As Long
+    Private listed As IaValue        ' the items asked for, or Nothing
+    Private addinName As String      ' the one add-in loaded, "" for none or several
+
+    ' Takes the hook's reading; false when it is not one.
+    Public Function Take(ByVal reading As IaValue, ByVal theAddin As String) As Boolean
+        If reading Is Nothing Then Return False
+        If reading.Kind <> iaObject Then Return False
+        Set rows = reading.Member("n")
+        If rows Is Nothing Then Return False
+        If rows.Kind <> iaArray Then Return False
+        Dim n As Long = rows.Count
+        If n = 0 Then Return False
+        addinName = theAddin
+        Dim highest As Long
+        Dim i As Long
+        Dim h As Long
+        For i = 0 To n - 1
+            h = CLng(rows.ItemAt(i).ItemAt(0).IntValue)
+            If i = 0 Or h < lowest Then lowest = h
+            If h > highest Then highest = h
+        Next
+        ReDim nodes(0 To n - 1)
+        ReDim places(0 To highest - lowest)
+        ReDim above(0 To n - 1)
+        ReDim firstKid(0 To n - 1)
+        ReDim lastKid(0 To n - 1)
+        ReDim nextKid(0 To n - 1)
+        Dim p As Long
+        For i = 0 To n - 1
+            places(CLng(rows.ItemAt(i).ItemAt(0).IntValue) - lowest) = i + 1
+            firstKid(i) = -1
+            lastKid(i) = -1
+            nextKid(i) = -1
+            p = PlaceOf(CLng(rows.ItemAt(i).ItemAt(1).IntValue))
+            above(i) = p
+            If p >= 0 Then
+                If firstKid(p) < 0 Then firstKid(p) = i Else nextKid(lastKid(p)) = i
+                lastKid(p) = i
+            End If
+        Next
+        Dim m As IaValue = reading.Member("hit")
+        If Not m Is Nothing Then hit = CLng(m.IntValue)
+        Set m = reading.Member("items")
+        If Not m Is Nothing Then
+            If m.Kind = iaObject Then Set listed = m
+        End If
+        Return True
+    End Function
+
+    Public Property Get Count() As Long
+        Return rows.Count
+    End Property
+
+    ' The element's index, or -1.
+    Private Function PlaceOf(ByVal handle As Long) As Long
+        If handle < lowest Or handle > lowest + UBound(places) Then Return -1
+        Return places(handle - lowest) - 1
+    End Function
+
+    Private Function HandleAt(ByVal i As Long) As Long
+        If i < 0 Then Return 0
+        Return CLng(rows.ItemAt(i).ItemAt(0).IntValue)
+    End Function
+
+    Private Function IaElementTree_Root() As Long
+        Return HandleAt(0)
+    End Function
+
+    Private Function IaElementTree_Node(ByVal handle As Long) As IaNode
+        Dim i As Long = PlaceOf(handle)
+        If i < 0 Then Return Nothing
+        If nodes(i) Is Nothing Then Set nodes(i) = NodeOf(rows.ItemAt(i))
+        Return nodes(i)
+    End Function
+
+    Private Function IaElementTree_Children(ByVal handle As Long) As Collection
+        Dim out As New Collection
+        Dim i As Long = PlaceOf(handle)
+        If i >= 0 Then i = firstKid(i)
+        Do While i >= 0
+            out.Add HandleAt(i)
+            i = nextKid(i)
+        Loop
+        Return out
+    End Function
+
+    Private Function IaElementTree_Parent(ByVal handle As Long) As Long
+        Dim i As Long = PlaceOf(handle)
+        If i < 0 Then Return 0
+        Return HandleAt(above(i))
+    End Function
+
+    ' The library asks for the reading's own point alone.
+    Private Function IaElementTree_HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+        Return hit
+    End Function
+
+    ' The library asks for the items the reading was made with alone.
+    Private Function IaElementTree_Items(ByVal handle As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        If listed Is Nothing Then Return Nothing
+        total = CLng(listed.Member("total").IntValue)
+        Return ItemsOf(listed.Member("list"))
+    End Function
+
+    ' [handle, parent, id, role, name, text, [x, y, w, h], flags, states, properties]
+    Private Function NodeOf(ByVal v As IaValue) As IaNode
+        Const ADDIN_ID As String = "addin//"
+        Dim n As New IaNode
+        n.Handle = CLng(v.ItemAt(0).IntValue)
+        n.Id = v.ItemAt(2).StrValue
+        If Len(addinName) > 0 And Left$(n.Id, Len(ADDIN_ID)) = ADDIN_ID Then n.Id = "addin/" & addinName & "/" & Mid$(n.Id, Len(ADDIN_ID) + 1)
+        n.Role = v.ItemAt(3).StrValue
+        n.Name = v.ItemAt(4).StrValue
+        n.Text = v.ItemAt(5).StrValue
+        Set n.Bounds = RectOf(v.ItemAt(6))
+        Dim flags As Long = CLng(v.ItemAt(7).IntValue)
+        n.Visible = (flags And 1) <> 0
+        n.Enabled = (flags And 2) <> 0
+        n.Focused = (flags And 4) <> 0
+        Dim i As Long
+        For i = 0 To v.ItemAt(8).Count - 1
+            n.States.Add v.ItemAt(8).ItemAt(i).StrValue
+        Next
+        Set n.Properties = v.ItemAt(9)
+        Return n
+    End Function
+
+    Private Function ItemsOf(ByVal list As IaValue) As Collection
+        Dim out As New Collection
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            out.Add ItemOf(list.ItemAt(i))
+        Next
+        Return out
+    End Function
+
+    ' {i, t, s, b, x, k, p}, as ElementHook's header says
+    Private Function ItemOf(ByVal v As IaValue) As IaItem
+        Dim it As New IaItem
+        it.Index = CLng(v.Member("i").IntValue)
+        it.Text = v.Member("t").StrValue
+        it.Selected = v.Member("s").BoolValue
+        Set it.Bounds = RectOf(v.Member("b"))
+        it.Visible = Not it.Bounds Is Nothing
+        Dim m As IaValue = v.Member("x")
+        If Not m Is Nothing Then
+            it.Expandable = True
+            it.Expanded = m.BoolValue
+        End If
+        Set m = v.Member("k")
+        If Not m Is Nothing Then Set it.Children = ItemsOf(m)
+        Set m = v.Member("p")
+        If Not m Is Nothing Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "path", m
+            Set it.Data = d
+        End If
+        Return it
+    End Function
+
+    ' [x, y, w, h], or null for what is not drawn
+    Private Function RectOf(ByVal v As IaValue) As IaRect
+        If v.Kind <> iaArray Then Return Nothing
+        Dim r As New IaRect
+        r.SetTo v.ItemAt(0).DblValue, v.ItemAt(1).DblValue, v.ItemAt(2).DblValue, v.ItemAt(3).DblValue
+        Return r
+    End Function
+End Class

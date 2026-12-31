@@ -1,0 +1,277 @@
+' The page hook of the elements, under --automation (contract 80; plan/PLAN-elements.md): in main.htm, the IDE's controls read when
+' the host asks (PageElements), for the library's IaElementSource. No copy is kept up to date: a reading costs the page 10 to 20 ms.
+'
+' The host evaluates tblaunchElements.read({point, items, first, limit}), each but point optional, and is given
+'   {n: [[handle, parent, id, role, name, text, [x, y, w, h], flags, states, properties], ...], gone, hit, items}
+' n in tree order, a parent before its children, the first the window; flags 1 visible, 2 enabled, 4 focused; hit the handle of the
+' innermost element at the point, 0 outside the page; items {total, list} of the tree, list or drop-down asked for, each item
+' {i index, t text, s selected, b bounds or null, x expanded, k children, p its path in the project}, or null.
+'
+' An element is one that has an id, a command, a text or an input of its own, or is of a kind known here; what lies between is left
+' out, and the parent is the nearest one kept. Of the code editor only itself, its caret and the error panel drawn in it.
+' A handle is the element's for as long as it is in the page. A tree's row goes by its path in its tree, so it keeps its handle when
+' the page draws the rows anew, as it does after each compile. What has gone is told by the next reading, or by one line,
+' {gone: [handle, ...]} (HostApp.AutomationView), 100 ms after the page removed something, once anything was read.
+' An id is the page's own where it has one; a tool window's is toolWindow/<its add-in's id for it>, and what is in it <that id>/<its
+' own>; an add-in's button addin//<id>, in which the host puts the add-in; any other <parent's id>/<role>[<n>], kept with the handle.
+' The command of a control is what the page bound to it (boundCommand).
+' experiments/automation/element-hook.test.mjs runs this against a stand-in for the page.
+Module ElementHook
+
+    Public Function ElementHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        ' ---- the handles
+        s = s & "  let serial = 0;" & vbLf
+        s = s & "  const numbers = new WeakMap();" & vbLf
+        s = s & "  const trees = new WeakMap();" & vbLf
+        s = s & "  const told = new Map();" & vbLf
+        s = s & "  const ids = new Map();" & vbLf
+        s = s & "  const cls = (e, c) => !!e.classList && e.classList.contains(c);" & vbLf
+        ' a tree's row and its node: the page marks a folder's row alone (treeNode), so each row is noted as the page draws it
+        s = s & "  const drawnFor = new WeakMap();" & vbLf
+        s = s & "  const nodeOf = (e) => drawnFor.get(e) || e.treeNode || null;" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    if (typeof treeViewItem !== 'function') return;" & vbLf
+        s = s & "    const render = treeViewItem.prototype.render;" & vbLf
+        s = s & "    treeViewItem.prototype.render = function () { const r = render.apply(this, arguments); if (this.innerDiv) drawnFor.set(this.innerDiv, this); return r; };" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const keyOf = (e) => {" & vbLf
+        s = s & "    const t = nodeOf(e);" & vbLf
+        s = s & "    if (!t || !t.tree) return e;" & vbLf
+        s = s & "    if (!trees.has(t.tree)) trees.set(t.tree, new Map());" & vbLf
+        s = s & "    const rows = trees.get(t.tree);" & vbLf
+        s = s & "    const path = pathOf(t) + (t.isFolder ? '/' : '');" & vbLf
+        s = s & "    if (!rows.has(path)) rows.set(path, { rows, path });" & vbLf
+        s = s & "    return rows.get(path);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const handleOf = (e) => {" & vbLf
+        s = s & "    const k = keyOf(e);" & vbLf
+        s = s & "    if (!numbers.has(k)) numbers.set(k, ++serial);" & vbLf
+        s = s & "    const h = numbers.get(k);" & vbLf
+        s = s & "    const was = told.get(h);" & vbLf
+        s = s & "    if (!was || was.e !== e) told.set(h, { e, k });" & vbLf
+        s = s & "    return h;" & vbLf
+        s = s & "  };" & vbLf
+        ' the handles whose element has left the page, and is not drawn again as another
+        s = s & "  const sweep = () => {" & vbLf
+        s = s & "    const gone = [];" & vbLf
+        s = s & "    for (const [h, o] of told) if (!o.e.isConnected && !redrawn(o.k)) {" & vbLf
+        s = s & "      gone.push(h);" & vbLf
+        s = s & "      told.delete(h);" & vbLf
+        s = s & "      if (o.k.rows) o.k.rows.delete(o.k.path);" & vbLf
+        s = s & "      numbers.delete(o.k);" & vbLf
+        s = s & "      const id = ids.get(h);" & vbLf
+        s = s & "      if (id) { ids.delete(h); used.delete(id); }" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return gone;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const redrawn = (k) => {" & vbLf
+        s = s & "    if (!k.rows) return false;" & vbLf
+        s = s & "    const n = nodes.get(k.rows);" & vbLf
+        s = s & "    return !!(n && n.has(k.path));" & vbLf
+        s = s & "  };" & vbLf
+        ' the rows of each tree as they are drawn now, looked up only by a sweep
+        s = s & "  let nodes = new Map();" & vbLf
+        s = s & "  const drawn = () => {" & vbLf
+        s = s & "    nodes = new Map();" & vbLf
+        s = s & "    for (const e of document.querySelectorAll('.treeItemInner')) {" & vbLf
+        s = s & "      const t = nodeOf(e);" & vbLf
+        s = s & "      if (!t || !t.tree || !trees.has(t.tree)) continue;" & vbLf
+        s = s & "      const rows = trees.get(t.tree);" & vbLf
+        s = s & "      if (!nodes.has(rows)) nodes.set(rows, new Set());" & vbLf
+        s = s & "      nodes.get(rows).add(pathOf(t) + (t.isFolder ? '/' : ''));" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let due = 0;" & vbLf
+        s = s & "  const watched = new WeakSet();" & vbLf
+        s = s & "  const removed = new MutationObserver((rs) => { if (!due && rs.some((r) => r.removedNodes.length)) due = setTimeout(check, 100); });" & vbLf
+        s = s & "  const watch = (root) => { if (!watched.has(root)) { watched.add(root); removed.observe(root, { childList: true, subtree: true }); } };" & vbLf
+        s = s & "  function check() {" & vbLf
+        s = s & "    due = 0;" & vbLf
+        s = s & "    if (!told.size) return;" & vbLf
+        s = s & "    drawn();" & vbLf
+        s = s & "    const gone = sweep();" & vbLf
+        s = s & "    if (gone.length) try { window.hostAppObject.AutomationView(JSON.stringify({ gone })); } catch (e) {}" & vbLf
+        s = s & "  }" & vbLf
+        ' ---- what an element is
+        s = s & "  const SKIP = /^(STYLE|SCRIPT|LINK|META|TEMPLATE|NOSCRIPT|BR|HR|OPTION|OPTGROUP|svg|path)$/i;" & vbLf
+        s = s & "  const INPUTS = /^(INPUT|TEXTAREA|SELECT|BUTTON|IMG|CANVAS|IFRAME)$/;" & vbLf
+        s = s & "  const kids = (e) => (e.shadowRoot ? [...e.shadowRoot.children, ...e.children] : e.children);" & vbLf
+        s = s & "  const own = (e) => { let s = ''; for (const n of e.childNodes) if (n.nodeType === 3) s += n.data; return s.trim(); };" & vbLf
+        s = s & "  const up = (e) => { if (e.parentElement) return e.parentElement; const r = e.getRootNode && e.getRootNode(); return (r && r.host) || null; };" & vbLf
+        s = s & "  const isEditor = (e) => cls(e, 'monaco-editor');" & vbLf
+        s = s & "  const isToolWindow = (e) => !!e.shadowRoot && /^toolWindow/.test(e.id);" & vbLf
+        s = s & "  const commandOf = (e) => {" & vbLf
+        s = s & "    const c = e.contextAwareBoundCommand || e.boundCommand;" & vbLf
+        s = s & "    return Array.isArray(c) ? c[0] : typeof c === 'string' ? c : '';" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const roleOf = (e, p) => {" & vbLf
+        s = s & "    if (e === document.body) return 'window';" & vbLf
+        s = s & "    const t = e.tagName;" & vbLf
+        s = s & "    if (isEditor(e)) return 'editor';" & vbLf
+        s = s & "    if (cls(e, 'treeItemInner')) { const r = nodeOf(e); return r && r.tree && r.tree.isSimpleList ? 'listItem' : 'treeItem'; }" & vbLf
+        s = s & "    if (cls(e, 'modalDialogContainer')) return 'dialog';" & vbLf
+        s = s & "    if (e.id === 'contextMenu' || e.id === 'contextMenuSUB') return 'menu';" & vbLf
+        s = s & "    if (cls(e, 'contextMenuItem')) return 'menuItem';" & vbLf
+        s = s & "    if (e.id === 'rootMenu1Inner') return 'menuBar';" & vbLf
+        s = s & "    if (t === 'SELECT') return 'comboBox';" & vbLf
+        s = s & "    if (t === 'TEXTAREA') return 'textBox';" & vbLf
+        s = s & "    if (t === 'INPUT') return /^(checkbox|radio)$/i.test(e.type) ? 'checkBox' : /^(button|submit)$/i.test(e.type) ? 'button' : 'textBox';" & vbLf
+        s = s & "    if (t === 'BUTTON' || e.boundCommand || cls(e, 'msgBoxButton') || cls(e, 'errorWidgetButton') || /^addinButton-/.test(e.id)) return 'button';" & vbLf
+        s = s & "    if (t === 'IMG') return 'image';" & vbLf
+        s = s & "    if (t === 'IFRAME') return 'webContent';" & vbLf
+        s = s & "    if (t === 'CANVAS') return 'custom';" & vbLf
+        s = s & "    if (cls(e, 'menuItem') && /^rootMenu[A-Z]/.test(e.id)) return 'menuItem';" & vbLf
+        s = s & "    if (e.id === 'rootMenu2' || e.id === 'iconToolbar') return 'toolbar';" & vbLf
+        s = s & "    if (e.id === 'codePanelTabs') return 'tabStrip';" & vbLf
+        s = s & "    if (cls(e, 'tabItem')) return 'tab';" & vbLf
+        s = s & "    if (isToolWindow(e)) return 'toolWindow';" & vbLf
+        s = s & "    if (cls(e, 'tree')) return 'tree';" & vbLf
+        s = s & "    if (cls(e, 'dockElementResizer')) return 'splitter';" & vbLf
+        s = s & "    if (e.id === 'rootStatusBar') return 'statusBar';" & vbLf
+        s = s & "    if (e.id === 'hoverTooltip') return 'tooltip';" & vbLf
+        s = s & "    if (cls(e, 'statusMenuItem') || (p === 'statusBar' && e.id)) return 'statusField';" & vbLf
+        s = s & "    if (cls(e, 'sectionRoot')) return 'panel';" & vbLf
+        ' many of the page's containers have a handler of their own: only one with nothing in it is a button
+        s = s & "    if ((e.onclick || e.onmousedown || e.onpointerdown || e.onmouseup) && !e.children.length) return 'button';" & vbLf
+        s = s & "    return own(e) ? 'label' : 'panel';" & vbLf
+        s = s & "  };" & vbLf
+        ' an element the IDE's user would name: it has an id, a command, a text or an input of its own, or is one of the known kinds
+        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e)" & vbLf
+        s = s & "    || cls(e, 'tree') || cls(e, 'treeItemInner') || cls(e, 'tabItem') || cls(e, 'contextMenuItem') || cls(e, 'modalDialogContainer') || cls(e, 'msgBoxButton') || cls(e, 'sectionRoot') || cls(e, 'dockElementResizer') || cls(e, 'errorWidgetButton') || own(e));" & vbLf
+        s = s & "  const used = new Set();" & vbLf
+        s = s & "  const idOf = (e, h, role, parentId, scope) => {" & vbLf
+        s = s & "    let id = '';" & vbLf
+        s = s & "    if (e === document.body) id = 'window';" & vbLf
+        s = s & "    else if (/^addinButton-/.test(e.id)) id = 'addin//' + e.id.slice(12);" & vbLf
+        s = s & "    else if (isToolWindow(e)) id = 'toolWindow/' + (e.persistenceId || e.id);" & vbLf
+        s = s & "    else if (e.id && !cls(e, 'treeItemInner')) id = scope ? scope + '/' + e.id : e.id;" & vbLf
+        s = s & "    const was = ids.get(h);" & vbLf
+        s = s & "    if (was && (!id || used.has(id))) return was;" & vbLf
+        ' two of the page's elements can have one id: the first drawn has it
+        s = s & "    if (!id || used.has(id)) { let n = 0; const base = parentId + '/' + role; while (used.has(base + '[' + n + ']')) n++; id = base + '[' + n + ']'; }" & vbLf
+        s = s & "    if (was) used.delete(was);" & vbLf
+        s = s & "    used.add(id);" & vbLf
+        s = s & "    ids.set(h, id);" & vbLf
+        s = s & "    return id;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const rowText = (e) => { const t = e.querySelector('.itemNode'); return ((t && t.innerText) || e.innerText || '').trim(); };" & vbLf
+        s = s & "  const textOf = (e, role) => {" & vbLf
+        s = s & "    if (role === 'treeItem' || role === 'listItem') return rowText(e);" & vbLf
+        s = s & "    if (role === 'textBox' || role === 'comboBox' || role === 'editor') return '';" & vbLf
+        s = s & "    return own(e);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const statesOf = (e, role) => {" & vbLf
+        s = s & "    const s = [];" & vbLf
+        s = s & "    const t = nodeOf(e);" & vbLf
+        s = s & "    if (cls(e, 'tabItemSelected') || cls(e, 'treeItemSelected') || cls(e, 'isMenuItemSelected')) s.push('selected');" & vbLf
+        s = s & "    if (role === 'checkBox' && e.checked) s.push('checked');" & vbLf
+        s = s & "    if (t && t.isFolder) s.push(t.isCollapsed ? 'collapsed' : 'expanded');" & vbLf
+        s = s & "    if (role === 'textBox' && e.readOnly) s.push('readOnly');" & vbLf
+        s = s & "    if (role === 'dialog') s.push('modal');" & vbLf
+        s = s & "    if (cls(e, 'dropTarget')) s.push('dropTarget');" & vbLf
+        s = s & "    return s;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const pathOf = (n) => { try { return n && n.getFullPath ? n.getFullPath() : ''; } catch (x) { return ''; } };" & vbLf
+        s = s & "  const propsOf = (e, role) => {" & vbLf
+        s = s & "    const o = {};" & vbLf
+        s = s & "    const c = commandOf(e);" & vbLf
+        s = s & "    if (c) o.command = c;" & vbLf
+        s = s & "    if (role === 'textBox') o.value = e.value;" & vbLf
+        s = s & "    if (role === 'comboBox') { o.value = e.selectedOptions && e.selectedOptions[0] ? e.selectedOptions[0].text : ''; o.itemCount = e.options ? e.options.length : 0; }" & vbLf
+        s = s & "    if (role === 'checkBox') o.checked = !!e.checked;" & vbLf
+        s = s & "    if (role === 'tab') { const f = e.editorNode && pathOf(e.editorNode.fileNode); if (f) o.file = f; }" & vbLf
+        s = s & "    if (role === 'tree') { const t = treeOf(e); if (t) o.itemCount = entriesOf(t.rootFolder).length; }" & vbLf
+        s = s & "    const n = role === 'treeItem' && nodeOf(e);" & vbLf
+        s = s & "    if (n && typeof fs !== 'undefined' && n.tree === fs.tree) o.path = pathOf(n);" & vbLf
+        s = s & "    return o;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const nameOf = (e, role, text) => (e.getAttribute('aria-label') || e.unalteredTitle || e.title || (role === 'tab' ? (e.innerText || '').trim() : text) || '').trim();" & vbLf
+        s = s & "  const activeOf = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };" & vbLf
+        ' ---- the items of a tree, a list or a drop-down
+        s = s & "  const treeOf = (e) => { const r = e.querySelector('.treeItemInner'); const n = r && nodeOf(r); return n ? n.tree : null; };" & vbLf
+        s = s & "  const entriesOf = (f) => { const all = f.getSortedEntries ? f.getSortedEntries() : f.entries; const every = f.tree.showHiddenEntries; return Object.keys(all).map((k) => all[k]).filter((n) => every || !n.isHidden); };" & vbLf
+        s = s & "  const drawnRect = (e) => { if (!e || !e.isConnected) return null; const r = e.getBoundingClientRect(); return r.width && r.height ? [r.x, r.y, r.width, r.height] : null; };" & vbLf
+        s = s & "  const itemOf = (n, i) => {" & vbLf
+        s = s & "    const b = drawnRect(n.innerDiv);" & vbLf
+        s = s & "    const o = { i, t: (n.innerDiv && rowText(n.innerDiv)) || n.displayName || n.name || '', s: !!n.isSelected, b };" & vbLf
+        s = s & "    if (n.isFolder) { o.x = !n.isCollapsed; o.k = entriesOf(n).map(itemOf); }" & vbLf
+        s = s & "    if (typeof fs !== 'undefined' && n.tree === fs.tree) o.p = pathOf(n);" & vbLf
+        s = s & "    return o;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const itemsOf = (h, first, limit) => {" & vbLf
+        s = s & "    const o = told.get(h);" & vbLf
+        s = s & "    if (!o || !o.e.isConnected) return null;" & vbLf
+        s = s & "    let all = null;" & vbLf
+        s = s & "    if (o.e.tagName === 'SELECT') all = [...o.e.options].map((x, i) => ({ i, t: x.text, s: x.selected, b: null }));" & vbLf
+        s = s & "    else if (cls(o.e, 'tree')) { const t = treeOf(o.e); if (t) all = entriesOf(t.rootFolder); }" & vbLf
+        s = s & "    if (!all) return null;" & vbLf
+        s = s & "    const part = all.slice(first, limit < 0 ? undefined : first + limit);" & vbLf
+        s = s & "    return { total: all.length, list: o.e.tagName === 'SELECT' ? part : part.map((n, i) => itemOf(n, first + i)) };" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- a reading: each element [handle, parent, id, role, name, text, [x, y, w, h], flags, states, properties], flags 1 visible, 2 enabled, 4 focused
+        s = s & "  window.tblaunchElements = {" & vbLf
+        s = s & "    read(ask) {" & vbLf
+        s = s & "      drawn();" & vbLf
+        s = s & "      const gone = sweep();" & vbLf
+        s = s & "      watch(document.body);" & vbLf
+        s = s & "      const out = [];" & vbLf
+        s = s & "      const here = new Set();" & vbLf
+        s = s & "      const active = activeOf();" & vbLf
+        s = s & "      const take = (e, parent, parentId, parentRole, shown, scope) => {" & vbLf
+        s = s & "        if (SKIP.test(e.tagName)) return;" & vbLf
+        s = s & "        const st = getComputedStyle(e);" & vbLf
+        s = s & "        const box = shown && st.display !== 'none';" & vbLf
+        s = s & "        if (e.shadowRoot) watch(e.shadowRoot);" & vbLf
+        s = s & "        let h = parent, id = parentId, role = parentRole;" & vbLf
+        s = s & "        if (kept(e)) {" & vbLf
+        s = s & "          h = handleOf(e);" & vbLf
+        s = s & "          here.add(h);" & vbLf
+        s = s & "          role = roleOf(e, parentRole);" & vbLf
+        s = s & "          id = idOf(e, h, role, parentId, scope);" & vbLf
+        s = s & "          const r = e.getBoundingClientRect();" & vbLf
+        s = s & "          const text = textOf(e, role);" & vbLf
+        s = s & "          const off = e.disabled === true || cls(e, 'disabledCommand') || cls(e, 'disabled');" & vbLf
+        s = s & "          const has = e === active || (role === 'editor' && !!active && e.contains(active));" & vbLf
+        s = s & "          out.push([h, parent, id, role, nameOf(e, role, text), text, [r.x, r.y, r.width, r.height], (box && st.visibility === 'visible' ? 1 : 0) + (off ? 0 : 2) + (has ? 4 : 0), statesOf(e, role), propsOf(e, role)]);" & vbLf
+        s = s & "          if (role === 'editor') { inside(e, h, id, box, scope); return; }" & vbLf
+        s = s & "          if (role === 'treeItem' || role === 'listItem' || role === 'comboBox') return;" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "        const s = isToolWindow(e) ? id : scope;" & vbLf
+        s = s & "        for (const k of kids(e)) take(k, h, id, role, box, s);" & vbLf
+        s = s & "      };" & vbLf
+        ' of the code editor's own elements only the caret, and the error panel drawn in it
+        s = s & "      const inside = (e, h, id, box, scope) => {" & vbLf
+        s = s & "        const layer = e.querySelector('.cursors-layer');" & vbLf
+        s = s & "        const ed = typeof editor !== 'undefined' && editor && editor.getDomNode && editor.getDomNode();" & vbLf
+        s = s & "        if (layer && ed && (ed === e || e.contains(ed) || ed.contains(e))) {" & vbLf
+        s = s & "          const at = editor.getPosition() && editor.getScrolledVisiblePosition(editor.getPosition());" & vbLf
+        s = s & "          const r = ed.getBoundingClientRect();" & vbLf
+        s = s & "          const c = handleOf(layer);" & vbLf
+        s = s & "          here.add(c);" & vbLf
+        s = s & "          const cid = idOf({ id: '' }, c, 'caret', id, scope);" & vbLf
+        s = s & "          out.push([c, h, cid, 'caret', '', '', at ? [r.x + at.left, r.y + at.top, 2, at.height] : [r.x, r.y, 0, 0], (box && at ? 1 : 0) + 2, [], {}]);" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "        for (const w of e.querySelectorAll('.errorWidget')) take(w, h, id, 'editor', box, scope);" & vbLf
+        s = s & "      };" & vbLf
+        s = s & "      take(document.body, 0, '', '', true, '');" & vbLf
+        s = s & "      const r = { n: out };" & vbLf
+        s = s & "      if (gone.length) r.gone = gone;" & vbLf
+        s = s & "      if (ask.point) {" & vbLf
+        s = s & "        const [x, y] = ask.point;" & vbLf
+        s = s & "        let e = document.elementFromPoint(x, y);" & vbLf
+        s = s & "        while (e && e.shadowRoot) { const i = e.shadowRoot.elementFromPoint(x, y); if (!i || i === e) break; e = i; }" & vbLf
+        s = s & "        r.hit = 0;" & vbLf
+        s = s & "        for (; e && !r.hit; e = up(e)) { const k = keyOf(e); if (numbers.has(k) && here.has(numbers.get(k))) r.hit = numbers.get(k); }" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      if (ask.items) r.items = itemsOf(ask.items, ask.first, ask.limit);" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  };" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

@@ -181,6 +181,8 @@ Class HostForm
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated BoxHook.BoxHookSource()
         ' --automation (contract 78): the page's commands, read and run by request (CommandHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated CommandHook.CommandHookSource()
+        ' --automation (contract 80): the IDE's controls, read by request (ElementHook)
+        If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated ElementHook.ElementHookSource()
         ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
         If IdeAddins.Active() Then
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())

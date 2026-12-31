@@ -3298,6 +3298,113 @@ async function breakpointsBas() {
   }, packBasOnly);
 }
 
+// Contract 80 (plan/PLAN-elements.md): the IDE's controls over the protocol, each request a reading of the page of its own.
+async function elementsCase() {
+  await onDebuggerFacts("elements", async (x) => {
+    const { c, page, openAt } = x;
+    const say = (n, ok, d) => check("elements: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request("element." + method, params, 30000); return r.result ?? { error: r.error?.code, data: r.error?.data }; };
+    const find = async (selector) => (await ask("find", { selector })).nodes?.[0] ?? null;
+    const caps = x.hello.params?.capabilities ?? [];
+    const names = ["find", "describe", "tree", "items", "bounds", "hitTest", "wait", "destroyed"].map((n) => "element." + n);
+    say("hello lists the element names, and not those that press", names.every((n) => caps.includes(n)) && !["element.click", "element.hover", "element.scrollIntoView", "input.pointer"].some((n) => caps.includes(n)), caps.filter((n) => /^(element|input)\./.test(n)));
+    await c.request("subscribe", { events: ["element.destroyed"] });
+    const gone = (from) => c.lines.slice(from).filter((m) => m.event === "element.destroyed").map((m) => m.params.handle);
+
+    // the whole tree
+    let t = Date.now();
+    const all = await ask("tree");
+    const ms = Date.now() - t;
+    const kids = all.children ?? {};
+    const by = new Map((all.nodes ?? []).map((n) => [n.handle, n]));
+    const under = (h) => (kids[h] ?? []).flatMap((k) => [k, ...under(k)]);
+    say("element.tree: the window first, every other once beneath it", all.nodes?.[0]?.role === "window" && all.nodes.length > 200 && new Set(under(all.nodes[0].handle)).size === all.nodes.length - 1, { count: all.nodes?.length, ms, error: all.error });
+    const twice = [...by.values()].map((n) => n.id).filter((id, i, a) => a.indexOf(id) !== i);
+    say("each id is one element's", twice.length === 0 && [...by.values()].every((n) => n.id), twice.slice(0, 5));
+    const roles = {};
+    for (const n of by.values()) roles[n.role] = (roles[n.role] ?? 0) + 1;
+    console.log("  roles: " + JSON.stringify(roles));
+    console.log("  buttons with no command: " + [...by.values()].filter((n) => n.role === "button" && !n.properties.command && n.visible).map((n) => n.id + (n.name ? " " + n.name : "")).join(" | ").slice(0, 1500));
+    console.log("  tab strips, trees and lists: " + [...by.values()].filter((n) => /^(tree|list|toolWindow|tabStrip|editor)$/.test(n.role)).map((n) => n.role + " " + n.id + " " + (n.properties.itemCount ?? "")).join(" | "));
+    say("no container's text is its children's", [...by.values()].every((n) => { const u = (kids[n.handle] ?? []).map((h) => by.get(h).text.trim()).filter(Boolean); return u.length < 2 || !u.every((s) => n.text.includes(s)); }));
+
+    // a control by its command, and what is at its centre
+    const build = await find({ command: "tbBuild_Start" });
+    say("the Build icon by its command", build?.role === "button" && build.visible && build.enabled && build.bounds.w > 0 && build.properties.command === "tbBuild_Start", build);
+    const centre = { x: build.bounds.x + build.bounds.w / 2, y: build.bounds.y + build.bounds.h / 2 };
+    let hit = await ask("hitTest", centre);
+    say("the hit test there is it, and the path ends at the window", hit.node?.handle === build.handle && hit.path?.at(-1) === all.nodes[0].handle, hit);
+    say("a point outside the window is invalidParams", (await ask("hitTest", { x: -5, y: 10 })).error === "invalidParams");
+    say("the same handle, described again", (await ask("describe", { handle: build.handle })).node?.id === build.id);
+    const b = await ask("bounds", { handle: build.handle });
+    say("its bounds, not clipped", b.clipped === false && JSON.stringify(b.bounds) === JSON.stringify(build.bounds), b);
+    say("nothing matches: noSuchElement", (await ask("find", { selector: { id: "no.such" } })).error === "noSuchElement");
+
+    // the project tree: its rows as elements and as items, once their folder is unfolded
+    await openAt(MAIN, 9);
+    await page.evaluate("fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources').expand(); 0");
+    await sleep(300);
+    const drawn = (await ask("find", { selector: { role: "treeItem" }, all: true })).nodes ?? [];
+    say("the rows of the project tree", drawn.some((n) => n.text === "Startup.twin"), drawn.map((n) => [n.text, n.states.join(), n.properties.path, n.visible]));
+    const row = await find({ role: "treeItem", text: "Startup.twin" });
+    const rowTree = await (async () => { const path = (await ask("hitTest", { x: row.bounds.x + 5, y: row.bounds.y + row.bounds.h / 2 })).path ?? []; for (const h of path) if ((await ask("describe", { handle: h })).node?.role === "tree") return h; return 0; })();
+    say("a file's row in the project tree", row?.properties.path === MAIN && row.visible, row);
+    const treeAt = (await ask("find", { selector: { role: "tree" }, all: true })).nodes?.find((n) => n.handle === rowTree);
+    const items = await ask("items", { handle: treeAt?.handle ?? 0 });
+    const flat = (l) => (l ?? []).flatMap((i) => [i.text, ...flat(i.children)]);
+    say("the tree's items, nested", flat(items.items).includes("Startup.twin") && flat(items.items).includes("Sources") && items.total === items.items.length && items.items.every((i, n) => i.index === n), { error: items.error, total: items.total, texts: flat(items.items) });
+    say("a part of them", (await ask("items", { handle: treeAt?.handle ?? 0, from: 0, count: 1 })).items?.length === 1);
+    say("a button has none: invalidParams", (await ask("items", { handle: build.handle })).error === "invalidParams");
+
+    // the editor and its caret, a tab
+    const ed = await find({ role: "editor" });
+    const caret = await find({ role: "caret" });
+    const tab = await find({ role: "tab" });
+    say("the code editor, its caret inside it, and the file's tab", ed?.visible && ed.focused && caret?.visible && caret.bounds.x > ed.bounds.x && caret.bounds.y >= ed.bounds.y && tab?.properties.file === MAIN && tab.states.includes("selected"), { ed, caret, tab });
+
+    // the rows drawn anew by a compile, and by a restart
+    let at = c.lines.length;
+    await page.evaluate("editor.executeEdits('check', [{ range: new monaco.Range(1, 1, 1, 1), text: \"' an edit\\n\" }]); 0");
+    await sleep(500);
+    await x.settled();
+    await sleep(500);
+    let again = await find({ role: "treeItem", text: "Startup.twin" });
+    say("a row keeps its handle over a compile", again?.handle === row.handle && again.id === row.id && !gone(at).includes(row.handle), { row: row.handle, again, gone: gone(at).length });
+    await c.request("compiler.restart", {}, 30000);
+    await x.settled();
+    await sleep(500);
+    again = await find({ role: "treeItem", text: "Startup.twin" });
+    console.log("  the row over a restart: " + (again?.handle === row.handle ? "the same handle" : "another handle") + ", " + gone(at).length + " destroyed");
+    say("and is there after a restart", !!again && (again.handle === row.handle || gone(at).includes(row.handle)), { row: row.handle, again });
+
+    // a box: awaited, over the rest, and gone
+    at = c.lines.length;
+    t = Date.now();
+    const waiting = c.request("element.wait", { selector: { role: "dialog" }, state: "visible", timeout: 20000 }, 25000);
+    await sleep(200);
+    await c.request("command.execute", { id: "tbProject_ShowSettings" });
+    const box = (await waiting).result?.node;
+    say("element.wait sees the settings come", box?.role === "dialog" && box.states.includes("modal"), { box, ms: Date.now() - t });
+    hit = await ask("hitTest", centre);
+    say("the hit test sees what covers the Build icon", hit.node && hit.node.handle !== build.handle, hit.node);
+    t = Date.now();
+    const large = await ask("tree");
+    console.log("  the settings open: " + large.nodes?.length + " elements in " + (Date.now() - t) + " ms");
+    say("the whole tree with the settings open", large.nodes?.length > all.nodes.length, large.error);
+    const list = (await c.request("dialog.list", {})).result?.dialogs ?? [];
+    await c.request("dialog.close", { handle: list.at(-1)?.handle }, 20000);
+    const end = await c.request("element.wait", { selector: { role: "dialog" }, state: "gone", timeout: 20000 }, 25000);
+    await sleep(400);
+    say("and go, told once", end.result?.node === null && gone(at).filter((h) => h === box?.handle).length === 1, { end, list: list.length, gone: gone(at).length });
+    say("its handle is stale", (await ask("describe", { handle: box?.handle ?? 0 })).error === "stale");
+    const none = await c.request("element.wait", { selector: { role: "dialog" }, timeout: 500 }, 5000);
+    say("a wait for what does not come: null at its timeout", none.result?.node === null, none);
+    say("the Build icon has been the same all along", (await find({ command: "tbBuild_Start" }))?.handle === build.handle && !gone(0).includes(build.handle));
+  });
+  const log = readFileSync(path.join(OUT, "elements-" + path.basename(exe, ".exe"), "ide.log"), "utf8");
+  for (const l of log.split(/\r?\n/)) if (l.includes("automation: a reading of")) console.log("  " + l.trim());
+}
+
 // What reading every file's breakpoints costs at the open of tblaunch's own project, the one the job's build packed.
 async function breakpointsOwn() {
   await onProject("breakpointsown", (dir) => { const f = path.join(dir, "tblaunch.twinproj"); copyFileSync(path.join(path.dirname(exe), "tblaunch.twinproj"), f); return f; }, async (x) => {
@@ -3372,7 +3479,7 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { elements: elementsCase, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

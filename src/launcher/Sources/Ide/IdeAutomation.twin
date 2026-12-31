@@ -636,6 +636,7 @@ Class IdeWebViewBackend
     Implements IaDebuggerModel
     Implements IaDialogModel
     Implements IaCommandTable
+    Implements IaElementSource
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -731,9 +732,9 @@ Class IdeWebViewBackend
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
-        ' the compiler's lifecycle (contract 63), from HostState, with or without the link
+        ' the compiler's lifecycle (contract 63), from HostState, with or without the link; and element.destroyed (contract 80)
         Dim life As Variant
-        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler")
+        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler", "element.destroyed")
             a.AddItem IaJson.NewString(CStr(life))
         Next
         Return a
@@ -796,6 +797,10 @@ Class IdeWebViewBackend
         End If
         If Not v.Member("boxes") Is Nothing Then
             BoxesReport v, live
+            Exit Sub
+        End If
+        If Not v.Member("gone") Is Nothing Then
+            ElementsGone v.Member("gone")
             Exit Sub
         End If
         Dim asked As IaValue = v.Member("command")
@@ -1750,6 +1755,10 @@ Class IdeWebViewBackend
     ' The answer to a DevTools call of the page's (AutCdpResult). For the open run's text: Enter, now that the input
     ' has it.
     Public Sub CdpResult(ByVal Tag As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        If Left$(Tag, Len(ELEMENTS_TAG)) = ELEMENTS_TAG Then
+            ElementsRead Mid$(Tag, Len(ELEMENTS_TAG) + 1), ErrorCode, JsonText
+            Exit Sub
+        End If
         If Tag = EVALUATE_TAG & CStr(evalSerial) And Not evalOp Is Nothing Then
             CaseAnswered ErrorCode, JsonText
             Exit Sub
@@ -1830,6 +1839,81 @@ Class IdeWebViewBackend
     Private Function IaConsoleModel_Completion(ByRef rows As Collection, ByRef selected As Long) As Boolean
         Return False
     End Function
+
+    ' ---- the elements (contract 80; plan/PLAN-elements.md) -----------------------------------------
+    ' The library asks for a reading of the page's controls for each request that looks at them, and for its waits. Each is one
+    ' Runtime.evaluate of ElementHook's, answered later (ElementsRead), and is given to the library as a PageElements of its own.
+    Private readings As New Collection   ' IaTreeReading, by its number
+    Private readingSerial As Long
+    Private readingMs As New Collection  ' when each was asked for, by its number
+    Private Const ELEMENTS_TAG As String = "aut-elements "
+    Private Const SLOW_READING_MS As Double = 100
+
+    Private Sub IaElementSource_Read(ByVal r As IaTreeReading)
+        Dim ask As IaValue = IaJson.NewObject()
+        If r.HasPoint Then
+            Dim point As IaValue = IaJson.NewArray()
+            point.AddItem IaJson.NewDouble(r.X)
+            point.AddItem IaJson.NewDouble(r.Y)
+            ask.SetMember "point", point
+        End If
+        If r.ItemsOf <> 0 Then
+            ask.SetMember "items", IaJson.NewInt(r.ItemsOf)
+            ask.SetMember "first", IaJson.NewInt(r.ItemsFirst)
+            ask.SetMember "limit", IaJson.NewInt(r.ItemsLimit)
+        End If
+        readingSerial += 1
+        Dim number As String = CStr(readingSerial)
+        readings.Add r, number
+        readingMs.Add CDbl(GetTickCount64()), number
+        Dim js As String = "tblaunchElements.read(" & IaJson.Serialize(ask) & ")"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & ",""returnByValue"":true}", ELEMENTS_TAG & number
+    End Sub
+
+    Private Sub ElementsRead(ByVal number As String, ByVal ErrorCode As Long, ByVal JsonText As String)
+        Dim r As IaTreeReading = readings(number)
+        Dim askedMs As Double = readingMs(number)
+        readings.Remove number
+        readingMs.Remove number
+        Dim cameMs As Double = CDbl(GetTickCount64())
+        Dim doc As IaValue
+        Dim v As IaValue
+        Dim problem As String
+        If ErrorCode = 0 Then
+            If IaJson.TryParse(JsonText, doc, problem) Then
+                Set v = doc.Member("result")
+                If Not v Is Nothing Then Set v = v.Member("value")
+            End If
+        End If
+        Dim tree As New PageElements
+        If Not tree.Take(v, IIf(addinNames.Count = 1, FirstAddin(), "")) Then
+            HostOpts.LogLine "automation: the page gave no reading of its elements: " & HostOpts.Brief(JsonText)
+            r.Fail "the IDE's page could not be read"
+            Exit Sub
+        End If
+        Dim doneMs As Double = CDbl(GetTickCount64())
+        If doneMs - askedMs >= SLOW_READING_MS Then HostOpts.LogLine "automation: a reading of " & CStr(tree.Count) & " element(s): the page's in " & CStr(cameMs - askedMs) & " ms, taken in " & CStr(doneMs - cameMs) & " ms"
+        If Not v.Member("gone") Is Nothing Then ElementsGone v.Member("gone")
+        r.Done tree
+    End Sub
+
+    Private Function FirstAddin() As String
+        If addinNames.Count = 0 Then Return ""
+        Return addinNames(1)
+    End Function
+
+    ' The handles whose elements have left the page: element.destroyed for each.
+    Private Sub ElementsGone(ByVal gone As IaValue)
+        If Server Is Nothing Then Exit Sub
+        Dim i As Long
+        Dim o As IaValue
+        For i = 0 To gone.Count - 1
+            If Server.Ended Then Exit Sub
+            Set o = IaJson.NewObject()
+            o.SetMember "handle", gone.ItemAt(i)
+            Server.Emit "element.destroyed", o
+        Next
+    End Sub
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
     ' the project model, the actions and the explorer; of the debugger model, all that shows a value (the
