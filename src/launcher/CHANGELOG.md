@@ -7,6 +7,24 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 83.0 (contract 83), 2026-12-31
+
+### Added
+
+- `ide --automation`: a client can read the menu bar and every open menu, by `menu.bar` and `menu.items`, and choose an item by its path, as `["File", "Open Project..."]`, by `menu.invoke`. `menu.open` and `menu.close` open and close them, and
+  `menu.changed` tells of each change.
+- `ide --automation`: Quick Find's boxes, buttons and toggles are among the controls that `element.find` finds.
+- `ide --automation`: a menu's item says which command it runs.
+
+### Changed
+
+- `ide --automation`: `command.list` and `command.get` give the name that the IDE's menus have for a command. Before, they gave its id again. A command in no menu still has its id.
+- `ide --automation` is built with tbIDEAutomation 0.53.0.
+
+### Fixed
+
+- `ide --automation`: an item that is off in a menu is no longer said to be enabled by `element.find`.
+
 ## 82.0 (contract 82), 2026-12-31
 
 ### Changed

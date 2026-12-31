@@ -73,7 +73,7 @@ let picked;
 if (files.includes("modal")) {
   picked = mkdtempSync(path.join(tmpdir(), "tblaunch-picker-"));
   const file = path.join(picked, "ConformanceDemo.twinproj");
-  const b = spawnSync(path.resolve(exe), ["import", file, path.join(lib, "test", "conformance", "fixture", "ConformanceDemo"), ...ide], { stdio: "inherit" });
+  const b = spawnSync(path.resolve(exe), ["import", file, path.join(lib, "test", "conformance", "fixture", "ConformanceDemo")], { stdio: "inherit" });
   if (b.status !== 0) {
     console.error(`conformance: ConformanceDemo was not packed: exit ${b.status ?? b.error?.message}`);
     process.exit(1);

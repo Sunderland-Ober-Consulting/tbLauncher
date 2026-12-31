@@ -901,7 +901,8 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
 (`Sources/Ide/CommandHook.twin`), built with 0.43.0; version 79 serves the debugger's state and its breakpoints
 (`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0; version 80 serves the IDE's elements
 (`Sources/Ide/ElementHook.twin` and `PageElements.twin`), built with 0.50.0; version 81 gives the page input
-(`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0:
+(`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0; version 83 serves
+the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -928,7 +929,7 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`. From version 80 `element.find`,
   `element.describe`, `element.tree`, `element.items`, `element.bounds`, `element.hitTest`, `element.wait` and `element.destroyed`;
   from version 81 `input.pointer`, `input.drag`, `input.key`, `input.text`, `input.lastPress`, `element.click`, `element.hover` and
-  `element.scrollIntoView`.
+  `element.scrollIntoView`; from version 83 `menu.bar`, `menu.items`, `menu.open`, `menu.invoke`, `menu.close` and `menu.changed`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1109,14 +1110,14 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   (`ElementHook`; measured on BETA 1064 and 1067, the plan's "Measured"). Each request reads the page as it is then, 0.05 s or so, and up
   to about 0.5 s with the project's settings open; an `element.wait` reads it again and again until it ends.
   - **An element is a control that means something in the IDE**: one with an id, a command, a text or an input of its own, a row of a tree, a tab, a panel.
-    What only lays these out is left out, and an element's parent is the nearest one that is not. Of the code editor there are the editor, its caret and
-    the error panel; its text is not an element.
+    What only lays these out is left out, and an element's parent is the nearest one that is not. Of the code editor there are the editor, its caret,
+    the error panel and, from version 83, Quick Find; its text is not an element.
   - **`id`** is the page's own where it has one (`buildIcon`), and two elements never have the same, but for add-ins' buttons (next). A tool window's is `toolWindow/<the add-in's id for it>`, and an element in it
     `<that>/<the add-in's own id>`. Any other is `<parent's id>/<role>[<n>]`, kept while the handle lasts. The page's own ids are the IDE's and can change with a BETA: a
     client finds a control that runs a command by `command`.
   - **An add-in's toolbar button** is `addin/<add-in>/<id>` when one add-in is loaded. **With several it is `addin//<id>`**: nothing the page is told says whose a button is, and two add-ins that
     use one id have buttons of the same id, told apart by their `name`, the caption.
-  - `properties` has `command` for a control bound to one (the one that would run now, where it has two), but **not for a menu's item**, on which the page has none; `value` for a text box and a
+  - `properties` has `command` for a control bound to one (the one that would run now, where it has two), for a menu's item from version 83 on; `value` for a text box and a
     drop-down, `checked`, `itemCount`, a tab's `file`, and the `path` of a row of the project tree. `states` are `selected`, `checked`, `expanded`, `collapsed`, `readOnly`,
     `modal` and `dropTarget`.
   - A tick that the page draws itself, as on Project Settings' References page, is a `checkBox` with `checked` from version 82 (a `panel` with no state in 80 and 81). While the page waits for the
@@ -1128,6 +1129,8 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   - `element.items` takes a tree, a list or a drop-down, with the rows of folders that are closed (`bounds` null); `data.path` is a project tree row's. A list that an
     add-in draws by itself (a virtual list view) has none.
   - A tooltip of a toolbar's is the browser's own, and is no element.
+  - **Quick Find** (version 83) is a panel in the element of the editor: the boxes `Find` and `Replace` with their `value`, the toggles (`Match Case` and its like) as check boxes, the buttons (`Replace All`, `Next Match`, `Close`), and the count
+    (`1 of 3`, `No results`) as a label's text. The page hides it when it closes and does not remove it: its elements are then not `visible`, and are not `gone`. With the focus in one of its boxes the editor is not `focused`.
 - **The input** (version 81; plan/PLAN-elements.md): SPEC.md section 5.3, and section 5.2's `element.click`, `element.hover` and
   `element.scrollIntoView` (`PageInput`, and `ElementHook` in the page; measured on BETA 1064 and 1067, the plan's "Measured"). The browser takes each event
   where it takes the operating system's, so the page cannot tell it from a person's. The window needs neither the foreground nor a visible desktop, and can be minimized.
@@ -1272,10 +1275,19 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   - The page's `alert`, which it uses for its own internal errors, is accepted at once and told as a `messageBox` picker opened and
     closed. Nothing waits for it.
   - The notifications stay until they are pressed or dismissed. `notification.press` and `notification.dismiss` do what a click does.
+- **The menus** (version 83; plan/PLAN-menus.md): SPEC.md section 5.4's `menu.*`, over the page's own menus as `MenuHook` reports them (measured on BETA 1067, the plan's "Measured").
+  - `menu.bar` is File to Help, and after them the menu of an add-in that adds one. `menu.items` has each open menu, a context menu and the list of the open tabs too, outermost first. `menu.changed` comes when either changes.
+  - An item's `command` is the id it runs, left out for one that runs none of the IDE's commands (an add-in's, a panel's, a recent file's). `keys` are as drawn, several of them together (`CTRL+X / SHIFT+DELETE`).
+  - `checked` is `true` for an item with the IDE's tick. It is `false` where another item of the menu has a tick or the item's command is a toggle, and else left out. An add-in's own tick is a picture, and is not told.
+  - **An item that the IDE hides is not there**: Edit has `Undo` for the code editor and for the form designer, and shows one of them. An item that cannot be reached, in a window lower than its menu, has `bounds` null, and a path to it is `notVisible`.
+  - **What is on follows the focus.** The editor's items of Edit are on only when the code editor had the focus as the menu opened, and the IDE does not give it back when a menu is closed with Escape, for a person either. So a client that has opened a
+    menu to look at it focuses the editor again before `menu.invoke` of such an item, or runs the command.
+  - A submenu takes the IDE 0.5 s to open. For about half a second after the compiler has been restarted Escape closes no menu, and `menu.close` can fail with `refused`.
+  - `menu.invoke` of an item that opens a file picker is answered once the picker is ("The input", above).
 - **The commands** (version 78; plan/PLAN-commands-boxes.md, step 5): SPEC.md section 5.4's `command.list`, `command.get` and
   `command.execute`, over the page's own table of commands (528 on BETA 1067), read by the page as each request comes.
-  - `id` is the page's (`tbDebug_StartOrContinue`, `tbProject_SaveAs`). **`caption` is the id too**: the table has no captions, and
-    the menus, which name some of the commands, are not served. `keys` are in the IDE's own words and language (`CTRL+S`), each
+  - `id` is the page's (`tbDebug_StartOrContinue`, `tbProject_SaveAs`). **From version 83 `caption` is the name the IDE's menus have
+    for it** (`Open Project...`), in the IDE's language: 227 of the 528 on BETA 1067, and of two names the bar's menu's. A command in no menu has its id for a caption, as every one had in versions 78 to 82. `keys` are in the IDE's own words and language (`CTRL+S`), each
     combination once, the user's own shortcuts included.
   - `enabled` is what the page's own condition gives at that moment. It follows the focus: more commands are enabled with the editor
     focused than without.
@@ -1895,7 +1907,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 82.
+A build that reports none is version 1. The newest is 83.
+
+### Version 83 (2026-12-31)
+
+A client reads and works the IDE's menus, and knows its commands by their names (plan/PLAN-menus.md), on tbIDEAutomation 0.53.0, where version 82 had 0.52.0. Asked for by the owner on 2026-12-31, who took the plan's three decisions as
+recommended. Changes from version 82:
+
+- **Added** (section 2.8, the automation channel, "The menus"): `menu.bar`, `menu.items`, `menu.open`, `menu.invoke`, `menu.close` and `menu.changed`.
+- **Added** (section 2.8, "The elements"): Quick Find's controls in the code editor, and `properties.command` of a menu's item.
+- **Changed** (section 2.8, "The commands"): `caption` is the command's name in the IDE's menus, where it was the id.
+- **Changed** (section 2.8, "The elements"): a menu's item that is off has `enabled` false, where versions 80 to 82 gave true.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 83.0**, and
+  `contractVersion` is 83.
 
 ### Version 82 (2026-12-31)
 

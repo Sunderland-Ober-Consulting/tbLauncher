@@ -1,7 +1,7 @@
 # The menus over the automation channel (contract 83)
 
 Written 2026-12-31 after 82.0. The owner picked the piece and had its facts measured. Written against tbIDEAutomation 0.52.0 (SPEC.md 5.4, `IaMenu.twin`) and the page of BETA 1067; the nine functions of
-the page's that make its menus are the same in 1064. **The decisions are the owner's to take; nothing is built.**
+the page's that make its menus are the same in 1064. **The owner took the three decisions as recommended (2026-12-31), and it is built.**
 
 ## What a client gets
 
@@ -54,6 +54,8 @@ Not measured: a menu taller than the window (the try shrank the page by the DevT
 5. **CONTRACT.md says fact 4**: a client that wants an editor's item puts the focus there first.
 
 ## Decisions
+
+All three taken by the owner as recommended (2026-12-31).
 
 1. **Where a command's `caption` comes from.**
    (a) Recommended: **from the text of the page's own code** (fact 13): 227 commands get their names at the start, in the IDE's language, and of two names the bar's menu's. The other 301, in no menu, keep their id. It rests on how that text is written: a BETA that writes it

@@ -2872,7 +2872,7 @@ async function commandsCase() {
     const PAGE = "Object.keys(ideCommands).map((id) => { const c = ideCommands[id]; return [id, !c.defaultContext || !!evaluateExpression(c.defaultContext), GetIdeCommandShortcutDescription(id) || '']; })";
     const l = await list();
     const own = await page.evaluate(PAGE);
-    const wrong = own.filter(([id, on, keys], i) => { const m = l.commands[i]; return m?.id !== id || m.caption !== id || m.enabled !== on || m.keys.join(" / ") !== keys; });
+    const wrong = own.filter(([id, on, keys], i) => { const m = l.commands[i]; return m?.id !== id || !m.caption || m.enabled !== on || m.keys.join(" / ") !== keys; });
     say("command.list is the page's table: ids, order, enabled, keys", l.commands.length === own.length && own.length > 500 && wrong.length === 0, { mine: l.commands.length, page: own.length, wrong: wrong.slice(0, 3) });
     say("some have keys, some are disabled", l.commands.some((m) => m.keys.length) && l.commands.some((m) => !m.enabled) && l.commands.some((m) => m.enabled), l.commands.find((m) => m.id === "tbProject_SaveAllChanges"));
     let r = await get("tbProject_SaveAllChanges");
@@ -3675,8 +3675,15 @@ async function menusCase() {
     r = await ask("menu.open", { path: ["Edit"] });
     const shown = texts(r.items).filter(Boolean);
     say("no name twice in Edit", new Set(shown).size === shown.length && named(r.items, "Select All")?.command === "tbEditor_SelectAll", shown);
+    // a menu closed by Escape does not give the focus back to the editor (as for a person), so the editor's items are off in the next
+    await ask("menu.close");
+    const back = await page.evaluate("editor.hasTextFocus()");
+    r = await ask("menu.open", { path: ["Edit"] });
+    say("after a menu closed by Escape the editor has no focus, and Edit is another", back === false && named(r.items, "Select All")?.command !== "tbEditor_SelectAll", { back, item: named(r.items, "Select All") });
+    await ask("menu.close");
+    await page.evaluate("editor.focus(); 0");
     r = await ask("menu.invoke", { path: ["Edit", "Select All"] });
-    for (let i = 0; i < 20 && !(await page.evaluate("editor.getSelection().endLineNumber")) > 5; i++) await sleep(100);
+    for (let i = 0; i < 20 && (await page.evaluate("editor.getSelection().endLineNumber")) < 5; i++) await sleep(100);
     say("Edit > Select All selects the editor's text", !r.error && (await page.evaluate("editor.getModel().getValueInRange(editor.getSelection()).length")) > 100, r);
 
     // what a path cannot do
@@ -3771,7 +3778,9 @@ async function quickFind() {
     const ticked = (await ask("element.describe", { handle: box.handle })).node;
     say("Match Case, clicked, is checked", box.properties.checked === false && ticked.properties.checked === true && ticked.states.includes("checked"), { box, ticked });
     const press = await ask("element.click", { selector: { within: ed.handle, role: "button", name: "Close" } });
-    say("a press on Close lands on it, and the widget goes", press.landedOn?.name === "Close" && (await ask("element.wait", { selector: { within: ed.handle, role: "textBox", name: "Find" }, state: "gone", timeout: 3000 })).node === null, press);
+    let still = true;
+    for (let i = 0; i < 30 && still; i++) { await sleep(100); still = (await ask("element.describe", { handle: find.handle })).node?.visible ?? false; }
+    say("a press on Close lands on it, and the widget is hidden", press.landedOn?.name === "Close" && !still, press);
   });
 }
 

@@ -3574,3 +3574,15 @@ Both met by the library's lane test `addin:references`, the first that clicks in
 - **A tick is told by what is drawn in the cell** (`tickIcon2`, `tickIcon2empty`, `tickIconInProgress`), alone in it. The page puts the last in after a press in one of its lists, whatever the tick is to be, so it says `loading` and no `checked`.
 - **Made ids were counted from 0 for each element**: `<parent>/checkBox[n]` over thousands of rows made the first reading of the References page, 12,323 elements, 5.8 to 6.1 s of the page's time. With the next free number remembered, 0.4 to 0.5 s
   (`20261231-175456-40364-5b14`, `20261231-175627-89528-54ac`).
+
+## Contract 83: the menus (2026-12-31, after tblaunch 82.0, BETA 1067)
+
+plan/PLAN-menus.md, its "Measured" and decisions. `MenuHook` is the page's half, `PageMenus` the host's copy for `IaMenuModel`, `CommandHook` the captions, `ElementHook` Quick Find; tbIDEAutomation 0.53.0 (`b2dcd62`).
+
+- **The page knows each item it draws** (`currentMenuDescriptor`, `subMenuStack`, an item's `domObject`), so the command and the tick come from there and not from the element, on which contract 80 found nothing.
+- **A copy is right here, where it was wrong for the elements**: a menu changes only through four functions of the page's, and the library asks for the menus inside a call that cannot wait.
+- **A hidden item must not be listed**: the library takes the first item of a name, and Edit's first `Undo` is the hidden one of the two.
+- **An empty icon is no sign of a tick**: `Quick Find...` has one as an unticked toggle has. So `checked` false needs a ticked item beside it, or a command that is a toggle by its name.
+- **The captions are read from the text of `main.js`** (the plan's decision 1): 227 names, by one expression over `{name: "...", ..., action: "tb..."}`. The unit `menus` fails when fewer than 200 are found, which is how a BETA that writes it otherwise shows.
+- **Escape gives no focus back**: the page returns it only when its menu still has it, and the press on the bar has taken it away by then.
+- **One case of the suite fails**: "with a native picker pending" of `modal.test.mjs` (0.53.0) sends `editor.get` without asking whether it is served. With `project.files` in its place it passes (`20261231-192256-188040-4b52`). The library's session was told.
