@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 79.0, contract 79**, installed in `out/launcher/` from `d611470` (2026-12-31; tagged `79.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20261231-012803-179392-fbc2`, compiled with BETA 1067), with tbIDEAutomation 0.47.0 (`a008e25`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 80.0, contract 80**, installed in `out/launcher/` from `26a2012` (2026-12-31; tagged `80.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20261231-151045-114904-1f0c`, compiled with BETA 1067), with tbIDEAutomation 0.50.0 (`29e5616`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -197,6 +197,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   CONTRACT.md 2.8, "The debugger"; NOTES.md, "Contract 79"; `DebugHook.twin`, `PageDebugger.twin`): `debugger.get`, `debugger.changed`, `debugger.stopped`, the error panel and its press, the breakpoints, and `wait.idle` for `debugger` and
   `editor`; tbIDEAutomation 0.47.0, protocol 1.6. Every job passed on BETA 1067 but for 1067's own error in `landing` (30 of 31): the plan's "Step 6, done"; conformance 150 tests, 76 passed, 74 skipped, none
   failed. A breakpoint in a `.bas` or `.cls` file and the library's `ide:assert` were checked after it ("Next", 3).
+- **Contract 80 is the IDE's elements, installed as 80.0** (plan/PLAN-elements.md, its five decisions taken by the owner as recommended on 2026-12-31; CONTRACT.md 2.8, "The elements"; NOTES.md, "Contract 80";
+  `ElementHook.twin`, `PageElements.twin`): `element.find`, `describe`, `tree`, `items`, `bounds`, `hitTest`, `wait` and `element.destroyed`, the page read for each request; tbIDEAutomation 0.50.0, protocol 1.9. `--log` keeps its file open. Every job passed on
+  BETA 1067 but for 1067's own error in `landing` (30 of 31, `20261231-150121-193280-2a42`): `automation` 89 of 89 (`20261231-150532-123632-4c7b`), conformance 152 tests, 79 passed, 73 skipped, none failed; `ide-tree` 26 of 26, `relay-hold` and `ide-handle` 3 of 3, `release-check`
+  4 of 4 (`20261231-145955-75720-c939`). Not checked: an add-in's button with one add-in loaded, whose id has the add-in's name; a list drawn on a canvas or by an add-in's virtual list view; `dropTarget`.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -310,14 +314,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2026-12-31, after 79.0).** In this order:
-1. **Nothing is half done.** 79.0 is installed, tagged and released (2026-12-31, run `52872685772`), its `.twinproj` the install's bytes. What is to go up is the
-   owner's pushes: `git status -sb` says whether `main` is ahead.
+**Where to resume (2026-12-31, after 80.0).** In this order:
+1. **Nothing is half done.** 80.0 is installed and tagged; its release comes with the tag's push. What is to go up is the
+   owner's pushes, `main` first and then the tag on its own: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Contract 80, the elements, is built at 80.0 and not installed** ([plan/PLAN-elements.md](plan/PLAN-elements.md), "Built so far"), every job on it run (the plan); the install and the
-   release are the owner's word. **Then contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), on the same plan. An add-in's button has no add-in's name when several are loaded
-   (NOTES.md, "Contract 80"), as SPEC.md allows from protocol 1.10, not released yet. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Next: contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), on [plan/PLAN-elements.md](plan/PLAN-elements.md). Its first step can be the pin at 0.51.0, at the owner's word. An add-in's button has no add-in's name when several are loaded
+   (NOTES.md, "Contract 80"), as SPEC.md allows from protocol 1.10. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
@@ -331,7 +334,8 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
 - a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
 - an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
-- **Our pin is 0.50.0 in the sources**, the newest (`29e5616`, protocol 1.9; the owner, 2026-12-31), not installed: 79.0 has 0.47.0. On BETA 1067 82 units of `automation` passed on it (`20261231-025857-126820-2be2`), all but
+- **0.51.0 is the newest** (`bb96631`, protocol 1.10), not taken: it asks nothing of what tblaunch serves. With it, an unknown id in `editor.command` has to be `unknownCommand`, and `capture.text` needs a colour on at least one run, once those are served;
+- **Our pin is 0.50.0** (`29e5616`, protocol 1.9; the owner, 2026-12-31). On BETA 1067 82 units of `automation` passed on it (`20261231-025857-126820-2be2`), all but
   the two load units, which have not run on it; conformance 152 tests, 77 passed, 75 skipped, none failed. A box of the page's is answered before `ready` (0.48.0).
   tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - **0.50.0 answers our three requests**: a tree read when asked (`IaElementSource`), which contract 80 is built on; `element.click` with `clickCount` n sends n presses, but `input.pointer` `click` one press that carries its count; and

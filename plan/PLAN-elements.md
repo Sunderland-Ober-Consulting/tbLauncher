@@ -1,7 +1,7 @@
 # Elements and input over the automation channel (contracts 80 and 81)
 
 Written 2026-12-31 after 79.0. The owner picked the piece and had its facts measured (2026-12-31). Written against tbIDEAutomation 0.48.0 (SPEC.md 4, 5.2, 5.3
-and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), and contract 80 is built, on 0.50.0, not installed.**
+and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), and contract 80 is built, on 0.50.0, and installed as 80.0; contract 81 is next.**
 
 ## What a client gets
 
@@ -91,6 +91,8 @@ arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the
 - **An add-in's button is `addin//<id>` when several add-ins are loaded**: the page is not told whose it is (NOTES.md, "Contract 80"), and SPEC.md section 4 says so for such an IDE from protocol 1.10 (the owner, 2026-12-31).
 - **Every job on `fc0daed`**, on BETA 1067: `automation` 89 of 89, its load units among them (`20261231-034135-2120-2b43`), conformance 152 tests, 79 passed, 73 skipped, none failed; `ide-tree` 26 of 26, `ide-handle` and `relay-hold` 3 of 3,
   `release-check` 4 of 4 (`20261231-033501-26480-840d`), `landing` 30 of 31 (`20261231-033651-78620-dbda`; `3-run`, 1067's own error, the samples 79.0's).
+
+**Installed as 80.0** from `26a2012` (`20261231-151045-114904-1f0c`), after every job again on it: WIP.md, "Contract 80".
 
 ## Not measured, for the build
 
