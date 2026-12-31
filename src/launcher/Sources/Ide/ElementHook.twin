@@ -8,7 +8,7 @@
 ' {i index, t text, s selected, b bounds or null, x expanded, k children, p its path in the project}, or null.
 '
 ' An element is one that has an id, a command, a text or an input of its own, or is of a kind known here; what lies between is left
-' out, and the parent is the nearest one kept. Of the code editor only itself, its caret and the error panel drawn in it.
+' out, and the parent is the nearest one kept. Of the code editor only itself, its caret, and the error panel and Quick Find drawn in it.
 ' A handle is the element's for as long as it is in the page. A tree's row goes by its path in its tree, so it keeps its handle when
 ' the page draws the rows anew, as it does after each compile. What has gone is told by the next reading, or by one line,
 ' {gone: [handle, ...]} (HostApp.AutomationView), 100 ms after the page removed something, once anything was read.
@@ -107,10 +107,13 @@ Module ElementHook
         s = s & "  const own = (e) => { let s = ''; for (const n of e.childNodes) if (n.nodeType === 3) s += n.data; return s.trim(); };" & vbLf
         s = s & "  const up = (e) => { if (e.parentElement) return e.parentElement; const r = e.getRootNode && e.getRootNode(); return (r && r.host) || null; };" & vbLf
         s = s & "  const isEditor = (e) => cls(e, 'monaco-editor');" & vbLf
+        ' Quick Find's widget, in the code editor (contract 83): its controls have their names and states in the attributes for screen readers
+        s = s & "  const isFind = (e) => cls(e, 'find-widget');" & vbLf
+        s = s & "  const findPart = (e) => { if (!cls(e, 'matchesCount') && !e.getAttribute('aria-label')) return false; for (let x = e; x; x = up(x)) if (isFind(x)) return true; return false; };" & vbLf
         s = s & "  const isToolWindow = (e) => !!e.shadowRoot && /^toolWindow/.test(e.id);" & vbLf
         s = s & "  const commandOf = (e) => {" & vbLf
         s = s & "    const c = e.contextAwareBoundCommand || e.boundCommand;" & vbLf
-        s = s & "    return Array.isArray(c) ? c[0] : typeof c === 'string' ? c : '';" & vbLf
+        s = s & "    return Array.isArray(c) ? c[0] : typeof c === 'string' ? c : (window.tblaunchMenus && window.tblaunchMenus.commandOf(e)) || '';" & vbLf
         s = s & "  };" & vbLf
         ' a tick the page draws itself, alone in its cell: ticked, not, or asked for and not answered yet; '' for any other element
         s = s & "  const TICKS = { tickIcon2: 'checked', tickIcon2empty: 'clear', tickIconInProgress: 'loading' };" & vbLf
@@ -125,6 +128,7 @@ Module ElementHook
         s = s & "    if (cls(e, 'contextMenuItem')) return 'menuItem';" & vbLf
         s = s & "    if (e.id === 'rootMenu1Inner') return 'menuBar';" & vbLf
         s = s & "    if (tickOf(e)) return 'checkBox';" & vbLf
+        s = s & "    if (t !== 'TEXTAREA' && findPart(e)) return cls(e, 'matchesCount') ? 'label' : e.getAttribute('role') === 'checkbox' ? 'checkBox' : 'button';" & vbLf
         s = s & "    if (t === 'SELECT') return 'comboBox';" & vbLf
         s = s & "    if (t === 'TEXTAREA') return 'textBox';" & vbLf
         s = s & "    if (t === 'INPUT') return /^(checkbox|radio)$/i.test(e.type) ? 'checkBox' : /^(button|submit)$/i.test(e.type) ? 'button' : 'textBox';" & vbLf
@@ -148,7 +152,7 @@ Module ElementHook
         s = s & "    return own(e) ? 'label' : 'panel';" & vbLf
         s = s & "  };" & vbLf
         ' an element the IDE's user would name: it has an id, a command, a text or an input of its own, or is one of the known kinds
-        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e) || tickOf(e)" & vbLf
+        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e) || tickOf(e) || isFind(e) || findPart(e)" & vbLf
         s = s & "    || cls(e, 'tree') || cls(e, 'treeItemInner') || cls(e, 'tabItem') || cls(e, 'contextMenuItem') || cls(e, 'modalDialogContainer') || cls(e, 'msgBoxButton') || cls(e, 'sectionRoot') || cls(e, 'dockElementResizer') || cls(e, 'errorWidgetButton') || own(e));" & vbLf
         s = s & "  const used = new Set();" & vbLf
         ' the first number that may be free for each made id, so that thousands of like siblings are not counted from 0 each; none once an id is free again
@@ -185,7 +189,7 @@ Module ElementHook
         s = s & "    const t = nodeOf(e);" & vbLf
         s = s & "    if (cls(e, 'tabItemSelected') || cls(e, 'treeItemSelected') || cls(e, 'isMenuItemSelected')) s.push('selected');" & vbLf
         s = s & "    const tick = tickOf(e);" & vbLf
-        s = s & "    if (role === 'checkBox' && (e.checked || tick === 'checked')) s.push('checked');" & vbLf
+        s = s & "    if (role === 'checkBox' && (e.checked || tick === 'checked' || e.getAttribute('aria-checked') === 'true')) s.push('checked');" & vbLf
         s = s & "    if (tick === 'loading') s.push('loading');" & vbLf
         s = s & "    if (t && t.isFolder) s.push(t.isCollapsed ? 'collapsed' : 'expanded');" & vbLf
         s = s & "    if (role === 'textBox' && e.readOnly) s.push('readOnly');" & vbLf
@@ -201,7 +205,7 @@ Module ElementHook
         s = s & "    if (role === 'textBox') o.value = e.value;" & vbLf
         s = s & "    if (role === 'comboBox') { o.value = e.selectedOptions && e.selectedOptions[0] ? e.selectedOptions[0].text : ''; o.itemCount = e.options ? e.options.length : 0; }" & vbLf
         s = s & "    const tick = tickOf(e);" & vbLf
-        s = s & "    if (role === 'checkBox' && tick !== 'loading') o.checked = !!e.checked || tick === 'checked';" & vbLf
+        s = s & "    if (role === 'checkBox' && tick !== 'loading') o.checked = !!e.checked || tick === 'checked' || e.getAttribute('aria-checked') === 'true';" & vbLf
         s = s & "    if (role === 'tab') { const f = e.editorNode && pathOf(e.editorNode.fileNode); if (f) o.file = f; }" & vbLf
         s = s & "    if (role === 'tree') { const t = treeOf(e); if (t) o.itemCount = entriesOf(t.rootFolder).length; }" & vbLf
         s = s & "    const n = role === 'treeItem' && nodeOf(e);" & vbLf
@@ -238,7 +242,7 @@ Module ElementHook
         s = s & "    let h = 0, role = '', within = false;" & vbLf
         s = s & "    for (const x of inOrder(e)) {" & vbLf
         s = s & "      if (SKIP.test(x.tagName)) break;" & vbLf
-        s = s & "      if (within && !cls(x, 'errorWidget')) continue;" & vbLf
+        s = s & "      if (within && !cls(x, 'errorWidget') && !isFind(x)) continue;" & vbLf
         s = s & "      within = false;" & vbLf
         s = s & "      if (!kept(x)) continue;" & vbLf
         s = s & "      h = handleOf(x);" & vbLf
@@ -323,7 +327,7 @@ Module ElementHook
         s = s & "      const take = (e, parent, parentId, parentRole, shown, scope) => {" & vbLf
         s = s & "        if (SKIP.test(e.tagName)) return;" & vbLf
         s = s & "        const st = getComputedStyle(e);" & vbLf
-        s = s & "        const box = shown && st.display !== 'none';" & vbLf
+        s = s & "        const box = shown && st.display !== 'none' && !(isFind(e) && e.getAttribute('aria-hidden') === 'true');" & vbLf
         s = s & "        if (e.shadowRoot) watch(e.shadowRoot);" & vbLf
         s = s & "        let h = parent, id = parentId, role = parentRole;" & vbLf
         s = s & "        if (kept(e)) {" & vbLf
@@ -333,8 +337,8 @@ Module ElementHook
         s = s & "          id = idOf(e, h, role, parentId, scope);" & vbLf
         s = s & "          const r = e.getBoundingClientRect();" & vbLf
         s = s & "          const text = textOf(e, role);" & vbLf
-        s = s & "          const off = e.disabled === true || cls(e, 'disabledCommand') || cls(e, 'disabled');" & vbLf
-        s = s & "          const has = e === active || (role === 'editor' && !!active && e.contains(active));" & vbLf
+        s = s & "          const off = e.disabled === true || cls(e, 'disabledCommand') || cls(e, 'disabled') || cls(e, 'contextMenuItemDisabled') || e.getAttribute('aria-disabled') === 'true';" & vbLf
+        s = s & "          const has = e === active || (role === 'editor' && !!active && e.contains(active) && !findPart(active));" & vbLf
         s = s & "          out.push([h, parent, id, role, nameOf(e, role, text), text, [r.x, r.y, r.width, r.height], (box && st.visibility === 'visible' ? 1 : 0) + (off ? 0 : 2) + (has ? 4 : 0), statesOf(e, role), propsOf(e, role)]);" & vbLf
         s = s & "          if (role === 'editor') { inside(e, h, id, box, scope); return; }" & vbLf
         s = s & "          if (role === 'treeItem' || role === 'listItem' || role === 'comboBox') return;" & vbLf
@@ -342,7 +346,7 @@ Module ElementHook
         s = s & "        const s = isToolWindow(e) ? id : scope;" & vbLf
         s = s & "        for (const k of kids(e)) take(k, h, id, role, box, s);" & vbLf
         s = s & "      };" & vbLf
-        ' of the code editor's own elements only the caret, and the error panel drawn in it
+        ' of the code editor's own elements only the caret, and the error panel and Quick Find drawn in it
         s = s & "      const inside = (e, h, id, box, scope) => {" & vbLf
         s = s & "        const layer = e.querySelector('.cursors-layer');" & vbLf
         s = s & "        const ed = typeof editor !== 'undefined' && editor && editor.getDomNode && editor.getDomNode();" & vbLf
@@ -354,7 +358,7 @@ Module ElementHook
         s = s & "          const cid = idOf({ id: '' }, c, 'caret', id, scope);" & vbLf
         s = s & "          out.push([c, h, cid, 'caret', '', '', at ? [r.x + at.left, r.y + at.top, 2, at.height] : [r.x, r.y, 0, 0], (box && at ? 1 : 0) + 2, [], {}]);" & vbLf
         s = s & "        }" & vbLf
-        s = s & "        for (const w of e.querySelectorAll('.errorWidget')) take(w, h, id, 'editor', box, scope);" & vbLf
+        s = s & "        for (const w of [...e.querySelectorAll('.errorWidget'), ...e.querySelectorAll('.find-widget')]) take(w, h, id, 'editor', box, scope);" & vbLf
         s = s & "      };" & vbLf
         s = s & "      take(document.body, 0, '', '', true, '');" & vbLf
         s = s & "      const r = { n: out };" & vbLf

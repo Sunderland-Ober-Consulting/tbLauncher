@@ -1,0 +1,54 @@
+' The menu bar and the open menus as the host has them (contract 83): what MenuHook last sent, as the library's IaMenuItem, for
+' IdeWebViewBackend's IaMenuModel.
+[COMCreatable(False)]
+Class PageMenus
+
+    ' IaMenuItem, left to right; and a Collection of IaMenuItem for each open menu, outermost first
+    Public Bar As New Collection
+    Public Shown As New Collection
+
+    ' Takes the hook's menus. It sends them only when they have changed.
+    Public Sub Take(ByVal menus As IaValue)
+        Set Bar = ItemsOf(menus.Member("bar"))
+        Set Shown = New Collection
+        Dim list As IaValue = menus.Member("open")
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            Shown.Add ItemsOf(list.ItemAt(i))
+        Next
+    End Sub
+
+    Private Function ItemsOf(ByVal list As IaValue) As Collection
+        Dim out As New Collection
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            out.Add ItemOf(list.ItemAt(i))
+        Next
+        Return out
+    End Function
+
+    Private Function ItemOf(ByVal v As IaValue) As IaMenuItem
+        Dim it As New IaMenuItem
+        it.Text = v.Member("t").StrValue
+        it.Enabled = v.Member("on").BoolValue
+        it.Separator = v.Member("line").BoolValue
+        it.Submenu = v.Member("sub").BoolValue
+        Dim m As IaValue = v.Member("b")
+        If m.Kind = iaArray Then
+            Set it.Bounds = New IaRect
+            it.Bounds.SetTo m.ItemAt(0).DblValue, m.ItemAt(1).DblValue, m.ItemAt(2).DblValue, m.ItemAt(3).DblValue
+        End If
+        Set m = v.Member("id")
+        If Not m Is Nothing Then it.Id = m.StrValue
+        Set m = v.Member("c")
+        If Not m Is Nothing Then it.CommandId = m.StrValue
+        Set m = v.Member("k")
+        If Not m Is Nothing Then it.Keys = m.StrValue
+        Set m = v.Member("ck")
+        If Not m Is Nothing Then
+            it.Checkable = True
+            it.Checked = m.BoolValue
+        End If
+        Return it
+    End Function
+End Class

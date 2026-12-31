@@ -11,6 +11,9 @@
 //   left       configure, ready, then the client closes its end: exit 1
 //   input      (contract 81, plan/PLAN-elements.md) the pointer, the keyboard, element.click, hover and scrollIntoView, what keeps a
 //              press from its target, a press that opens a native picker, and drags: a splitter, a tab, a file, a panel
+//   menus      (contract 83, plan/PLAN-menus.md) the bar, menus and submenus opened, walked and closed by path, a context menu, a
+//              picker from the File menu, a menu added to the bar, and the commands' captions; menuslow, in a low window
+//   quickfind  (contract 83) Quick Find's widget among the elements
 //   inputleft  (contract 81) the client gone in the middle of a drag, under onDisconnect stay: nothing dropped, no button held
 //   noclient   nobody connects: exit 1 after the 20 s, standard error says so
 //   inuse      the pipe's name is taken: exit 2, standard error says so, no window
@@ -3631,6 +3634,147 @@ async function inputCase() {
   }, packInput);
 }
 
+// Contract 83 (plan/PLAN-menus.md): the menu bar, the open menus, a path walked by the library, and the commands' captions.
+async function menusCase() {
+  await onDebuggerFacts("menus", async (x) => {
+    const { c, page, openAt } = x;
+    const say = (n, ok, d) => check("menus: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request(method, params, 30000); return r.result ?? { error: r.error?.code, message: r.error?.message, data: r.error?.data }; };
+    const texts = (l) => (l ?? []).map((i) => i.text);
+    const named = (l, t) => (l ?? []).find((i) => i.text === t);
+    const caps = x.hello.params?.capabilities ?? [];
+    say("hello lists the menus", ["menu.bar", "menu.items", "menu.open", "menu.invoke", "menu.close", "menu.changed"].every((n) => caps.includes(n)), caps.filter((n) => /^menu\./.test(n)));
+    await c.request("subscribe", { events: ["menu.changed"] });
+    const changes = (at) => c.lines.slice(at).filter((m) => m.event === "menu.changed").length;
+    let r = await ask("menu.bar");
+    say("the bar, File to Help", texts(r.items).join() === "File,Edit,View,Project,Format,Debug,Run,Tools,Add-Ins,Window,Help" && r.items.every((i) => i.enabled && i.submenu && i.bounds.w > 0 && /^rootMenu/.test(i.id)), r.items);
+    say("nothing open", JSON.stringify(await ask("menu.items")) === '{"open":[]}');
+
+    let at = c.lines.length;
+    r = await ask("menu.open", { path: ["File"] });
+    const open = named(r.items, "Open Project...");
+    say("menu.open File", open?.command === "tbProject_Open" && open.keys === "CTRL+O" && open.enabled && !open.submenu && r.items.some((i) => i.separator) && changes(at) > 0, r);
+    say("menu.items says the same", JSON.stringify((await ask("menu.items")).open) === JSON.stringify([r.items]));
+    const el = (await ask("element.find", { selector: { role: "menuItem", text: "Open Project..." } })).nodes?.[0];
+    say("the item as an element has its command too", el?.properties.command === "tbProject_Open" && el.enabled, el);
+    say("menu.close", JSON.stringify(await ask("menu.close")) === "{}" && JSON.stringify(await ask("menu.items")) === '{"open":[]}');
+    let t = Date.now();
+    r = await ask("menu.open", { path: ["window", "&Panel Features"] });
+    say("a submenu, its path in any case, its ticks", r.items?.length === 6 && r.items.filter((i) => i.checked === true).length === 5 && (await ask("menu.items")).open?.length === 2, { ms: Date.now() - t, r });
+    // the menu that is open is closed first
+    r = await ask("menu.invoke", { path: ["Window", "Theme", "Light"] });
+    for (let i = 0; i < 30 && (await page.evaluate("liveIDEOptions.colorTheme")).toLowerCase() !== "light"; i++) await sleep(100);
+    say("menu.invoke Window > Theme > Light", !r.error && (await page.evaluate("liveIDEOptions.colorTheme")).toLowerCase() === "light" && (await ask("menu.items")).open.length === 0, r);
+    r = await ask("menu.open", { path: ["Window", "Theme"] });
+    say("the theme's tick, and none on the other", named(r.items, "Light")?.checked === true && named(r.items, "Dark")?.checked === false, r.items);
+    await ask("menu.close");
+
+    // Edit has each name twice, one hidden: with the focus in the editor the editor's is the one there
+    await openAt(MAIN, 11);
+    await page.evaluate("editor.focus(); 0");
+    r = await ask("menu.open", { path: ["Edit"] });
+    const shown = texts(r.items).filter(Boolean);
+    say("no name twice in Edit", new Set(shown).size === shown.length && named(r.items, "Select All")?.command === "tbEditor_SelectAll", shown);
+    r = await ask("menu.invoke", { path: ["Edit", "Select All"] });
+    for (let i = 0; i < 20 && !(await page.evaluate("editor.getSelection().endLineNumber")) > 5; i++) await sleep(100);
+    say("Edit > Select All selects the editor's text", !r.error && (await page.evaluate("editor.getModel().getValueInRange(editor.getSelection()).length")) > 100, r);
+
+    // what a path cannot do
+    r = await ask("menu.invoke", { path: ["Format", "Align"], waitMs: 300 });
+    say("an item that is off: disabled", r.error === "disabled" && r.data?.path?.join() === "Format,Align", r);
+    r = await ask("menu.open", { path: ["File", "No Such"], waitMs: 300 });
+    say("no such item: noSuchElement", r.error === "noSuchElement", r);
+    r = await ask("menu.open", { path: ["File", "Close Project"], waitMs: 1000 });
+    say("one with no submenu: invalidParams", r.error === "invalidParams", r);
+    await ask("menu.close");
+
+    // a context menu
+    const line = await page.evaluate("(() => { const v = editor.getScrolledVisiblePosition({ lineNumber: 11, column: 9 }); const r = editor.getDomNode().getBoundingClientRect(); return { x: r.x + v.left + 2, y: r.y + v.top + v.height / 2 }; })()");
+    await ask("input.pointer", { action: "click", ...line, button: "right" });
+    for (let i = 0; i < 20; i++) { r = await ask("menu.items"); if (r.open.length) break; await sleep(100); }
+    say("the editor's context menu by a right press", r.open.length === 1 && named(r.open[0], "Go To Definition")?.command === "tbEditor_GoToDefinition", texts(r.open[0]));
+    say("and closed", JSON.stringify(await ask("menu.close")) === "{}");
+
+    // File > Open Project...: the picker answered, and the click ends
+    const invoking = ask("menu.invoke", { path: ["File", "Open Project..."] });
+    const native = (await ask("dialog.wait", { kind: "native", timeout: 10000 })).dialog;
+    if (native) await ask("dialog.answer", { handle: native.handle });
+    r = await invoking;
+    say("File > Open Project... brings its picker, and ends once it is answered", native?.picker === "openProject" && !r.error, { native, r });
+
+    // a menu put on the bar, as an add-in's is
+    at = c.lines.length;
+    await page.evaluate("(() => { const e = createDOMElement(undefined, 'div', 'menuItem'); e.innerText = 'My Add-in'; e.onmousedown = () => showContextMenu(e, e.offsetLeft, 25, [{ name: 'Do It', action: () => {} }]); customMenusStart.parentNode.insertBefore(e, customMenusStart); window.__mine = e; })()");
+    for (let i = 0; i < 20 && !changes(at); i++) await sleep(100);
+    r = await ask("menu.open", { path: ["My Add-in"] });
+    say("a menu added to the bar is told and opens", changes(at) > 0 && texts(r.items).join() === "Do It" && r.items[0].command === undefined, r);
+    await ask("menu.close");
+    await page.evaluate("window.__mine.remove()");
+
+    // the commands' names
+    r = await ask("command.list");
+    const withName = r.commands.filter((k) => k.caption !== k.id);
+    say("captions for the commands that the menus name", withName.length > 200 && withName.length < r.commands.length, { named: withName.length, of: r.commands.length });
+    const cap = async (id) => (await ask("command.get", { id })).caption;
+    const got = [await cap("tbProject_Open"), await cap("tbEditor_GoToDefinition"), await cap("tbDebugConsole_ExecuteCode")];
+    say("one from the bar, one with two names, and one in no menu", got.join("|") === "Open Project...|Definition|tbDebugConsole_ExecuteCode", got);
+  });
+}
+
+// Contract 83: menus in a window too low for them: what cannot be reached has no bounds, and no press goes astray.
+async function menusLow() {
+  await onProject("menuslow", packDebuggerFacts, async (x) => {
+    const { c } = x;
+    const say = (n, ok, d) => check("menuslow: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request(method, params, 30000); return r.result ?? { error: r.error?.code, data: r.error?.data }; };
+    const h = x.ready.params.window.clientSize.h ?? x.ready.params.window.clientSize.height;
+    let r = await ask("menu.open", { path: ["View"] });
+    const items = (r.items ?? []).filter((i) => !i.separator);
+    const drawn = items.filter((i) => i.bounds);
+    console.log("  the window is " + JSON.stringify(x.ready.params.window.clientSize) + "; " + drawn.length + " of " + items.length + " items can be reached");
+    say("some items of View are out of reach, and have no bounds", drawn.length > 0 && drawn.length < items.length && drawn.every((i) => i.bounds.y + i.bounds.h / 2 < h), { h, first: items[0], last: items.at(-1) });
+    const out = items.find((i) => !i.bounds && i.enabled);
+    r = await ask("menu.invoke", { path: ["View", out?.text ?? "none"], waitMs: 400 });
+    say("such an item is notVisible", r.error === "notVisible", { out, r });
+    await ask("menu.close");
+    const near = drawn.find((i) => i.enabled && /_ShowPanel$/.test(i.command ?? ""));
+    if (near) { r = await ask("menu.invoke", { path: ["View", near.text] }); say("one in reach is run", !r.error, { near, r }); }
+  }, { configure: { window: { clientSize: { w: 1000, h: 420 } } } });
+}
+
+// Contract 83: Quick Find's widget among the elements, in the editor.
+async function quickFind() {
+  await onDebuggerFacts("quickfind", async (x) => {
+    const { c, page, openAt } = x;
+    const say = (n, ok, d) => check("quickfind: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request(method, params, 30000); return r.result ?? { error: r.error?.code, message: r.error?.message, data: r.error?.data }; };
+    await openAt(MAIN, 11);
+    await page.evaluate("editor.focus(); 0");
+    const ed = (await ask("element.find", { selector: { role: "editor" } })).nodes[0];
+    const within = async (selector) => (await ask("element.find", { selector: { within: ed.handle, ...selector }, all: true })).nodes ?? [];
+    say("the editor has the focus, and no Find box is visible", ed.focused && !(await within({ role: "textBox", name: "Find" })).some((n) => n.visible), ed);
+    await ask("command.execute", { id: "tbFindWidget_ShowReplace" });
+    const find = (await ask("element.wait", { selector: { within: ed.handle, role: "textBox", name: "Find" }, state: "visible", timeout: 5000 })).node;
+    say("Quick Replace's Find box, in the editor", find?.bounds.w > 50 && find.properties.value === "", find);
+    const all = (await within({})).filter((n) => /^(textBox|button|checkBox|label)$/.test(n.role) && n.visible);
+    console.log("  the widget: " + all.map((n) => n.role + " " + (n.name || n.text)).join(" | "));
+    say("its controls by name", ["textBox Find", "textBox Replace", "button Replace All", "button Replace", "button Next Match", "button Previous Match", "button Close", "button Toggle Replace", "checkBox Match Case", "checkBox Match Whole Word", "checkBox Use Regular Expression", "checkBox Find in Selection", "checkBox Preserve Case"].every((k) => all.some((n) => n.role + " " + n.name === k)));
+    await ask("element.click", { handle: find.handle });
+    await ask("input.text", { text: "sub" });
+    await sleep(400);
+    const now = (await ask("element.describe", { handle: find.handle })).node;
+    const count = (await within({ role: "label" })).find((n) => n.visible && / of /.test(n.text));
+    say("typed into: its value, the focus in it and not the editor's, and the count", now.properties.value === "sub" && now.focused && !(await ask("element.describe", { handle: ed.handle })).node.focused && !!count, { now, count });
+    const box = (await within({ role: "checkBox", name: "Match Case" }))[0];
+    await ask("element.click", { handle: box.handle });
+    await sleep(200);
+    const ticked = (await ask("element.describe", { handle: box.handle })).node;
+    say("Match Case, clicked, is checked", box.properties.checked === false && ticked.properties.checked === true && ticked.states.includes("checked"), { box, ticked });
+    const press = await ask("element.click", { selector: { within: ed.handle, role: "button", name: "Close" } });
+    say("a press on Close lands on it, and the widget goes", press.landedOn?.name === "Close" && (await ask("element.wait", { selector: { within: ed.handle, role: "textBox", name: "Find" }, state: "gone", timeout: 3000 })).node === null, press);
+  });
+}
+
 // Contract 81: the client leaves with a file held over a folder, and the IDE goes on.
 async function inputLeft() {
   const dir = path.join(OUT, "inputleft-" + path.basename(exe, ".exe"));
@@ -3808,7 +3952,7 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { elements: elementsCase, input: inputCase, inputleft: inputLeft, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

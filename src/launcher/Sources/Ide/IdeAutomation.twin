@@ -638,6 +638,7 @@ Class IdeWebViewBackend
     Implements IaCommandTable
     Implements IaElementSource
     Implements IaInputSink
+    Implements IaMenuModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -733,9 +734,10 @@ Class IdeWebViewBackend
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
-        ' the compiler's lifecycle (contract 63), from HostState, with or without the link; and element.destroyed (contract 80)
+        ' the compiler's lifecycle (contract 63), from HostState, with or without the link; element.destroyed (contract 80) and
+        ' menu.changed (contract 83)
         Dim life As Variant
-        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler", "element.destroyed")
+        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler", "element.destroyed", "menu.changed")
             a.AddItem IaJson.NewString(CStr(life))
         Next
         Return a
@@ -798,6 +800,11 @@ Class IdeWebViewBackend
         End If
         If Not v.Member("boxes") Is Nothing Then
             BoxesReport v, live
+            Exit Sub
+        End If
+        If Not v.Member("menus") Is Nothing Then
+            pageMenus.Take v.Member("menus")
+            If live Then Server.Emit "menu.changed", IaJson.NewObject()
             Exit Sub
         End If
         If Not v.Member("gone") Is Nothing Then
@@ -1054,6 +1061,10 @@ Class IdeWebViewBackend
     Private Sub CommandAnswered(ByVal a As IaValue)
         ' nothing was run: no state of the debugger's follows
         If BoolOf(a, "unknown") Or BoolOf(a, "disabled") Then program.NotAsked
+        If Not a.Member("lost") Is Nothing Then
+            CommandLost CStr(CLng(a.Member("n").DblValue)), StrOf(a, "lost")
+            Exit Sub
+        End If
         If Not a.Member("threw") Is Nothing Then
             HostOpts.LogLine "automation: the command threw: " & HostOpts.Brief(StrOf(a, "threw"))
             Exit Sub
@@ -1085,11 +1096,12 @@ Class IdeWebViewBackend
         If Not op Is Nothing Then op.Fail IaWire.ErrRefused, "the IDE's page could not answer for its commands"
     End Sub
 
-    ' The page's table has no captions, so the id stands for one.
+    ' cap is the name the page's menus have for it (contract 83); a command in none of them has its id for a caption.
     Private Function CommandOf(ByVal v As IaValue) As IaCommand
         Dim c As New IaCommand
         c.Id = StrOf(v, "id")
-        c.Caption = c.Id
+        c.Caption = StrOf(v, "cap")
+        If Len(c.Caption) = 0 Then c.Caption = c.Id
         c.Enabled = BoolOf(v, "enabled")
         Dim keys As IaValue = v.Member("keys")
         Dim i As Long
@@ -1919,6 +1931,18 @@ Class IdeWebViewBackend
             Server.Emit "element.destroyed", o
         Next
     End Sub
+
+    ' ---- the menus (contract 83; plan/PLAN-menus.md) -------------------------------------------------
+    ' The library opens, walks and closes them over the input; this gives it what is there, as MenuHook last sent it.
+    Private pageMenus As New PageMenus
+
+    Private Function IaMenuModel_Bar() As Collection
+        Return pageMenus.Bar
+    End Function
+
+    Private Function IaMenuModel_OpenMenus() As Collection
+        Return pageMenus.Shown
+    End Function
 
     ' ---- the input (contract 81; plan/PLAN-elements.md) ---------------------------------------------
     ' The library makes steps of each request, aims them by a reading of the elements, and hands them over one at a time.

@@ -1,0 +1,103 @@
+' The page hook of the menus, under --automation (contract 83; plan/PLAN-menus.md): in main.htm, the menu bar and the open menus, sent
+' to the host (HostApp.AutomationView) each time they change: {menus: {bar: [item, ...], open: [[item, ...], ...]}}, the open menus
+' outermost first. PageMenus keeps the last line for the library's IaMenuModel.
+' An item is {t text, on, line a separator, sub, b [x, y, w, h] or null, id, c the command it runs, k the keys drawn beside it, ck
+' ticked}, id to ck left out where there is none.
+' The page has each open menu as data (currentMenuDescriptor, subMenuStack) with the element drawn for each item (domObject), which
+' is where the command and the tick come from. The items it hides are left out: Edit has each name twice, for the code editor and the
+' form designer, one of them hidden, and a path takes the first item of its name.
+' experiments/automation/menu-hook.test.mjs runs this against a stand-in for the page.
+Module MenuHook
+
+    Public Function MenuHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        ' an item's element, to what the page made it from
+        s = s & "  const madeOf = new WeakMap();" & vbLf
+        s = s & "  const cls = (e, c) => !!e.classList && e.classList.contains(c);" & vbLf
+        ' the item's own words: not its keys, nor its picture
+        s = s & "  const wordsOf = (e) => { let s = ''; for (const n of e.childNodes) { if (n.nodeType === 3) s += n.data; else if (n.nodeType === 1 && !/^SELECT$/i.test(n.tagName) && !['contextMenuItemDetail', 'contextMenuItemIcon', 'codicon', 'customMenuImage'].some((c) => cls(n, c))) s += wordsOf(n); } return s; };" & vbLf
+        ' where it is drawn; null when its middle is outside the window or the menu's own edge, where a press would not reach it
+        s = s & "  const boundsOf = (e, menu) => {" & vbLf
+        s = s & "    const r = e.getBoundingClientRect();" & vbLf
+        s = s & "    if (!r.width || !r.height) return null;" & vbLf
+        s = s & "    const x = r.x + r.width / 2, y = r.y + r.height / 2;" & vbLf
+        s = s & "    const m = menu ? menu.getBoundingClientRect() : { x: 0, y: 0, width: innerWidth, height: innerHeight };" & vbLf
+        s = s & "    const inside = (b) => x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;" & vbLf
+        s = s & "    return inside(m) && inside({ x: 0, y: 0, width: innerWidth, height: innerHeight }) ? [r.x, r.y, r.width, r.height] : null;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const tickOf = (t, ticks) => {" & vbLf
+        s = s & "    if (t.codicon === 'check' || t.iconClass === 'tickIcon') return true;" & vbLf
+        s = s & "    if (t.iconClass === 'noTickIcon') return false;" & vbLf
+        s = s & "    if ('codicon' in t && !t.codicon && (ticks || /_(Toggle|SwitchTo)/.test(String(t.action)))) return false;" & vbLf
+        s = s & "    return undefined;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const flat = (d) => (d || []).filter(Boolean).flat().filter(Boolean);" & vbLf
+        ' one open menu: what is drawn, the hidden items left out, each with what the page made it from
+        s = s & "  const menuOf = (el, descriptor) => {" & vbLf
+        s = s & "    const made = new Map(flat(descriptor).filter((t) => t.domObject).map((t) => [t.domObject, t]));" & vbLf
+        s = s & "    const ticks = [...made.values()].some((t) => t.codicon === 'check');" & vbLf
+        s = s & "    const out = [];" & vbLf
+        s = s & "    for (const e of el.children) {" & vbLf
+        s = s & "      if (cls(e, 'contextMenuItemSuperHidden')) continue;" & vbLf
+        s = s & "      const t = made.get(e) || {};" & vbLf
+        s = s & "      if (/^HR$/i.test(e.tagName)) { out.push({ t: '', on: false, line: true, sub: false, b: null }); continue; }" & vbLf
+        s = s & "      madeOf.set(e, t);" & vbLf
+        s = s & "      const detail = [...e.childNodes].find((n) => cls(n, 'contextMenuItemDetail'));" & vbLf
+        s = s & "      const o = { t: wordsOf(e).trim(), on: !cls(e, 'contextMenuItemDisabled'), line: false, sub: !!t.hoverAction, b: boundsOf(e, el) };" & vbLf
+        s = s & "      if (typeof t.action === 'string') o.c = t.action;" & vbLf
+        s = s & "      if (detail && !t.detail && detail.innerText.trim()) o.k = detail.innerText.trim();" & vbLf
+        s = s & "      const tick = tickOf(t, ticks);" & vbLf
+        s = s & "      if (tick !== undefined) o.ck = tick;" & vbLf
+        s = s & "      out.push(o);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return out;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const barOf = () => {" & vbLf
+        s = s & "    const bar = document.getElementById('rootMenu1Inner');" & vbLf
+        s = s & "    const out = [];" & vbLf
+        s = s & "    for (const e of bar ? bar.children : []) {" & vbLf
+        s = s & "      const r = e.getBoundingClientRect();" & vbLf
+        s = s & "      const t = wordsOf(e).trim();" & vbLf
+        s = s & "      if (!cls(e, 'menuItem') || !t || !r.width || !r.height) continue;" & vbLf
+        s = s & "      const o = { t, on: true, line: false, sub: true, b: boundsOf(e, null) };" & vbLf
+        s = s & "      if (e.id) o.id = e.id;" & vbLf
+        s = s & "      out.push(o);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return out;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const openOf = () => (context.activeMenu.value ? [menuOf(contextMenu, currentMenuDescriptor), ...subMenuStack.map((s) => menuOf(s.element, s.descriptor))] : []);" & vbLf
+        s = s & "  let last = '';" & vbLf
+        s = s & "  let due = false;" & vbLf
+        s = s & "  let slow = 0;" & vbLf
+        s = s & "  const send = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    const host = window.hostAppObject;" & vbLf
+        s = s & "    if (!host) { soon(); return; }" & vbLf
+        s = s & "    let text;" & vbLf
+        s = s & "    try { text = JSON.stringify({ menus: { bar: barOf(), open: openOf() } }); } catch (e) { return; }" & vbLf
+        s = s & "    if (text === last) return;" & vbLf
+        s = s & "    last = text;" & vbLf
+        s = s & "    try { host.AutomationView(text); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
+        s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
+        ' the command that a menu's item runs, for ElementHook
+        s = s & "  window.tblaunchMenus = { commandOf: (e) => { const t = madeOf.get(e); return t && typeof t.action === 'string' ? t.action : ''; } };" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    for (const name of ['showContextMenu', 'showContextSubMenu', 'hideContextMenu', 'closeSubMenusFrom']) {" & vbLf
+        s = s & "      const f = window[name];" & vbLf
+        s = s & "      if (typeof f === 'function') window[name] = function () { try { return f.apply(this, arguments); } finally { later(); } };" & vbLf
+        s = s & "    }" & vbLf
+        ' the bar changes with an add-in's menu and the language; what else changes in it makes no other line
+        s = s & "    const bar = document.getElementById('rootMenu1Inner');" & vbLf
+        s = s & "    if (bar) new MutationObserver(soon).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] });" & vbLf
+        s = s & "    window.addEventListener('resize', soon);" & vbLf
+        s = s & "    soon();" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

@@ -20,7 +20,8 @@
 //
 // The exit code is the suite's (node --test's): 0 every case passed; 1 when the add-in did not build.
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { CHECKOUT, docsImport, requireDocs } from "../../tools/docs-root.mjs";
 
@@ -67,6 +68,18 @@ if (addins && files.includes("addin")) {
   }
   extra.push("--addins", path.resolve(addins));
 }
+// modal.test.mjs opens a project from File > Open Project..., whose picker takes a file and no folder: the suite's ConformanceDemo, packed
+let picked;
+if (files.includes("modal")) {
+  picked = mkdtempSync(path.join(tmpdir(), "tblaunch-picker-"));
+  const file = path.join(picked, "ConformanceDemo.twinproj");
+  const b = spawnSync(path.resolve(exe), ["import", file, path.join(lib, "test", "conformance", "fixture", "ConformanceDemo"), ...ide], { stdio: "inherit" });
+  if (b.status !== 0) {
+    console.error(`conformance: ConformanceDemo was not packed: exit ${b.status ?? b.error?.message}`);
+    process.exit(1);
+  }
+  extra.push("--picker-file", file);
+}
 // {project} (the library's 0.25.0): a case's project goes after the verb, as `ide [<project>]` takes it; dropped when the case
 // gives none.
 const args = JSON.stringify(["ide", "{project}", "--automation", "{pipe}", "--profile", "{profile}", ...ide]);
@@ -75,4 +88,5 @@ const r = spawnSync(process.execPath, [suite, path.resolve(exe), args, ...extra]
   cwd: lib,
   env: { ...process.env, TB_DOCS: docs },
 });
+if (picked) rmSync(picked, { recursive: true, force: true });
 process.exit(r.status ?? 1);
