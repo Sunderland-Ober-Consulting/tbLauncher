@@ -1,0 +1,299 @@
+// What contract 80's plan rests on, the IDE's side: the page's elements and what input does to them. Run by facts.mjs:
+//   tblaunch ide <project> ... --script <this file> --out <work>\script-out --read <work>
+// <work>\params.json: {case}. results.json under --out. A fact's log is the page's events meanwhile, in order, each with
+// its ms since the step began; its calls are the DevTools input calls made, each with the ms it was sent and answered at.
+const p = JSON.parse(await tb.readFile(tb.readDirs[0] + '/params.json', 'utf8'));
+const LIMIT = 20000;
+const J = JSON.stringify;
+const facts = [];
+let where = 'the start';
+let calls = [];
+let began = 0;
+async function until(what, expression, ms = LIMIT) {
+  const r = await tb.poll(() => tb.evaluate(expression).catch(() => null), { timeout: ms, interval: 100 });
+  if (!r) throw new Error(`no ${what} in ${ms} ms`);
+}
+// a step whose end may never come: whether it did is the fact
+const comes = async (expression, ms) => !!(await tb.poll(() => tb.evaluate(expression).catch(() => null), { timeout: ms, interval: 100 }));
+async function fact(name, act) {
+  where = name;
+  calls = [];
+  began = Date.now();
+  await tb.evaluate(`window.__log = []; window.__log0 = ${began}; 0`);
+  let got;
+  // a step that throws is a fact of its own, and the next steps are still taken
+  try { got = await act(); } catch (e) { got = { threw: String(e.message || e) }; }
+  const log = await tb.evaluate('window.__log');
+  facts.push({ name, got: { ...(got && typeof got === 'object' && !Array.isArray(got) ? got : { got }), ...(calls.length ? { calls } : {}), log } });
+  await tb.log(`facts: ${name}`);
+}
+
+const FOLDER = '/DebuggerFacts/Sources/';
+const LONG = FOLDER + 'Long.twin';
+const OTHER = FOLDER + 'Other.twin';
+const STARTUP = FOLDER + 'Startup.twin';
+
+const HOOK = `(() => {
+  window.__marker = 'the page as it was loaded';
+  window.__log = []; window.__log0 = Date.now();
+  const say = (t) => { if (window.__log.length < 250) window.__log.push((Date.now() - window.__log0) + ' ' + t); };
+  const cls = (e) => (typeof e.className === 'string' ? e.className : '').trim().split(/\\s+/).filter(Boolean).slice(0, 3).join('.');
+  const name = (e) => !e ? 'nothing' : e === window ? 'window' : e === document ? 'document' : (e.tagName || '?').toLowerCase() + (e.id ? '#' + e.id : '') + (cls(e) ? '.' + cls(e) : '');
+  const kids = (e) => [...(e.shadowRoot ? e.shadowRoot.children : []), ...e.children];
+  const own = (e) => { let s = ''; for (const n of e.childNodes) if (n.nodeType === 3) s += n.data; return s.trim(); };
+  const up = (e) => e.parentElement || (e.getRootNode() && e.getRootNode().host) || null;
+  const rect = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.x < innerWidth && r.y < innerHeight && getComputedStyle(e).visibility !== 'hidden'; };
+  // every element, each before its children, through the shadow roots
+  const walk = () => { const out = []; const go = (e, d) => { out.push([e, d]); for (const k of kids(e)) go(k, d + 1); }; go(document.body, 0); return out; };
+  const active = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
+  const at = (x, y) => { let e = document.elementFromPoint(x, y); while (e && e.shadowRoot) { const i = e.shadowRoot.elementFromPoint(x, y); if (!i || i === e) break; e = i; } return e; };
+  // an element that a model of the IDE would have: it shows a text of its own, runs a command, takes input, or has an id
+  const inEditor = (e) => !!e.closest('.monaco-editor');
+  const wanted = (e) => !inEditor(e) && !!(e.id || e.boundCommand || own(e) || /^(INPUT|TEXTAREA|SELECT|BUTTON|CANVAS|IFRAME|IMG)$/.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown);
+  const byText = (t) => { for (const [e] of walk()) if (!inEditor(e) && own(e) === t && shown(e)) return e; return null; };
+
+  Object.assign(window, { __name: name, __walk: walk, __own: own, __at: at, __rect: rect, __shown: shown, __up: up, __byText: byText, __active: () => name(active()) });
+
+  window.__counts = () => {
+    const all = walk().map((x) => x[0]);
+    const n = (f) => all.filter(f).length;
+    const ids = {}; for (const e of all) if (e.id) ids[e.id] = (ids[e.id] || 0) + 1;
+    return { elements: all.length, deepest: Math.max(...walk().map((x) => x[1])), inEditor: n(inEditor), wanted: n(wanted), wantedShown: n((e) => wanted(e) && shown(e)), withId: Object.keys(ids).length,
+      idTwice: Object.entries(ids).filter((x) => x[1] > 1).map((x) => x[0] + ' x' + x[1]).slice(0, 12), withCommand: n((e) => e.boundCommand), commandList: typeof boundCommandIcons === 'undefined' ? null : boundCommandIcons.length,
+      shadowRoots: all.filter((e) => e.shadowRoot).map(name), iframes: all.filter((e) => e.tagName === 'IFRAME').map(name), canvases: all.filter((e) => e.tagName === 'CANVAS').map((e) => name(e) + (shown(e) ? ' shown' : '')),
+      draggable: n((e) => e.draggable && e.tagName !== 'IMG' && e.tagName !== 'A') };
+  };
+  // what one reading of the tree costs the page, part by part
+  window.__cost = () => {
+    const t0 = performance.now(); const all = walk().map((x) => x[0]);
+    const t1 = performance.now(); const rects = all.map(rect);
+    const t2 = performance.now(); const styles = all.map((e) => getComputedStyle(e).visibility);
+    const t3 = performance.now(); const few = all.filter(wanted);
+    const t4 = performance.now(); const json = JSON.stringify(few.map((e, i) => ({ h: i, id: e.id, c: cls(e), t: own(e), k: e.boundCommand, b: rect(e) })));
+    const t5 = performance.now(); const r = (v) => Math.round(v * 10) / 10;
+    return { walk: r(t1 - t0), rects: r(t2 - t1), styles: r(t3 - t2), pick: r(t4 - t3), json: r(t5 - t4), bytes: json.length, kept: rects.length === styles.length };
+  };
+  // over a grid of points: what the browser hits, and what a copy of the rectangles alone would say
+  window.__grid = (nx, ny) => {
+    const all = walk().map((x) => x[0]).filter((e) => getComputedStyle(e).pointerEvents !== 'none' && shown(e)).map((e) => [e, rect(e)]);
+    const pts = []; for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) pts.push([Math.round((i + 0.5) * innerWidth / nx), Math.round((j + 0.5) * innerHeight / ny)]);
+    const t0 = performance.now(); const hits = pts.map(([x, y]) => at(x, y)); const ms = performance.now() - t0;
+    const inside = (a, b) => { for (let e = b; e; e = up(e)) if (e === a) return true; return false; };
+    const r = { points: pts.length, msAll: Math.round(ms * 100) / 100, same: 0, inIt: 0, holdsIt: 0, other: 0, examples: [] };
+    pts.forEach(([x, y], i) => {
+      let g = null; for (const [e, b] of all) if (x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h) g = e;
+      const h = hits[i];
+      if (g === h) r.same++; else if (g && h && inside(h, g)) r.inIt++; else if (g && h && inside(g, h)) r.holdsIt++; else { r.other++; if (r.examples.length < 6) r.examples.push([x, y, 'hit ' + name(h), 'copy ' + name(g)]); }
+    });
+    return r;
+  };
+  window.__commands = () => boundCommandIcons.map((e) => [name(e), e.boundCommand, e.contextAwareBoundCommand || null, shown(e)]);
+  window.__texts = () => walk().map((x) => x[0]).filter((e) => !inEditor(e) && own(e) && shown(e)).map((e) => name(e) + ' ' + JSON.stringify(own(e).slice(0, 40)));
+
+  // whether an element stays the same object
+  const ids = new WeakMap(); let next = 1;
+  const idOf = (e) => { if (!e) return 0; if (!ids.has(e)) ids.set(e, next++); return ids.get(e); };
+  const spots = () => ({ build: document.getElementById('buildIcon'), tab: document.querySelector('.tabItem'), lineCol: document.getElementById('statusLineCol'), tree: byText('Other.twin') || byText('Other'), console: debugConsoleEntry, editor: document.querySelector('.monaco-editor'), editorInput: document.querySelector('.monaco-editor textarea'), line: document.querySelector('.monaco-editor .view-line') });
+  let watch = null;
+  window.__watch = () => {
+    const held = spots(); const was = Object.fromEntries(Object.entries(held).map(([k, e]) => [k, idOf(e)]));
+    const w = { records: 0, added: 0, removed: 0, attributes: 0, texts: 0, outside: 0, turns: 0, busiest: 0, by: {}, t0: performance.now(), held, was };
+    const take = (rs) => {
+      let n = 0;
+      for (const r of rs) {
+        w.records++; n++;
+        const e = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+        if (r.type === 'childList') { w.added += r.addedNodes.length; w.removed += r.removedNodes.length; } else if (r.type === 'attributes') w.attributes++; else w.texts++;
+        if (e && !inEditor(e)) { w.outside++; const k = name(e) + ' ' + r.type + (r.attributeName ? ':' + r.attributeName : ''); w.by[k] = (w.by[k] || 0) + 1; }
+      }
+      w.turns++; w.busiest = Math.max(w.busiest, n);
+    };
+    w.o = new MutationObserver(take); w.take = take;
+    const what = { subtree: true, childList: true, attributes: true, characterData: true };
+    w.o.observe(document.body, what);
+    for (const [e] of walk()) if (e.shadowRoot) w.o.observe(e.shadowRoot, what);
+    watch = w; return 0;
+  };
+  window.__watched = () => {
+    const w = watch; w.take(w.o.takeRecords()); w.o.disconnect(); const now = spots();
+    const kept = {}; for (const k of Object.keys(now)) kept[k] = !w.was[k] ? 'was not there' : idOf(now[k]) === w.was[k] ? 'same' : (now[k] ? 'another' : 'none') + (w.held[k].isConnected ? ', the old one still in the page' : ', the old one gone');
+    return { ms: Math.round(performance.now() - w.t0), records: w.records, added: w.added, removed: w.removed, attributes: w.attributes, texts: w.texts, outsideTheEditor: w.outside, turns: w.turns, busiestTurn: w.busiest, kept,
+      most: Object.entries(w.by).sort((a, b) => b[1] - a[1]).slice(0, 8).map((x) => x[1] + ' ' + x[0]) };
+  };
+
+  const of = (e) => e.composedPath && e.composedPath()[0] || e.target;
+  for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'dragstart', 'dragend', 'drop', 'gotpointercapture'])
+    window.addEventListener(t, (e) => say(t + ' ' + name(of(e)) + ' ' + Math.round(e.clientX) + ',' + Math.round(e.clientY) + (e.detail ? ' x' + e.detail : '') + (e.isTrusted ? '' : ' UNTRUSTED')), true);
+  window.addEventListener('wheel', (e) => say('wheel ' + e.deltaY + ' ' + name(of(e))), { capture: true, passive: true });
+  for (const t of ['keydown', 'keyup']) window.addEventListener(t, (e) => { const s = [e.ctrlKey && 'ctrl', e.shiftKey && 'shift', e.altKey && 'alt'].filter(Boolean).join('+'); say(t + ' ' + e.key + '/' + e.code + ' ' + s + ' at ' + name(of(e)) + (e.isTrusted ? '' : ' UNTRUSTED')); }, true);
+  window.addEventListener('input', (e) => say('input ' + name(of(e))), true);
+  for (const t of ['focusin', 'focusout']) window.addEventListener(t, (e) => say(t + ' ' + name(of(e))), true);
+  for (const t of ['focus', 'blur']) window.addEventListener(t, (e) => { if (e.target === window) say('the window: ' + t); });
+  document.addEventListener('visibilitychange', () => say('visibility ' + document.visibilityState));
+  return 'hooked';
+})()`;
+
+const FOCUS = `({ hasFocus: document.hasFocus(), visibility: document.visibilityState, active: window.__active(), editorText: typeof editor === 'undefined' || !editor ? null : editor.hasTextFocus() })`;
+const focus = () => tb.evaluate(FOCUS);
+const CURSOR = `(() => { const p = editor.getPosition(); const n = openEditors.selectedEditorNode; return { file: n && n.fileNode && n.fileNode.getFullPath ? n.fileNode.getFullPath() : null, line: p && p.lineNumber, column: p && p.column, text: p && editor.getModel().getLineContent(p.lineNumber) }; })()`;
+const cursor = () => tb.evaluate(CURSOR);
+
+// one DevTools call, with when it was sent and answered; one with no answer in 5 s is a fact, and is left behind
+async function send(method, params) {
+  const t0 = Date.now();
+  let how = 'answered';
+  await Promise.race([
+    tb.cdp(method, params).catch((e) => { how = `failed: ${e.message}`; }),
+    tb.sleep(5000).then(() => { if (how === 'answered') how = 'NOT ANSWERED in 5 s'; }),
+  ].map((x, i) => (i === 0 ? x.then(() => { if (how.startsWith('NOT')) how = 'answered late'; }) : x)));
+  calls.push(`${params.type || method}${params.key ? ' ' + params.key : ''}: ${t0 - began} to ${Date.now() - began}${how === 'answered' ? '' : ' ' + how}`);
+  return how;
+}
+const BUTTONS = { left: 1, right: 2, middle: 4 };
+const mouse = (type, x, y, more = {}) => send('Input.dispatchMouseEvent', { type, x, y, ...more });
+async function click(x, y, { button = 'left', count = 1 } = {}) {
+  await mouse('mouseMoved', x, y);
+  await mouse('mousePressed', x, y, { button, buttons: BUTTONS[button], clickCount: count });
+  await mouse('mouseReleased', x, y, { button, buttons: 0, clickCount: count });
+}
+const MODS = [['ctrl', 'Control', 'ControlLeft', 17, 2], ['shift', 'Shift', 'ShiftLeft', 16, 8], ['alt', 'Alt', 'AltLeft', 18, 1]];
+async function key(name, code, vk, mods = {}, { hold = 0 } = {}) {
+  let bits = 0;
+  const one = (type, k, c, v, extra = {}) => send('Input.dispatchKeyEvent', { type, key: k, code: c, windowsVirtualKeyCode: v, nativeVirtualKeyCode: v, modifiers: bits, ...extra });
+  const held = MODS.filter((m) => mods[m[0]]);
+  for (const [, k, c, v, b] of held) { bits |= b; await one('rawKeyDown', k, c, v); }
+  const text = name.length === 1 && !mods.ctrl && !mods.alt ? { text: name, unmodifiedText: name } : null;
+  await one(text ? 'keyDown' : 'rawKeyDown', name, code, vk, text || {});
+  if (hold) await tb.sleep(hold);
+  await one('keyUp', name, code, vk);
+  for (const [, k, c, v, b] of held.slice().reverse()) { bits &= ~b; await one('keyUp', k, c, v); }
+}
+const letter = (ch, mods, o) => key(ch, 'Key' + ch.toUpperCase(), ch.toUpperCase().charCodeAt(0), mods, o);
+const centreOf = (expression) => tb.evaluate(`(() => { const e = ${expression}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: Math.round(r.width), h: Math.round(r.height), what: window.__name(e) }; })()`);
+const lineAt = (line, column) => tb.evaluate(`(() => { const v = editor.getScrolledVisiblePosition({ lineNumber: ${line}, column: ${column} }); const r = editor.getDomNode().getBoundingClientRect(); return v && { x: Math.round(r.x + v.left + 2), y: Math.round(r.y + v.top + v.height / 2) }; })()`);
+const EDITOR = `document.querySelector('.monaco-editor .view-lines')`;
+const OTHER_ROW = `(window.__byText('Other.twin') || window.__byText('Other'))`;
+const MENU = `(() => { const e = document.getElementById('contextMenu'); return !!e && e.children.length > 0 && window.__shown(e); })()`;
+const command = (id) => tb.evaluate(`executeIdeCommand(${J(id)}, true); 0`);
+const same = () => tb.evaluate(`window.__marker || 'the page was loaded again'`).catch((e) => `no answer: ${e.message}`);
+const breakpoints = () => tb.evaluate(`currentBreakpointDecorations.map((d) => { const r = editor.getModel().getDecorationRange(d); return r ? r.startLineNumber : null; })`);
+const need = async (what, expression) => { const c = await centreOf(expression); if (!c) throw new Error(`no ${what} in the page`); return c; };
+
+const cases = {
+  // how big the tree is, what reading it costs, and whether a copy of it could answer a hit test
+  async tree() {
+    const read = async () => { const counts = await tb.evaluate('window.__counts()'); const cost = []; for (let i = 0; i < 4; i++) { cost.push(await tb.evaluate('window.__cost()')); await tb.sleep(100); } return { counts, cost, grid: await tb.evaluate('window.__grid(40, 25)') }; };
+    await fact('the project open, no file', read);
+    await tb.ide.openFile(LONG, { line: 300, column: 1 });
+    await fact('a file open', read);
+    await fact('the elements that carry a command', async () => ({ list: await tb.evaluate('window.__commands()') }));
+    await fact('the texts shown outside the editor', async () => ({ list: await tb.evaluate('window.__texts()') }));
+    await fact('the File menu open', async () => { await tb.ide.menu('File'); const r = await read(); const items = await tb.evaluate(`[...document.querySelectorAll('#contextMenu > *')].slice(0, 5).map((e) => ({ what: window.__name(e), keys: Object.keys(e).slice(0, 12), command: e.boundCommand || null }))`); await tb.ide.closeMenus(); return { ...r, items }; });
+    await fact('the project settings open', async () => { await command('tbProject_ShowSettings').catch(() => {}); await tb.sleep(1500); return read(); });
+  },
+
+  // what changes in the page, and whether an element stays the same object
+  async churn() {
+    await tb.ide.openFile(LONG, { line: 20, column: 1 });
+    await tb.sleep(1500);
+    const watched = (name, act, after = 1200) => fact(name, async () => { await tb.evaluate('window.__watch()'); let threw; try { await act(); } catch (e) { threw = String(e.message); } await tb.sleep(after); return { ...(threw ? { threw } : {}), ...(await tb.evaluate('window.__watched()')) }; });
+    await watched('nothing done for 3 s', async () => {}, 3000);
+    await watched('the pointer over the Build icon', async () => { const b = await need('Build icon', `document.getElementById('buildIcon')`); await mouse('mouseMoved', b.x, b.y); });
+    await watched('ten characters typed in the editor, then the compile', async () => { await tb.evaluate('editor.setPosition({ lineNumber: 21, column: 1 }); editor.focus(); 0'); for (const ch of "'abcdefghi") await (ch === "'" ? key("'", 'Quote', 222) : letter(ch)); }, 3000);
+    await watched('the editor scrolled by the wheel', async () => { const e = await need('editor', `document.querySelector('.monaco-editor')`); for (let i = 0; i < 5; i++) await mouse('mouseWheel', e.x, e.y, { deltaX: 0, deltaY: 300 }); });
+    await watched('the project tree scrolled by the wheel', async () => { const e = await need('row of Other', OTHER_ROW); for (let i = 0; i < 5; i++) await mouse('mouseWheel', e.x, e.y, { deltaX: 0, deltaY: 300 }); });
+    await watched('and back', async () => { const e = await centreOf(OTHER_ROW) || await need('row', `window.__byText('Long.twin') || window.__byText('Extra30.twin') || window.__byText('Extra30')`); for (let i = 0; i < 6; i++) await mouse('mouseWheel', e.x, e.y, { deltaX: 0, deltaY: -300 }); });
+    await watched('another file opened', () => tb.ide.openFile(OTHER, { line: 2, column: 1 }));
+    await watched('a menu opened and closed', async () => { await tb.ide.menu('File'); await tb.ide.closeMenus(); });
+    await watched('the theme switched', async () => { await tb.ide.theme((await tb.ide.theme()) === 'dark' ? 'light' : 'dark'); });
+    await watched('the compiler restarted', async () => { const before = await tb.evaluate('compilerPassKey'); await command('tbCompiler_Restart'); await until('new compiler', `compilerPassKey !== ${J(before)} && !!context.projectLoaded.value && !lockUICount`); }, 3000);
+  },
+
+  // input through the DevTools protocol, on a window that is on no visible desktop
+  async input() {
+    await fact('the page before any input', async () => ({ ...(await focus()), framesInASecond: await tb.evaluate(`new Promise((done) => { let n = 0; const t = performance.now(); const f = () => { n++; if (performance.now() - t < 1000) requestAnimationFrame(f); else done(n); }; requestAnimationFrame(f); setTimeout(() => done('none, or fewer than wanted: ' + n), 3000); })`, { awaitPromise: true }) }));
+    await tb.ide.openFile(LONG, { line: 20, column: 1 });
+    await fact('a press in the DEBUG CONSOLE\'s entry', async () => { const e = await need('entry', 'debugConsoleEntry'); await click(e.x, e.y); return { aimedAt: e, ...(await focus()) }; });
+    await fact('a press in the editor, on line 22', async () => { const e = await lineAt(22, 6); await click(e.x, e.y); return { aimedAt: e, ...(await focus()), at: await cursor() }; });
+    await fact('two letters and a capital typed there', async () => { await letter('a'); await letter('b'); await letter('C', { shift: true }); await tb.sleep(300); return cursor(); });
+    await fact('a double click as two presses, counted 1 and 2', async () => { const e = await lineAt(24, 8); await click(e.x, e.y); await click(e.x, e.y, { count: 2 }); return { selected: await tb.evaluate('editor.getModel().getValueInRange(editor.getSelection())') }; });
+    await fact('a double click as one press that carries 2', async () => { const f = await lineAt(28, 1); await click(f.x, f.y); await tb.sleep(700); const e = await lineAt(26, 8); await click(e.x, e.y, { count: 2 }); return { selected: await tb.evaluate('editor.getModel().getValueInRange(editor.getSelection())') }; });
+    await fact('F9, a shortcut of the IDE\'s', async () => { const before = await breakpoints(); await key('F9', 'F9', 120); await tb.sleep(500); return { before, after: await breakpoints() }; });
+    await fact('F9 held for 700 ms', async () => { const before = await breakpoints(); await key('F9', 'F9', 120, {}, { hold: 700 }); await tb.sleep(500); return { before, after: await breakpoints() }; });
+    await fact('Ctrl+F, the IDE\'s and the browser\'s', async () => { await letter('f', { ctrl: true }); await tb.sleep(700); return { ...(await focus()), page: await same() }; });
+    await fact('Escape after it', async () => { await key('Escape', 'Escape', 27); await tb.sleep(300); return focus(); });
+    await fact('the pointer over the Save icon, and away', async () => { const e = await need('Save icon', `document.getElementById('saveIcon')`); await mouse('mouseMoved', e.x, e.y); const soon = await tb.evaluate(`({ hovered: document.getElementById('saveIcon').matches(':hover'), command: statusHoveringCommand.innerText })`); await tb.sleep(1500); const tip = await tb.evaluate(`(() => { const t = document.getElementById('hoverTooltip'); return { shown: window.__shown(t), text: t.innerText }; })()`); await mouse('mouseMoved', 1, 400); return { soon, tip, away: await tb.evaluate(`document.getElementById('saveIcon').matches(':hover')`) }; });
+    await fact('a right press in the editor', async () => { const e = await lineAt(30, 8); await click(e.x, e.y, { button: 'right' }); const open = await comes(MENU, 3000); const r = { open, ...(await focus()) }; await key('Escape', 'Escape', 27); return { ...r, stillOpenAfterEscape: !(await comes(`!${MENU}`, 2000)) }; });
+    await fact('the wheel over the editor', async () => { const e = await lineAt(30, 8); const before = await tb.evaluate('editor.getScrollTop()'); await mouse('mouseWheel', e.x, e.y, { deltaX: 0, deltaY: 240 }); const atOnce = await tb.evaluate('editor.getScrollTop()'); await tb.sleep(500); return { before, atOnce, later: await tb.evaluate('editor.getScrollTop()') }; });
+    await fact('a drag of what resizes a panel', async () => {
+      const find = `(() => { for (const [e] of window.__walk()) { if (e.closest('.monaco-editor') || !window.__shown(e)) continue; const c = getComputedStyle(e).cursor; const r = e.getBoundingClientRect(); if (/^(col|ew|e|w)-resize$/.test(c) && r.height > 100 && r.width < 20 && window.__at(r.x + r.width / 2, r.y + r.height / 2) === e) return e; } return null; })()`;
+      const e = await need('vertical splitter', find);
+      const width = () => tb.evaluate(`Math.round(document.querySelector('.monaco-editor').getBoundingClientRect().width)`);
+      const before = await width();
+      await mouse('mouseMoved', e.x, e.y);
+      await mouse('mousePressed', e.x, e.y, { button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 5; i++) await mouse('mouseMoved', e.x + 10 * i, e.y, { button: 'left', buttons: 1 });
+      await mouse('mouseReleased', e.x + 50, e.y, { button: 'left', buttons: 0, clickCount: 1 });
+      await tb.sleep(500);
+      return { splitter: e, before, after: await width() };
+    });
+    await fact('F5, the IDE\'s run and the browser\'s reload', async () => { await tb.ide.openFile(STARTUP, { line: 9, column: 9 }); await key('F5', 'F5', 116); const stopped = await comes('!!context.atBreakpoint.value', 8000); const page = await same(); if (stopped) { await command('tbDebug_Stop'); await comes('!context.atBreakpoint.value && !context.codeExecuting.value', 8000); } return { ranToTheStop: stopped, page }; });
+    await fact('the window minimized: a move, a press and a key', async () => { await tb.ide.openFile(LONG, { line: 20, column: 1 }); const e = await lineAt(22, 6); await tb.window('minimized'); await tb.sleep(700); const then = await focus(); await click(e.x, e.y); await letter('m'); const r = { then, size: await tb.evaluate('[innerWidth, innerHeight]'), at: await cursor() }; await tb.window('normal'); await tb.sleep(700); return { ...r, restored: await focus(), atAfter: await cursor() }; });
+    await fact('a tab dragged, with the drag intercepted', async () => {
+      const t = await need('tab', `document.querySelector('.tabItem')`);
+      await tb.subscribe('Input.dragIntercepted');
+      await tb.cdp('Input.setInterceptDrags', { enabled: true });
+      const since = tb.seq();
+      await mouse('mouseMoved', t.x, t.y);
+      await mouse('mousePressed', t.x, t.y, { button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 4; i++) await mouse('mouseMoved', t.x + 12 * i, t.y, { button: 'left', buttons: 1 });
+      await tb.sleep(500);
+      const got = tb.events(since).filter((m) => m.event === 'cdp' && m.name === 'Input.dragIntercepted');
+      if (got.length) await send('Input.dispatchDragEvent', { type: 'dragCancel', x: t.x, y: t.y, data: got[0].params.data });
+      await mouse('mouseReleased', t.x + 48, t.y, { button: 'left', buttons: 0, clickCount: 1 });
+      await tb.cdp('Input.setInterceptDrags', { enabled: false });
+      return { tab: t, intercepted: got.length, data: got.length ? got[0].params.data : null };
+    });
+    // the last: a drag the system runs could hold the page
+    await fact('a tab dragged as a person would', async () => {
+      const t = await need('tab', `document.querySelector('.tabItem')`);
+      await mouse('mouseMoved', t.x, t.y);
+      await mouse('mousePressed', t.x, t.y, { button: 'left', buttons: 1, clickCount: 1 });
+      const moves = [];
+      for (let i = 1; i <= 4; i++) { const how = await mouse('mouseMoved', t.x + 12 * i, t.y, { button: 'left', buttons: 1 }); moves.push(how); if (how !== 'answered') break; }
+      const released = await mouse('mouseReleased', t.x + 48, t.y, { button: 'left', buttons: 0, clickCount: 1 });
+      return { moves, released, page: await same() };
+    });
+  },
+
+  // who has the keyboard focus after an open, when it has it, and what takes it away again
+  async focus() {
+    const after = async (act) => { await act(); const atOnce = { ...(await focus()), at: await cursor() }; await tb.sleep(2500); return { atOnce, later: { ...(await focus()), at: await cursor() } }; };
+    const quick = (file, line) => tb.evaluate(`new Promise((done) => { const node = fs.tree.resolvePath(${J('twinbasic:' + file)}); setTimeout(() => done('no answer in 5 s'), 5000); openEditors.openFile(node, false, false, false, ${line}, 1, undefined, () => done('open')); })`, { awaitPromise: true });
+    await fact('at rest', focus);
+    await fact('a file opened for the first time', () => after(() => quick(LONG, 100)));
+    await fact('another for the first time', () => after(() => quick(OTHER, 3)));
+    await fact('the first shown again, at another line', () => after(() => quick(LONG, 200)));
+    await fact('the one that is shown, at another line', () => after(() => quick(LONG, 250)));
+    await fact('opened with the focus in the DEBUG CONSOLE', () => after(async () => { await tb.evaluate('debugConsoleEntry.focus(); 0'); await quick(OTHER, 3); }));
+    await fact('opened from the DEBUG CONSOLE, then the editor given the focus', () => after(async () => { await tb.evaluate('debugConsoleEntry.focus(); 0'); await quick(LONG, 60); await tb.evaluate('editor.focus(); 0'); }));
+    await fact('a letter typed at once after an open at line 150', async () => { await tb.evaluate('debugConsoleEntry.focus(); 0'); await quick(LONG, 150); await tb.evaluate('editor.focus(); 0'); await letter('q'); await tb.sleep(1200); return { at: await cursor(), line150: await tb.evaluate('editor.getModel().getLineContent(150)'), console: await tb.evaluate('debugConsoleEntry.value') }; });
+    await fact('a double click on a file in the project tree', () => after(async () => { const e = await need('row of Other', OTHER_ROW); await click(e.x, e.y); await click(e.x, e.y, { count: 2 }); }));
+    await fact('an edit, an open while it compiles, and the settle', () => after(async () => { await tb.evaluate(`editor.executeEdits('facts', [{ range: new monaco.Range(1, 1, 1, 1), text: "' an edit\\n" }]); 0`); await quick(LONG, 40); await tb.evaluate('editor.focus(); 0'); }));
+    await fact('the compiler restarted with the focus in the editor', async () => { const before = await tb.evaluate('compilerPassKey'); await tb.evaluate('editor.focus(); 0'); await command('tbCompiler_Restart'); await until('new compiler', `compilerPassKey !== ${J(before)} && !!context.projectLoaded.value && !lockUICount`); await tb.sleep(2500); return focus(); });
+  },
+};
+
+let failed = null;
+try {
+  await until('loaded project', `!!context.projectLoaded.value && !lockUICount && typeof debugSocket !== 'undefined' && !!debugSocket && debugSocket.isConnected`, 40000);
+  await tb.ide.settled({ since: 0, timeout: 40000 });
+  await tb.evaluate(HOOK);
+  await cases[p.case]();
+} catch (e) {
+  failed = `${where}: ${e.message}`;
+  try { facts.push({ name: `where it failed (${where})`, got: { log: await tb.evaluate('window.__log') } }); } catch (x) {}
+}
+await tb.writeFile('results.json', J({ facts, failed }, null, 2), 'utf8');
+tb.exit(failed ? 1 : 0);
