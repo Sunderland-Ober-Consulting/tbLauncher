@@ -3405,6 +3405,69 @@ async function elementsCase() {
   for (const l of log.split(/\r?\n/)) if (l.includes("automation: a reading of")) console.log("  " + l.trim());
 }
 
+// Contract 80: what add-ins put in the page, several of the install's loaded: their toolbar buttons and tool windows.
+async function elementAddins() {
+  const install = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
+  const shipped = path.join(path.dirname(install.exe), "addins");
+  const A = path.join(OUT, "elementaddins-given-" + path.basename(exe, ".exe"));
+  for (const arch of ["win32", "win64"]) {
+    mkdirSync(path.join(A, arch), { recursive: true });
+    for (const n of ["tbGlobalSearchAddIn1.dll", "tbDataExplorerAddin.dll", "tbDiffCompareAddin.dll", "tbHexEditorAddin.dll"]) copyFileSync(path.join(shipped, arch, n), path.join(A, arch, n));
+  }
+  await onProject("elementaddins", packDebuggerFacts, async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("elementaddins: " + n, ok, d);
+    const tree = async () => (await c.request("element.tree", {}, 30000)).result ?? { nodes: [], children: {} };
+    const wait = async (selector, state) => (await c.request("element.wait", { selector, state, timeout: 20000 }, 25000)).result?.node ?? null;
+    // the page is not told whose a button is, and with several add-ins loaded its id leaves the name out
+    const button = await wait({ id: "addin//GlobalSearchAddInButton" }, "visible");
+    say("Global Search's button on the toolbar, its add-in not named among four", button?.role === "button" && button.name === "Global Search", button);
+    const hidden = (await tree()).nodes.find((n) => n.id === "toolWindow/GlobalSearchAddInData");
+    say("its tool window, hidden", hidden?.role === "toolWindow" && !hidden.visible && hidden.text === "", hidden);
+    await page.evaluate("document.getElementById('addinButton-GlobalSearchAddInButton').onclick(); 0");
+    const input = await wait({ id: "toolWindow/GlobalSearchAddInData/searchBarInput" }, "visible");
+    say("shown by the button: its search box, by the add-in's own id", input?.role === "textBox" && input.bounds.w > 0, input);
+    const hit = (await c.request("element.hitTest", { x: input.bounds.x + input.bounds.w / 2, y: input.bounds.y + input.bounds.h / 2 }, 20000)).result;
+    say("the hit test finds it, inside the tool window", hit?.node.handle === input.handle && hit.path.includes(hidden.handle), hit);
+    const t = await tree();
+    const shown = t.nodes.find((n) => n.handle === hidden.handle);
+    say("the tool window's name is its title", shown?.visible && /global search/i.test(shown.name), shown);
+    say("what is not drawn is not visible, and the text behind the window is not told", !t.nodes.some((n) => /myRoot/.test(n.text) || (/currently unavailable/.test(n.text) && n.visible)), t.nodes.filter((n) => /unavailable|myRoot/.test(n.text)));
+  }, { args: ["--addins", A] });
+}
+
+// Contract 80: the form designer open. Its controls are the designer domain's, not served: this says what a reading gives of it.
+async function elementForm() {
+  const pack = (dir) => {
+    const file = path.join(dir, "form.twinproj");
+    const imp = spawnSync(exe, ["import", file, path.resolve("projects/form-ocx/src")], { encoding: "utf8", windowsHide: true });
+    if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+    return file;
+  };
+  await onProject("elementform", pack, async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("elementform: " + n, ok, d);
+    await x.settled();
+    const items = (await c.request("project.files", {}, 20000)).result?.items ?? [];
+    let form = items.find((i) => i.type === "designer")?.path;
+    for (const i of items.filter((i) => i.type === "folder")) form ??= (await c.request("project.files", { folder: i.path }, 20000)).result?.items?.find((e) => e.type === "designer")?.path;
+    say("the project has a form", !!form, items.map((i) => i.path));
+    const before = (await c.request("element.tree", {}, 30000)).result.nodes;
+    await page.evaluate("openEditors.openFile(fs.tree.resolvePath('twinbasic:" + form + "'), false, false, false, 1, 1); 0");
+    const tab = (await c.request("element.wait", { selector: { role: "tab", name: path.posix.basename(form) }, state: "visible", timeout: 20000 }, 25000)).result?.node;
+    await sleep(2500);
+    const t0 = Date.now();
+    const r = (await c.request("element.tree", {}, 30000)).result;
+    const had = new Set(before.map((n) => n.handle));
+    const more = r.nodes.filter((n) => !had.has(n.handle));
+    say("its tab, and the tree read with the designer open", tab?.properties.file === form && r.nodes[0].role === "window", { tab, count: r.nodes.length, ms: Date.now() - t0 });
+    const roles = {};
+    for (const n of more) roles[n.role] = (roles[n.role] ?? 0) + 1;
+    console.log("  new: " + JSON.stringify(roles));
+    for (const n of more.filter((n) => n.visible).slice(0, 40)) console.log("  element: " + JSON.stringify([n.id, n.role, n.name, n.text.slice(0, 40), Object.values(n.bounds).map(Math.round)]));
+  });
+}
+
 // What reading every file's breakpoints costs at the open of tblaunch's own project, the one the job's build packed.
 async function breakpointsOwn() {
   await onProject("breakpointsown", (dir) => { const f = path.join(dir, "tblaunch.twinproj"); copyFileSync(path.join(path.dirname(exe), "tblaunch.twinproj"), f); return f; }, async (x) => {
@@ -3479,7 +3542,7 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { elements: elementsCase, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { elements: elementsCase, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

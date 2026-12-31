@@ -98,7 +98,8 @@ Module ElementHook
         ' ---- what an element is
         s = s & "  const SKIP = /^(STYLE|SCRIPT|LINK|META|TEMPLATE|NOSCRIPT|BR|HR|OPTION|OPTGROUP|svg|path)$/i;" & vbLf
         s = s & "  const INPUTS = /^(INPUT|TEXTAREA|SELECT|BUTTON|IMG|CANVAS|IFRAME)$/;" & vbLf
-        s = s & "  const kids = (e) => (e.shadowRoot ? [...e.shadowRoot.children, ...e.children] : e.children);" & vbLf
+        ' what is drawn of an element with a shadow root is the root's: what stands beside it in the page is not shown
+        s = s & "  const kids = (e) => (e.shadowRoot || e).children;" & vbLf
         s = s & "  const own = (e) => { let s = ''; for (const n of e.childNodes) if (n.nodeType === 3) s += n.data; return s.trim(); };" & vbLf
         s = s & "  const up = (e) => { if (e.parentElement) return e.parentElement; const r = e.getRootNode && e.getRootNode(); return (r && r.host) || null; };" & vbLf
         s = s & "  const isEditor = (e) => cls(e, 'monaco-editor');" & vbLf
@@ -160,7 +161,7 @@ Module ElementHook
         s = s & "  const rowText = (e) => { const t = e.querySelector('.itemNode'); return ((t && t.innerText) || e.innerText || '').trim(); };" & vbLf
         s = s & "  const textOf = (e, role) => {" & vbLf
         s = s & "    if (role === 'treeItem' || role === 'listItem') return rowText(e);" & vbLf
-        s = s & "    if (role === 'textBox' || role === 'comboBox' || role === 'editor') return '';" & vbLf
+        s = s & "    if (role === 'textBox' || role === 'comboBox' || role === 'editor' || e.shadowRoot) return '';" & vbLf
         s = s & "    return own(e);" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const statesOf = (e, role) => {" & vbLf
@@ -188,7 +189,8 @@ Module ElementHook
         s = s & "    if (n && typeof fs !== 'undefined' && n.tree === fs.tree) o.path = pathOf(n);" & vbLf
         s = s & "    return o;" & vbLf
         s = s & "  };" & vbLf
-        s = s & "  const nameOf = (e, role, text) => (e.getAttribute('aria-label') || e.unalteredTitle || e.title || (role === 'tab' ? (e.innerText || '').trim() : text) || '').trim();" & vbLf
+        s = s & "  const headOf = (e) => { const h = e.sectionHeader && e.sectionHeader.querySelector && e.sectionHeader.querySelector('.sectionHeaderInner'); return h ? own(h) : ''; };" & vbLf
+        s = s & "  const nameOf = (e, role, text) => ((role === 'toolWindow' && headOf(e)) || e.getAttribute('aria-label') || e.unalteredTitle || e.title || (role === 'tab' ? (e.innerText || '').trim() : text) || '').trim();" & vbLf
         s = s & "  const activeOf = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };" & vbLf
         ' ---- the items of a tree, a list or a drop-down
         s = s & "  const treeOf = (e) => { const r = e.querySelector('.treeItemInner'); const n = r && nodeOf(r); return n ? n.tree : null; };" & vbLf

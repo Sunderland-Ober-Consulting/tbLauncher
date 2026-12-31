@@ -7,6 +7,23 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 80.0 (contract 80), 2026-12-31
+
+### Added
+
+- `ide --automation`: a client can find the IDE's controls and read them: `element.find` by role, name, text, id or the command a control runs,
+  `element.describe`, `element.bounds` and the whole of them by `element.tree`. The controls of an add-in's tool window are among them.
+- `ide --automation`: a client can ask what is at a point of the window, by `element.hitTest`, and for the rows of a tree, a list or a drop-down, by `element.items`.
+- `ide --automation`: a client can wait for a control to come, to show or to go, by `element.wait`, and is told of each that has gone, by `element.destroyed`.
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.50.0, and speaks protocol 1.9.
+
+### Fixed
+
+- `ide --automation`: a box that the IDE shows while the project of the command line loads can be answered. Before, the answer waited for `ready`, which waited for the box.
+
 ## 79.0 (contract 79), 2026-12-31
 
 ### Added

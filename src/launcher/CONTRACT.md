@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -899,11 +899,12 @@ serves the console model (`PageHook`'s console hook), built with 0.35.0; version
 (`Sources/Ide/ProjectTree.twin`, `PageHook`'s project hook), built with 0.38.0; version 74 opens, closes and saves a project;
 version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin` and `IdePickers.twin`) and the commands
 (`Sources/Ide/CommandHook.twin`), built with 0.43.0; version 79 serves the debugger's state and its breakpoints
-(`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0:
+(`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0; version 80 serves the IDE's elements
+(`Sources/Ide/ElementHook.twin` and `PageElements.twin`), built with 0.50.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 6}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 9}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -923,7 +924,9 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
   `dialog.answer`, `dialog.close`, `dialog.queueAnswer`, `dialog.opened` and `dialog.closed`, which the library listed before
   then too, have something to tell from version 78 on (not `dialog.setField`). From version 79 `debugger.get`,
   `debugger.changed`, `debugger.stopped`, `debugger.errorPanel`, `debugger.errorPanel.press`, `debugger.breakpoints`,
-  `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`.
+  `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`. From version 80 `element.find`,
+  `element.describe`, `element.tree`, `element.items`, `element.bounds`, `element.hitTest`, `element.wait` and `element.destroyed`
+  (not `element.click`, `element.hover` or `element.scrollIntoView`, nor `input.*`).
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1100,6 +1103,26 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
     client can wait for it straight after `command.execute`; and for `editor` while every edit has been answered, no file is on its way into the editor, and a line
     revealed is no longer moved back to (the page's 700 ms).
   - The variables, the watches, the hover and the memory pane are not served (withheld: not in `hello`).
+- **The elements** (version 80; plan/PLAN-elements.md): SPEC.md section 5.2 but the three actions, over the controls of the IDE's page
+  (`ElementHook`; measured on BETA 1064 and 1067, the plan's "Measured"). Each request reads the page as it is then, 0.05 s or so, and up
+  to about 0.5 s with the project's settings open; an `element.wait` reads it again and again until it ends.
+  - **An element is a control that means something in the IDE**: one with an id, a command, a text or an input of its own, a row of a tree, a tab, a panel.
+    What only lays these out is left out, and an element's parent is the nearest one that is not. Of the code editor there are the editor, its caret and
+    the error panel; its text is not an element.
+  - **`id`** is the page's own where it has one (`buildIcon`), and two elements never have the same. A tool window's is `toolWindow/<the add-in's id for it>`, and an element in it
+    `<that>/<the add-in's own id>`. Any other is `<parent's id>/<role>[<n>]`, kept while the handle lasts. The page's own ids are the IDE's and can change with a BETA: a
+    client finds a control that runs a command by `command`.
+  - **An add-in's toolbar button** is `addin/<add-in>/<id>` when one add-in is loaded. **With several it is `addin//<id>`**: nothing the page is told says whose a button is.
+  - `properties` has `command` for a control bound to one (the one that would run now, where it has two), but **not for a menu's item**, on which the page has none; `value` for a text box and a
+    drop-down, `checked`, `itemCount`, a tab's `file`, and the `path` of a row of the project tree. `states` are `selected`, `checked`, `expanded`, `collapsed`, `readOnly`,
+    `modal` and `dropTarget`.
+  - **A handle** lasts while its element is in the page, and a row of a tree keeps its own when the page draws the rows anew, as it does after a compile. A restart of the
+    compiler empties the project tree, so its rows have new handles after one. `element.destroyed` comes about 0.1 s after an element has gone, or with the next request.
+    An element not yet read has no handle, and none is told of when it goes.
+  - `element.hitTest` is the page's own answer, so what covers a control is found. The element is the nearest one there is at the point.
+  - `element.items` takes a tree, a list or a drop-down, with the rows of folders that are closed (`bounds` null); `data.path` is a project tree row's. A list that an
+    add-in draws by itself (a virtual list view) has none.
+  - A tooltip of a toolbar's is the browser's own, and is no element.
 - **The build model** (version 72; plan/PLAN-build-model.md): SPEC.md section 5.10, from the page's debugger connection and
   its DEBUG CONSOLE as `PageHook`'s console hook reports them (measured on BETA 1064, the plan's "Measured").
   - `build.start {kind?}` runs the page's own Build or Clean command and is answered `{started: true}` at the build's
@@ -1849,7 +1872,19 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 79.
+A build that reports none is version 1. The newest is 80.
+
+### Version 80 (2026-12-31)
+
+A client reads the IDE's controls: what they are, where they are and what they show (plan/PLAN-elements.md), on tbIDEAutomation 0.50.0, where version 79
+had 0.47.0. Asked for by the owner on 2026-12-31, who took the plan's five decisions as recommended. Changes from version 79:
+
+- **Added** (section 2.8, the automation channel, "The elements"): `element.find`, `element.describe`, `element.tree`, `element.items`, `element.bounds`,
+  `element.hitTest`, `element.wait` and `element.destroyed`.
+- `hello` gives protocol 1.9. From it, a box that the IDE shows before `ready`, as the command line's project loads, can be answered then: `dialog.wait`, `dialog.queueAnswer` and, while a
+  dialog is up, `dialog.answer` and `dialog.close` no longer wait for `ready`.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 80.0**, and
+  `contractVersion` is 80.
 
 ### Version 79 (2026-12-31)
 

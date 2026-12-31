@@ -178,13 +178,15 @@ test("the hit test is the page's: the nearest element kept, what is on top, and 
 });
 
 test("a tool window's elements have its name before their own id; an add-in's button is told for the host to name", () => {
-  const tw = new El("div", { id: "toolWindow900", persistenceId: "MyWindow", cls: "sectionRoot" });
+  const header = new El("div", {}, new El("div", { cls: "sectionHeaderInner", text: "MY WINDOW" }));
+  const tw = new El("div", { id: "toolWindow900", persistenceId: "MyWindow", cls: "sectionRoot", text: "myRoot", sectionHeader: header }, new El("div", { text: "(currently unavailable)" }));
   const inner = new El("div", { id: "go", text: "Go", onclick() {} });
   tw.shadowRoot = { children: [inner] };
   inner.host = tw;
   const p = page(tw, new El("div", { id: "addinButton-Search", cls: "icon", text: "Search" }));
   const { by } = p.read();
-  assert.equal(by["toolWindow/MyWindow"].role, "toolWindow");
+  assert.deepEqual([by["toolWindow/MyWindow"].role, by["toolWindow/MyWindow"].name, by["toolWindow/MyWindow"].text], ["toolWindow", "MY WINDOW", ""]);
+  assert.equal(Object.values(by).some((n) => n.text === "(currently unavailable)"), false);
   assert.deepEqual([by["toolWindow/MyWindow/go"].role, by["toolWindow/MyWindow/go"].text], ["button", "Go"]);
   assert.deepEqual([by["addin//Search"].role, by["addin//Search"].text], ["button", "Search"]);
 });

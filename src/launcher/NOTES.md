@@ -3533,3 +3533,16 @@ plan/PLAN-debugger.md, its "Measured", decisions and "Built so far". `DebugHook`
 - **A breakpoint set before an edit is answered would be lost** (the documentation repository's `BUGS-TO-REPORT.md`), so the hook waits for the answer first.
 - **The page's own count of open variable requests is not used**: a compiler that goes with one open leaves it above 0 for good.
 - **The compiler's word on a line is no help**: it takes a breakpoint on a comment. The hook reads the file's text, block comments and all.
+
+## Contract 80: the IDE's elements (2026-12-31, after tblaunch 79.0, BETA 1067)
+
+plan/PLAN-elements.md, its "Measured", decisions and "Built so far". `ElementHook` is the page's half, `PageElements` one reading as the host has it, with
+`IdeWebViewBackend`'s `IaElementSource`; tbIDEAutomation 0.50.0 (`29e5616`), whose tree may be read when asked at this contract's asking.
+
+- **No copy of the page is kept.** An edit makes 12,000 to 18,000 changes in 3.5 s, and a copy of the rectangles named another element at 13% of the points with a file open.
+- **The page marks a folder's row with its node, and a file's not** (`treeNode`). The first build knew no file of the project tree, which the stand-in page had hidden, being kinder than the page. The
+  hook wraps `treeViewItem`'s `render` and notes each row as it is drawn.
+- **A handler does not make a button**: 129 "buttons" at first, the panel round the code editor among them. One with nothing in it is a button.
+- **Whose a toolbar button is cannot be told**: `createToolbarIcon` brings `id`, `caption`, `threadJobs` and `threadJob`. `threadJobs` is one number for each add-in, but nothing gives its name, and the
+  add-ins do not speak in the order in which the compiler lists them.
+- **What stands beside a tool window's shadow root is not drawn** (a text `myRoot`), so it is not read.

@@ -1,7 +1,7 @@
 # Elements and input over the automation channel (contracts 80 and 81)
 
 Written 2026-12-31 after 79.0. The owner picked the piece and had its facts measured (2026-12-31). Written against tbIDEAutomation 0.48.0 (SPEC.md 4, 5.2, 5.3
-and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, and the owner took the five decisions as recommended (2026-12-31). Nothing is built.**
+and 5.8, `IaElement.twin`, `IaInput.twin`) and the page of BETA 1067. **The facts are measured, the owner took the five decisions as recommended (2026-12-31), and contract 80 is built, on 0.50.0, not installed.**
 
 ## What a client gets
 
@@ -76,9 +76,23 @@ All five taken by the owner as recommended (2026-12-31).
 
 **Taken before them:** the pin at 0.48.0, protocol 1.7 (the owner, 2026-12-31), and checked (WIP.md, "For the parts after contract 79").
 
+### What the library answered (0.50.0, protocol 1.9, 2026-12-31)
+
+- **Decision 2:** a backend implements `IaElementSource` in place of `IaElementTree`: each request has a reading of its own, completed later, with at most one point and one list.
+- **Decision 5:** `element.click` with `clickCount` n sends n presses; `input.pointer` `click` still sends one that carries its count. The wheel's deltas are the event's own values, no distance.
+- **For contract 81:** a down step's `Done` must name the element the press landed on.
+
+### Built so far (2026-12-31)
+
+Steps 1 to 4: `ElementHook.twin`, `PageElements.twin` and `IaElementSource` in `IdeAutomation.twin`, with `experiments/automation/element-hook.test.mjs` against a stand-in page and the units `elementhook`, `elements` (both
+arches), `elementaddins` and `elementform` of `jobs/automation.job.json`. On the first commit (`994860c`) every unit of `automation` passed (`20261231-031834-30548-40f0`, its load units `20261231-033109-80288-9c8a`), and `elements` on BETA 1064
+(`20261231-031806-120704-1daf`); conformance 152 tests, 79 passed, 73 skipped, none failed.
+- **Decision 4 as built:** a row keeps its handle over a compile. A restart of the compiler empties the tree, so the rows are new after it.
+- **An add-in's button is `addin//<id>` when several add-ins are loaded**, short of SPEC.md section 4: the page is not told whose it is (NOTES.md, "Contract 80").
+
 ## Not measured, for the build
 
-- An add-in's tool window and its button on the toolbar; the form designer; the lists drawn on a canvas; a submenu.
+- The lists drawn on a canvas, or by an add-in's virtual list view; a submenu. The form designer opens and is read, its controls as the page's own elements.
 - A drop that lands, and `dropTarget`; what the page shows of either.
 - What a reading costs from the host's side, the message to and from the page included; the settings page's first 2 s, which may be the page's own drawing.
 - `wait.idle`'s `ui` with `except`, which needs the changed area of a frame.

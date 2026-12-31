@@ -315,8 +315,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    owner's pushes: `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Next: elements, then input, as contracts 80 and 81** ([plan/PLAN-elements.md](plan/PLAN-elements.md); the owner took its five decisions as recommended, 2026-12-31). The facts are measured (`jobs/element-facts.job.json`), nothing is
-   built. Its step 2, the questions, went to the library's session on 2026-12-31: contract 80 waits for the owner's decision there on a tree that is read later, and no shape of it is to be built on before. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
+3. **Contract 80, the elements, is built at 80.0 and not installed** ([plan/PLAN-elements.md](plan/PLAN-elements.md), "Built so far"); its jobs on these sources are to be read, then the install and the
+   release at the owner's word. **Then contract 81, input** (`input.*`, `element.click`, `hover`, `scrollIntoView`), on the same plan. An add-in's button cannot be given its add-in's name when several are loaded
+   (NOTES.md, "Contract 80"), which the library's session is to be told. Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - menus, which would give the commands their captions;
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
@@ -331,7 +332,7 @@ DESIGN.md 35 to 39 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - a control that runs a command has its id in `properties.command`, which the backend fills in and a Selector's `command` matches; no list of element ids is fixed, but an add-in's toolbar button is `addin/<add-in>/<id>`;
 - an element's `text` is what it shows itself, never its children's; `visible` is false only when it, or one that holds it, is hidden, not when it is scrolled out of view.
 - **Our pin is 0.50.0 in the sources**, the newest (`29e5616`, protocol 1.9; the owner, 2026-12-31), not installed: 79.0 has 0.47.0. On BETA 1067 82 units of `automation` passed on it (`20261231-025857-126820-2be2`), all but
-  the two load units, which have not run on it; conformance 152 tests, 77 passed, 75 skipped, none failed. CONTRACT.md still says 1.6 and changes with contract 80. A box of the page's is answered before `ready` (0.48.0).
+  the two load units, which have not run on it; conformance 152 tests, 77 passed, 75 skipped, none failed. A box of the page's is answered before `ready` (0.48.0).
   tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - **0.50.0 answers our three requests**: a tree read when asked (`IaElementSource`), which contract 80 is built on; `element.click` with `clickCount` n sends n presses, but `input.pointer` `click` one press that carries its count; and
   the wheel's deltas are the event's own values, no distance. For contract 81: a down step's `Done` must name the element the press landed on;
