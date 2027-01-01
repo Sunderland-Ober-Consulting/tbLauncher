@@ -1,6 +1,6 @@
 // What the plan of the private clipboard, the network and the shell is to rest on (plan/PLAN-outside.md).
 //
-//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|network|attach|proxy>-<32|64>[-<name>] <tblaunch.exe>
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|network|attach|proxy|quiet>-<32|64>[-<name>] <tblaunch.exe>
 //
 // clipboard: by which ways the IDE copies and pastes, and whether each can be turned to a store of our own with the system's clipboard left
 // alone. It runs on a window station of its own (station.py), since a private desktop shares the user's clipboard.
@@ -23,8 +23,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const die = (text) => { console.log(`facts: FAILED: ${text}`); process.exit(1); };
 const [unit, exeArg] = process.argv.slice(2);
-const m = /^(clipboard|network|attach|proxy)-(32|64)(-[0-9]+)?$/.exec(unit || "");
-if (!m || !exeArg) die("usage: facts.mjs <clipboard|network|attach|proxy>-<32|64> <tblaunch.exe>");
+const m = /^(clipboard|network|attach|proxy|quiet)-(32|64)(-[0-9]+)?$/.exec(unit || "");
+if (!m || !exeArg) die("usage: facts.mjs <clipboard|network|attach|proxy|quiet>-<32|64> <tblaunch.exe>");
 if (!process.env.LR_WV_OUT || !process.env.TB_BETA) die("LR_WV_OUT or TB_BETA is not set");
 const exe = path.resolve(exeArg);
 const work = path.join(path.resolve(process.env.LR_WV_OUT), `${unit}-work`);
@@ -79,7 +79,7 @@ const hitsServer = http.createServer((req, res) => {
 // the proxy: a plain request comes with its whole address, a secure one and a WebSocket as CONNECT host:port
 const proxy = http.createServer((req, res) => {
   proxied.push(`${req.method} ${req.url}`);
-  if (!onward || !/^http:\/\/127\.0\.0\.1:/.test(req.url)) { res.writeHead(403, { "Access-Control-Allow-Origin": "*" }); return res.end(); }
+  if (!onward || !/^http:\/\/127\.0\.0\.1:/.test(req.url)) return req.socket.destroy();
   const u = new URL(req.url);
   const on = http.request({ host: "127.0.0.1", port: u.port, path: u.pathname + u.search, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
   on.on("error", () => res.destroy());
@@ -101,6 +101,8 @@ const env = { ...process.env, APPDATA: path.join(work, "appdata"), TEMP: path.jo
 delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
 // the IDE's page and its compilers are at localhost, and are left out
 if (m[1] === "proxy") env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--proxy-server=http://127.0.0.1:${proxy.address().port} --proxy-bypass-list=<-loopback>;localhost`;
+// quiet: with what keeps the browser engine from connecting for itself. The last --disable-features wins, so tblaunch's own is in it
+if (m[1] === "quiet") env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--proxy-server=http://127.0.0.1:${proxy.address().port} --proxy-bypass-list=<-loopback>;localhost --disable-background-networking --disable-component-update --disable-domain-reliability --disable-features=msEnhancedTrackingPreventionEnabled,DnsOverHttps,DnsOverHttpsUpgrade,AsyncDns`;
 delete env.WEBVIEW2_USER_DATA_FOLDER;
 const args = ["ide", project, "--ide", install.exe, "--script", path.join(here, "facts.js"), "--out", out, "--read", work, "--settings", "tbide-test", "--no-save", "--default-settings", "--answer-dialogs",
   "--udf", path.join(work, "udf"), "--log", path.join(work, "ide.log"), "--exit-after", "70"];
@@ -138,7 +140,7 @@ if (m[1] === "clipboard") {
 }
 for (const s of [a.s, b.s, hitsServer, proxy]) { s.close(); s.closeAllConnections(); }
 console.log(tidy(text.trim()));
-if (m[1] === "proxy") console.log(`fact: what reached the proxy and was told in no step: ${JSON.stringify(proxied)}`);
+if (m[1] === "proxy" || m[1] === "quiet") console.log(`fact: what reached the proxy and was told in no step: ${JSON.stringify(proxied)}`);
 const file = path.join(out, "results.json");
 if (!existsSync(file)) {
   for (const f of ["ide.log", "stderr.txt"]) if (existsSync(path.join(work, f))) console.log(tidy(readFileSync(path.join(work, f), "utf8").slice(-2500)));

@@ -108,7 +108,7 @@ async function clipboardCase() {
 
 async function networkCase() {
   const A = 'http://127.0.0.1:' + p.ports.a, B = 'http://127.0.0.1:' + p.ports.b, HITS = 'http://localhost:' + p.hits + '/';
-  const byProxy = p.case === 'proxy', attach = p.case === 'attach';
+  const byProxy = p.case === 'proxy' || p.case === 'quiet', attach = p.case === 'attach';
   // before anything else: no request to the page's own servers leaves, whatever a step does
   const seen = [];
   let pass = () => false, failing = true, held = 0;

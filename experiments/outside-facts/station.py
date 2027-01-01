@@ -44,6 +44,24 @@ if not station or not user.SetProcessWindowStation(station):
 mine = name_of(station)
 if mine.lower() in ("winsta0", was.lower()):
     stop(f"the station is the user's, {mine}")
+# Windows gives every station with no name in a logon session the same one, and it can outlive a run with its clipboard: what an earlier run
+# of this left there is emptied, and anything else is left alone, unshown, with nothing started
+LEFT_BY_US = {"SYSTEM", "Module Star", "console", "console ", "shadow", "by", "Startup.twin"}
+user.OpenClipboard.argtypes, user.GetClipboardData.restype, user.GetClipboardData.argtypes = [H], H, [w.UINT]
+kernel.GlobalLock.restype, kernel.GlobalLock.argtypes, kernel.GlobalUnlock.argtypes = H, [H], [H]
+if user.CountClipboardFormats():
+    if not user.OpenClipboard(None):
+        stop("the station's clipboard is in use")
+    held = user.GetClipboardData(13)
+    at = kernel.GlobalLock(held) if held else None
+    ours = bool(at) and ctypes.wstring_at(at) in LEFT_BY_US
+    if at:
+        kernel.GlobalUnlock(held)
+    if ours:
+        user.EmptyClipboard()
+    user.CloseClipboard()
+    if not ours:
+        stop("the station's clipboard holds something that is not of this test's")
 desktop = user.CreateDesktopW("tblaunch-facts", None, None, 0, ALL, None)
 if not desktop:
     stop("no desktop on the station")

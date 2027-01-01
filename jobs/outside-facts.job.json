@@ -21,6 +21,7 @@
     { "name": "network-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "network-32-1064", "{tblaunch}/tblaunch.exe"] },
     { "name": "attach-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "attach-32", "{tblaunch}/tblaunch.exe"] },
     { "name": "proxy-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "proxy-32", "{tblaunch}/tblaunch.exe"] },
+    { "name": "quiet-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "quiet-32", "{tblaunch}/tblaunch.exe"] },
     { "name": "proxy-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "proxy-32-1064", "{tblaunch}/tblaunch.exe"] }
   ]
 }
