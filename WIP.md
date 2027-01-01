@@ -342,8 +342,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 87.0).** In this order:
-1. **87.0 is installed and tagged**, and its commit is on `origin/main`. The tag `87.0` is the owner's to push, which makes the release; then compare the release's SHA-256 with `out/launcher/tblaunch-87.0.twinproj`. 86.0 is pushed and released (run `53158785749`).
-   Nothing is under way: the next contract is the small mends (3). `git status -sb` says whether `main` is ahead.
+1. **87.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53171587239`). Nothing is under way: the next contract is the small mends (3). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **Then the small mends with the pin at 0.59.1 or later, a contract of their own** (the owner, 2027-01-01: PLAN-language.md, decision 4); what they are is below, "What the library's versions ask". It has no plan yet. Of the editor only `editor.setHiddenRanges` is not served, which no test found asks for.
