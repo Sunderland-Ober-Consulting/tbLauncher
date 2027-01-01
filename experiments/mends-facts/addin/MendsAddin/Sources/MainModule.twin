@@ -1,0 +1,65 @@
+' The add-in of experiments/mends-facts: a menu Mends on the bar and two entries in the IDE's File menu, ticked, not ticked, greyed and
+' with a picture; and a tool window of controls that say what they are by role, aria-* attributes and title, shown from the start.
+Module MainModule
+    [DllExport]
+    Public Function tbCreateCompilerAddin(ByVal Host As Host) As AddIn
+        Return New FactsAddin(Host)
+    End Function
+End Module
+
+Private Class FactsAddin
+    Implements AddIn
+    Private WithEvents Host As Host
+    Private Mends As tbIDE.Menu
+    Private Entry As MenuEntry
+    Private Pane As ToolWindow
+    Private Box As HtmlElement
+
+    Public Sub New(ByVal Host As Host)
+        Set Me.Host = Host
+    End Sub
+
+    Private Property Get AddIn_Name() As String
+        Return "MendsAddin"
+    End Property
+
+    Private Sub Host_OnProjectLoaded()
+        Const PICTURE As String = "<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 16 16""><rect width=""16"" height=""16"" fill=""#238BE6""/></svg>"
+        Set Mends = Host.Menus.AddCustom("Mends")
+        Set Entry = Mends.AddEntry("Ticked")
+        Entry.Checked = True
+        Set Entry = Mends.AddEntry("Plain")
+        Set Entry = Mends.AddEntry("Cleared")
+        Entry.Checked = True
+        Entry.Checked = False
+        Set Entry = Mends.AddEntry("Pictured", PICTURE)
+        Set Entry = Mends.AddEntry("Ticked picture", PICTURE)
+        Entry.Checked = True
+        Set Entry = Mends.AddEntry("Greyed")
+        Entry.Enabled = False
+        Set Entry = Mends.AddEntry("Ticked greyed")
+        Entry.Checked = True
+        Entry.Enabled = False
+        Set Entry = Mends.AddEntry("More")
+        Dim Inner As MenuEntry = Entry.Children.AddEntry("Ticked inside")
+        Inner.Checked = True
+        Set Entry = Host.Menus.FileMenu.AddEntry("Mends ticked")
+        Entry.Checked = True
+        Set Entry = Host.Menus.FileMenu.AddEntry("Mends plain")
+
+        Set Pane = Host.ToolWindows.Add("Mends controls", "MendsControls")
+        Pane.Title = "MENDS CONTROLS"
+        With Pane.RootDomElement.Properties
+            .suggestedWidth = "400px"
+            .suggestedHeight = "200px"
+        End With
+        Set Box = Pane.RootDomElement.ChildDomElements.Add("mendsBox", "div")
+        Box.Properties.innerHTML = "<div role=""listitem"" aria-label=""Mends row"" aria-expanded=""false"" title=""A row of the facts'"" style=""padding:8px"">" & _
+            "<span>First</span> <span title=""From the facts"">Second</span></div>" & _
+            "<button aria-pressed=""true"">Toggle</button> " & _
+            "<span role=""button"" aria-disabled=""true"">Greyed</span>" & _
+            "<div tabindex=""0""><span>Focusable</span></div><div role=""group"" aria-label=""A group""><span>In a group</span></div><div role=""presentation""><span>Only laid out</span></div>"
+        Pane.Visible = True
+        Host.DebugConsole.PrintText "[MendsAddin] registered"
+    End Sub
+End Class
