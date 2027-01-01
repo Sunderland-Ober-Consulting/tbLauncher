@@ -3617,3 +3617,16 @@ plan/PLAN-editor.md, "Contract 85". Three more requests of `EditorHook`'s, read 
 - **A hover's link has no width**: the IDE's styles make every `<a>` there a block of 0 pixels, its label drawn past it. `element.click` refused it as `zeroSize`. Such a link has the place of its text (a `Range`), for its bounds and for a scroll.
 - **The editor's commands go by `editor.trigger`, an add-in's by the command service**: `trigger` hands on one argument, and `{}` when there is none, where an add-in's command is to get each of its own.
 - **There are two kinds of CodeLens**: the page draws its own, `addCodeLens`, a box for each line, and an add-in's are Monaco's, side by side with a bar between each two. The page's box does not say whether it has a command, so that is noted as it is made.
+
+## Contract 86: the layout (2027-01-01, after tblaunch 85.0, BETA 1067)
+
+plan/PLAN-layout.md. `LayoutHook` in the page and `PageLayout` in the host, on tbIDEAutomation 0.58.0, whose layout actions can be refused; that was asked of its session for this.
+
+- **A panel is found by the page's own objects, not in the document**: one that was docked and is not in the layout put back is in no document, nor in `hiddenPanel`. The first measurement looked in the document, and lost WATCHES so.
+- **`createNewDockGroupFromTwoElements` beside a floating panel replaces the document's body** (`validateDockGroup` of the body finds one group in it). The page never calls it so. `tblaunchLayout` refuses before it calls.
+- **The IDE loses a floating tool window that is shown when a layout is used** (`layout-loses-addin-toolwindow` of the documentation repository): `removeAllFloatingPanels` closes its panel first, so its own `onClose` throws, and it is never taken off the
+  list. Hidden first, its panel has no size and is passed over. Left as it is, the owner's decision: a test of the library's checks it.
+- **The title of a lost tool window is in its `titleElement`** alone, since a header's words move to the next header made.
+- **`showToolWindow`'s second argument leaves the flash out**, which would otherwise go on for 1 s after `layout.show` is answered.
+- **The Enter sent after `dialog.setField` overtook the text** every time until `PageInput` held the input back (`Hold`, `Release`): the browser keeps no order between a script and an input event, as `console.execute` met in 71.0.
+  The unit `layout` saves 21 layouts by it, with the page kept busy.

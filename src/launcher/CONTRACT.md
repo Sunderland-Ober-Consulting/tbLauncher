@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.11 from version 82, 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.15 from version 86, 1.14 from version 85, 1.13 from version 84, 1.11 from version 82, 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -902,11 +902,13 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
 (`Sources/Ide/DebugHook.twin` and `PageDebugger.twin`), built with 0.47.0; version 80 serves the IDE's elements
 (`Sources/Ide/ElementHook.twin` and `PageElements.twin`), built with 0.50.0; version 81 gives the page input
 (`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0; version 83 serves
-the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
+the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0; versions 84 and 85 serve the editor
+(`Sources/Ide/EditorHook.twin` and `PageEditor.twin`), built with 0.55.0 and 0.56.0; version 86 serves the layout
+(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 14}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 15}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -924,7 +926,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   `debugger.evaluate`, alone of its domain. From version 78 `command.list`, `command.get`, `command.execute`,
   `notification.list`, `notification.press`, `notification.dismiss` and `notification.shown`; `dialog.list`, `dialog.wait`,
   `dialog.answer`, `dialog.close`, `dialog.queueAnswer`, `dialog.opened` and `dialog.closed`, which the library listed before
-  then too, have something to tell from version 78 on (not `dialog.setField`). From version 79 `debugger.get`,
+  then too, have something to tell from version 78 on (`dialog.setField` from version 86). From version 79 `debugger.get`,
   `debugger.changed`, `debugger.stopped`, `debugger.errorPanel`, `debugger.errorPanel.press`, `debugger.breakpoints`,
   `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`. From version 80 `element.find`,
   `element.describe`, `element.tree`, `element.items`, `element.bounds`, `element.hitTest`, `element.wait` and `element.destroyed`;
@@ -932,7 +934,9 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   `element.scrollIntoView`; from version 83 `menu.bar`, `menu.items`, `menu.open`, `menu.invoke`, `menu.close` and `menu.changed`;
   from version 84 `editor.get`, `editor.text`, `editor.tabs`, `editor.open`, `editor.setCursor`, `editor.setSelection`, `editor.replace`, `editor.setText`,
   `editor.undoTo`, `editor.closeTab`, `editor.selectTab`, `editor.revealLine`, `editor.positionRect`, `editor.find`, `editor.changed`,
-  `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`; from version 85 `editor.widgets`, `editor.decorations` and `editor.command`.
+  `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`; from version 85 `editor.widgets`, `editor.decorations` and `editor.command`;
+  from version 86 `layout.get`, `layout.show`, `layout.hide`, `layout.float`, `layout.dock`, `layout.set`, `layout.reset`, `layout.changed`, `toolWindow.list`,
+  `toolWindow.show`, `toolWindow.hide` and `dialog.setField`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1300,8 +1304,9 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   `BoxHook` reports them, and the file pickers the page asks the host for (measured on BETA 1067, the plan's "Measured").
   - `dialog.list` gives the page's boxes bottom to top, and over them the pickers waiting. **A box's `handle` is that of its element of role `dialog` from version 82**, so it can be the `root` of `element.tree` or a
     selector's `within`; in versions 78 to 81 it was a number of its own, good for the `dialog.*` requests alone. A picker's names no element, and neither does a notification's. A box's `kind` is `startPage`, `progress`,
-    `messageBox` or `dialog`; its `text` is all it shows, 27,120 characters for Project Settings. **`fields` is always empty**, and
-    `dialog.setField` is not served (withheld: not in `hello`).
+    `messageBox` or `dialog`; its `text` is all it shows, 27,120 characters for Project Settings. **`fields` is empty but for a box with one
+    text to fill and no other input** (version 86), as the one that asks for a layout's name: there it has the one field `text`, its `label` the words before it (`Name:`).
+    `dialog.setField` puts a text in it, and the input sent after it reaches the page after the text. Versions 78 to 85 had no fields, and did not serve `dialog.setField`.
   - Only the topmost box takes a press, as for a person: the buttons of those beneath have `enabled` false, and pressing one is
     `disabled`. From version 81 `dialog.answer {button}` is a press of the pointer at the button's middle, answered once it is made, where versions 78 to 80 had the page press
     it and answered before. `dialog.close` presses the close box, or does what Escape does where there is none. A progress box has neither, so
@@ -1315,6 +1320,21 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   - The page's `alert`, which it uses for its own internal errors, is accepted at once and told as a `messageBox` picker opened and
     closed. Nothing waits for it.
   - The notifications stay until they are pressed or dismissed. `notification.press` and `notification.dismiss` do what a click does.
+- **The layout** (version 86; plan/PLAN-layout.md): SPEC.md section 5.6, over the page's own panels as `LayoutHook` reports them (measured on BETAs 1064 and 1067, the plan's "Measured").
+  - `layout.get` gives the IDE's 18 panels and one for each add-in's tool window, shown or not. An `id` is the page's (`DEBUG CONSOLE`, `ADDIN_<the tool window's id>`); a `title` is what the panel's header says, which can differ (`PROBLEMS` has
+    `DIAGNOSTICS`), or the id where it says nothing (`TOOLBAR`). `z` is 0 for a docked one.
+  - `side` is where a docked panel is from the code editor's panel. That one has none, and no panel has one while it is not docked.
+  - `saved` has the two built-in layouts first, `<DEFAULT>` and `<FULLSCREEN>`, then the user's own. `active` is `""` after any change of the panels, as the IDE has it.
+  - `layout.show` of a closed panel floats it at 100,100, as the IDE does, without the flash that it gives a person; it gives the panel the focus. `layout.float` shows a closed panel too, moves one that floats already, and brings it to the front.
+    Any size and place is taken, out of the window too. `layout.dock` halves the target, and shows a closed panel too; docked again where it is, a panel changes its size.
+  - **`refused`, with the reason**: `layout.dock` with the side `tab`, since the IDE has no tabs of panels, or beside a panel that floats or is not shown; a layout that the IDE fails at, where `layout.get` then gives the panels as it left them,
+    and `layout.reset` puts them right; and a tool window that the IDE has lost (below).
+  - `toolWindow.show` and `toolWindow.hide` are what an add-in's own `Visible` does: one that is hidden while docked keeps its place, and its panel says "(currently unavailable)". `layout.hide` of its panel is its close box, for which the add-in is told,
+    and can make another with another `root`.
+  - **Any layout used closes every tool window**, and the add-ins make theirs again some 20 to 90 ms later. **One that floats and is shown is lost by it**, a fault of the IDE's that tblaunch leaves as it is: it stays in `toolWindow.list`, not visible,
+    with the `root` it had, which `element.*` no longer has, and its add-in is told nothing. A client that wants it kept sends `toolWindow.hide` first.
+  - `addin` is the add-in's name when one add-in is loaded, and `""` with several, since the page is not told whose a tool window is: `""` does not mean the IDE's own.
+  - The layout is the IDE's own setting: it goes to `configure`'s registry tree, or to the profile.
 - **The menus** (version 83; plan/PLAN-menus.md): SPEC.md section 5.4's `menu.*`, over the page's own menus as `MenuHook` reports them (measured on BETA 1067, the plan's "Measured").
   - `menu.bar` is File to Help, and after them the menu of an add-in that adds one. `menu.items` has each open menu, a context menu and the list of the open tabs too, outermost first. `menu.changed` comes when either changes.
   - An item's `command` is the id it runs, left out for one that runs none of the IDE's commands (an add-in's, a panel's, a recent file's). `keys` are as drawn, several of them together (`CTRL+X / SHIFT+DELETE`).
@@ -1947,7 +1967,18 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 85.
+A build that reports none is version 1. The newest is 86.
+
+### Version 86 (2027-01-01)
+
+A client reads and changes the layout of the IDE's panels and of the add-ins' tool windows (plan/PLAN-layout.md), on tbIDEAutomation 0.58.0, where version 85 had 0.56.0. Asked for by the owner on 2027-01-01, who took the plan's five decisions as
+recommended. Changes from version 85:
+
+- **Added** (section 2.8, the automation channel, "The layout"): `layout.get`, `layout.show`, `layout.hide`, `layout.float`, `layout.dock`, `layout.set`, `layout.reset`, `toolWindow.list`, `toolWindow.show`, `toolWindow.hide`, and the event `layout.changed`.
+- **Added** (section 2.8, "The dialog domain"): `dialog.setField`, and `fields` of a box with one text to fill.
+- `hello` gives protocol 1.15, whose addition, configure's `networkAllow`, is for the network, which tblaunch does not serve yet.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 86.0**, and
+  `contractVersion` is 86.
 
 ### Version 85 (2027-01-01)
 

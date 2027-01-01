@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 86.0 (contract 86), 2027-01-01
+
+### Added
+
+- `ide --automation`: a client can read how the IDE's panels and the add-ins' tool windows are laid out, by `layout.get` and `toolWindow.list`, and is told when it changes, by `layout.changed`.
+- `ide --automation`: a client can show, close, float and dock a panel, use a saved layout or the default one, and show and hide a tool window, by `layout.show`, `layout.hide`, `layout.float`, `layout.dock`, `layout.set`, `layout.reset`,
+  `toolWindow.show` and `toolWindow.hide`. What the IDE cannot do is refused at once, with the reason.
+- `ide --automation`: a client can fill a box that asks for one text, as the one that asks for a layout's name, by `dialog.setField`.
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.58.0.
+
 ## 85.0 (contract 85), 2027-01-01
 
 ### Added

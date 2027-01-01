@@ -97,17 +97,20 @@ With decision 1: that a docked tool window is no longer lost (fact 19), which it
 
 ## Built so far (2027-01-01)
 
-Steps 1, 2 and 4; step 3 waits for the library. The sources are still versioned 85.0 and are **not to be installed** before contract 86's texts are in.
+Every step, as contract 86 (tblaunch 86.0). **Not installed yet.**
 
-- **The library's session was asked** for actions that a backend can refuse (decision 1), with what "To tell the library's session" says. Until it has answered, `hello` lists none of the eight actions: they are withheld.
+- **The library's session was asked** for actions that a backend can refuse (decision 1), and gave them in tbIDEAutomation 0.58.0 (`9c05ed0`, protocol 1.15), the pin from here on. It found no misfit in how the answers are given. One point stays open with it: its
+  `addin:toolwindow-layouts` has a docked tool window lost too, where fact 18 saw it made again; only a run of that test can tell.
 - **`LayoutHook.twin` and `PageLayout.twin`**: `layout.get`, `toolWindow.list` and `layout.changed`. What makes a line is the page's functions that change the panels, a press or the focus (a floating panel comes to the front), a change of a panel's size, and a
   change of a title. `experiments/automation/layout-hook.test.mjs` runs the hook without an IDE.
 - **The title of a tool window comes from the page's own title element**: in a window the IDE has lost, the header no longer holds it.
 - **The name box** (decision 5): a box with one text to fill and no other input has it as the field `text` (`BoxHook`, `PageBoxes`). Its code was read, and the unit measures it, so `layout-facts` has no case for it.
 - **An Enter sent straight after `dialog.setField` overtook the text**, each of the first three times tried: the library answers as soon as it has given the value, and the browser does not keep a script and an input event in order, as `console.execute` met in 71.0.
   So the input that follows waits until the page has answered (`PageInput`'s `Hold` and `Release`). The unit saves 21 layouts so with the page kept busy, and each has its own name.
+- **The actions** go through the hook's `tblaunchLayout`, which answers with the layout after it, so that what a client reads next is no older than its answer. What cannot be done is refused before the page's own function runs.
 
-**The checks:** the units `layout`, `layout-64` and `layouthook` of `jobs/automation.job.json`, with Global Search as the one add-in. On these sources: with `console*` and the library's suite on BETA 1067 (`20270101-150925-39812-a996`; 162 tests, 106 passed, 56 skipped, none failed, as on 85.0), and the layout's on 1064 (`20270101-151054-33624-3b70`). One change
-earlier, before the title's: `boxes*` and `input*` on both (`20270101-150729-25436-f27f`, `20270101-150816-46988-743f`), `elementaddins` on 1064. The rest of the jobs have not run on them.
+**Every job on the 86.0 sources**, on BETA 1067: `automation` 114 of 114 (`20270101-152937-31568-d555`) and its load units (`20270101-155152-32240-4416`), conformance 163 tests, 106 passed, 57 skipped, none failed (`20270101-152533-34400-25f3`, before the version
+number alone); `ide-tree` (`20270101-153840-1052-cb88`, `20270101-161729-51592-71fe`), `relay-hold` (`20270101-152821-36508-808a`) and `ide-handle` (`20270101-152857-42928-48b8`) whole; `landing` 30 of 31 (`20270101-153934-44960-90a0`; `3-run`, 1067's own error,
+its 253 samples 85.0's). On BETA 1064 the units `layout*`, `boxes*`, `input*` and `elementaddins` (`20270101-153741-38008-0dbf`).
 
-**Left:** the actions (step 3), then steps 5 and 6. Not checked: several tool windows at once; a panel moved by the mouse; the other boxes with one text, if there are any.
+**Not checked:** several tool windows at once; a panel moved by the mouse; a tool window with several add-ins loaded; a layout saved by an older BETA; the other boxes with one text, if there are any.

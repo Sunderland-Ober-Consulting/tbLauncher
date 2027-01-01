@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in 84, 0.56.0 in 85).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in 84, 0.56.0 in 85, 0.58.0 in 86).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -224,6 +224,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `editor.command`; a hover's links, the add-ins' widgets and the CodeLens entries among the elements; tbIDEAutomation 0.56.0, protocol 1.14. On these sources, on BETA 1067: `automation` 111 of 111 (`20270101-115658-34912-8fb4`, its load units `20270101-121340-18136-c58e`; `lifecycle`, whose check had the old protocol number, `20270101-121538-26312-6674`), conformance 162 tests, 106 passed, 56 skipped, none failed;
   `ide-tree` 26 of 26 (`20270101-120637-31304-0052`, `20270101-121459-41264-3e8d`), `relay-hold` (`20270101-115619-49928-00db`) and `ide-handle` (`20270101-115632-46956-10d0`) 3 of 3, `landing` 30 of 31 (`20270101-120714-52340-7c91`; `3-run`, 1067's own error, its 253 samples 84.0's).
   On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`). `release-check` 4 of 4 (`20270101-122116-27640-e8e8`).
+- **Contract 86 is the layout, built and not installed** (plan/PLAN-layout.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The layout"; NOTES.md, "Contract 86"; `LayoutHook.twin`, `PageLayout.twin`): `layout.*`, `toolWindow.*`, and
+  `dialog.setField` for a box with one text; tbIDEAutomation 0.58.0, protocol 1.15. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 106 passed, 57 skipped, none failed. The runs, and what is not checked, are in the plan, "Built so far".
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -338,14 +340,14 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 85.0).** In this order:
-1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). **The layout is next** (the owner, 2027-01-01): contract 86, its five decisions taken ([plan/PLAN-layout.md](plan/PLAN-layout.md), "Built so far" and "Left"). The actions wait for the library: its session was asked on 2027-01-01 for layout actions that a backend can refuse. `git status -sb` says whether `main` is ahead.
+1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). **The layout is built as contract 86** ([plan/PLAN-layout.md](plan/PLAN-layout.md)), and waits for the owner's word to be installed. `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
-4. **After the layout, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
+4. **After it, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the language service, `language.*`, the rest of `IaEditorModel` ([plan/BRIEF-editor.md](plan/BRIEF-editor.md)); `EditorHook` wraps the page's own requests to it already, for whose the completion list is;
-   - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The network begins with the pin at 0.57.0 or later, for `networkAllow` (below);
+   - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The pin has `networkAllow`, for the network (below);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
    - the Object Browser's lists in `element.*`, which the library's session asked for on 2027-01-01 (BRIEF-ui.md, "The Object Browser").
 
@@ -354,8 +356,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4, 5.8 and 5.13 and
 DESIGN.md 35 to 59 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
-- **Our pin is 0.56.0** (`99990f6`, protocol 1.14; the owner, 2027-01-01), in 85.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
-- **0.57.0 is out and not taken** (`368e9d9`, protocol 1.15, by its session's word of 2027-01-01): `configure`'s `networkAllow`, origins let through under `network` "off" and "record". It is for the network, once served: a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request;
+- **Our pin is 0.58.0** (`9c05ed0`, protocol 1.15; the owner, 2027-01-01), in 86.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
+- **0.57.0 brought `configure`'s `networkAllow`** (protocol 1.15), origins let through under `network` "off" and "record". It is for the network, once served: a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request;
 - from 0.51.0 `capture.text` needs a colour on at least one run, once it is served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
