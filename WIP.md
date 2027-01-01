@@ -344,7 +344,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 88.0).** In this order:
-1. **88.0 is installed and tagged.** `main` and the tag `88.0` are the owner's to push, `main` first; the tag's push makes the release, whose SHA-256 is then compared with `out/launcher/tblaunch-88.0.twinproj`. 87.0 is pushed and released (run `53171587239`). Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
+1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done** but for `editor.setHiddenRanges`, which no test found asks for.
