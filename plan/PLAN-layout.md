@@ -97,7 +97,7 @@ With decision 1: that a docked tool window is no longer lost (fact 19), which it
 
 ## Built so far (2027-01-01)
 
-Every step, as contract 86 (tblaunch 86.0). **Not installed yet.**
+Every step, as contract 86. **Installed as 86.0** from `11ead5b` (`20270101-162507-34252-c76e`); `release-check` passed 4 of 4 on it (`20270101-162131-5960-330a`).
 
 - **The library's session was asked** for actions that a backend can refuse (decision 1), and gave them in tbIDEAutomation 0.58.0 (`9c05ed0`, protocol 1.15), the pin from here on. It found no misfit in how the answers are given. One point stays open with it: its
   `addin:toolwindow-layouts` has a docked tool window lost too, where fact 18 saw it made again; only a run of that test can tell.

@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 85.0, contract 85**, installed in `out/launcher/` from `5412d8b` (2027-01-01; tagged `85.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20270101-131545-2868-5ef2`, compiled with BETA 1067), with tbIDEAutomation 0.56.0 (`99990f6`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 86.0, contract 86**, installed in `out/launcher/` from `11ead5b` (2027-01-01; tagged `86.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20270101-162507-34252-c76e`, compiled with BETA 1067), with tbIDEAutomation 0.58.0 (`9c05ed0`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -224,7 +224,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `editor.command`; a hover's links, the add-ins' widgets and the CodeLens entries among the elements; tbIDEAutomation 0.56.0, protocol 1.14. On these sources, on BETA 1067: `automation` 111 of 111 (`20270101-115658-34912-8fb4`, its load units `20270101-121340-18136-c58e`; `lifecycle`, whose check had the old protocol number, `20270101-121538-26312-6674`), conformance 162 tests, 106 passed, 56 skipped, none failed;
   `ide-tree` 26 of 26 (`20270101-120637-31304-0052`, `20270101-121459-41264-3e8d`), `relay-hold` (`20270101-115619-49928-00db`) and `ide-handle` (`20270101-115632-46956-10d0`) 3 of 3, `landing` 30 of 31 (`20270101-120714-52340-7c91`; `3-run`, 1067's own error, its 253 samples 84.0's).
   On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`). `release-check` 4 of 4 (`20270101-122116-27640-e8e8`).
-- **Contract 86 is the layout, built and not installed** (plan/PLAN-layout.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The layout"; NOTES.md, "Contract 86"; `LayoutHook.twin`, `PageLayout.twin`): `layout.*`, `toolWindow.*`, and
+- **Contract 86 is the layout, installed as 86.0** (plan/PLAN-layout.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The layout"; NOTES.md, "Contract 86"; `LayoutHook.twin`, `PageLayout.twin`): `layout.*`, `toolWindow.*`, and
   `dialog.setField` for a box with one text; tbIDEAutomation 0.58.0, protocol 1.15. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 106 passed, 57 skipped, none failed. The runs, and what is not checked, are in the plan, "Built so far".
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
@@ -339,13 +339,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2027-01-01, after 85.0).** In this order:
-1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). **The layout is built as contract 86** ([plan/PLAN-layout.md](plan/PLAN-layout.md)), and waits for the owner's word to be installed. `git status -sb` says whether `main` is ahead.
+**Where to resume (2027-01-01, after 86.0).** In this order:
+1. **86.0 is installed and tagged.** `main` and the tag `86.0` are the owner's to push, `main` first; the tag's push makes the release. 85.0 is pushed and released. Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
-4. **After it, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
+4. **Next, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the language service, `language.*`, the rest of `IaEditorModel` ([plan/BRIEF-editor.md](plan/BRIEF-editor.md)); `EditorHook` wraps the page's own requests to it already, for whose the completion list is;
    - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The pin has `networkAllow`, for the network (below);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");

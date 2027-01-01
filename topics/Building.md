@@ -48,6 +48,7 @@
   `installed.json`, which names the commit).
 - After an install, the windowed `twinBASIC.exe` is copied into the owner's IDE copies (an install's files with that exe in
   place of the shipped one), not while a program runs from one.
+- **An install fails while another project runs the installed tblaunch** (`EBUSY`, nothing replaced; primeSuite's tests on 2027-01-01). Look for what runs from `out/launcher/`, and wait for the process that started it to end; it is not ours to stop.
 
 ## Releasing
 
