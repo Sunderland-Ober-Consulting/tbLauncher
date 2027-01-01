@@ -15,9 +15,12 @@
   "processes": [
     { "name": "prepare", "plain": true, "cwd": "..", "run": ["node", "experiments/addins-facts/prepare.mjs"] },
     { "name": "clipboard-32", "plain": true, "cwd": "..", "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-32", "{tblaunch}/tblaunch.exe"] },
+    { "name": "clipboard-64", "plain": true, "cwd": "..", "after": ["clipboard-32"], "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-64", "{tblaunch}/tblaunch64.exe"] },
+    { "name": "clipboard-1064", "plain": true, "cwd": "..", "after": ["clipboard-64"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-32-1064", "{tblaunch}/tblaunch.exe"] },
     { "name": "network-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "network-32", "{tblaunch}/tblaunch.exe"] },
-    { "name": "clipboard-64", "plain": true, "cwd": "..", "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-64", "{tblaunch}/tblaunch64.exe"] },
-    { "name": "clipboard-1064", "plain": true, "cwd": "..", "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-32-1064", "{tblaunch}/tblaunch.exe"] },
-    { "name": "network-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "network-32-1064", "{tblaunch}/tblaunch.exe"] }
+    { "name": "network-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "network-32-1064", "{tblaunch}/tblaunch.exe"] },
+    { "name": "attach-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "attach-32", "{tblaunch}/tblaunch.exe"] },
+    { "name": "proxy-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "proxy-32", "{tblaunch}/tblaunch.exe"] },
+    { "name": "proxy-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "proxy-32-1064", "{tblaunch}/tblaunch.exe"] }
   ]
 }

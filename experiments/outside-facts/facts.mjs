@@ -1,16 +1,19 @@
 // What the plan of the private clipboard, the network and the shell is to rest on (plan/PLAN-outside.md).
 //
-//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|network>-<32|64>[-<name>] <tblaunch.exe>
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|network|attach|proxy>-<32|64>[-<name>] <tblaunch.exe>
 //
 // clipboard: by which ways the IDE copies and pastes, and whether each can be turned to a store of our own with the system's clipboard left
 // alone. It runs on a window station of its own (station.py), since a private desktop shares the user's clipboard.
 // network: which requests of the page, its frames and workers a hold on the DevTools domain Fetch sees and stops, and which connections
 // the IDE's processes make by themselves. Every request asked for goes to servers of this script's on 127.0.0.1; the page's own servers
 // are failed before they are asked.
+// attach: the same hold put on the page's frames and workers too. proxy: the same requests with the browser given a proxy of this script's, which
+// sends nothing on but to 127.0.0.1, and nothing at all in the second round.
 // Exit 0 when every step was taken, whatever the facts are.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +23,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const die = (text) => { console.log(`facts: FAILED: ${text}`); process.exit(1); };
 const [unit, exeArg] = process.argv.slice(2);
-const m = /^(clipboard|network)-(32|64)(-[0-9]+)?$/.exec(unit || "");
-if (!m || !exeArg) die("usage: facts.mjs <clipboard|network>-<32|64> <tblaunch.exe>");
+const m = /^(clipboard|network|attach|proxy)-(32|64)(-[0-9]+)?$/.exec(unit || "");
+if (!m || !exeArg) die("usage: facts.mjs <clipboard|network|attach|proxy>-<32|64> <tblaunch.exe>");
 if (!process.env.LR_WV_OUT || !process.env.TB_BETA) die("LR_WV_OUT or TB_BETA is not set");
 const exe = path.resolve(exeArg);
 const work = path.join(path.resolve(process.env.LR_WV_OUT), `${unit}-work`);
@@ -65,14 +68,39 @@ function server(name) {
 }
 const [a, b] = [await server("a"), await server("b")];
 const ports = { a: a.port, b: b.port };
-writeFileSync(path.join(work, "params.json"), JSON.stringify({ case: m[1], ports }));
 // the script asks for what has reached the servers by a request that the hold lets through
-const hitsServer = http.createServer((req, res) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.end(JSON.stringify({ hits: hits.splice(0), connections: [a.connections(), b.connections()] })); });
+const proxied = [];
+let onward = true;
+const hitsServer = http.createServer((req, res) => {
+  if (req.url === "/stop") onward = false;
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.end(JSON.stringify({ hits: hits.splice(0), proxied: proxied.splice(0), connections: [a.connections(), b.connections()] }));
+});
+// the proxy: a plain request comes with its whole address, a secure one and a WebSocket as CONNECT host:port
+const proxy = http.createServer((req, res) => {
+  proxied.push(`${req.method} ${req.url}`);
+  if (!onward || !/^http:\/\/127\.0\.0\.1:/.test(req.url)) { res.writeHead(403, { "Access-Control-Allow-Origin": "*" }); return res.end(); }
+  const u = new URL(req.url);
+  const on = http.request({ host: "127.0.0.1", port: u.port, path: u.pathname + u.search, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+  on.on("error", () => res.destroy());
+  req.pipe(on);
+});
+proxy.on("connect", (req, socket, head) => {
+  proxied.push(`CONNECT ${req.url}`);
+  socket.on("error", () => {});
+  const at = /^127\.0\.0\.1:(\d+)$/.exec(req.url);
+  if (!onward || !at) return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+  const on = net.connect(Number(at[1]), "127.0.0.1", () => { socket.write("HTTP/1.1 200 OK\r\n\r\n"); on.write(head); on.pipe(socket); socket.pipe(on); });
+  on.on("error", () => socket.destroy());
+});
+await new Promise((ok) => proxy.listen(0, "127.0.0.1", ok));
 await new Promise((ok) => hitsServer.listen(0, "127.0.0.1", ok));
 writeFileSync(path.join(work, "params.json"), JSON.stringify({ case: m[1], ports, hits: hitsServer.address().port }));
 
 const env = { ...process.env, APPDATA: path.join(work, "appdata"), TEMP: path.join(work, "temp"), TMP: path.join(work, "temp") };
 delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+// the IDE's page and its compilers are at localhost, and are left out
+if (m[1] === "proxy") env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--proxy-server=http://127.0.0.1:${proxy.address().port} --proxy-bypass-list=<-loopback>;localhost`;
 delete env.WEBVIEW2_USER_DATA_FOLDER;
 const args = ["ide", project, "--ide", install.exe, "--script", path.join(here, "facts.js"), "--out", out, "--read", work, "--settings", "tbide-test", "--no-save", "--default-settings", "--answer-dialogs",
   "--udf", path.join(work, "udf"), "--log", path.join(work, "ide.log"), "--exit-after", "70"];
@@ -108,8 +136,9 @@ if (m[1] === "clipboard") {
   clearTimeout(t);
   await watch;
 }
-for (const s of [a.s, b.s, hitsServer]) { s.close(); s.closeAllConnections(); }
+for (const s of [a.s, b.s, hitsServer, proxy]) { s.close(); s.closeAllConnections(); }
 console.log(tidy(text.trim()));
+if (m[1] === "proxy") console.log(`fact: what reached the proxy and was told in no step: ${JSON.stringify(proxied)}`);
 const file = path.join(out, "results.json");
 if (!existsSync(file)) {
   for (const f of ["ide.log", "stderr.txt"]) if (existsSync(path.join(work, f))) console.log(tidy(readFileSync(path.join(work, f), "utf8").slice(-2500)));
@@ -117,6 +146,6 @@ if (!existsSync(file)) {
 }
 const r = JSON.parse(readFileSync(file, "utf8"));
 for (const f of r.facts) console.log(tidy(`fact: ${f.name}: ${JSON.stringify(f.got)}`));
-if (m[1] === "network") console.log(tidy(`fact: connections to other machines, seen in so many looks: ${JSON.stringify([...remote])}`));
+if (m[1] !== "clipboard") console.log(tidy(`fact: connections to other machines, seen in so many looks: ${JSON.stringify([...remote])}`));
 if (r.failed) die(`the script failed: ${r.failed}`);
 process.exit(0);

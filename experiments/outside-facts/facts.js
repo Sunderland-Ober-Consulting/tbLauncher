@@ -107,27 +107,36 @@ async function clipboardCase() {
 }
 
 async function networkCase() {
-  const A = 'http://127.0.0.1:' + p.ports.a, B = 'http://127.0.0.1:' + p.ports.b, HITS = 'http://127.0.0.1:' + p.hits + '/';
+  const A = 'http://127.0.0.1:' + p.ports.a, B = 'http://127.0.0.1:' + p.ports.b, HITS = 'http://localhost:' + p.hits + '/';
+  const byProxy = p.case === 'proxy', attach = p.case === 'attach';
   // before anything else: no request to the page's own servers leaves, whatever a step does
   const seen = [];
   let pass = () => false, failing = true, held = 0;
   const own = await tb.poll(() => ev('location.origin').then((o) => (/^http/.test(o) ? o : null), () => null), { timeout: 20000, interval: 50 });
   await tb.subscribe('Fetch.requestPaused');
-  tb.on((e) => {
-    if (e.name !== 'Fetch.requestPaused') return;
-    const { requestId, request, resourceType, redirectedRequestId } = e.params;
+  // a frame or a worker of another process is a target of its own, spoken to through the page's
+  let serial = 0;
+  const toTarget = (sessionId, method, params) => tb.cdp('Target.sendMessageToTarget', { sessionId, message: J({ id: ++serial, method, params }) }).catch((x) => seen.push('not sent: ' + x));
+  const onPaused = ({ requestId, request, resourceType, redirectedRequestId }, where, answer) => {
     held++;
     const free = request.url.startsWith(own) || request.url.startsWith(HITS) || /^(data|blob):/.test(request.url);
-    if (!free) seen.push(request.method + ' ' + request.url.replace(A, 'a').replace(B, 'b') + ' ' + resourceType + (redirectedRequestId ? ' after a redirect' : ''));
+    if (!free) seen.push(request.method + ' ' + request.url.replace(A, 'a').replace(B, 'b') + ' ' + resourceType + (redirectedRequestId ? ' after a redirect' : '') + where);
     const through = free || (!failing && /^http:\/\/127\.0\.0\.1:/.test(request.url)) || pass(request.url);
-    tb.cdp(through ? 'Fetch.continueRequest' : 'Fetch.failRequest', through ? { requestId } : { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+    answer(through ? 'Fetch.continueRequest' : 'Fetch.failRequest', through ? { requestId } : { requestId, errorReason: 'BlockedByClient' });
+  };
+  const PATTERNS = { patterns: [{ urlPattern: 'http://*' }, { urlPattern: 'https://*' }] };
+  tb.on((e) => {
+    if (e.name === 'Fetch.requestPaused') onPaused(e.params, '', (k, v) => tb.cdp(k, v).catch(() => {}));
+    if (e.name === 'Target.attachedToTarget') { const { sessionId, targetInfo } = e.params; seen.push('attached: ' + targetInfo.type); toTarget(sessionId, 'Fetch.enable', PATTERNS); toTarget(sessionId, 'Runtime.runIfWaitingForDebugger', {}); }
+    if (e.name === 'Target.receivedMessageFromTarget') { const q = JSON.parse(e.params.message); if (q.error) seen.push('a target refused: ' + q.error.message); if (q.method === 'Fetch.requestPaused') onPaused(q.params, ' in a target', (k, v) => toTarget(e.params.sessionId, k, v)); }
   });
-  await tb.cdp('Fetch.enable', { patterns: [{ urlPattern: 'http://*' }, { urlPattern: 'https://*' }] });
+  if (!byProxy) await tb.cdp('Fetch.enable', PATTERNS);
+  if (attach) { for (const k of ['Target.attachedToTarget', 'Target.receivedMessageFromTarget']) await tb.subscribe(k); await tb.cdp('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: false }); }
   await ready();
   await fact('asked for by the IDE itself, from its start until the project is open', async () => ({ seen: seen.splice(0), held, own }));
   const reached = async () => JSON.parse(await ev(`fetch(${J(HITS)}).then((r) => r.text())`, true));
   await reached();
-  await fact('what the hold costs: 50 files of the page, one after another', async () => {
+  if (!byProxy) await fact('what the hold costs: 50 files of the page, one after another', async () => {
     const js = `(async () => { const t = performance.now(); for (let i = 0; i < 50; i++) await (await fetch(document.querySelector('link[rel=stylesheet]').href, { cache: 'no-store' })).text(); return Math.round(performance.now() - t); })()`;
     const on = await ev(js, true); await tb.cdp('Fetch.disable'); const off = await ev(js, true); await tb.cdp('Fetch.enable', { patterns: [{ urlPattern: 'http://*' }, { urlPattern: 'https://*' }] }); return { msHeld: on, msFree: off };
   });
@@ -149,17 +158,18 @@ async function networkCase() {
   };
   for (const [mode, fails] of [['let through', false], ['failed', true]]) {
     failing = fails;
+    if (byProxy && fails) await ev(`fetch(${J(HITS + 'stop')}).then((r) => r.text())`, true);
     for (const [kind, js] of Object.entries(KINDS)) {
-      await fact(`${mode}: ${kind}`, async () => { seen.length = 0; await reached(); const page = await ev(js, true); await tb.sleep(300); const r = await reached(); return { page, seen: seen.slice(), reached: r.hits, connections: r.connections }; });
+      await fact(`${mode}: ${kind}`, async () => { seen.length = 0; await reached(); const page = await ev(js, true); await tb.sleep(300); const r = await reached(); return { page, seen: seen.slice(), reached: r.hits, ...(byProxy ? { proxied: r.proxied } : {}), connections: r.connections }; });
     }
   }
   failing = true;
   pass = (u) => u.startsWith(A);
-  await fact('a let through, which redirects to b, which is not', async () => { seen.length = 0; await reached(); const page = await ev(`fetch('${A}/redirect').then((r) => r.url, () => 'failed')`, true); return { page, seen: seen.slice(), reached: (await reached()).hits }; });
+  if (!byProxy) await fact('a let through, which redirects to b, which is not', async () => { seen.length = 0; await reached(); const page = await ev(`fetch('${A}/redirect').then((r) => r.url, () => 'failed')`, true); return { page, seen: seen.slice(), reached: (await reached()).hits }; });
   pass = () => false;
-  await fact("the package manager's list, failed", async () => { seen.length = 0; const r = await ev("new Promise((ok) => { setTimeout(() => ok('no answer'), 4000); getPackages(() => ok('a list'), (e) => ok('an error')); })", true); return { page: r, seen: seen.slice(), boxes: await ev("modalDialogs.map((d) => d.innerText.slice(0, 120))") }; });
-  await fact("the page's own error report, failed", async () => { seen.length = 0; const r = await ev("fetch('https://twinbasic.com/notify', { method: 'POST', body: '{}' }).then(() => 'answered', () => 'failed')", true); return { page: r, seen: seen.slice() }; });
-  await fact('the web panel, sent to a', async () => { seen.length = 0; await reached(); await ev(`hostAppObject.SetAdditionalWebview2Url('${A}/panel'); hostAppObject.SetAdditionalWebview2Visibility(true); 0`); await tb.sleep(3500); return { seen: seen.slice(), reached: (await reached()).hits }; });
+  await fact("the package manager's list, failed", async () => { seen.length = 0; const r = await ev("new Promise((ok) => { setTimeout(() => ok('no answer'), 4000); getPackages(() => ok('a list'), (e) => ok('an error')); })", true); return { page: r, seen: seen.slice(), ...(byProxy ? { proxied: (await reached()).proxied } : {}), boxes: await ev("modalDialogs.map((d) => d.innerText.slice(0, 120))") }; });
+  await fact("the page's own error report, failed", async () => { seen.length = 0; const r = await ev("fetch('https://twinbasic.com/notify', { method: 'POST', body: '{}' }).then(() => 'answered', () => 'failed')", true); return { page: r, seen: seen.slice(), ...(byProxy ? { proxied: (await reached()).proxied } : {}) }; });
+  await fact('the web panel, sent to a', async () => { seen.length = 0; await reached(); await ev(`hostAppObject.SetAdditionalWebview2Url('${A}/panel'); hostAppObject.SetAdditionalWebview2Pos(100, 100, 400, 300); hostAppObject.SetAdditionalWebview2Visibility(true); 0`); await tb.sleep(3500); const r = await reached(); return { seen: seen.slice(), reached: r.hits, proxied: r.proxied }; });
 }
 
 let failed = '';
