@@ -3,7 +3,7 @@
 Received 2026-12-30 from tbIDEAutomation's session, sent as drafted on the owner's word. **A proposal, and no go-ahead** for a contract, a pin
 or an install. Of slice 1 the commands, the boxes and the pickers are done, as contract 78
 (78.0; [PLAN-commands-boxes.md](PLAN-commands-boxes.md)); its three settings are undecided. The first piece of the debugger
-is done as contract 79 (79.0; [PLAN-debugger.md](PLAN-debugger.md)). The elements are done as contract 80 (80.0) and input as contract 81 (81.0; [PLAN-elements.md](PLAN-elements.md)); the menus as contract 83 (83.0; [PLAN-menus.md](PLAN-menus.md)), and the editor, which is not in this brief, as contracts 84 and 85 ([PLAN-editor.md](PLAN-editor.md)). The layout is planned as contract 86 ([PLAN-layout.md](PLAN-layout.md)). Where it differs from tbIDEAutomation 0.44.0, that goes first
+is done as contract 79 (79.0; [PLAN-debugger.md](PLAN-debugger.md)). The elements are done as contract 80 (80.0) and input as contract 81 (81.0; [PLAN-elements.md](PLAN-elements.md)); the menus as contract 83 (83.0; [PLAN-menus.md](PLAN-menus.md)), and the editor, which is not in this brief, as contracts 84 and 85 ([PLAN-editor.md](PLAN-editor.md)). The layout is done as contract 86 (86.0; [PLAN-layout.md](PLAN-layout.md)), and the language service built as contract 87 ([PLAN-language.md](PLAN-language.md)). Where it differs from tbIDEAutomation 0.44.0, that goes first
 (WIP.md, "What the library's versions ask of the parts to come"): a button is found by its command's id, not as `toolbar.build`. Kept here in short; what it says of the documentation's tools and of the
 library is that session's, not checked here. Section numbers are SPEC.md's (tbIDEAutomation 0.42.3).
 

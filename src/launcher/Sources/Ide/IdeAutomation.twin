@@ -2122,6 +2122,9 @@ Class IdeWebViewBackend
         Set op = editorOps(number)
         On Error GoTo 0
         If Not op Is Nothing Then editorOps.Remove number
+        On Error Resume Next
+        languageOps.Remove number
+        On Error GoTo 0
         Return op
     End Function
 
@@ -2175,6 +2178,21 @@ Class IdeWebViewBackend
         If Not m Is Nothing Then Set op.Widgets = shownEditor.WidgetsOf(m)
         Set m = r.Member("d")
         If Not m Is Nothing Then Set op.Items = shownEditor.DecorationsOf(m)
+        ' the language requests' (contract 87)
+        Set m = r.Member("md")
+        If Not m Is Nothing Then
+            op.HasText = m.Kind = iaString
+            If op.HasText Then op.Text = m.StrValue
+        End If
+        Set m = r.Member("rows")
+        If Not m Is Nothing Then Set op.Items = shownEditor.CompletionsOf(m, r.Member("files"))
+        Set m = r.Member("g")
+        If Not m Is Nothing Then
+            Set op.Strings = shownEditor.StringsOf(m.Member("l"))
+            Set op.Documentation = shownEditor.StringsOf(m.Member("d"))
+            op.Active = CLng(m.Member("a").DblValue)
+            op.Parameter = CLng(m.Member("p").DblValue)
+        End If
         op.Complete
     End Sub
 
@@ -2316,27 +2334,63 @@ Class IdeWebViewBackend
     ' The rest of the model is withheld until its contract (IaWithheld_Withheld).
 
     Private Function IaEditorModel_PendingRequests() As Long
-        Return 0
+        Return shownEditor.Pending
     End Function
 
     Private Sub IaEditorModel_SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
         NotServed op
     End Sub
 
+    ' The language requests (contract 87; plan/PLAN-language.md): the compiler is asked by the page (EditorHook). One with no compiler to
+    ' answer it is compilerDown, and so is one that is out when its compiler goes (CompilerGone), since the page never hears of it again.
+    Private languageOps As New Collection    ' the numbers of those out, in editorOps too
+
+    Private Sub AskLanguage(ByVal what As String, ByVal place As IaPlace, ByVal op As IaOperation, Optional ByVal lazy As Boolean)
+        Dim link As IaCompilerLink = RelayFeed.FeedLink()
+        Dim state As String = "down"
+        If Not link Is Nothing Then state = CompilerState(link)
+        If state = "down" Or state = "safeMode" Or state = "starting" Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IaJson.NewString(state)
+            op.Fail IaWire.ErrCompilerDown, "the compiler is " & state, d
+            Exit Sub
+        End If
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "path", IaJson.NewString(place.File)
+        Dim at As IaValue = IaJson.NewArray()
+        at.AddItem IaJson.NewInt(place.Line)
+        at.AddItem IaJson.NewInt(place.Column)
+        o.SetMember "r", at
+        If lazy Then o.SetMember "lazy", IaJson.NewBool(True)
+        languageOps.Add CStr(editorSerial + 1), CStr(editorSerial + 1)
+        AskEditor what, o, op
+    End Sub
+
+    Private Sub LanguageGone(ByVal why As String, ByVal d As IaValue)
+        Dim open As Collection = languageOps
+        Set languageOps = New Collection
+        Dim number As Variant
+        Dim op As IaOperation
+        For Each number In open
+            Set op = TakeEditorOp(CStr(number))
+            If Not op Is Nothing Then op.Fail IaWire.ErrCompilerDown, "the compiler went before it answered: " & why, d
+        Next
+    End Sub
+
     Private Sub IaEditorModel_Hover(ByVal place As IaPlace, ByVal op As IaOperation)
-        NotServed op
+        AskLanguage "hover", place, op
     End Sub
 
     Private Sub IaEditorModel_Definition(ByVal place As IaPlace, ByVal op As IaOperation)
-        NotServed op
+        AskLanguage "definition", place, op
     End Sub
 
     Private Sub IaEditorModel_Completion(ByVal place As IaPlace, ByVal lazy As Boolean, ByVal op As IaOperation)
-        NotServed op
+        AskLanguage "completion", place, op, lazy
     End Sub
 
     Private Sub IaEditorModel_SignatureHelp(ByVal place As IaPlace, ByVal op As IaOperation)
-        NotServed op
+        AskLanguage "signatures", place, op
     End Sub
 
     ' ---- the input (contract 81; plan/PLAN-elements.md) ---------------------------------------------
@@ -2357,8 +2411,7 @@ Class IdeWebViewBackend
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
     ' the project model, the actions and the explorer; of the debugger model, all that shows a value (the
-    ' variables, the watches, the hover, the memory); of the editor model,
-    ' the compiler's language service. The library's other
+    ' variables, the watches, the hover, the memory). The library's other
     ' domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
@@ -2369,8 +2422,7 @@ Class IdeWebViewBackend
                 "explorer.reveal", "explorer.setMode", "explorer.setFilter", _
                 "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
                 "debugger.expand", "debugger.setValue", "debugger.hover", "debugger.memory.show", _
-                "debugger.memory.get", _
-                "language.hover", "language.definition", "language.completion", "language.signatureHelp", "language.pending")
+                "debugger.memory.get")
             a.AddItem IaJson.NewString(CStr(n))
         Next
         Return a
@@ -2474,6 +2526,7 @@ Class IdeWebViewBackend
         For Each op In open
             op.Fail IaWire.ErrCompilerDown, "the compiler went before the breakpoint was set: " & why, d
         Next
+        LanguageGone why, d
     End Sub
 
     Private program As New PageDebugger

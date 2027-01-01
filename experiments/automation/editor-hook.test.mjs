@@ -78,6 +78,9 @@ function page(texts = { [A]: "a1\na2", [B]: "b" }) {
   w.monaco = { Range: class {}, editor: { EditorOption: { readOnly: 1 }, getModels: () => [], onDidCreateModel: (f) => born.push(f) } };
   class Socket { request(c, a, done) { asked.push({ c, a, done }); } }
   w.lspSocket = new Socket();
+  w.lspSocket.webSocket = { socket: { readyState: 1 } };
+  Socket.prototype.onConnected = () => {};
+  Object.assign(w, { CompletionKindFunction: 3, CompletionKindVariable: 6, CompletionKindKeyword: 14 });
   const reveal = (line, column) => { ed.at = { lineNumber: line, column }; w.revealed = [line, column]; w.revealedLineTime = performance.now(); };
   w.parseDocumentDecorations = () => { w.awaitingDocumentDecorations = false; if (performance.now() - w.revealedLineTime < 700) reveal(...w.revealed); };
   class Editors {
@@ -363,4 +366,130 @@ test("a command: the editor's by its trigger, another with its arguments one by 
   assert.deepEqual(plain(p.ran), [["trigger", "cursorDown", { n: 1 }], ["execute", "own", "again", 2], ["execute", "own"], ["action", null]]);
   assert.match((await p.get("command", { id: "bad" })).x[1], /no good/);
   assert.equal((await p.get("command", { id: "nope" })).x[0], "none");
+});
+
+// ---- the language requests (contract 87)
+const L = { [A]: "Sub Main()\n    thing.Ad\nEnd Sub", [B]: "b", "/P/words.txt": "w" };
+const pending = (p) => p.lines.filter((l) => l.p !== undefined).at(-1)?.p ?? 0;
+
+test("a completion is sent with the version, the word's start and the caret's own place, for a file that is not open too", async () => {
+  for (const opened of [false, true]) {
+    const p = page(L);
+    if (opened) { await p.open(A); p.w.openEditors.selectedEditorNode.fileNode.ideVersionId = 7; }
+    const n = p.ask("completion", { path: A, r: [2, 13] });
+    await tick();
+    const { c, a, done } = p.asked.at(-1);
+    await tick(40);
+    assert.equal(c, "textDocument/completion");
+    assert.deepEqual(plain(a), { textDocument: { uri: A, version: opened ? 7 : 0 }, position: { line: 1, character: 10 }, context: {}, origCaretLine: 2, origCaretColumn: 13 });
+    assert.equal(pending(p), 1);
+    done({ result: { items: [{ i: 0, l: "Add", t: 3 }, { l: "End", t: 14, p: -1 }], lazyRequestId: 1 } });
+    await tick();
+    assert.deepEqual(plain(p.answerTo(n)), { rows: [["Add", "function", "", -1, 0], ["End", "keyword", "", -1, 0]], files: [] });
+    await tick(40);
+    assert.equal(pending(p), 0);
+  }
+});
+
+test("the details: a row without a number is never asked about, and a list that was ended is asked for again, three times at the most", async () => {
+  const p = page(L);
+  const items = [{ l: "End", t: 14 }, { i: 0, l: "Add", t: 3 }, { i: 5, l: "n", t: 6 }];
+  const list = async (id) => { const x = p.asked.pop(); assert.equal(x.c, "textDocument/completion"); x.done({ result: { items, lazyRequestId: id } }); await tick(); return p.asked.pop(); };
+  let n = p.ask("completion", { path: A, r: [2, 13], lazy: true });
+  await tick();
+  let lazy = await list(1);
+  assert.deepEqual(plain(lazy.a), { lazyRequestId: 1, requests: [{ x: 1, i: 0 }, { x: 2, i: 5 }] });
+  lazy.done({ error: { message: "bad result" } });
+  await tick();
+  lazy = await list(2);
+  assert.equal(lazy.a.lazyRequestId, 2);
+  lazy.done({ results: [{ x: 1, type: "Long", uri: "/P/Sources/B.twin", line: 0 }, { x: 2 }] });
+  await tick();
+  assert.deepEqual(plain(p.answerTo(n)), { rows: [["End", "keyword", "", -1, 0], ["Add", "function", "Long", 0, 1], ["n", "variable", "", -1, 0]], files: [B] });
+  n = p.ask("completion", { path: A, r: [2, 13], lazy: true });
+  await tick();
+  for (let k = 1; k <= 3; k++) { (await list(k)).done({ error: { message: "bad result" } }); await tick(); }
+  assert.match(p.answerTo(n).x[1], /another list each time.*bad result/);
+  assert.equal(p.asked.length, 0);
+});
+
+test("lists are asked for one after another, and a new connection begins with the next", async () => {
+  const p = page(L);
+  const ns = [p.ask("completion", { path: A, r: [2, 13] }), p.ask("signatures", { path: A, r: [2, 13] }), p.ask("completion", { path: A, r: [2, 13] })];
+  await tick();
+  assert.equal(p.asked.length, 1);
+  p.asked.pop().done({ result: { items: [] } });
+  await tick();
+  assert.deepEqual([p.asked.length, p.answerTo(ns[0]) !== undefined, p.answerTo(ns[1])], [1, true, undefined]);
+  assert.deepEqual(plain(p.asked.pop().a.context), { triggerCharacter: "d" });
+  p.w.lspSocket.onConnected();
+  await tick();
+  assert.equal(p.asked.length, 1);
+  p.asked.pop().done({ result: { items: [] } });
+  await tick();
+  assert.deepEqual([p.answerTo(ns[1]), plain(p.answerTo(ns[2]))], [undefined, { rows: [], files: [] }]);
+});
+
+test("a request waits for the file's edit, and for the connection", async () => {
+  const p = page(L);
+  await p.open(A);
+  p.asked.length = 0;
+  p.ask("set", { text: "x" });
+  const n = p.ask("hover", { path: A, r: [1, 1] });
+  await tick();
+  assert.deepEqual(p.asked.map((x) => x.c), ["textDocument/didChangeV2"]);
+  p.w.lspSocket.webSocket.socket.readyState = 3;
+  p.compiler();
+  await tick(20);
+  assert.equal(p.asked.length, 0);
+  p.w.lspSocket.webSocket.socket.readyState = 1;
+  await tick(120);
+  assert.equal(p.asked[0].c, "textDocument/hover");
+  p.asked.pop().done({ result: { contents: { value: "" } } });
+  await tick();
+  assert.deepEqual(plain(p.answerTo(n)), { md: null });
+});
+
+test("a file that is not there, and one that is no code, are answered with nothing sent", async () => {
+  const p = page(L);
+  assert.deepEqual(plain((await p.get("hover", { path: "/P/No.twin", r: [1, 1] })).x), ["none", "the project has no file /P/No.twin", "/P/No.twin"]);
+  assert.match((await p.get("definition", { path: "/P/words.txt", r: [1, 1] })).x[1], /no code/);
+  assert.equal(p.asked.length, 0);
+});
+
+test("a definition by its first character, and signatures alone where the place is among the arguments", async () => {
+  const p = page(L);
+  const reply = async (what, result) => { const n = p.ask(what, { path: A, r: [2, 13] }); await tick(); p.asked.pop().done({ result }); await tick(); return plain(p.answerTo(n)); };
+  assert.deepEqual(await reply("definition", { uri: "twinbasic:/P/Sources/B.twin", range: { start: { line: 2, character: 4 }, end: { line: 6, character: 9 } } }), { f: B, p: [[3, 5]] });
+  assert.deepEqual(await reply("definition", null), { p: [] });
+  const s = [{ label: "Sub A(x)", doc: "d", activeParam: 0 }, { label: "Sub A(x, y)", activeParam: 2 }];
+  assert.deepEqual(await reply("signatures", { signatures: s }), { g: { l: ["Sub A(x)", "Sub A(x, y)"], d: ["d", ""], a: 1, p: 1 } });
+  assert.deepEqual(await reply("signatures", { signatures: s.slice(0, 1) }), { g: { l: [], d: [], a: 0, p: 0 } });
+});
+
+test("what is counted: an edit that a later one overtakes is not waited for, and a new connection has lost those before it", async () => {
+  const p = page(L);
+  const edit = { textDocument: { uri: "twinbasic:" + A }, contentChanges: [{ text: "x" }] };
+  for (const a of [edit, edit, { ...edit, contentChanges: null }]) p.w.lspSocket.request("textDocument/didChangeV2", a, () => {});
+  await tick(40);
+  assert.equal(pending(p), 3);
+  p.asked[1].done({});
+  await tick(40);
+  assert.equal(pending(p), 1);
+  p.w.lspSocket.onConnected();
+  await tick(40);
+  assert.equal(pending(p), 0);
+  p.asked[2].done({});
+  await tick(40);
+  assert.equal(pending(p), 0);
+});
+
+test("a request answered at once makes no line, and does not read the editor", async () => {
+  const p = page(L);
+  await tick(150);
+  const n = p.lines.length;
+  p.w.lspSocket.request("textDocument/hover", {}, () => {});
+  p.asked.pop().done({});
+  await tick(60);
+  assert.equal(p.lines.length, n);
 });

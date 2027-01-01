@@ -1,7 +1,7 @@
 # The language service over the automation channel (contract 87)
 
 Written 2027-01-01 after 86.0. The owner picked the piece. Written against tbIDEAutomation 0.58.0 (SPEC.md 5.8, `IaEditor.twin`) and the page of BETAs 1064 and 1067.
-**The facts are measured; the four decisions wait for the owner, and nothing is built.**
+**The owner took the four decisions as recommended (2027-01-01), and it is built** ("Built so far", at the end).
 
 ## What a client gets
 
@@ -58,6 +58,8 @@ Not measured: a project of tblaunch's own size; a list that is open while a clie
 
 ## Decisions
 
+All four taken by the owner as recommended (2027-01-01).
+
 1. **Which wording the signatures have** (fact 12).
    (a) Recommended: **the editor's own**, from a completion. It is what `editor.widgets` gives, and what the documentation's `addin:symbols` looks for (`Function MsgBox(`). It ends the details of a list that is open, as decision 2 says.
    (b) The compiler's other request: it disturbs no list, but the two requests of ours would then tell one signature in two ways, and that test fails.
@@ -78,3 +80,19 @@ Not measured: a project of tblaunch's own size; a list that is open while a clie
 3. `completion` and `signatureHelp`.
 4. Units in `jobs/automation.job.json` on both arches and on BETA 1064: each form of fact 1 and 2 is looked for in what is sent, a restart in the middle, an edit before each; the library's suite.
 5. CONTRACT.md, CHANGELOG.md, NOTES.md, contract 87 and the version; then every job. An install at the owner's word.
+
+## Built so far (2027-01-01)
+
+Steps 1 to 5, as contract 87 (tblaunch 87.0). **Left: `release-check` on the commit, then the install, the tag and the release, each at the owner's word.**
+
+- **In `EditorHook`**: `service` (the file, its edits' answer, the connection), `completionAt` (the page's own form), `inTurn` (one list after another) and `counted` (what has no answer). The host's half is `AskLanguage` and `LanguageGone` in `IdeAutomation.twin`, and `PageEditor`.
+- **Otherwise than "How it is to work" says:** a completion is sent without the character before the caret, or the compiler gives a list of one line after a space or `=`; for the signatures it is sent. And the count goes to the host by itself, 20 ms after it changed.
+- **Two faults of the library's were found, told and mended in its 0.59.1**, which is not taken (WIP.md, "What the library's versions ask"): with 0.58.0 `test.holdResponse` holds nothing on the channel `language`, which CONTRACT.md says; and the suite's case "signature help says whether it is expanded" skips,
+  since its project has no `MsgBox`.
+
+**The checks:** the units `language` and `languagelate` (a restart while a client asks), on both arches, and seven more tests in `experiments/automation/editor-hook.test.mjs`. `language` records all that the page sends, and looks for the three forms that end the compiler.
+
+**Every job on the final sources**, on BETA 1067: `automation` 118 of 118 (`20270101-172749-18516-2642`) and its load units (`20270101-175949-12628-ff6a`), conformance 163 tests, 108 passed, 55 skipped, none failed; `ide-tree` (`20270101-175255-47808-4127`, `20270101-180548-2376-3ca1`), `relay-hold`
+(`20270101-172407-44064-2d8a`) and `ide-handle` (`20270101-172518-26536-f20f`) whole; `landing` 30 of 31 (`20270101-175344-44520-7ee4`; `3-run`, 1067's own error, its 253 samples 85.0's). On BETA 1064 the units `language*`, `editor*`, `debugger*` and `breakpoints*` (`20270101-175054-34412-6a37`).
+
+**Not checked:** a project of tblaunch's own size; the IDE's own list open while a client asks for one, and scrolled after it; the documentation's lane tests themselves, which its and the library's sessions run.

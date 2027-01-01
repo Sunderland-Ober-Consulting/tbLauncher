@@ -904,7 +904,7 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
 (`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0; version 83 serves
 the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0; versions 84 and 85 serve the editor
 (`Sources/Ide/EditorHook.twin` and `PageEditor.twin`), built with 0.55.0 and 0.56.0; version 86 serves the layout
-(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0:
+(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0, and version 87 the compiler's language service (`EditorHook.twin`):
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -936,7 +936,8 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
   `editor.undoTo`, `editor.closeTab`, `editor.selectTab`, `editor.revealLine`, `editor.positionRect`, `editor.find`, `editor.changed`,
   `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`; from version 85 `editor.widgets`, `editor.decorations` and `editor.command`;
   from version 86 `layout.get`, `layout.show`, `layout.hide`, `layout.float`, `layout.dock`, `layout.set`, `layout.reset`, `layout.changed`, `toolWindow.list`,
-  `toolWindow.show`, `toolWindow.hide` and `dialog.setField`.
+  `toolWindow.show`, `toolWindow.hide` and `dialog.setField`; from version 87 `language.hover`, `language.definition`, `language.completion`,
+  `language.signatureHelp` and `language.pending`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1000,7 +1001,6 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
     `ready` goes. A hold asked while a message is already on its way holds the next one. From version 64 the library
     serves both and checks their params: a hold on `formImage` or `liveBackup`, which the relay cannot hold, is
     `refused`, where versions 61 to 63 answered `invalidParams`, and `count` has no upper bound.
-  - Not served yet: `language.*`.
 - **The compiler model** (version 63; plan/PLAN-compiler-model.md): SPEC.md section 5.9's views, served by the library from
   what tblaunch knows, each the page's own state, learned from an event and never by asking the page on a timer.
   - `problems.get` gives the Problems panel's rows in its order, `counts` (every row by severity, whatever the filters),
@@ -1320,6 +1320,18 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
   - The page's `alert`, which it uses for its own internal errors, is accepted at once and told as a `messageBox` picker opened and
     closed. Nothing waits for it.
   - The notifications stay until they are pressed or dismissed. `notification.press` and `notification.dismiss` do what a click does.
+- **The language service** (version 87; plan/PLAN-language.md): SPEC.md section 5.8's `language.*`, asked of the compiler over the page's own connection (measured on BETAs 1064 and 1067, the plan's "Measured").
+  - `file` is a code file of the project (`.twin`, `.bas`, `.cls`), its packages' included, open in the editor or not. One that is not there is `noSuchElement`, any other file `refused`.
+  - **A request waits until the compiler has the file's edits**, so the answer is for the text as it stands. It is `refused` when an edit has not been taken within 10 s.
+  - `language.hover` is the compiler's markdown, `null` where it says nothing: a keyword, a comment, a blank place, past the end.
+  - `language.definition` gives one place, the first character of the declaration (its `Public`), or none: for a keyword, a type of the language's own, and at the declaration itself.
+  - `language.completion` gives every name that can stand there, 1,600 and more in a statement, in the compiler's order, whatever part of a word is typed already; a name can come twice, and `incomplete` is false. With `lazy` each has its type and the line of its declaration, all of them in some
+    0.2 s; a keyword has neither. `kind` has the names that `editor.widgets` has. Lists are asked for one after another, and one that the IDE's own list ends is asked for again, three times at the most, then `refused`.
+  - `language.signatureHelp` words a signature as the editor shows it, `Function AddTwo(ByVal first As Long, [ByVal second As Long = 2%]) As Long`. It gives none where the place is not among a call's arguments; `parameter` counts from 0.
+  - **`language.completion` and `language.signatureHelp` end the list that the IDE has open**, in the compiler: it stays open, but rows not drawn yet get no type until the next key.
+  - **`compilerDown`** with no compiler running, in Safe Mode, while one starts, and for a request that is out when its compiler goes. A client waits for `compiler` and asks again.
+  - `language.pending` counts the page's requests on the language connection that have no answer, a client's own among them, and the DEBUG CONSOLE's requests for its list. An edit that a later one of its file has overtaken is not counted, and a new compiler begins with none.
+  - `test.holdResponse` on the channel `language` holds nothing with tbIDEAutomation 0.58.0: the library does not find the request of an answer there.
 - **The layout** (version 86; plan/PLAN-layout.md): SPEC.md section 5.6, over the page's own panels as `LayoutHook` reports them (measured on BETAs 1064 and 1067, the plan's "Measured").
   - `layout.get` gives the IDE's 18 panels and one for each add-in's tool window, shown or not. An `id` is the page's (`DEBUG CONSOLE`, `ADDIN_<the tool window's id>`); a `title` is what the panel's header says, which can differ (`PROBLEMS` has
     `DIAGNOSTICS`), or the id where it says nothing (`TOOLBAR`). `z` is 0 for a docked one.
@@ -1967,7 +1979,16 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 86.
+A build that reports none is version 1. The newest is 87.
+
+### Version 87 (2027-01-01)
+
+A client asks the compiler about the project's code as the editor does (plan/PLAN-language.md). Asked for by the owner on 2027-01-01, who took the plan's four decisions as recommended. Changes from version 86:
+
+- **Added** (section 2.8, the automation channel, "The language service"): `language.hover`, `language.definition`, `language.completion`, `language.signatureHelp` and `language.pending`.
+- `hello` gives the same protocol, 1.15.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 87.0**, and
+  `contractVersion` is 87.
 
 ### Version 86 (2027-01-01)
 

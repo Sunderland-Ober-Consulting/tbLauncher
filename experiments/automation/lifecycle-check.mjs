@@ -4213,6 +4213,136 @@ async function onEditor(variant, then, pack = packEditor) {
   });
 }
 const place = (line, column) => ({ line, column });
+
+// Contract 87: the compiler's language service by request. Lang.twin is never opened but where it says so.
+const LANG = "/DebuggerFacts/Sources/Lang.twin";
+const LANG_TEXT = ["Module LangModule", '    [Description("Adds two numbers.")]', "    Public Function AddTwo(ByVal first As Long, Optional ByVal second As Long = 2) As Long", "        AddTwo = first + second", "    End Function", "    Public Sub UseIt()",
+  "        Dim thing As Collection", "        Dim n As Long", "        n = AddTwo(1, 2)", "        Set thing = New Collection", "        thing.Add n", '        MsgBox "x", vbOKOnly', "        n = AddTwo(AddTwo(3, 4), 5)", "        ' a comment", "    End Sub", "End Module", ""];
+function packLang(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/debugger-facts/src"), tree, { recursive: true });
+  writeFileSync(path.join(tree, "Sources", "Lang.twin"), LANG_TEXT.join("\r\n"));
+  mkdirSync(path.join(tree, "Resources"), { recursive: true });
+  writeFileSync(path.join(tree, "Resources", "words.txt"), "some words\r\n");
+  const file = path.join(dir, "DebuggerFacts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+// the place right after `before` in the line that begins with `start`
+const langAt = (start, before) => { const i = LANG_TEXT.findIndex((l) => l.trim().startsWith(start)); return { file: LANG, line: i + 1, column: LANG_TEXT[i].indexOf(before) + before.length + 1 }; };
+// everything the page sends the language connection from here on
+const RECORD = `(() => { window.__sent = []; const p = Object.getPrototypeOf(lspSocket), r = p.request; p.request = function (m, a) { window.__sent.push([m, JSON.parse(JSON.stringify(a ?? null))]); return r.apply(this, arguments); }; })(); 0`;
+async function languageCase() {
+  await onEditor("language", async (x) => {
+    const { c, page, ask: editor, say } = x;
+    const caps = x.hello.params?.capabilities ?? [];
+    say("hello lists the domain", ["hover", "definition", "completion", "signatureHelp", "pending"].every((n) => caps.includes("language." + n)), caps.filter((n) => /^language\./.test(n)));
+    await page.evaluate(RECORD);
+    const key = await page.evaluate("compilerPassKey");
+    const ask = async (method, params = {}) => { const t = Date.now(); const r = await c.request("language." + method, { timeout: 8000, ...params }, 15000); return { ...(r.result ?? { error: r.error?.code, message: r.error?.message, data: r.error?.data }), ms: Date.now() - t }; };
+    let r = await ask("hover", langAt("n = AddTwo(1", "AddT"));
+    say("a hover in a file never opened, with its documentation", /^Function AddTwo/.test(r.markdown) && /Adds two numbers\./.test(r.markdown), r);
+    const none = [];
+    for (const p of [langAt("Dim n", "Di"), langAt("' a comment", "' a c"), { file: LANG, line: 9, column: 2 }, { file: LANG, line: 999, column: 1 }]) none.push((await ask("hover", p)).markdown);
+    say("null for a keyword, a comment, a blank place and past the end", none.every((m) => m === null), none);
+    r = await ask("definition", langAt("n = AddTwo(1", "AddT"));
+    say("a definition", JSON.stringify(r.places) === JSON.stringify([{ file: LANG, line: 3, column: 5 }]), r);
+    r = await ask("definition", langAt("MsgBox", "MsgB"));
+    say("one in a package, whose text can be read there", r.places?.length === 1 && /\/Packages\/VBA\/Sources\/Interaction\.twin$/.test(r.places[0].file) && /MsgBox/.test((await editor("text", { file: r.places[0].file })).text?.split(/\r?\n/)[r.places[0].line - 1]), r);
+    say("none for a keyword", (await ask("definition", langAt("Dim n", "Di"))).places?.length === 0);
+
+    r = await ask("completion", langAt("thing.Add", "thing."));
+    say("a completion, without the details", r.items?.length === 11 && r.incomplete === false && r.items.some((i) => i.label === "Add" && i.kind === "function" && i.insertText === "Add" && i.detail === "" && i.declaredAt === null), r.items?.slice(0, 3));
+    r = await ask("completion", { ...langAt("n = AddTwo(1", "n = "), lazy: true });
+    const item = (l) => r.items?.find((i) => i.label === l);
+    say("lazy: each of " + r.items?.length + " with its type and where it is declared, a keyword with neither", r.items?.length > 1000 && item("AddTwo")?.detail === "Long" && JSON.stringify(item("AddTwo").declaredAt) === JSON.stringify({ file: LANG, line: 3, column: 1 }) && item("thing")?.detail === "Collection" && item("thing").kind === "variable" && item("True")?.kind === "keyword" && item("True").declaredAt === null && r.ms < 3000,
+      { ms: r.ms, AddTwo: item("AddTwo"), thing: item("thing"), True: item("True") });
+    const many = await Promise.all(Array.from({ length: 6 }, () => ask("completion", { ...langAt("n = AddTwo(1", "n = "), lazy: true })));
+    say("six at once: each has its details, or is refused with the reason", many.every((m) => (m.items ? m.items.find((i) => i.label === "AddTwo").detail === "Long" : m.error === "refused" && /another list/.test(m.message))), many.map((m) => m.error ?? m.items.length));
+    r = await ask("signatureHelp", langAt("n = AddTwo(1", "AddTwo(1, "));
+    say("the signature as the editor words it, its documentation, the parameter from 0", r.signatures?.length === 1 && r.signatures[0].startsWith("Function AddTwo(ByVal first As Long") && /Adds two numbers\./.test(r.documentation[0]) && r.active === 0 && r.parameter === 1, r);
+    r = await ask("signatureHelp", langAt("MsgBox", "MsgBox "));
+    say("one without brackets, of a package's", r.signatures?.[0]?.startsWith("Function MsgBox(") && /in VBA\.Interaction/.test(r.documentation[0]) && r.parameter === 0, { s: r.signatures, p: r.parameter });
+    r = await ask("signatureHelp", langAt("Dim n", "Dim "));
+    say("none outside a call", r.signatures?.length === 0 && r.documentation.length === 0, r);
+
+    r = await ask("hover", { file: "/DebuggerFacts/Sources/Nope.twin", line: 1, column: 1 });
+    say("a file that is not there: noSuchElement", r.error === "noSuchElement" && r.data.file === "/DebuggerFacts/Sources/Nope.twin", r);
+    const words = [];
+    for (const m of ["hover", "definition", "completion", "signatureHelp"]) words.push(await ask(m, { file: "/DebuggerFacts/Resources/words.txt", line: 1, column: 1 }));
+    say("one that is no code: refused at once", words.every((w) => w.error === "refused" && w.ms < 2000), words);
+
+    // typed, and asked before the compiler can have it: answered for the new text
+    await editor("open", { file: LANG, line: 9, column: 1 });
+    const stale = [];
+    for (let i = 0; i < 10; i++) {
+      await page.evaluate("editor.executeEdits('x', [{ range: new monaco.Range(9, 1, 9, 1), text: '        Dim fresh" + i + " As Double\\n        fresh" + i + " = 1\\n' }]); 0");
+      const h = await ask("hover", { file: LANG, line: 10, column: 11 });
+      const k = await ask("completion", { file: LANG, line: 10, column: 9 });
+      if (!/fresh\d As Double/.test(h.markdown ?? "") || !h.markdown.includes("fresh" + i) || !k.items?.some((q) => q.label === "fresh" + i)) stale.push([i, h, k.items?.length ?? k]);
+    }
+    say("ten times an edit with a hover and a completion right after it: each knows the new text", stale.length === 0, stale);
+
+    // the count
+    for (let i = 0; i < 50 && (await ask("pending")).count; i++) await sleep(100);
+    say("at rest nothing is out", (await ask("pending")).count === 0);
+    // the compiler's answers kept from the page by the page itself: test.holdResponse holds none on this channel with tbIDEAutomation 0.58.0
+    const counted = async () => { let n = 0; for (let i = 0; i < 30 && !n; i++) { await sleep(50); n = (await ask("pending")).count; } return n; };
+    await page.evaluate("window.__kept = []; lspSocket.onReceivedObject = function (o) { window.__kept.push(o); }; editor.executeEdits('x', [{ range: new monaco.Range(1, 1, 1, 1), text: ' ' }]); 0");
+    let count = await counted();
+    const waits = ask("hover", langAt("Module", "Mod"));
+    const first = await Promise.race([waits.then(() => "the hover"), sleep(700).then(() => "the release")]);
+    const still = (await ask("pending")).count;
+    await page.evaluate("delete lspSocket.onReceivedObject; for (const o of window.__kept) lspSocket.onReceivedObject(o); 0");
+    await waits;
+    await sleep(500);
+    say("an edit that has no answer yet is counted, and a hover waits for it", count > 0 && still > 0 && first === "the release" && (await ask("pending")).count === 0, { count, still, first });
+    const calls = [];
+    for (const [line, before] of [['        MsgBox("x")', '        MsgBox('], ['        Call MsgBox("x")', '        Call MsgBox('], ['        thing.Add(n)', '        thing.Add('], ['        AddTwo(1)', '        AddTwo(']]) {
+      await editor("replace", { range: { start: { file: LANG, line: 9, column: 1 }, end: { file: LANG, line: 10, column: 1 } }, text: line + "\n" });
+      const s = await ask("signatureHelp", { file: LANG, line: 9, column: before.length + 1 });
+      if (!s.signatures?.length || s.documentation.length !== s.signatures.length) calls.push([line, s]);
+    }
+    say("a signature for a call that is a statement, just put in", calls.length === 0, calls);
+    await c.request("test.holdResponse", { channel: "debugger", method: "completions" });
+    await page.evaluate("debugConsoleEntry.focus(); debugConsoleEntry.value = '? Lang'; debugConsoleEntry.setSelectionRange(6, 6); showIntellisenseNow(); 0");
+    count = await counted();
+    await c.request("test.releaseResponses", {});
+    await sleep(200);
+    say("the DEBUG CONSOLE's list is counted", count === 1 && (await ask("pending")).count === 0, { count });
+    await page.evaluate("debugConsoleEntry.value = ''; 0");
+
+    // the forms that end the compiler
+    const sent = await page.evaluate("window.__sent");
+    const of = (m) => sent.filter(([k]) => k === "textDocument/" + m).map(([, a]) => a);
+    say("every completion was sent with the version and the caret's place, and no row without a number was asked about", of("completion").length > 20 && of("completion").every((a) => Number.isInteger(a.textDocument.version) && Number.isInteger(a.origCaretLine) && Number.isInteger(a.origCaretColumn))
+      && of("lazyCompletion").length > 0 && of("lazyCompletion").every((a) => a.requests.every((q) => Number.isInteger(q.i))), { completions: of("completion").length, details: of("lazyCompletion").length });
+    say("and the compiler lives", key === (await page.evaluate("compilerPassKey")));
+  }, packLang);
+}
+// with the compiler restarted in the middle: no request is left without its answer
+async function languageLate() {
+  await onEditor("languagelate", async (x) => {
+    const { c, say } = x;
+    const all = [];
+    let going = true;
+    const asker = (async () => { while (going) { const t = Date.now(); all.push(c.request(["language.hover", "language.completion", "language.signatureHelp"][all.length % 3], { ...langAt("n = AddTwo(1", "AddTwo("), timeout: 8000 }, 15000).then((r) => [r.error?.code ?? "answered", Date.now() - t, r.error?.message])); await sleep(25); } })();
+    await sleep(300);
+    const r = await c.request("compiler.restart", {}, 30000);
+    await c.request("wait.idle", { for: ["compiler"], timeout: 30000 }, 40000);
+    await sleep(500);
+    going = false;
+    await asker;
+    const got = await Promise.all(all);
+    const by = {};
+    for (const [k] of got) by[k] = (by[k] || 0) + 1;
+    say("asked all through a restart: each answered, or compilerDown", r.result && got.every(([k]) => k === "answered" || k === "compilerDown") && by.answered > 5 && by.compilerDown > 0, { by, slowest: Math.max(...got.map((g) => g[1])), said: [...new Set(got.map((g) => g[2]))] });
+    const h = await c.request("language.hover", langAt("n = AddTwo(1", "AddT"), 15000);
+    say("and after it", /AddTwo/.test(h.result?.markdown ?? ""), h);
+    say("nothing is left in the count", (await c.request("language.pending", {})).result?.count === 0);
+  }, packLang);
+}
 const at = (g, file, line, column) => g.file === file && g.kind === "code" && g.line === line && g.column === column && g.focused === true;
 
 async function editorCase() {
@@ -4220,7 +4350,7 @@ async function editorCase() {
     const { c, page, ask, told, say, tab } = x;
     const caps = x.hello.params?.capabilities ?? [];
     const names = ["get", "text", "tabs", "open", "setCursor", "setSelection", "replace", "setText", "undoTo", "closeTab", "selectTab", "revealLine", "positionRect", "find", "changed", "editAcknowledged", "revealed", "tabsChanged"].map((n) => "editor." + n);
-    say("hello lists the editor's names, and none of what is withheld", names.every((n) => caps.includes(n)) && !caps.some((n) => /^language\.|^editor\.(setHiddenRanges|hiddenRanges)$/.test(n)), caps.filter((n) => /^(editor|language)\./.test(n)));
+    say("hello lists the editor's names, and none of what is withheld", names.every((n) => caps.includes(n)) && !caps.some((n) => /^editor\.(setHiddenRanges|hiddenRanges)$/.test(n)), caps.filter((n) => /^(editor|language)\./.test(n)));
     let g = await ask("get");
     say("with no file open: file and kind null", g.file === null && g.kind === null && g.selections.length === 0, g);
 
@@ -4605,13 +4735,20 @@ async function editorDrawn() {
 
     // ---- the DEBUG CONSOLE's, which is not the editor's
     await press("Escape");
-    await page.evaluate("debugConsoleEntry.focus(); debugConsoleEntry.value = ''; 0");
+    await page.evaluate("(() => { window.__told = []; const r = debugSocket.request; debugSocket.request = function (c, a, done) { return r.call(this, c, a, c !== 'completions' ? done : (x) => { window.__told.push([a.text, x.success, ((x.body || {}).targets || []).length, ((x.body || {}).signatures || []).length]); done(x); }); }; })(); debugConsoleEntry.focus(); debugConsoleEntry.value = ''; 0");
     for (const end = Date.now() + 5000; (await ask("get")).focused && Date.now() < end; ) await sleep(50);
     await type("? Outer(");
     const shown = () => page.evaluate("context.activeDebugConsoleIntellisense.value || context.activeSignatureHelp.value");
-    for (const end = Date.now() + 10000; !(await shown()) && Date.now() < end; ) await sleep(100);
+    for (const end = Date.now() + 3000; !(await shown()) && Date.now() < end; ) await sleep(100);
+    // typed fast, the page now and then shows nothing though the compiler gave a signature: 2 of 20 on 86.0 and on 87.0 (jobs/debugger-control.job.json)
+    for (let i = 0; i < 4 && !(await shown()); i++) {
+      console.log("note: the DEBUG CONSOLE showed nothing; typed again");
+      await page.evaluate("debugConsoleEntry.value = ''; 0");
+      await type("? Outer(");
+      for (const end = Date.now() + 3000; !(await shown()) && Date.now() < end; ) await sleep(100);
+    }
     w = await ask("widgets");
-    say("the DEBUG CONSOLE's list or help is open, and is not among the editor's", (await shown()) === true && empty(w), { w, entry: await page.evaluate("[debugConsoleEntry.value, document.activeElement === debugConsoleEntry, context.focusedDebugConsoleEntry.value, debugConsoleIntellisenseRequestId, debugIntellisenseIsInvalidated, context.activeDebugConsoleIntellisense.value, context.activeSignatureHelp.value]") });
+    say("the DEBUG CONSOLE's list or help is open, and is not among the editor's", (await shown()) === true && empty(w), { w, entry: await page.evaluate("[debugConsoleEntry.value, document.activeElement === debugConsoleEntry, context.focusedDebugConsoleEntry.value, window.__told.slice(-4), debugConsoleIntellisenseRequestId, debugIntellisenseIsInvalidated, context.activeDebugConsoleIntellisense.value, context.activeSignatureHelp.value]") });
     await press("Escape");
     await page.evaluate("debugConsoleEntry.value = ''; 0");
 
@@ -4693,7 +4830,7 @@ async function editorLens() {
   }, packLens);
 }
 
-const CASES = { editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, layout: layoutCase, layoutacts: layoutActs, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { language: languageCase, languagelate: languageLate, editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, layout: layoutCase, layoutacts: layoutActs, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

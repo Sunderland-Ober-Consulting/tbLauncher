@@ -7,6 +7,14 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 87.0 (contract 87), 2027-01-01
+
+### Added
+
+- `ide --automation`: a client can ask the compiler about a place in any code file of the project, open or not: what a name is, by `language.hover`; where it is declared, by `language.definition`; what can be written there, by `language.completion`;
+  and the signatures of the call, by `language.signatureHelp`. Each is answered for the text as it stands, edits included.
+- `ide --automation`: `language.pending` tells how many of the IDE's requests the compiler has not answered yet.
+
 ## 86.0 (contract 86), 2027-01-01
 
 ### Added

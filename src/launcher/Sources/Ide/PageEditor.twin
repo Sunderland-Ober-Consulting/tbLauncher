@@ -9,6 +9,8 @@ Class PageEditor
     Public Tabs As New Collection
     ' the files closed lately, the latest first
     Public Closed As New Collection
+    ' the page's requests to the compiler with no answer yet (contract 87)
+    Public Pending As Long
 
     ' Takes a line of the hook's: what it has of the three.
     Public Sub Take(ByVal v As IaValue, ByRef stateNew As Boolean, ByRef tabsNew As Boolean)
@@ -24,6 +26,8 @@ Class PageEditor
                 Tabs.Add TabOf(m.ItemAt(i))
             Next
         End If
+        Set m = v.Member("p")
+        If Not m Is Nothing Then Pending = CLng(m.DblValue)
         Set m = v.Member("c")
         If m Is Nothing Then Exit Sub
         tabsNew = True
@@ -157,7 +161,31 @@ Class PageEditor
         Return all
     End Function
 
-    Private Function StringsOf(ByVal list As IaValue) As Collection
+    ' [[label, kind, type, file, line], ...] of EditorHook's completion, as IaCompletionItem: file is a place in names from 0, or -1
+    Public Function CompletionsOf(ByVal list As IaValue, ByVal names As IaValue) As Collection
+        Dim all As New Collection
+        Dim i As Long
+        Dim row As IaValue
+        Dim it As IaCompletionItem
+        Dim file As Long
+        For i = 0 To list.Count - 1
+            Set row = list.ItemAt(i)
+            Set it = New IaCompletionItem
+            it.Label = row.ItemAt(0).StrValue
+            it.Kind = row.ItemAt(1).StrValue
+            it.Detail = row.ItemAt(2).StrValue
+            it.InsertText = it.Label
+            file = CLng(row.ItemAt(3).DblValue)
+            If file >= 0 Then
+                Set it.DeclaredAt = New IaPlace
+                it.DeclaredAt.SetTo names.ItemAt(file).StrValue, CLng(row.ItemAt(4).DblValue), 1
+            End If
+            all.Add it
+        Next
+        Return all
+    End Function
+
+    Public Function StringsOf(ByVal list As IaValue) As Collection
         Dim all As New Collection
         Dim i As Long
         For i = 0 To list.Count - 1

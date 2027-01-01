@@ -17,6 +17,10 @@
 ' the page. pendingChangeConfirmation does not tell it: the first answer clears it with others still out.
 ' The completion list and the signature help are the page's own, one pair for the code editor and the DEBUG CONSOLE. Whose they are is told by
 ' which of the two asked the compiler last (getLiveDebugIntellisenseMonaco, getLiveDebugIntellisense), not by the focus.
+' The language requests (contract 87; plan/PLAN-language.md) go over the page's own connection in the page's own form: the compiler ends at a
+' completion without the text's version or without the caret's place, and at the details of a row that has no number. It answers by the text it
+' has, so each waits until the file's edits are acknowledged. The line's p is how many requests have no answer: every one of the page's on the
+' language connection, and the DEBUG CONSOLE's completions on the debugger's; those out when a connection is made again are lost.
 ' experiments/automation/editor-hook.test.mjs runs this against a stand-in for the page.
 Module EditorHook
 
@@ -26,7 +30,7 @@ Module EditorHook
         s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
         s = s & "  const files = new Map();" & vbLf
         s = s & "  let events = [], answers = [], opens = [], waits = [], closes = [];" & vbLf
-        s = s & "  let lastS = '', lastT = '', lastC = '[]';" & vbLf
+        s = s & "  let lastS = '', lastT = '', lastC = '[]', lastP = 0;" & vbLf
         s = s & "  let due = false, slow = 0, ready = false;" & vbLf
         ' ---- what is where
         s = s & "  const plain = (uri) => String(uri).replace(/^twinbasic:/i, '');" & vbLf
@@ -58,6 +62,7 @@ Module EditorHook
         s = s & "    const now = waits.filter((w) => w.path === path && w.seq <= seq);" & vbLf
         s = s & "    waits = waits.filter((w) => !now.includes(w));" & vbLf
         s = s & "    for (const w of now) answer(w.n, { v: w.version });" & vbLf
+        s = s & "    for (const q of quiet.filter((x) => x.path === path)) q.go();" & vbLf
         s = s & "    later();" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const changed = (model) => {" & vbLf
@@ -116,6 +121,7 @@ Module EditorHook
         s = s & "    lastS = put('s', lastS, stateOf);" & vbLf
         s = s & "    lastT = put('t', lastT, tabs);" & vbLf
         s = s & "    lastC = put('c', lastC, closedOf);" & vbLf
+        s = s & "    if (out.size !== lastP) o.p = lastP = out.size;" & vbLf
         s = s & "    if (events.length) o.e = events;" & vbLf
         s = s & "    if (answers.length) o.a = answers;" & vbLf
         s = s & "    events = [];" & vbLf
@@ -124,7 +130,7 @@ Module EditorHook
         s = s & "  };" & vbLf
         s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
         s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
-        s = s & "  const answer = (n, r) => { answers.push([n, r || {}]); later(); };" & vbLf
+        s = s & "  const answer = (n, r) => { answers.push([n, r || {}]); listed(n); later(); };" & vbLf
         s = s & "  const no = (n, code, why) => answer(n, { x: [code, why] });" & vbLf
         ' ---- an open: over once the page has called back and drawn the compiler's decorations, its own reveal with them, or 5 s without them
         s = s & "  const mine = () => { try { revealedLineTime = undefined; } catch (e) {} };" & vbLf
@@ -381,6 +387,140 @@ Module EditorHook
         s = s & "      answer(n, { f: pathOf(a), p: editor.getModel().findMatches(text, false, false, true, null, false, 100000).map((x) => [x.range.startLineNumber, x.range.startColumn]) });" & vbLf
         s = s & "    }," & vbLf
         s = s & "  };" & vbLf
+        ' ---- the compiler's language service (contract 87)
+        s = s & "  const out = new Map();" & vbLf
+        s = s & "  let asked = 0;" & vbLf
+        ' the count goes by itself, 20 ms after it changed: most requests are answered sooner, and make no line, and the editor is not read for them
+        s = s & "  let counting = 0;" & vbLf
+        s = s & "  const recount = () => { if (!counting) counting = setTimeout(() => { counting = 0; if (out.size === lastP || !window.hostAppObject) return; lastP = out.size; try { window.hostAppObject.AutomationView(JSON.stringify({ editor: { p: lastP } })); } catch (e) {} }, 20); };" & vbLf
+        s = s & "  let quiet = [];" & vbLf
+        s = s & "  const track1 = (conn, method, a) => {" & vbLf
+        s = s & "    const id = ++asked;" & vbLf
+        s = s & "    const edit = method === 'textDocument/didChangeV2' && a && a.contentChanges ? plain(a.textDocument.uri) : '';" & vbLf
+        s = s & "    out.set(id, { conn, edit });" & vbLf
+        s = s & "    recount();" & vbLf
+        s = s & "    return () => {" & vbLf
+        s = s & "      if (!out.delete(id)) return;" & vbLf
+        ' the compiler never answers an edit that a later one of its file has overtaken
+        s = s & "      if (edit) for (const [k, v] of out) if (v.edit === edit && k < id) out.delete(k);" & vbLf
+        s = s & "      recount();" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const counted = (proto, conn, which) => {" & vbLf
+        s = s & "    const request = proto.request;" & vbLf
+        s = s & "    proto.request = function (method, a, done) {" & vbLf
+        s = s & "      if (!which(method)) return request.apply(this, arguments);" & vbLf
+        s = s & "      const over = track1(conn, method, a);" & vbLf
+        s = s & "      return request.call(this, method, a, function () { over(); if (typeof done === 'function') return done.apply(this, arguments); });" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const made = proto.onConnected;" & vbLf
+        s = s & "    if (typeof made === 'function') proto.onConnected = function () { for (const [k, v] of out) if (v.conn === conn) out.delete(k); if (conn === 'language') { listing = null; nextList(); } recount(); return made.apply(this, arguments); };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const connected = () => { const w = lspSocket.webSocket; return !!w && !!w.socket && w.socket.readyState === 1; };" & vbLf
+        s = s & "  const ask = (method, params, then) => lspSocket.request('textDocument/' + method, params, then);" & vbLf
+        s = s & "  const errorOf = (r) => (r && r.error ? String(r.error.message || 'an error') : '');" & vbLf
+        ' a code file of the project's, its edits acknowledged, and the connection there: then go(node)
+        s = s & "  const service = (n, path, go) => {" & vbLf
+        s = s & "    const node = nodeOf(path);" & vbLf
+        s = s & "    if (!node) return answer(n, { x: ['none', 'the project has no file ' + path, path] });" & vbLf
+        s = s & "    if (!/\.(twin|bas|cls)$/i.test(path)) return no(n, 'refused', path + ' is no code: the compiler says nothing of it');" & vbLf
+        s = s & "    trackActive();" & vbLf
+        s = s & "    const q = { path };" & vbLf
+        s = s & "    const end = () => { clearTimeout(limit); quiet = quiet.filter((x) => x !== q); };" & vbLf
+        s = s & "    const limit = setTimeout(() => { end(); no(n, 'refused', 'the compiler has not taken the last edit of ' + path + ' in 10 s'); }, 10000);" & vbLf
+        s = s & "    q.go = () => {" & vbLf
+        s = s & "      if (!quiet.includes(q)) return;" & vbLf
+        s = s & "      const f = files.get(path);" & vbLf
+        s = s & "      if (f && f.acked < f.seq) return;" & vbLf
+        s = s & "      if (!connected()) { setTimeout(q.go, 100); return; }" & vbLf
+        s = s & "      end();" & vbLf
+        s = s & "      try { go(node); } catch (e) { no(n, 'refused', 'the page could not do it: ' + e.message); }" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    quiet.push(q);" & vbLf
+        s = s & "    q.go();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const at0 = (r) => ({ line: r[0] - 1, character: r[1] - 1 });" & vbLf
+        ' the compiler keeps the details of its latest list alone, so a client's lists are asked for one after another: each ends with its answer, and
+        ' those out when the connection is made again with it
+        s = s & "  let listing = null;" & vbLf
+        s = s & "  let listings = [];" & vbLf
+        s = s & "  const nextList = () => { if (!listing && listings.length) { listing = listings.shift(); listing.go(); } };" & vbLf
+        s = s & "  const inTurn = (n, go) => { listings.push({ n, go }); nextList(); };" & vbLf
+        s = s & "  const listed = (n) => { listings = listings.filter((l) => l.n !== n); if (listing && listing.n === n) { listing = null; nextList(); } };" & vbLf
+        ' a completion as getLiveDebugIntellisenseMonaco asks it: the place where the word begins, and the caret's own beside it. The character before
+        ' the caret goes with it for the signatures alone: after a space or a bracket the compiler then gives a list of one line, the type that fits
+        s = s & "  const SEPARATORS = '., \t!?+-*/\\^&(=[:';" & vbLf
+        s = s & "  const completionAt = (n, path, r, typed, then) => service(n, path, (node) => {" & vbLf
+        s = s & "    const withText = (text) => {" & vbLf
+        s = s & "      const lines = text.split(/\r\n|\r|\n/);" & vbLf
+        s = s & "      if (r[0] > lines.length) return then({ items: [], signatures: [] });" & vbLf
+        s = s & "      const line = lines[r[0] - 1];" & vbLf
+        s = s & "      const caret = Math.min(r[1], line.length + 1);" & vbLf
+        s = s & "      let start = caret - 1;" & vbLf
+        s = s & "      while (start > 0 && !SEPARATORS.includes(line[start - 1])) start--;" & vbLf
+        s = s & "      const before = typed ? line.charAt(caret - 2) : '';" & vbLf
+        s = s & "      ask('completion', { textDocument: { uri: path, version: node.ideVersionId || 0 }, position: { line: r[0] - 1, character: start }, context: before ? { triggerCharacter: before } : {}, origCaretLine: r[0], origCaretColumn: caret }," & vbLf
+        s = s & "        (x) => { const why = errorOf(x); if (why) return no(n, 'refused', 'the compiler gave no completion: ' + why); then((x && x.result) || {}); });" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const m = drawnModel(node.openEditorNode);" & vbLf
+        s = s & "    if (m) return withText(m.getValue());" & vbLf
+        s = s & "    fs.readFile(node, (result, data) => { try { if (!(result >= 0)) return no(n, 'refused', 'the page could not read ' + path); withText(new TextDecoder().decode(new Uint8Array(data))); } catch (e) { no(n, 'refused', 'the page could not do it: ' + e.message); } });" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const service1 = {" & vbLf
+        s = s & "    hover(n, { path, r }) {" & vbLf
+        s = s & "      service(n, path, () => ask('hover', { textDocument: { uri: 'twinbasic:' + path }, position: at0(r) }, (x) => {" & vbLf
+        s = s & "        const why = errorOf(x);" & vbLf
+        s = s & "        if (why) return no(n, 'refused', 'the compiler gave no hover: ' + why);" & vbLf
+        s = s & "        const c = x && x.result && x.result.contents;" & vbLf
+        s = s & "        answer(n, { md: (c && (typeof c === 'string' ? c : c.value)) || null });" & vbLf
+        s = s & "      }));" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    definition(n, { path, r }) {" & vbLf
+        s = s & "      service(n, path, () => ask('definition', { textDocument: { uri: 'twinbasic:' + path }, position: at0(r) }, (x) => {" & vbLf
+        s = s & "        const why = errorOf(x);" & vbLf
+        s = s & "        if (why) return no(n, 'refused', 'the compiler gave no definition: ' + why);" & vbLf
+        s = s & "        const d = x && x.result;" & vbLf
+        s = s & "        answer(n, d && d.uri && d.range ? { f: plain(d.uri), p: [[d.range.start.line + 1, d.range.start.character + 1]] } : { p: [] });" & vbLf
+        s = s & "      }));" & vbLf
+        s = s & "    }," & vbLf
+        ' rows [label, kind, type, the file's place in files from 0 or -1, line]. A list's details go when the compiler is asked for another list
+        s = s & "    completion(n, { path, r, lazy }, tries = 0) {" & vbLf
+        s = s & "      completionAt(n, path, r, false, (list) => {" & vbLf
+        s = s & "        const items = list.items || [];" & vbLf
+        s = s & "        const names = [];" & vbLf
+        s = s & "        const rows = items.map((i) => [i.l, kindName(i.t), '', -1, 0]);" & vbLf
+        s = s & "        const done = () => answer(n, { rows, files: names });" & vbLf
+        s = s & "        const some = items.map((i, x) => ({ x, i: i.i })).filter((i) => typeof i.i === 'number');" & vbLf
+        s = s & "        if (!lazy || !some.length) return done();" & vbLf
+        s = s & "        ask('lazyCompletion', { lazyRequestId: list.lazyRequestId, requests: some }, (x) => {" & vbLf
+        s = s & "          if (!x || !x.results) {" & vbLf
+        s = s & "            if (tries < 2) return service1.completion(n, { path, r, lazy }, tries + 1);" & vbLf
+        s = s & "            return no(n, 'refused', 'the compiler was asked for another list each time, and gave no details: ' + (errorOf(x) || 'nothing'));" & vbLf
+        s = s & "          }" & vbLf
+        s = s & "          for (const d of x.results) {" & vbLf
+        s = s & "            const row = rows[d.x];" & vbLf
+        s = s & "            if (!row) continue;" & vbLf
+        s = s & "            if (d.type) row[2] = String(d.type);" & vbLf
+        s = s & "            if (!d.uri) continue;" & vbLf
+        s = s & "            const file = plain(d.uri);" & vbLf
+        s = s & "            if (!names.includes(file)) names.push(file);" & vbLf
+        s = s & "            row[3] = names.indexOf(file);" & vbLf
+        s = s & "            row[4] = d.line + 1;" & vbLf
+        s = s & "          }" & vbLf
+        s = s & "          done();" & vbLf
+        s = s & "        });" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    }," & vbLf
+        ' none where the place is not among a call's arguments
+        s = s & "    signatures(n, { path, r }) {" & vbLf
+        s = s & "      completionAt(n, path, r, true, (list) => {" & vbLf
+        s = s & "        const all = (list.signatures || []).filter((g) => g && typeof g.label === 'string');" & vbLf
+        s = s & "        const i = all.findIndex((g) => g.activeParam > 0);" & vbLf
+        s = s & "        answer(n, { g: i < 0 ? { l: [], d: [], a: 0, p: 0 } : { l: all.map((g) => g.label), d: all.map((g) => g.doc || ''), a: i, p: activeParam(all[i]) } });" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  Object.assign(acts, { hover: service1.hover, definition: service1.definition, completion: (n, a) => inTurn(n, () => service1.completion(n, a)), signatures: (n, a) => inTurn(n, () => service1.signatures(n, a)) });" & vbLf
         s = s & "  const lookCloses = () => {" & vbLf
         s = s & "    for (const c of [...closes]) {" & vbLf
         s = s & "      const gone = !c.t.isConnected;" & vbLf
@@ -392,7 +532,7 @@ Module EditorHook
         s = s & "  };" & vbLf
         ' a file is asked for by its path: the client has been told of the project's files a moment before the page has its own tree of them
         s = s & "  const there = (path) => !!context.projectLoaded.value && (!!nodeOf(path) || !lockUICount);" & vbLf
-        s = s & "  window.tblaunchEditor = (n, what, a, tries = 0) => { try { if ((what === 'open' || what === 'text') && a.path && tries < 100 && !(ready && there(a.path))) { setTimeout(window.tblaunchEditor, 100, n, what, a, tries + 1); return; }" & vbLf
+        s = s & "  window.tblaunchEditor = (n, what, a, tries = 0) => { try { if (['open', 'text', 'hover', 'definition', 'completion', 'signatures'].includes(what) && a.path && tries < 100 && !(ready && there(a.path))) { setTimeout(window.tblaunchEditor, 100, n, what, a, tries + 1); return; }" & vbLf
         s = s & "    if (!ready) return no(n, 'refused', 'the editor is not there yet'); acts[what](n, a); } catch (e) { no(n, 'refused', 'the page could not do it: ' + e.message); } };" & vbLf
         ' ---- where the page tells it
         s = s & "  const wrap = () => {" & vbLf
@@ -439,6 +579,8 @@ Module EditorHook
         s = s & "      const seq = f.seq, version = f.now;" & vbLf
         s = s & "      return request.call(this, c, a, function () { try { if (typeof done === 'function') return done.apply(this, arguments); } finally { acked(path, f, seq, version); } });" & vbLf
         s = s & "    };" & vbLf
+        s = s & "    counted(Object.getPrototypeOf(lspSocket), 'language', () => true);" & vbLf
+        s = s & "    if (typeof DAPSocket === 'function') counted(DAPSocket.prototype, 'debugger', (m) => m === 'completions');" & vbLf
         s = s & "    const asks = (name, at, mine) => {" & vbLf
         s = s & "      const ask = window[name];" & vbLf
         s = s & "      if (typeof ask !== 'function') return;" & vbLf

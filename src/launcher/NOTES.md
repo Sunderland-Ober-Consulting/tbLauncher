@@ -3630,3 +3630,16 @@ plan/PLAN-layout.md. `LayoutHook` in the page and `PageLayout` in the host, on t
 - **`showToolWindow`'s second argument leaves the flash out**, which would otherwise go on for 1 s after `layout.show` is answered.
 - **The Enter sent after `dialog.setField` overtook the text** every time until `PageInput` held the input back (`Hold`, `Release`): the browser keeps no order between a script and an input event, as `console.execute` met in 71.0.
   The unit `layout` saves 21 layouts by it, with the page kept busy.
+
+## Contract 87: the compiler's language service (2027-01-01, after tblaunch 86.0, BETA 1067)
+
+plan/PLAN-language.md. In `EditorHook`, whose wrap of the page's requests counts and orders the edits already.
+
+- **The compiler ends at a completion that lacks the text's version or the caret's place, and at the details of a row with no number** (`jobs/language-facts.job.json`; topics/Betas.md). The first measurement took it down so. The unit `language` records every request the page sends and looks for the three.
+- **The character before the caret is not sent for a completion**: with a space or `=` before it the compiler gives a list of one line, the type that fits, as the page gets while a person types; without, the whole list, as by Ctrl+Space. For the signatures it is sent, as the page does.
+- **The compiler keeps the details of its latest list alone**, and asking for an older one's ends the latest too. Six lazy completions at once refused four of each other until they went one after another (`inTurn`).
+- **A completion sent in the turn of an edit knew the new name in one run of three**, so the wait is for the edit's answer (`quiet`), not for its sending.
+- **The count goes to the host by itself, 20 ms after it changed** (`recount`): with the editor's other state it was read twice for every key. Most requests are answered sooner and make no line.
+- **What is out when the compiler goes is ended by the host** (`CompilerGone`), since the page never hears of it; the hook forgets it at the next `onConnected`, and begins its next list.
+- **A language answer's id is a string, its request's a number**, and the library compares them as JSON, so `test.holdResponse` holds nothing on that channel (0.58.0; its session was told). The unit keeps the answers back in the page instead.
+- **The suite's "signature help says whether it is expanded" skips**: its project `ConformanceDemo` has no package, so the `MsgBox` it calls is no name there.

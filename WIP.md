@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in 84, 0.56.0 in 85, 0.58.0 in 86).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in 84, 0.56.0 in 85, 0.58.0 in 86 and 87).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -226,6 +226,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`). `release-check` 4 of 4 (`20270101-122116-27640-e8e8`).
 - **Contract 86 is the layout, installed as 86.0** (plan/PLAN-layout.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The layout"; NOTES.md, "Contract 86"; `LayoutHook.twin`, `PageLayout.twin`): `layout.*`, `toolWindow.*`, and
   `dialog.setField` for a box with one text; tbIDEAutomation 0.58.0, protocol 1.15. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 106 passed, 57 skipped, none failed. The runs, and what is not checked, are in the plan, "Built so far".
+- **Contract 87 is the compiler's language service, built and not installed** (plan/PLAN-language.md, its four decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The language service"; NOTES.md, "Contract 87"; `EditorHook.twin`): `language.hover`, `definition`, `completion`, `signatureHelp`
+  and `pending`, of any code file, open or not; still tbIDEAutomation 0.58.0. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 108 passed, 55 skipped, none failed. `release-check` has not run on it. The runs, and what is not checked, are in the plan, "Built so far".
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -339,11 +341,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2027-01-01, after 86.0).** In this order:
-1. **86.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53158785749`). **The language service is next** (the owner, 2027-01-01): measured and planned as contract 87, its four decisions waiting for the owner, nothing built ([plan/PLAN-language.md](plan/PLAN-language.md)). `git status -sb` says whether `main` is ahead.
+**Where to resume (2027-01-01, 87.0 built and committed, not installed).** In this order:
+1. **Finish 87.0**: run `jobs/release-check.job.json` on its commit ("Contract 87, tblaunch 87.0"; nothing in `src/launcher/` changes from then on), then ask the owner for the install (`jobs/install.job.json`; [topics/Building.md](topics/Building.md), "Installing"), tag the commit `87.0`, copy `twinBASIC.exe` into the two IDE copies, and
+   record it here and in [plan/PLAN-language.md](plan/PLAN-language.md). The push, `main` first and then the tag, is the owner's; then compare the release's SHA-256 with `out/launcher/tblaunch-87.0.twinproj`. **86.0 is the one installed, tagged, pushed and released** (run `53158785749`). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
+3. **Then the small mends with the pin at 0.59.1 or later, a contract of their own** (the owner, 2027-01-01: PLAN-language.md, decision 4); what they are is below, "What the library's versions ask". It has no plan yet. Of the editor only `editor.setHiddenRanges` is not served, which no test found asks for.
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
 4. **After it, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The pin has `networkAllow`, for the network (below);
@@ -354,10 +357,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    install and the release, each at the owner's word.
 
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4, 5.8 and 5.13 and
-DESIGN.md 35 to 59 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
-- **Our pin is 0.58.0** (`9c05ed0`, protocol 1.15; the owner, 2027-01-01), in 86.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
+DESIGN.md 35 to 60 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
+- **Our pin is 0.58.0** (`9c05ed0`, protocol 1.15; the owner, 2027-01-01), in 86.0 and 87.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
 - **0.59.0 is out and not taken** (`7fc1b9b`, protocol 1.16, by its session's word of 2027-01-01): no new request, but SPEC.md 4 says which elements a dialog and a tool window have. Of `ElementHook` it asks: an element that declares a `role`, an `aria-*` state, a `tabindex` or a `title` is
   listed with no text of its own too; a row is a `listItem`; `aria-pressed`, `aria-expanded`, `aria-selected` and `aria-disabled` count; the `title` is `properties.tooltip` as well. The suite's new case for it has run on no IDE;
+- **0.59.1 is out and not taken** (`1454755`, protocol 1.16, by its session's word of 2027-01-01), no backend interface changed: `test.holdResponse` holds on `language`, where CONTRACT.md's "The language service" says it does not (that line goes with the pin); and the suite's "signature help says whether it is expanded" calls a
+  procedure of its own. That case has run on no real IDE and now FAILS where it skipped, so a failure can be its own fault: tell its session what it says;
 - **read in our sources by that session, seen in no run** (2027-01-01): `dialog.list` gives every button of the topmost box as `enabled`, greyed or not (`BoxHook`); an add-in's menu item with `Checked = True` has no `checked` in `menu.items` (plan/PLAN-menus.md, fact 6, says its
   picture cannot be told apart); and the ticks of Project Settings > References, Enabled Libraries, are a `panel`, where a `checkBox` is asked (`tickOf` wants one child, and the cell has the grip too);
 - **0.57.0 brought `configure`'s `networkAllow`** (protocol 1.15), origins let through under `network` "off" and "record". It is for the network, once served: a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request;
@@ -365,7 +370,7 @@ DESIGN.md 35 to 59 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 
-**Waiting on others:** nothing. PicoLanes 0.35.0, 0.36.0 and 0.37.0 are out and not taken; the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md), "The pin", has what each brings).
+**Waiting on others:** nothing. PicoLanes 0.35.0 to 0.41.0 are out and not taken; the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md), "The pin", has what each brings).
 A message to another session goes to its name as `ListAgents` gives it (`tbIDEAutomation-10` on 2027-01-01): the address in an older message of its may have gone stale.
 
 **Seen now and then, no fault of tblaunch's found:**
@@ -373,8 +378,10 @@ A message to another session goes to its name as `ListAgents` gives it (`tbIDEAu
   part of it did not hold (`r`, `there`, `thereLater`);
 - the conformance suite's "quit answers, exiting is the last line" found the profile still held 1.1 s after the exit code (EPERM;
   `20261229-010133-24296-be5e`), once in the runs whose logs are kept;
-- `landing`'s `3-run` fails on 1067 for 253 samples, the same ones from 84.0 to 85.0: compare the ids in the `FAIL` lines of its log with the last run's (85.0's, `20270101-120714-52340-7c91`), not the count alone. Besides them, 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
+- `landing`'s `3-run` fails on 1067 for 253 samples, the same ones from 84.0 to 87.0's sources: compare the ids in the `FAIL` lines of its log with the last run's (85.0's, `20270101-120714-52340-7c91`), not the count alone. Besides them, 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
   `20261230-144558-147132-0268`), and none in the run after;
+- typed fast, the DEBUG CONSOLE now and then shows no list though the compiler gave a signature, 2 of 20 on 86.0 and on 87.0's sources alike (`jobs/debugger-control.job.json`, `20270101-171940-17912-78fe`); `editordrawn` types again then;
+- `automation`'s `debugger` on BETA 1064, "continued: the break takes effect in the program's own code", failed once (`20270101-170316-36672-4329`) and in none of 8 repeats, nor of 8 with 86.0;
 - `run.stoppedExecution` in `json-same` (NOTES.md, "A compiler lost after the exe" and "Contract 59").
 
 **Two units of `jobs/offline.job.json` fail, neither for a change here** (`20261230-003603-197504-fff1`): `rebaseline` reads commit
@@ -406,7 +413,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83"); the editor but the compiler's language service (84.0 and 85.0; Status, "Contract 84" and "Contract 85").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83"); the editor (84.0 and 85.0; Status, "Contract 84" and "Contract 85"), the layout (86.0; Status, "Contract 86") and the compiler's language service (87.0, not installed; Status, "Contract 87").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    waited on `input.key` alone, served from 81.0. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's

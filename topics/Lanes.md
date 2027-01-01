@@ -53,7 +53,7 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 - **A unit that ran out of time while the machine slept proves nothing.** A log whose clock jumps, or a run far longer than the last, is the sign; Windows' system log says when (Kernel-Power 506 to sleep, 507 to wake). Run those units
   again. Before a long run that nobody watches, ask the owner whether the machine may sleep.
 - **To tell a change of tblaunch's from one of the machine's**, run the installed tblaunch beside the build in one job: `jobs/console-control.job.json` does it for `console`. It showed that a check that had begun to fail failed on 79.0 as well
-  (NOTES.md, "Contract 80"). Defender's real-time protection comes and goes on this machine, and what opens and closes many files is slow while it is on.
+  (NOTES.md, "Contract 80"). **A few repeats can mislead**: `jobs/debugger-control.job.json` gave 2 of 6 failures for a build and none of 6 for the installed one, and 2 of 20 for each when run longer (2027-01-01). Defender's real-time protection comes and goes on this machine, and what opens and closes many files is slow while it is on.
 - **A check of `lifecycle-check.mjs` that waits for what a person's typing brings waits for its last state, not its first**: the list or the signature help after the first word is there before the rest is typed (contract 85's `editordrawn`, which
   passed on win64 and failed on win32). An element that the page draws anew is pressed by its selector, not by a handle read before.
 - **A new protocol number fails `automation`'s `lifecycle`**, which has it written in its check of `hello`: change it with the pin.
