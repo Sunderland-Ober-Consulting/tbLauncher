@@ -357,6 +357,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4, 5.8 and 5.13 and
 DESIGN.md 35 to 59 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - **Our pin is 0.58.0** (`9c05ed0`, protocol 1.15; the owner, 2027-01-01), in 86.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
+- **0.59.0 is out and not taken** (`7fc1b9b`, protocol 1.16, by its session's word of 2027-01-01): no new request, but SPEC.md 4 says which elements a dialog and a tool window have. Of `ElementHook` it asks: an element that declares a `role`, an `aria-*` state, a `tabindex` or a `title` is
+  listed with no text of its own too; a row is a `listItem`; `aria-pressed`, `aria-expanded`, `aria-selected` and `aria-disabled` count; the `title` is `properties.tooltip` as well. The suite's new case for it has run on no IDE;
+- **read in our sources by that session, seen in no run** (2027-01-01): `dialog.list` gives every button of the topmost box as `enabled`, greyed or not (`BoxHook`); an add-in's menu item with `Checked = True` has no `checked` in `menu.items` (plan/PLAN-menus.md, fact 6, says its
+  picture cannot be told apart); and the ticks of Project Settings > References, Enabled Libraries, are a `panel`, where a `checkBox` is asked (`tickOf` wants one child, and the cell has the grip too);
 - **0.57.0 brought `configure`'s `networkAllow`** (protocol 1.15), origins let through under `network` "off" and "record". It is for the network, once served: a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request;
 - from 0.51.0 `capture.text` needs a colour on at least one run, once it is served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
