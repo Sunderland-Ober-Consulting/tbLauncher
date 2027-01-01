@@ -80,7 +80,7 @@ unit runs far past its longest run on record and may hang. 0.31.0 added `drover 
 uses;
 **Out and not taken**, no job file changing for any by its session's word: **0.35.0** (`76d0efa`), for `--alone` and Linux, and some warnings; **0.36.0** (`719715d`), which refuses a job file that gives a key twice in one object (exit 2), where it was
 warned of: none of the committed ones does, and `tools/run-expect-job.mjs`, which writes one, is to be looked at when the pin moves; **0.37.0** (`spec-0.37.0`, on GitHub, 2027-01-01), in which a unit too wide to start beside its job's own builds no longer
-holds them back, and `DROVER_ALONE_RULES` is gone. The machine's Warden can be newer than the pin: it ran 0.36.0 on 2027-01-01 with this checkout's Drover at 0.34.3.
+holds them back, and `DROVER_ALONE_RULES` is gone. **0.39.0** (`spec-0.39.0`, by its session's word of 2027-01-01, not on GitHub yet) warns at a run's end, and in result.json's `warnings`, of a unit that uses 1.5 times its lanes or more; no result changes. By Warden's history of seven days that is `automation`'s `holdstart` and `holdstart-64` (4.5 and 4.8 times, mostly `msedgewebview2.exe`) and `beta-recheck`'s `b2-build-mode` (2.2 times): their `width` is to be looked at when the pin moves. The machine's Warden can be newer than the pin: it ran 0.36.0 on 2027-01-01 with this checkout's Drover at 0.34.3.
 Drover and Warden need Python 3.12 or later from 0.29.3;
 moving it is the owner's word. A tag the Lanes session has made and the owner has not pushed yet can be fetched from
 its checkout instead (`git fetch --no-tags <its folder> refs/tags/<tag>:refs/tags/<tag>`); a fresh checkout's
