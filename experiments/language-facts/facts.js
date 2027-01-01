@@ -84,7 +84,22 @@ const cases = {
 
   // a completion asked otherwise than the page asks, one difference at a time: whether the compiler lives. Two crashes at the most, since a third is Safe Mode
   async shapes() { await shape([['as the page asks', {}], ['an old version', { version: '0' }], ['a version not reached yet', { version: 'n.ideVersionId + 100' }], ['with the scheme', { scheme: true }], ['without the caret\'s place', { drop: ['origCaretLine', 'origCaretColumn'] }], ['without a context', { drop: ['context'] }], ['without the version', { drop: ['version'] }]]); },
-  async closed() { await shape([['a file never opened, its node\'s own version', { file: SRC + 'Other.twin' }], ['never opened, version 0', { file: SRC + 'Other.twin', version: '0' }], ['a file that is not there, version 0', { file: SRC + 'Nope.twin', version: '0' }], ['a text file', { file: '/DebuggerFacts/Resources/words.txt', version: '0' }]]); },
+  async closed() {
+    // Lang.twin itself: never opened, open, closed again, and open behind another
+    const was = () => ev(`(() => { const n = fs.tree.resolvePath(${J(uri(LANG))}); return { version: n.ideVersionId ?? null, tab: [...document.querySelectorAll('#codePanelTabs .tabItem')].some((e) => e.editorNode && e.editorNode.fileNode === n), selected: openEditors.selectedEditorNode && openEditors.selectedEditorNode.fileNode === n }; })()`);
+    const all = async () => { const r = { was: await was() }; const c = await completion(at(17, 'thing.'), '.', { version: '(n.ideVersionId ?? 0)' }); r.completion = c.none || (c.r.error && c.r.error.message) || [c.r.result.items.length, c.r.result.items.slice(0, 2).map((x) => x.l)]; for (const m of ['hover', 'definition', 'signatureHelp']) { const q = await on(m, m === 'signatureHelp' ? at(15, 'AddTwo(') : at(15, 'AddT')); r[m] = q.none || (q.r.error && q.r.error.message) || J(q.r.result || null).slice(0, 110); } return r; };
+    await fact('the four, the file never opened', all);
+    await open(LANG, 15); await tb.sleep(1200);
+    await fact('the four, the file open', all);
+    await ev(`editor.executeEdits('facts', [{ range: new monaco.Range(1, 1, 1, 1), text: "' new\\n" }]); 0`); await tb.sleep(900);
+    await ev('editor.getModel().undo(); 0'); await tb.sleep(900);
+    await fact('the four, after an edit and its undo', all);
+    await open(SRC + 'Other.twin', 2); await tb.sleep(900);
+    await fact('the four, the file open behind another', all);
+    await ev(`openEditors.closeFileNow([...document.querySelectorAll('#codePanelTabs .tabItem')].map((e) => e.editorNode).find((n) => n.fileNode === fs.tree.resolvePath(${J(uri(LANG))})), false); 0`); await tb.sleep(900);
+    await fact('the four, the file closed again', all);
+    await shape([['a file that is not there, version 0', { file: SRC + 'Nope.twin', version: '0' }], ['a text file', { file: '/DebuggerFacts/Resources/words.txt', version: '0' }]]);
+  },
 
   // a list's details (lazyCompletion): what the page's drawing of the rows asks for
   async details() {
