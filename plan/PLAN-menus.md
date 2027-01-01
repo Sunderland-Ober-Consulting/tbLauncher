@@ -24,7 +24,7 @@ the page's that make its menus are the same in 1064. **The owner took the three 
    With the hidden ones left out no name came twice.
 4. **What is on follows the focus.** With the focus not in the code editor, `Find In Project...` alone is on in Edit; with it there, 29 items are.
 5. An item's keys are drawn beside it, in the IDE's words, several of them together (`CTRL+X / SHIFT+DELETE`).
-6. **A tick is told in two ways**: `tickIcon` or `noTickIcon`, and a `check` icon that is empty when the item is not ticked. An add-in's own item has a picture of a tick, which is not told apart from any other picture.
+6. **A tick is told in two ways**: `tickIcon` or `noTickIcon`, and a `check` icon that is empty when the item is not ticked. An add-in's own item has a picture of a tick, which is not told apart from any other picture (it can be: PLAN-mends.md, fact 4).
 
 **What opens and closes them**
 7. A bar item opens its menu at the press, 10 to 20 ms after it. A press on it again closes it, and with a menu open the pointer alone moves to the next bar item's.
