@@ -23,6 +23,8 @@ Class PageInput
     Private keys As Long             ' the last step's modifiers, as the protocol counts them
     Private moves As Long            ' how often the step's move has been given
     Private dragging As Boolean      ' the last move with a button held was one of a drag
+    Private fills As Long            ' texts given to the page and not answered yet (Hold)
+    Private due As New Collection    ' the calls that wait for them: each [method, parameters, tag]
     Private lastX As Double
     Private lastY As Double
 
@@ -136,7 +138,29 @@ Class PageInput
     End Sub
 
     Private Sub Send(ByVal method As String, ByVal params As IaValue, ByVal what As String)
-        HostForm.PageCdp method, IaJson.Serialize(params), TAG & CStr(serial) & " " & what
+        Dim theTag As String = TAG & CStr(serial) & " " & what
+        If fills > 0 Then
+            due.Add Array(method, IaJson.Serialize(params), theTag)
+        Else
+            HostForm.PageCdp method, IaJson.Serialize(params), theTag
+        End If
+    End Sub
+
+    ' The browser does not keep a script and an input event in order (console.execute's Enter, 71.0). So the input that follows a text
+    ' put in by a script (dialog.setField) waits from Hold to the Release that the script's answer brings.
+    Public Sub Hold()
+        fills += 1
+    End Sub
+
+    Public Sub Release()
+        If fills > 0 Then fills -= 1
+        If fills > 0 Then Exit Sub
+        Dim waiting As Collection = due
+        Set due = New Collection
+        Dim one As Variant
+        For Each one In waiting
+            HostForm.PageCdp CStr(one(0)), CStr(one(1)), CStr(one(2))
+        Next
     End Sub
 
     ' A function of ElementHook's.

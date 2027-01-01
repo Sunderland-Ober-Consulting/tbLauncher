@@ -1,0 +1,73 @@
+' The layout as the host has it (contract 86): what LayoutHook last sent, as the library's IaPanel and IaToolWindow, for
+' IdeWebViewBackend's IaLayoutModel.
+[COMCreatable(False)]
+Class PageLayout
+
+    Public Active As String
+    ' the built-in layouts' names, then the user's own
+    Public Saved As New Collection
+    Private told As IaValue
+
+    ' Takes the hook's layout. It sends one only when it has changed.
+    Public Sub Take(ByVal layout As IaValue)
+        Set told = layout
+        Active = layout.Member("active").StrValue
+        Set Saved = New Collection
+        Dim names As IaValue = layout.Member("saved")
+        Dim i As Long
+        For i = 0 To names.Count - 1
+            Saved.Add names.ItemAt(i).StrValue
+        Next
+    End Sub
+
+    ' theAddin is the one add-in loaded, "" for none or several: the page is not told whose a tool window is.
+    Public Function Panels(ByVal theAddin As String) As Collection
+        Dim out As New Collection
+        If told Is Nothing Then Return out
+        Dim list As IaValue = told.Member("panels")
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            Dim v As IaValue = list.ItemAt(i)
+            Dim p As IaPanel
+            Set p = New IaPanel
+            p.Id = v.Member("i").StrValue
+            p.Title = v.Member("t").StrValue
+            p.Shown = v.Member("s").BoolValue
+            p.Docked = v.Member("d").BoolValue
+            p.Z = CLng(v.Member("z").IntValue)
+            Set p.Bounds = RectOf(v.Member("b"))
+            If Not v.Member("e") Is Nothing Then p.Side = v.Member("e").StrValue
+            If Not v.Member("w") Is Nothing Then p.Addin = theAddin
+            out.Add p
+        Next
+        Return out
+    End Function
+
+    Public Function Windows(ByVal theAddin As String) As Collection
+        Dim out As New Collection
+        If told Is Nothing Then Return out
+        Dim list As IaValue = told.Member("windows")
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            Dim v As IaValue = list.ItemAt(i)
+            Dim w As IaToolWindow
+            Set w = New IaToolWindow
+            w.Id = v.Member("i").StrValue
+            w.Title = v.Member("t").StrValue
+            w.Addin = theAddin
+            w.Visible = v.Member("v").BoolValue
+            w.Docked = v.Member("d").BoolValue
+            Set w.Bounds = RectOf(v.Member("b"))
+            w.Root = CLng(v.Member("r").IntValue)
+            out.Add w
+        Next
+        Return out
+    End Function
+
+    Private Function RectOf(ByVal b As IaValue) As IaRect
+        If b.Kind <> iaArray Then Return Nothing
+        Dim r As New IaRect
+        r.SetTo b.ItemAt(0).DblValue, b.ItemAt(1).DblValue, b.ItemAt(2).DblValue, b.ItemAt(3).DblValue
+        Return r
+    End Function
+End Class

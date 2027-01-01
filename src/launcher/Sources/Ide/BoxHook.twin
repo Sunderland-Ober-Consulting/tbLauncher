@@ -10,6 +10,9 @@
 ' The page has three places for notifications and moves their content down as a new one comes, so a notification is known by the
 ' time it was shown and its text. They stay until they are closed.
 '
+' A box with one text to fill and no other input, as the one that asks for a layout's name, has it as its field (contract 86): {label,
+' value, bounds}, left out for any other box. tblaunchBox(n, 'fill', text) fills it.
+'
 ' The host asks with tblaunchBox(n, 'press', caption) and tblaunchBox(n, 'close'), the close box or, without one, what Escape
 ' does; and with tblaunchNote(n, 'press', caption) and tblaunchNote(n, 'close'). Neither does anything for a number that is no
 ' longer up. It answers a picker's ticket by tblaunchPicked(n, path), for which the page's promiseCefWrapper waits here
@@ -31,17 +34,20 @@ Module BoxHook
         s = s & "  const kindOf = (d) => kid(d, 'pleaseWaitDialog') ? 'progress' : kid(d, 'fp2-dialog') || kid(d, 'simpleMsgBoxNoImageNoPadding') ? 'startPage' : kid(d, 'simpleMsgBox') ? 'messageBox' : 'dialog';" & vbLf
         s = s & "  const buttonsOf = (d) => { const f = kid(d, 'msgBoxButtons'); return f ? [...f.querySelectorAll('.msgBoxButton')] : []; };" & vbLf
         s = s & "  const inside = new MutationObserver(() => soon());" & vbLf
+        ' the one text box of a box that has no other input, and the words before it
+        s = s & "  const fieldOf = (d) => { const all = [...d.querySelectorAll('input, textarea, select')]; return all.length === 1 && /^(INPUT|TEXTAREA)$/.test(all[0].tagName) && /^text/.test(all[0].type) && !all[0].readOnly && !all[0].disabled ? all[0] : null; };" & vbLf
+        s = s & "  const fieldTold = (d) => { const e = fieldOf(d); if (!e || !rect(e)) return undefined; let label = ''; for (const n of e.parentNode.childNodes) { if (n === e) break; label += n.nodeType === 3 ? n.data : n.innerText || ''; } return { label: label.trim(), value: e.value, bounds: rect(e) }; };" & vbLf
         ' a box's number is the handle of its element of role dialog (ElementHook), so a client can go on with it in element.*; a
         ' notification's is this hook's own, since the page moves it from one element to another
         s = s & "  const numberOf = (d) => {" & vbLf
-        s = s & "    if (!seen.has(d)) { seen.add(d); inside.observe(d, { childList: true, characterData: true, subtree: true }); }" & vbLf
+        s = s & "    if (!seen.has(d)) { seen.add(d); inside.observe(d, { childList: true, characterData: true, subtree: true }); d.addEventListener('input', () => soon(), true); }" & vbLf
         s = s & "    return tblaunchElements.handleOf(d);" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const boxes = () => modalDialogs.map((d, i) => {" & vbLf
         s = s & "    const bar = kid(d, 'modalTitleBar');" & vbLf
         s = s & "    const body = [...d.children].filter((e) => e !== bar && !e.classList.contains('msgBoxButtons'));" & vbLf
         s = s & "    return { n: numberOf(d), kind: kindOf(d), title: bar ? bar.innerText.trim() : '', text: body.map((e) => e.innerText || '').join('\n').trim()," & vbLf
-        s = s & "      buttons: buttonsOf(d).map((b) => ({ caption: b.innerText, def: b.classList.contains('buttonFocused'), on: i === modalDialogs.length - 1, bounds: rect(b) })), bounds: rect(d) };" & vbLf
+        s = s & "      buttons: buttonsOf(d).map((b) => ({ caption: b.innerText, def: b.classList.contains('buttonFocused'), on: i === modalDialogs.length - 1, bounds: rect(b) })), bounds: rect(d), field: fieldTold(d) };" & vbLf
         s = s & "  });" & vbLf
         s = s & "  const places = () => [[msgBox3, msgBox3text, closeMsgBox3], [msgBox2, msgBox2text, closeMsgBox2], [msgBox1, msgBox1text, closeMsgBox1]];" & vbLf
         s = s & "  const noteButtons = (t) => [...t.querySelectorAll('.inlineMsgBoxButtons > div')];" & vbLf
@@ -77,6 +83,7 @@ Module BoxHook
         s = s & "    const d = modalDialogs[modalDialogs.length - 1];" & vbLf
         s = s & "    if (!d || numberOf(d) !== n) return;" & vbLf
         s = s & "    if (what === 'press') { const b = buttonsOf(d).find((e) => e.innerText === caption); if (b) b.click(); return; }" & vbLf
+        s = s & "    if (what === 'fill') { const e = fieldOf(d); if (e) { e.focus(); e.value = caption; e.dispatchEvent(new Event('input', { bubbles: true })); later(); } return; }" & vbLf
         s = s & "    const bar = kid(d, 'modalTitleBar');" & vbLf
         s = s & "    const x = bar && bar.querySelector('.modalTitleBarCloseBtn');" & vbLf
         s = s & "    const e = d.escapeButton;" & vbLf

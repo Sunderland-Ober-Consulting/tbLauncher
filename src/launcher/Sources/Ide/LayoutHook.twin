@@ -1,0 +1,111 @@
+' The page hook of the layout, under --automation (contract 86; plan/PLAN-layout.md): in main.htm, the panels, the add-ins' tool windows
+' and the saved layouts, sent to the host (HostApp.AutomationView) each time they change: {layout: {panels, windows, active, saved}}.
+' PageLayout keeps the last line for the library's IaLayoutModel.
+' A panel is {i id, t title, s shown, d docked, b [x, y, w, h] or null, z, e the side of the code editor, w a tool window's}, e and w left
+' out where there is none; a tool window {i the add-in's id for it, t, v visible, d, b, r the handle of its element}.
+' The panels are found by the page's own objects, as its isPanelIdDocked does: one that was docked, and is not in the layout put back, is
+' in no document. A tool window that the page has lost is still one it lists (the documentation's layout-loses-addin-toolwindow).
+' experiments/automation/layout-hook.test.mjs runs this against a stand-in for the page.
+Module LayoutHook
+
+    Public Function LayoutHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const cls = (e, c) => !!e && !!e.classList && e.classList.contains(c);" & vbLf
+        ' the page's own panels, by its objects, in the order its code makes them; one it has not made yet is left out
+        s = s & "  const OWN = [() => fs.tree, () => openEditors.tree, () => outlinePanel.tree, () => historyPanel.tree, () => problemsPanel.tree, () => callStackPanel.tree, () => variablesPanel.tree, () => watchPanel.tree, () => debugConsolePanel," & vbLf
+        s = s & "    () => packageManagerPanel._this, () => codeEditorDockablePanel._this, () => toolboxDockablePanel._this, () => propertiesDockablePanel._this, () => toolbarPanel._this, () => traceOutputPanel, () => webpagePanel._this, () => findReplacePanel._this, () => hexEditorPanel._this];" & vbLf
+        s = s & "  const tools = () => { try { return Object.entries(toolWindowsById); } catch (e) { return []; } };" & vbLf
+        s = s & "  const headers = () => {" & vbLf
+        s = s & "    const out = [];" & vbLf
+        s = s & "    for (const f of OWN) { let h; try { h = f().sectionHeader; } catch (e) {} if (h && h.panelId) out.push([h, null]); }" & vbLf
+        s = s & "    for (const [, w] of tools()) if (w.sectionHeader) out.push([w.sectionHeader, w]);" & vbLf
+        s = s & "    return out;" & vbLf
+        s = s & "  };" & vbLf
+        ' the box a panel is in: a floating one's own, or the docked one's place in the rows and columns
+        s = s & "  const boxOf = (h) => (h.parentNode && h.parentNode.parentNode) || null;" & vbLf
+        s = s & "  const placeOf = (h) => {" & vbLf
+        s = s & "    const box = boxOf(h);" & vbLf
+        s = s & "    if (!box || !document.body || !document.body.contains(box)) return '';" & vbLf
+        s = s & "    if (cls(box, 'floatingPanel')) return box.style.display === 'none' ? '' : 'floating';" & vbLf
+        s = s & "    return cls(box, 'dockElementContainer') ? 'docked' : '';" & vbLf
+        s = s & "  };" & vbLf
+        ' the side of the code editor that a docked panel is on, by the group that holds both
+        s = s & "  const sideOf = (box, editorBox) => {" & vbLf
+        s = s & "    if (!editorBox || box === editorBox) return '';" & vbLf
+        s = s & "    let a = box;" & vbLf
+        s = s & "    while (a && a.parentNode && !a.parentNode.contains(editorBox)) a = a.parentNode;" & vbLf
+        s = s & "    const group = a && a.parentNode;" & vbLf
+        s = s & "    if (!cls(group, 'dockGroup')) return '';" & vbLf
+        s = s & "    let before = false;" & vbLf
+        s = s & "    for (const k of group.children) { if (k === a) { before = true; break; } if (k.contains(editorBox)) break; }" & vbLf
+        s = s & "    return cls(group, 'dockGroupVertical') ? (before ? 'left' : 'right') : before ? 'top' : 'bottom';" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const titleOf = (h, w) => { const e = (w && w.titleElement) || h.querySelector('.sectionHeaderInner'); return ((e && e.innerText) || '').trim(); };" & vbLf
+        s = s & "  const rectOf = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };" & vbLf
+        ' the handle of a tool window's element; one the page has lost keeps the one it had
+        s = s & "  const roots = new WeakMap();" & vbLf
+        s = s & "  const rootOf = (w) => {" & vbLf
+        s = s & "    if (w.isConnected || !roots.has(w)) { const t = window.tblaunchElements; if (t) roots.set(w, t.handleOf(w)); }" & vbLf
+        s = s & "    return roots.get(w) || 0;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const seen = new WeakSet();" & vbLf
+        s = s & "  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => soon()) : null;" & vbLf
+        s = s & "  const titles = new MutationObserver(() => soon());" & vbLf
+        s = s & "  const watch = (h, w, box) => {" & vbLf
+        s = s & "    if (sizes && box && !seen.has(box)) { seen.add(box); sizes.observe(box); }" & vbLf
+        s = s & "    const e = (w && w.titleElement) || h.querySelector('.sectionHeaderInner');" & vbLf
+        s = s & "    if (e && !seen.has(e)) { seen.add(e); titles.observe(e, { childList: true, characterData: true, subtree: true }); }" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const read = () => {" & vbLf
+        s = s & "    const all = headers();" & vbLf
+        s = s & "    if (!all.some(([, w]) => !w)) return null;" & vbLf
+        s = s & "    const ed = all.find(([h]) => h.panelId === 'EDITOR');" & vbLf
+        s = s & "    const editorBox = ed && placeOf(ed[0]) === 'docked' ? boxOf(ed[0]) : null;" & vbLf
+        s = s & "    const panels = [];" & vbLf
+        s = s & "    const windows = [];" & vbLf
+        s = s & "    for (const [h, w] of all) {" & vbLf
+        s = s & "      const at = placeOf(h);" & vbLf
+        s = s & "      const box = at ? boxOf(h) : null;" & vbLf
+        s = s & "      watch(h, w, box);" & vbLf
+        s = s & "      const b = box ? rectOf(box) : null;" & vbLf
+        s = s & "      const t = titleOf(h, w) || h.panelId;" & vbLf
+        s = s & "      const p = { i: h.panelId, t, d: at === 'docked', s: !!at, b, z: at === 'floating' ? Number(box.style.zIndex) || 0 : 0 };" & vbLf
+        s = s & "      if (at === 'docked') { const side = sideOf(box, editorBox); if (side) p.e = side; }" & vbLf
+        s = s & "      if (w) p.w = true;" & vbLf
+        s = s & "      panels.push(p);" & vbLf
+        s = s & "      if (w) windows.push({ i: w.persistenceId, t, v: !!at && w.bodyElement.style.display !== 'none', d: at === 'docked', b, r: rootOf(w) });" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return { panels, windows, active: activePanelLayoutName || '', saved: [...new Set([...Object.keys(builtInPanelLayouts), ...Object.keys(customPanelLayouts)])] };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  let last = '';" & vbLf
+        s = s & "  let due = false;" & vbLf
+        s = s & "  let slow = 0;" & vbLf
+        s = s & "  const send = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    const host = window.hostAppObject;" & vbLf
+        s = s & "    let text = '';" & vbLf
+        s = s & "    try { const r = read(); if (r) text = JSON.stringify({ layout: r }); } catch (e) {}" & vbLf
+        s = s & "    if (!host || !text) { if (!last) soon(); return; }" & vbLf
+        s = s & "    if (text === last) return;" & vbLf
+        s = s & "    last = text;" & vbLf
+        s = s & "    try { host.AutomationView(text); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
+        s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
+        s = s & "  const wrap = (o, name) => { const f = o[name]; if (typeof f === 'function') o[name] = function () { try { return f.apply(this, arguments); } finally { later(); } }; };" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    for (const name of ['restorePanelsConfiguration', 'savePanelsConfiguration', 'setActivePanelLayoutName', 'saveCurrentPanelLayoutAs', 'moveToFloatingPanel', 'closePanelBySectionHeader', 'removeDockedElement', 'createNewDockGroupFromTwoElements']) wrap(window, name);" & vbLf
+        s = s & "    try { for (const name of ['createToolWindow', 'toolWindowClose', 'toolWindowSetVisible', 'toolWindowBringToFront']) wrap(addInEvents, name); } catch (e) {}" & vbLf
+        ' a press or the focus brings a floating panel to the front
+        s = s & "    document.addEventListener('pointerdown', soon, true);" & vbLf
+        s = s & "    document.addEventListener('focusin', soon, true);" & vbLf
+        s = s & "    window.addEventListener('resize', soon);" & vbLf
+        s = s & "    soon();" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

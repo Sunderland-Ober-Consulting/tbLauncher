@@ -640,6 +640,7 @@ Class IdeWebViewBackend
     Implements IaInputSink
     Implements IaMenuModel
     Implements IaEditorModel
+    Implements IaLayoutModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -806,6 +807,11 @@ Class IdeWebViewBackend
         If Not v.Member("menus") Is Nothing Then
             pageMenus.Take v.Member("menus")
             If live Then Server.Emit "menu.changed", IaJson.NewObject()
+            Exit Sub
+        End If
+        If Not v.Member("layout") Is Nothing Then
+            pageLayout.Take v.Member("layout")
+            If live Then Server.Changed "layout.get"
             Exit Sub
         End If
         If Not v.Member("editor") Is Nothing Then
@@ -1027,7 +1033,13 @@ Class IdeWebViewBackend
     End Sub
 
     ' withheld: a dialog's fields are not given
+    ' The one field a box can have (PageBoxes). The library answers at once, so the input that follows is held until the page has the text.
+    Private Const FILL_TAG As String = "aut-fill"
+
     Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+        HostOpts.LogLine "automation: the field of box " & CStr(dialogHandle) & " is given " & Fmt.JsonQuote(newValue.StrValue)
+        pageInput.Hold
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote("tblaunchBox(" & CStr(dialogHandle) & ", 'fill', " & Fmt.JsonQuote(newValue.StrValue) & ")") & "}", FILL_TAG
     End Sub
 
     Private Sub IaDialogModel_PressNotification(ByVal noteHandle As Long, ByVal caption As String)
@@ -1777,6 +1789,11 @@ Class IdeWebViewBackend
             pageInput.Answered Tag, ErrorCode, JsonText
             Exit Sub
         End If
+        If Tag = FILL_TAG Then
+            If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then HostOpts.LogLine "automation: a box did not take its text: " & HostOpts.Brief(JsonText)
+            pageInput.Release
+            Exit Sub
+        End If
         If Left$(Tag, Len(ELEMENTS_TAG)) = ELEMENTS_TAG Then
             ElementsRead Mid$(Tag, Len(ELEMENTS_TAG) + 1), ErrorCode, JsonText
             Exit Sub
@@ -1952,6 +1969,51 @@ Class IdeWebViewBackend
     Private Function IaMenuModel_OpenMenus() As Collection
         Return pageMenus.Shown
     End Function
+
+    ' ---- the layout (contract 86; plan/PLAN-layout.md) -----------------------------------------------
+    ' The panels, the tool windows and the layouts, as LayoutHook last sent them. The actions are withheld (IaWithheld_Withheld)
+    ' until the library lets one be refused (the plan, decision 1).
+    Private pageLayout As New PageLayout
+
+    Private Function IaLayoutModel_Panels() As Collection
+        Return pageLayout.Panels(IIf(addinNames.Count = 1, FirstAddin(), ""))
+    End Function
+
+    Private Function IaLayoutModel_ActiveLayout() As String
+        Return pageLayout.Active
+    End Function
+
+    Private Function IaLayoutModel_SavedLayouts() As Collection
+        Return pageLayout.Saved
+    End Function
+
+    Private Function IaLayoutModel_ToolWindows() As Collection
+        Return pageLayout.Windows(IIf(addinNames.Count = 1, FirstAddin(), ""))
+    End Function
+
+    Private Sub IaLayoutModel_ShowPanel(ByVal panelId As String)
+    End Sub
+
+    Private Sub IaLayoutModel_HidePanel(ByVal panelId As String)
+    End Sub
+
+    Private Sub IaLayoutModel_FloatPanel(ByVal panelId As String, ByVal r As IaRect)
+    End Sub
+
+    Private Sub IaLayoutModel_DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String)
+    End Sub
+
+    Private Sub IaLayoutModel_UseLayout(ByVal layoutName As String)
+    End Sub
+
+    Private Sub IaLayoutModel_ResetLayout()
+    End Sub
+
+    Private Sub IaLayoutModel_ShowToolWindow(ByVal windowId As String)
+    End Sub
+
+    Private Sub IaLayoutModel_HideToolWindow(ByVal windowId As String)
+    End Sub
 
     ' ---- the editor (contract 84; plan/PLAN-editor.md) -----------------------------------------------
     ' The active editor and the tabs as EditorHook last sent them. The rest is asked of the page under a number, and answered by a
@@ -2243,12 +2305,11 @@ Class IdeWebViewBackend
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
     ' the project model, the actions and the explorer; of the debugger model, all that shows a value (the
     ' variables, the watches, the hover, the memory); of the editor model,
-    ' the compiler's language service. The library's other
+    ' the compiler's language service; of the layout model, the actions. The library's other
     ' domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         a.AddItem IaJson.NewString("console.input")
-        a.AddItem IaJson.NewString("dialog.setField")
         Dim n As Variant
         For Each n In Array("project.setSettings", "project.new", "project.saveAs", "project.import", "project.export", "project.setTraceMode", _
                 "explorer.get", "explorer.expand", "explorer.collapse", "explorer.select", _
@@ -2256,7 +2317,8 @@ Class IdeWebViewBackend
                 "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
                 "debugger.expand", "debugger.setValue", "debugger.hover", "debugger.memory.show", _
                 "debugger.memory.get", _
-                "language.hover", "language.definition", "language.completion", "language.signatureHelp", "language.pending")
+                "language.hover", "language.definition", "language.completion", "language.signatureHelp", "language.pending", _
+                "layout.show", "layout.hide", "layout.float", "layout.dock", "layout.set", "layout.reset", "toolWindow.show", "toolWindow.hide")
             a.AddItem IaJson.NewString(CStr(n))
         Next
         Return a

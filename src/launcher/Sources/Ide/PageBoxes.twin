@@ -1,12 +1,15 @@
 ' The page's boxes and notifications as the host has them (contract 78): what BoxHook last sent, as the library's IaDialog and
 ' IaNotification, for IdeWebViewBackend's IaDialogModel. A handle is the hook's number, below IaNativeHandleBase, where the library's
-' handles of the pickers begin. A dialog's fields are not given (the plan's decision 4), so Fields is empty.
+' handles of the pickers begin. A box with one text to fill has it as the field FIELD_ID (contract 86); the fields of the larger ones are
+' not given (the plan's decision 4).
 [COMCreatable(False)]
 Class PageBoxes
 
     ' IaDialog, bottom to top; IaNotification, oldest first
     Public Boxes As New Collection
     Public Notes As New Collection
+
+    Private Const FIELD_ID As String = "text"
 
     Private boxText As String        ' what they were made from, to tell a change
     Private noteText As String
@@ -54,6 +57,16 @@ Class PageBoxes
             Set b.Bounds = RectOf(list.ItemAt(i).Member("bounds"))
             d.Buttons.Add b
         Next
+        Dim told As IaValue = v.Member("field")
+        If Not told Is Nothing Then
+            Dim f As New IaDialogField
+            f.Id = FIELD_ID
+            f.Kind = "text"
+            f.Label = told.Member("label").StrValue
+            Set f.Value = told.Member("value")
+            Set f.Bounds = RectOf(told.Member("bounds"))
+            d.Fields.Add f
+        End If
         Return d
     End Function
 

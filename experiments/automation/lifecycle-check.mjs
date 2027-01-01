@@ -2683,7 +2683,7 @@ async function boxesCase() {
     const caps = x.hello.params?.capabilities ?? [];
     const list = async () => (await c.request("dialog.list", {})).result.dialogs;
     const after = (at, event) => x.after(at, event, 15000);
-    say("hello lists the domain, without dialog.setField", ["dialog.list", "dialog.wait", "dialog.answer", "dialog.close", "dialog.queueAnswer", "dialog.opened", "dialog.closed", "notification.list", "notification.press", "notification.dismiss", "notification.shown"].every((n) => caps.includes(n)) && !caps.includes("dialog.setField"));
+    say("hello lists the domain", ["dialog.setField", "dialog.list", "dialog.wait", "dialog.answer", "dialog.close", "dialog.queueAnswer", "dialog.opened", "dialog.closed", "notification.list", "notification.press", "notification.dismiss", "notification.shown"].every((n) => caps.includes(n)));
     await c.request("subscribe", { events: ["dialog.*", "notification.*"] });
     say("none up", (await list()).length === 0);
     let at = c.lines.length;
@@ -3857,6 +3857,109 @@ async function elementAddins() {
   }, { args: ["--addins", A] });
 }
 
+// Contract 86: the panels, Global Search's tool window and the layouts, each change made by the page's own functions or by a press.
+async function layoutCase() {
+  const install = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
+  const shipped = path.join(path.dirname(install.exe), "addins");
+  const A = path.join(OUT, "layout-given-" + path.basename(exe, ".exe"));
+  for (const arch of ["win32", "win64"]) {
+    mkdirSync(path.join(A, arch), { recursive: true });
+    copyFileSync(path.join(shipped, arch, "tbGlobalSearchAddIn1.dll"), path.join(A, arch, "tbGlobalSearchAddIn1.dll"));
+  }
+  await onProject("layout", packDebuggerFacts, async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("layout: " + n, ok, d);
+    const caps = x.hello.params?.capabilities ?? [];
+    say("hello lists the reads and no action", ["layout.get", "toolWindow.list", "layout.changed"].every((n) => caps.includes(n)) && !caps.some((n) => /^(layout|toolWindow)\.(show|hide|float|dock|set|reset)$/.test(n)), caps.filter((n) => /^(layout|toolWindow)\./.test(n)));
+    await c.request("subscribe", { events: ["layout.changed"] });
+    const changes = (at) => c.lines.slice(at).filter((m) => m.event === "layout.changed").length;
+    const layout = async () => (await c.request("layout.get", {}, 20000)).result;
+    const windows = async () => (await c.request("toolWindow.list", {}, 20000)).result.windows;
+    const of = (l, id) => l.panels.find((p) => p.id === id);
+    const run = (js) => page.evaluate(js + "; 0");
+    // the layout once it is as asked, or as it is after 5 s
+    const until = async (ok) => { let l; for (let i = 0; i < 50; i++) { l = await layout(); if (ok(l, await windows())) return l; await sleep(100); } return l; };
+    let l = await until((_, w) => w.length === 1);
+    const sides = (l) => Object.fromEntries(l.panels.filter((p) => p.docked).map((p) => [p.id, p.side ?? null]));
+    const DEFAULT = { TOOLBAR: "top", TOOLBOX: "left", EDITOR: null, "DEBUG CONSOLE": "bottom", PROBLEMS: "bottom", "CALL STACK": "bottom", VARIABLES: "bottom", "PROJECT EXPLORER": "right", PROPERTIES: "right" };
+    const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+    say("the default layout: 18 panels of the IDE's and one of an add-in's, and each docked one's side", l.panels.length === 19 && same(sides(l), DEFAULT) && l.active === "<DEFAULT>" && l.saved.join() === "<DEFAULT>,<FULLSCREEN>", { sides: sides(l), active: l.active, saved: l.saved });
+    say("a title is what the header says, and the id where it says nothing", of(l, "PROBLEMS").title === "DIAGNOSTICS" && of(l, "TOOLBAR").title === "TOOLBAR" && of(l, "FIND REPLACE").title === "FIND / REPLACE", l.panels.map((p) => [p.id, p.title]));
+    say("a docked one has a place and no stacking, a closed one no place", of(l, "EDITOR").bounds.w > 0 && of(l, "EDITOR").z === 0 && of(l, "EDITOR").shown && !of(l, "WATCHES").shown && of(l, "WATCHES").bounds === null, [of(l, "EDITOR"), of(l, "WATCHES")]);
+    let w = (await windows())[0];
+    const node = (await c.request("element.find", { selector: { id: "toolWindow/GlobalSearchAddInData" } }, 20000)).result.nodes[0];
+    say("the tool window, hidden, its root the element's handle, its add-in the only one", w.id === "GlobalSearchAddInData" && w.title === "GLOBAL SEARCH" && !w.visible && w.root === node?.handle && w.addin !== "" && of(l, "ADDIN_GlobalSearchAddInData").addin === w.addin && !of(l, "ADDIN_GlobalSearchAddInData").shown, { w, node, panel: of(l, "ADDIN_GlobalSearchAddInData") });
+
+    let at = c.lines.length, was = l.version;
+    await run("executeIdeCommand('tbDebugConsole_HidePanel')");
+    l = await until((l) => !of(l, "DEBUG CONSOLE").shown);
+    say("a panel closed: an event, a new version, and no layout in use", !of(l, "DEBUG CONSOLE").shown && l.active === "" && changes(at) > 0 && l.version > was, { p: of(l, "DEBUG CONSOLE"), active: l.active, events: changes(at) });
+    await run("executeIdeCommand('tbDebugConsole_ShowPanel'); executeIdeCommand('tbWatches_ShowPanel')");
+    l = await until((l) => of(l, "WATCHES").shown);
+    const [d, e] = [of(l, "DEBUG CONSOLE"), of(l, "WATCHES")];
+    say("two shown: they float, the later in front", d.shown && !d.docked && d.side === undefined && e.bounds.x === 100 && e.bounds.y === 100 && e.z > d.z && d.z > 0, [d, e]);
+    await run("Object.assign(document.getElementById('WATCHES').style, { left: '250px', top: '300px' })");
+    // the lower one's own edge, which the other does not cover
+    await c.request("input.pointer", { action: "click", x: d.bounds.x + 50, y: d.bounds.y + d.bounds.h - 1 }, 20000);
+    l = await until((l) => of(l, "DEBUG CONSOLE").z > of(l, "WATCHES").z);
+    say("a press brings the other to the front", of(l, "DEBUG CONSOLE").z > of(l, "WATCHES").z && of(l, "WATCHES").bounds.x === 250, [of(l, "DEBUG CONSOLE"), of(l, "WATCHES")]);
+
+    // the box that asks for its name, filled and answered with Enter at once: twenty names, and the one used from here on last
+    const wrong = [];
+    await run("window.__busy = setInterval(() => { const t = performance.now(); while (performance.now() - t < 120); }, 140)");
+    for (let i = 0; i <= 20; i++) {
+      const name = i < 20 ? "Name \"" + i + "'" : "Mine";
+      const from = c.lines.length;
+      await run("executeIdeCommand('tbPanels_SaveCurrentPanelLayoutAs')");
+      const box = (await c.request("dialog.wait", { title: "Save current IDE panel layout...", timeout: 10000 }, 15000)).result?.dialog;
+      if (i === 0) {
+        say("the box that asks for its name has one text field", box?.fields.length === 1 && box.fields[0].kind === "text" && box.fields[0].label === "Name:" && box.fields[0].value === "" && box.fields[0].bounds.w > 0, box);
+        const no = await c.request("dialog.setField", { handle: box.handle, field: "nope", value: "x" }, 10000);
+        say("a field it does not have: noSuchElement", no.error?.code === "noSuchElement", no);
+        await c.request("dialog.setField", { handle: box.handle, field: box.fields[0].id, value: "first" }, 10000);
+        let v; for (let k = 0; k < 30 && v !== "first"; k++) { await sleep(100); v = (await c.request("dialog.list", {})).result.dialogs[0]?.fields[0]?.value; }
+        say("dialog.list has its new value", v === "first", v);
+      }
+      const set = await c.request("dialog.setField", { handle: box.handle, field: box.fields[0].id, value: name }, 10000);
+      const key = await c.request("input.key", { action: "press", key: "Enter", code: "Enter" }, 10000);
+      const l2 = await until((l) => l.active === name);
+      if (set.error || key.error || l2.active !== name) { wrong.push([name, l2.active, set.error ?? null, key.error ?? null]); await run("cancelAllModalDialogs()"); if (wrong.length > 2) break; }
+    }
+    await run("clearInterval(window.__busy)");
+    say("each of 21 saved under the name its box was given, the page busy", wrong.length === 0, wrong);
+    await run("for (const n of Object.keys(customPanelLayouts)) if (n !== 'Mine') delete customPanelLayouts[n]; savePanelsConfiguration(); setActivePanelLayoutName('Mine')");
+    l = await until((l) => l.active === "Mine" && l.saved.length === 3);
+    say("a layout saved is in use, after the two built in", l.active === "Mine" && l.saved.join() === "<DEFAULT>,<FULLSCREEN>,Mine", { active: l.active, saved: l.saved });
+    await run("setActivePanelLayoutName('<FULLSCREEN>')");
+    l = await until((l) => l.active === "<FULLSCREEN>");
+    say("the full screen layout: what it does not have is not shown", same(sides(l), { TOOLBAR: "top", TOOLBOX: "left", EDITOR: null, PROPERTIES: "right" }) && !of(l, "PROJECT EXPLORER").shown, sides(l));
+    await run("setActivePanelLayoutName('Mine')");
+    l = await until((l) => l.active === "Mine");
+    say("the saved one again, its floating panel where it was", of(l, "WATCHES").bounds.x === 250 && of(l, "WATCHES").bounds.y === 300, of(l, "WATCHES"));
+    await run("closePanelBySectionHeader(codeEditorDockablePanel._this.sectionHeader)");
+    l = await until((l) => !of(l, "EDITOR").shown);
+    say("with the editor closed no panel has a side", !of(l, "EDITOR").shown && Object.values(sides(l)).every((s) => s === null) && of(l, "TOOLBOX").docked, sides(l));
+    await run("setActivePanelLayoutName('<DEFAULT>')");
+    l = await until((l, w) => l.active === "<DEFAULT>" && w.length === 1);
+    say("the default again", same(sides(l), DEFAULT), sides(l));
+
+    await until((_, w) => w.length === 1 && !w[0].visible);
+    await sleep(500);
+    await run("document.getElementById('addinButton-GlobalSearchAddInButton').onclick()");
+    l = await until((_, w) => w[0]?.visible);
+    w = (await windows())[0];
+    const p = of(l, "ADDIN_GlobalSearchAddInData");
+    say("the tool window shown by its add-in, where its panel is", w.visible && !w.docked && p.shown && JSON.stringify(p.bounds) === JSON.stringify(w.bounds) && p.bounds.w > 200, { w, p });
+    // the IDE's own fault, kept (plan/PLAN-layout.md, decision 4)
+    await run("setActivePanelLayoutName('<DEFAULT>')");
+    await until((l, w) => l.active === "<DEFAULT>" && w[0] && !w[0].visible);
+    await sleep(500);
+    const lost = (await windows())[0];
+    const tree = (await c.request("element.tree", {}, 30000)).result.nodes;
+    say("a layout used while it floats: the IDE loses it; listed still, with its root, which is no element any more", lost?.root === w.root && lost.title === "GLOBAL SEARCH" && !lost.visible && lost.bounds === null && !tree.some((n) => n.handle === w.root), lost);
+  }, { args: ["--addins", A] });
+}
+
 // Contract 80: the form designer open. Its controls are the designer domain's, not served: this says what a reading gives of it.
 async function elementForm() {
   const pack = (dir) => {
@@ -4470,7 +4573,7 @@ async function editorLens() {
   }, packLens);
 }
 
-const CASES = { editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, layout: layoutCase, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

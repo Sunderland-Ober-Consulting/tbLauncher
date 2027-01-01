@@ -1,7 +1,7 @@
 # The layout over the automation channel (contract 86)
 
 Written 2027-01-01 after 85.0. The owner picked the piece. Written against tbIDEAutomation 0.56.0 (SPEC.md 5.6, `IaLayout.twin`) and the page of BETAs 1064 and 1067, whose sixteen layout functions compared are the same.
-**The facts are measured; the five decisions wait for the owner, and nothing is built.**
+**The owner took the five decisions as recommended (2027-01-01).**
 
 ## What a client gets
 
@@ -64,6 +64,8 @@ Not measured: the box that asks for a layout's name; several tool windows at onc
 
 ## Decisions
 
+All five taken by the owner as recommended (2027-01-01).
+
 1. **How a request that cannot be done is answered**: `dock` with the side `tab` (fact 9), beside a floating or a closed panel (fact 10), and a layout that throws (fact 19). The library's model has no way to refuse: the client would wait for the `timeout`.
    (a) Recommended: **ask the library's session for layout actions that can be refused**, as `SetBreakpoint` was given for contract 79, and move the pin to the version that has it. The answer is then `refused`, at once, with the reason.
    (b) No change to the library: each is a `timeout`, and the reason is in CONTRACT.md alone.
@@ -92,3 +94,20 @@ Not measured: the box that asks for a layout's name; several tool windows at onc
 ## To tell the library's session
 
 With decision 1: that a docked tool window is no longer lost (fact 19), which its test may still assert; and that a panel's title can differ from its id, `DIAGNOSTICS` for `PROBLEMS`.
+
+## Built so far (2027-01-01)
+
+Steps 1, 2 and 4; step 3 waits for the library. The sources are still versioned 85.0 and are **not to be installed** before contract 86's texts are in.
+
+- **The library's session was asked** for actions that a backend can refuse (decision 1), with what "To tell the library's session" says. Until it has answered, `hello` lists none of the eight actions: they are withheld.
+- **`LayoutHook.twin` and `PageLayout.twin`**: `layout.get`, `toolWindow.list` and `layout.changed`. What makes a line is the page's functions that change the panels, a press or the focus (a floating panel comes to the front), a change of a panel's size, and a
+  change of a title. `experiments/automation/layout-hook.test.mjs` runs the hook without an IDE.
+- **The title of a tool window comes from the page's own title element**: in a window the IDE has lost, the header no longer holds it.
+- **The name box** (decision 5): a box with one text to fill and no other input has it as the field `text` (`BoxHook`, `PageBoxes`). Its code was read, and the unit measures it, so `layout-facts` has no case for it.
+- **An Enter sent straight after `dialog.setField` overtook the text**, each of the first three times tried: the library answers as soon as it has given the value, and the browser does not keep a script and an input event in order, as `console.execute` met in 71.0.
+  So the input that follows waits until the page has answered (`PageInput`'s `Hold` and `Release`). The unit saves 21 layouts so with the page kept busy, and each has its own name.
+
+**The checks:** the units `layout`, `layout-64` and `layouthook` of `jobs/automation.job.json`, with Global Search as the one add-in. On these sources: with `console*` and the library's suite on BETA 1067 (`20270101-150925-39812-a996`; 162 tests, 106 passed, 56 skipped, none failed, as on 85.0), and the layout's on 1064 (`20270101-151054-33624-3b70`). One change
+earlier, before the title's: `boxes*` and `input*` on both (`20270101-150729-25436-f27f`, `20270101-150816-46988-743f`), `elementaddins` on 1064. The rest of the jobs have not run on them.
+
+**Left:** the actions (step 3), then steps 5 and 6. Not checked: several tool windows at once; a panel moved by the mouse; the other boxes with one text, if there are any.

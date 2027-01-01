@@ -338,7 +338,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 85.0).** In this order:
-1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). **The layout is next** (the owner, 2027-01-01): measured and planned as contract 86, its five decisions waiting for the owner, nothing built ([plan/PLAN-layout.md](plan/PLAN-layout.md)). `git status -sb` says whether `main` is ahead.
+1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). **The layout is next** (the owner, 2027-01-01): contract 86, its five decisions taken ([plan/PLAN-layout.md](plan/PLAN-layout.md), "Built so far" and "Left"). The actions wait for the library: its session was asked on 2027-01-01 for layout actions that a backend can refuse. `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
