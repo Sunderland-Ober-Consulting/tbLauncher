@@ -101,7 +101,7 @@ Every step, as contract 86. **Installed as 86.0** from `11ead5b` (`20270101-1625
 
 - **The library's session was asked** for actions that a backend can refuse (decision 1), and gave them in tbIDEAutomation 0.58.0 (`9c05ed0`, protocol 1.15), the pin from here on. It found no misfit in how the answers are given. The point left open with it, a docked
   tool window that its `addin:toolwindow-layouts` has lost too where fact 18 saw it made again, **is settled by its runs** (its word of 2027-01-01, BETA 1067, win32): a layout loses a docked one only when it is docked at the outermost level, beside the whole default layout.
-  Docked deeper, beside DEBUG CONSOLE or below TOOLBAR, it is closed and made again, over CDP and on 86.0 alike. In those two places `layout.dock` does not put it at the outermost level, so that test's two docked cases cannot be made over the protocol; no other target was tried. Nothing changes here.
+  Docked deeper, beside DEBUG CONSOLE or below TOOLBAR, it is closed and made again, over CDP and on 87.0 alike. In those two places `layout.dock` does not put it at the outermost level, so that test's two docked cases cannot be made over the protocol; no other target was tried. Nothing changes here.
 - **`LayoutHook.twin` and `PageLayout.twin`**: `layout.get`, `toolWindow.list` and `layout.changed`. What makes a line is the page's functions that change the panels, a press or the focus (a floating panel comes to the front), a change of a panel's size, and a
   change of a title. `experiments/automation/layout-hook.test.mjs` runs the hook without an IDE.
 - **The title of a tool window comes from the page's own title element**: in a window the IDE has lost, the header no longer holds it.

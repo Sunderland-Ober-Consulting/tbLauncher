@@ -77,7 +77,7 @@ Not measured: a dialog that a real add-in has changed (the help add-in's editors
 ## Steps
 
 1. The decisions.
-2. The pin, with `lifecycle`'s check of `hello` and CONTRACT.md's line on `test.holdResponse`; a check that it holds on `language`, and one of a click on a button half below a tool window's edge (seen by the library's session on 86.0: the edge that resizes the window lies over its centre).
+2. The pin, with `lifecycle`'s check of `hello` and CONTRACT.md's line on `test.holdResponse`; a check that it holds on `language`, and one of a click on a button half below a tool window's edge (seen by the library's session on 87.0: the edge that resizes the window lies over its centre).
 3. The greyed buttons and the add-in's ticks.
 4. The references' ticks, the rule and the tooltips.
 5. Units in `jobs/automation.job.json` on both arches and on BETA 1064: each greyed button before and after a change, and `disabled` from `dialog.answer`; the facts add-in's menus and controls; Enabled Libraries' ticks; the Object Browser's lists, a row chosen, Browse and Results pressed. More tests in
