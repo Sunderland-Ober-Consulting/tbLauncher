@@ -59,12 +59,12 @@ const PANEL = 'ADDIN_' + GS;
 
 const cases = {
   async panels() {
-    await fact('at the start', async () => ({ names: await names(), shape: await shape(), all: await ev('window.__lay()'), titles: await ev(`window.__headers().map((h) => [h.panelId, h._this && h._this.friendlyName, (h.innerText || '').trim().slice(0, 40)])`), captions: await ev(`Object.values(builtInPanelLayouts).map((l) => l.caption)`), window: await ev('[innerWidth, innerHeight]') }));
+    await fact('at the start', async () => ({ names: await names(), shape: await shape(), all: await ev('window.__lay()'), titles: await ev(`window.__headers().map((h) => [h.panelId, h._this && h._this.friendlyName, (h.innerText || '').trim().slice(0, 40), ((h.querySelector('.sectionHeaderInner') || {}).innerText || '').trim().slice(0, 40)])`), captions: await ev(`Object.values(builtInPanelLayouts).map((l) => l.caption)`), window: await ev('[innerWidth, innerHeight]') }));
     await fact('DEBUG CONSOLE closed by its command', async () => { const r = await still(`executeIdeCommand('tbDebugConsole_HidePanel')`, 'DEBUG CONSOLE'); return { r, names: await names(), shape: await shape(), who: await who() }; });
     await fact('closed once more', async () => { const r = await ev(`(() => { try { executeIdeCommand('tbDebugConsole_HidePanel'); return 'no error'; } catch (e) { return String(e); } })()`); await tb.sleep(300); return { r, now: await one('DEBUG CONSOLE'), shape: await shape() }; });
     await fact('shown by its command', async () => { const r = await still(`executeIdeCommand('tbDebugConsole_ShowPanel')`, 'DEBUG CONSOLE'); return { r, names: await names(), who: await who() }; });
     await fact('shown while it is shown', async () => { await ev('editor.focus(); 0'); const before = await who(); await command('tbDebugConsole_ShowPanel'); return { before, after: await who(), now: await one('DEBUG CONSOLE') }; });
-    await fact('another shown over it, and the first given the focus', async () => { await command('tbWatches_ShowPanel'); const both = [await one('DEBUG CONSOLE'), await one('WATCHES')]; await ev(`window.__head('DEBUG CONSOLE').focus(); 0`); return { both, then: [await one('DEBUG CONSOLE'), await one('WATCHES')] }; });
+    await fact('another shown over it, and the first pressed on its edge', async () => { await command('tbWatches_ShowPanel'); const both = [await one('DEBUG CONSOLE'), await one('WATCHES')]; await float('WATCHES', 250, 300, 300, 400); for (const type of ['mousePressed', 'mouseReleased']) await tb.cdp('Input.dispatchMouseEvent', { type, x: 150, y: 590, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }); await tb.sleep(100); return { both, then: [await one('DEBUG CONSOLE'), await one('WATCHES')] }; });
     await fact('a floating one moved and resized', () => float('DEBUG CONSOLE', 300, 200, 400, 250));
     await fact('a docked one floated', async () => ({ r: await still(`window.__float('PROBLEMS', 200, 150, 500, 300)`, 'PROBLEMS'), shape: await shape() }));
     await fact('floated far too small, and out of the window', async () => ({ small: await float('PROBLEMS', 50, 50, 5, 5), out: await float('PROBLEMS', -900, 5000, 300, 200), part: await float('PROBLEMS', 20.5, 30.25, 300.5, 200.5) }));
@@ -72,8 +72,7 @@ const cases = {
     await fact('a docked one docked elsewhere', async () => { await dock('PROBLEMS', 'PROJECT EXPLORER', 'bottom'); await tb.sleep(150); return { now: await one('PROBLEMS'), shape: await shape() }; });
     await fact('where it is already', async () => { await dock('PROBLEMS', 'PROJECT EXPLORER', 'bottom'); await tb.sleep(150); return { now: await one('PROBLEMS'), shape: await shape() }; });
     await fact('a closed one docked', async () => { await command('tbWatches_HidePanel'); await dock('WATCHES', 'EDITOR', 'bottom'); await tb.sleep(150); return { now: await one('WATCHES'), shape: await shape(), drawn: await ev(`window.__head('WATCHES').sectionRoot.getBoundingClientRect().height`) }; });
-    await fact('beside one that floats', async () => { await float('DEBUG CONSOLE', 300, 200, 400, 250); let r; try { r = await dock('OUTLINE', 'DEBUG CONSOLE', 'left'); } catch (e) { r = String(e.message || e); } await tb.sleep(150); return { r, now: await ev('window.__open()'), shape: await shape() }; });
-    await fact('the default layout put back after that', async () => { await use('<DEFAULT>'); await tb.sleep(150); return { names: await names(), all: await lay(), shape: await shape() }; });
+    await fact('the default layout put back', async () => { await use('<DEFAULT>'); await tb.sleep(150); return { names: await names(), all: await lay(), shape: await shape() }; });
     await fact('a layout saved with one floating, another used, and it again', async () => { await float('WATCHES', 250, 180, 320, 260); await ev(`saveCurrentPanelLayoutAs('One'); 0`); const saved = { names: await names(), watches: await one('WATCHES') }; await use('<FULLSCREEN>'); await tb.sleep(150); const full = { names: await names(), all: await lay() }; await use('One'); await tb.sleep(150); return { saved, full, again: { names: await names(), watches: await one('WATCHES'), shape: await shape() } }; });
     await fact('the one in use changed by a splitter\'s save, and used again', async () => { await ev('savePanelsConfiguration(); 0'); const changed = await names(); await use('One'); return { changed, after: await names() }; });
     await fact('a layout that is not there', async () => { await use('Nope'); await tb.sleep(150); return { names: await names(), shape: await shape() }; });
@@ -81,6 +80,8 @@ const cases = {
     await fact('the toolbar and the editor floated, closed and shown', async () => { const out = {}; for (const [id, name] of [['TOOLBAR', 'tbToolbar'], ['EDITOR', 'tbEditor']]) { const a = await float(id, 120, 90, 600, 300); await command(name + '_HidePanel'); const b = await one(id); await command(name + '_ShowPanel'); out[id] = { a, b, c: await one(id) }; } return { ...out, shape: await shape() }; });
     await use('<DEFAULT>');
     await fact('every docked one closed, one shown, one docked, and the default', async () => { const order = await ev(`window.__open().filter((x) => x[1] === 'docked').map((x) => x[0])`); const errors = []; for (const id of order) { const e = await ev(`(() => { try { closePanelBySectionHeader(window.__head(${J(id)})); return null; } catch (x) { return String(x); } })()`); if (e) errors.push([id, e]); } const none = { shape: await shape(), open: await lay() }; await command('tbProblems_ShowPanel'); const shown = await one('PROBLEMS'); await use('<DEFAULT>'); await tb.sleep(150); return { order, errors, none, shown, after: await shape() }; });
+    // the last: it takes the page apart
+    await fact('beside one that floats', async () => { await float('DEBUG CONSOLE', 300, 200, 400, 250); let r; try { r = await dock('OUTLINE', 'DEBUG CONSOLE', 'left'); } catch (e) { r = String(e.message || e); } await tb.sleep(150); return { r, now: await ev('window.__open()'), shape: await shape() }; });
   },
 
   async tools() {
@@ -100,9 +101,16 @@ const cases = {
     await fact('floated again', async () => ({ r: await float(PANEL, 220, 160, 420, 300), win: await win() }));
     await fact('a layout saved with it, and the default used', async () => { await dock(PANEL, 'EDITOR', 'right'); await ev(`saveCurrentPanelLayoutAs('WithTool'); 0`); await use('<DEFAULT>'); await tb.sleep(500); return { win: await win(), names: await names() }; });
     await fact('the button pressed after that', async () => { await press(); return win(); });
-    await fact('the saved one used while it is open', async () => { await use('WithTool'); await tb.sleep(500); const at = await win(); await press(); return { at, pressed: await win(), shape: await shape() }; });
     await fact('closed by its own button', async () => { await ev(`window.__head(${J(PANEL)}).querySelector('.codicon-close').onclick(); 0`); await tb.sleep(300); const closed = await win(); await press(); return { closed, pressed: await win() }; });
     await fact('the compiler restarted with it open', async () => { const before = await win(); const key = await ev('compilerPassKey'); await command('tbCompiler_Restart'); await tb.sleep(300); const during = await win(); await until('new compiler', `compilerPassKey !== ${J(key)} && !!context.projectLoaded.value && !lockUICount`); await tb.sleep(1500); return { before, during, after: await win() }; });
+    const after = async () => { await tb.sleep(600); const at = await win(); await press(); return { at, pressed: await win(), names: await names(), shape: await shape() }; };
+    await fact('floating and hidden first, then the saved layout that has it', async () => { await visible(false); await use('WithTool'); return after(); });
+    await fact('the default used with it docked and shown', async () => { await use('<DEFAULT>'); return after(); });
+    await fact('floating and closed first, then the default', async () => { await ev(`addInEvents.toolWindowClose({ id: toolWindowsById[${J(GS)}].toolWindowId }); 0`); await use('<DEFAULT>'); return after(); });
+    await fact('a layout saved with it floating, and used with it hidden first', async () => { await float(PANEL, 220, 160, 420, 300); await ev(`saveCurrentPanelLayoutAs('Floats'); 0`); await visible(false); await use('Floats'); return after(); });
+    // the last: the page is left with a tool window it has closed and still lists
+    await fact('the default used while it floats and is shown', async () => { const before = await win(); await use('<DEFAULT>'); return { before, ...(await after()) }; });
+    await fact('and the saved one that has it', async () => { await use('WithTool'); return after(); });
   },
 };
 
