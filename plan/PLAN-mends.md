@@ -1,6 +1,6 @@
 # The small mends, with protocol 1.16 (contract 88)
 
-Written 2027-01-01 after 87.0. The owner set the piece (PLAN-language.md, decision 4). Written against tbIDEAutomation 0.59.1 (SPEC.md 4, "What has an element", and 5.5) and the page of BETAs 1064 and 1067.
+Written 2027-01-01 after 87.0. The owner set the piece (PLAN-language.md, decision 4). Written against tbIDEAutomation 0.59.1, and 0.59.2 read since (SPEC.md 4, "What has an element", and 5.5) and the page of BETAs 1064 and 1067.
 **Nothing is built: the five decisions below are the owner's first.**
 
 ## What a client gets
@@ -59,7 +59,7 @@ Not measured: a dialog that a real add-in has changed (the help add-in's editors
 
 ## Decisions
 
-1. **The pin.** (a) Recommended: **0.59.1** (`1454755`, protocol 1.16; its tag is on GitHub). No backend interface changes. Its two new cases, and "signature help says whether it is expanded", which skipped with 0.58.0, have run on no real IDE: where one fails, its session is told what it says before anything is called ours.
+1. **The pin.** (a) Recommended: **0.59.2** (`7385d62`, protocol 1.16; its tag is on GitHub). No backend interface changes. Over 0.59.1 it scrolls once to a target of `element.click` or `element.hover` that is partly hidden, whatever covers its centre, where it was `covered` at once. Its two new cases, and "signature help says whether it is expanded", which skipped with 0.58.0, have run on no real IDE: where one fails, its session is told what it says before anything is called ours.
    (b) Left at 0.58.0, with the mends alone: then `hello` stays at 1.15, and a client cannot know that the rule holds.
 2. **Where the rule holds.** SPEC.md asks it of dialogs and tool windows.
    (a) Recommended: **in the whole window but the code editor**. Outside them it adds 8 elements, one drawn, and there is one rule to know. Made ids change in Project Settings and the Object Browser (fact 10), which CONTRACT.md is to say.
@@ -77,7 +77,7 @@ Not measured: a dialog that a real add-in has changed (the help add-in's editors
 ## Steps
 
 1. The decisions.
-2. The pin, with `lifecycle`'s check of `hello` and CONTRACT.md's line on `test.holdResponse`; a check that it holds on `language`.
+2. The pin, with `lifecycle`'s check of `hello` and CONTRACT.md's line on `test.holdResponse`; a check that it holds on `language`, and one of a click on a button half below a tool window's edge (seen by the library's session on 86.0: the edge that resizes the window lies over its centre).
 3. The greyed buttons and the add-in's ticks.
 4. The references' ticks, the rule and the tooltips.
 5. Units in `jobs/automation.job.json` on both arches and on BETA 1064: each greyed button before and after a change, and `disabled` from `dialog.answer`; the facts add-in's menus and controls; Enabled Libraries' ticks; the Object Browser's lists, a row chosen, Browse and Results pressed. More tests in
