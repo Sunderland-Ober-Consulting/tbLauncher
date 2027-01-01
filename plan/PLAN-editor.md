@@ -102,22 +102,20 @@ All seven taken by the owner as recommended (2027-01-01).
 
 ### Built so far, contract 84 (2027-01-01)
 
-Steps 2 to 5 but the install: the sources are 84.0, not committed and not installed. On BETA 1067:
-- `automation` 101 of 104 (`20270101-013710-35804-2cd0`), its load units (`20270101-021905-36880-f815`). Of the three that failed, one was a fault here: `editor.open` sent as `project.opened` comes found no file. It was mended, and the editor's units and the suite were run
-  again (`20270101-020602-27412-2d19`): only `conformance-5` and `conformance-7` failed, for three places of 0.54.0's suite (NOTES.md, "Contract 84"). **The suite of 0.55.0 passes whole on these sources** (`jobs/suite-next.job.json`, `20270101-020508-36220-1b5b`:
-  160 tests, 102 passed, 58 skipped, none failed).
-- `ide-tree` 26 of 26 (`20270101-012711-34392-c1ba`, `20270101-021925-48756-0960`), `relay-hold` (`20270101-012749-27576-290b`) and `ide-handle` (`20270101-012756-16068-d1ab`) 3 of 3, `landing` 30 of 31 (`20270101-020803-38840-3662`; `3-run`, 1067's own error,
-  the samples 83.0's). `ide-tree`, `relay-hold` and `ide-handle` ran before that mend, which is in `EditorHook` alone.
-- On BETA 1064, before that mend, the units `editor*`, `rowbox`, `debugger*`, `breakpoints` and `elements` (`20270101-012822-39644-7696`).
+Steps 2 to 5 but the install. Every job on the sources with the pin at 0.55.0 (the owner, 2027-01-01, after decision 5's 0.54.0), on BETA 1067:
+- `automation` 107 of 107 (`20270101-105502-21420-c7bd`, its load units `20270101-110035-52280-7f4c`), conformance 160 tests, 102 passed, 58 skipped, none failed.
+- `ide-tree` 26 of 26 (`20270101-105504-49748-117e`, `20270101-110035-30764-c8a0`), `relay-hold` (`20270101-105504-30272-4622`) and `ide-handle` (`20270101-105504-51804-b151`) 3 of 3, `landing` 30 of 31 (`20270101-110035-38848-6a79`; `3-run`,
+  1067's own error, the samples 83.0's).
+- On BETA 1064 the units `editor*`, `rowbox`, `debugger*`, `breakpoints` and `elements` (`20270101-110035-31876-7c7e`).
 
-`release-check` needs a commit, and has not run. Found on the way: `wait.idle`'s `editor` could hang from 79.0 on, mended.
+`release-check` passed 4 of 4 on `74978ee`, with 0.54.0 (`20270101-105235-18424-9e6a`), and is to run again on the commit that moves the pin. Mended on the way (NOTES.md, "Contract 84"): `wait.idle`'s `editor` could hang, from 79.0 on.
 
 **Not checked:** an add-in's widget in the editor, a designer that an add-in brings, two files edited by one undo step, and a file's rename in the Project Explorer (its box is the same one as a watch's and a variable's, which are checked).
 
 ## Steps
 
 1. The facts: done.
-2. The pin, by decision 5.
+2. The pin, by decision 5; then at 0.55.0.
 3. `EditorHook.twin` and `PageEditor.twin`, tested against a stand-in page first: the state, the tabs, the versions, the acknowledgements.
 4. Contract 84: `editor.open` to the edits, with units on both arches: an open and a cursor at once, an edit soon after an open, an edit as the compiler restarts, a version not reached, a read-only file, a form, a text file, an edited tab closed each way, and a
    file of thousands of lines typed into. Decision 7's box beside them.

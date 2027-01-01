@@ -3589,7 +3589,7 @@ plan/PLAN-menus.md, its "Measured" and decisions. `MenuHook` is the page's half,
 
 ## Contract 84: the editor (2027-01-01, after tblaunch 83.0, BETA 1067)
 
-plan/PLAN-editor.md, its "Measured" and decisions. `EditorHook` is the page's half, `PageEditor` the host's copy of what `IaEditorModel` has to answer within the call; tbIDEAutomation 0.54.0 (`a57855b`).
+plan/PLAN-editor.md, its "Measured" and decisions. `EditorHook` is the page's half, `PageEditor` the host's copy of what `IaEditorModel` has to answer within the call; tbIDEAutomation 0.55.0 (`235d761`), built and first checked on 0.54.0.
 
 - **The page's reveal is ended by its own means**: `revealedLineTime = undefined`, which the page does before it inserts code. A cursor set in the open's callback is put back without it and stays with it
   (`20270101-003415-5996-429f`, the case `open`).
@@ -3600,7 +3600,7 @@ plan/PLAN-editor.md, its "Measured" and decisions. `EditorHook` is the page's ha
 - **Typing into that file costs the IDE 0.33 s a letter**, 9.0 s for 27 letters on 83.0 and 9.7 s with this hook beside it: the page sends the whole text and draws the answer's decorations for each.
 - **The compiler's formatting of a line is put in the undo group of the edit before it** (`request_custom_applyEdit`, `globalUndoStackGroupId`), and Monaco undoes a group as one, past the version between the two. `editor.undoTo` takes the file's steps out of
   their groups first. The compiler then formats the line again (versions 3, then 5).
-- **Three places of the suite's fail on an IDE that serves the editor, none for a fault here** (0.54.0; with them mended in a copy both files pass, `jobs/suite-next.job.json`): `modal.test.mjs` takes the first `dialog.closed`, which is the loading box's, still up at
+- **Three places of 0.54.0's suite failed on an IDE that serves the editor, none for a fault here**, and 0.55.0 has them mended: `modal.test.mjs` takes the first `dialog.closed`, which is the loading box's, still up at
   `ready`, and after `reopen` opens File under that box without `unlocked`; `debugger.test.mjs`'s `startAt` starts a Sub with F5 (`tbDebug_StartOrContinue`), which runs the start-up object, where F6 (`tbDebug_RunOrPreview`) runs the Sub with the cursor.
 - **The client knows the project's files before the page does**: `project.opened` comes from the relay's reading of the tree, and an `editor.open` sent at once found no file, once in two runs of the suite (`20270101-013710-35804-2cd0`). `editor.open` and
   `editor.text` wait in the page for its own tree, as `project.readFile` did already; the unit `editorearly` asks in that moment on purpose.

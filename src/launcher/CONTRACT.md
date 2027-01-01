@@ -906,7 +906,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 12}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 13}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -1938,14 +1938,14 @@ A build that reports none is version 1. The newest is 84.
 
 ### Version 84 (2027-01-01)
 
-A client opens, reads and edits the project's files in the IDE's editor (plan/PLAN-editor.md), on tbIDEAutomation 0.54.0, where version 83 had 0.53.0. Asked for by the owner on 2027-01-01, who took the plan's seven decisions as
+A client opens, reads and edits the project's files in the IDE's editor (plan/PLAN-editor.md), on tbIDEAutomation 0.55.0, where version 83 had 0.53.0. Asked for by the owner on 2027-01-01, who took the plan's seven decisions as
 recommended. Changes from version 83:
 
 - **Added** (section 2.8, the automation channel, "The editor"): `editor.get`, `editor.text`, `editor.tabs`, `editor.open`, `editor.setCursor`, `editor.setSelection`, `editor.replace`, `editor.setText`, `editor.undoTo`, `editor.closeTab`,
   `editor.selectTab`, `editor.revealLine`, `editor.positionRect`, `editor.find`, and the events `editor.changed`, `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`.
 - **Added** (section 2.8, "The elements"): the box that a row of a tree is edited in, and the state `readOnly` of the code editor.
 - **Changed** (section 2.8, "The debugger"): `wait.idle`'s `editor` holds again after fast typing in a long file, where versions 79 to 83 could wait for ever.
-- `hello` gives protocol 1.12, whose addition is for a request that tblaunch does not serve yet.
+- `hello` gives protocol 1.13, whose additions from 1.12 on are for requests that tblaunch does not serve yet.
 - Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 84.0**, and
   `contractVersion` is 84.
 

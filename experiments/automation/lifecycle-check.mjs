@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.12 from tbIDEAutomation 0.54.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.13 from tbIDEAutomation 0.55.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -229,8 +229,8 @@ async function lifecycle() {
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
     // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
-    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0 (contract 84)
-    check("hello: protocol 1.12", p.protocol?.major === 1 && p.protocol?.minor === 12, p.protocol);
+    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0, 1.13 from 0.55.0 (contract 84)
+    check("hello: protocol 1.13", p.protocol?.major === 1 && p.protocol?.minor === 13, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);

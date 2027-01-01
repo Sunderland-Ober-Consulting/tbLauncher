@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.54.0 in the sources since).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in the sources since).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -334,7 +334,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **Next: the editor** (SPEC.md 5.8; the owner's choice of 2026-12-31, by the library's session). **Contract 84, its first part, is built in the sources and not installed** ([plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far"; the owner took its seven decisions on 2027-01-01): `editor.*` but what is drawn and the editor's commands,
-   which are contract 85, next. To do for 84: `release-check` on its commit, then the install, the tag and the release, each at the owner's word. The facts are `jobs/editor-facts.job.json`'s, on BETAs 1064 and 1067; where the plan and [plan/BRIEF-editor.md](plan/BRIEF-editor.md) differ, the plan is right.
+   which are contract 85, next. Every job has passed on it but for 1067's own error in `landing`. To do for 84: `release-check` on the commit with the pin at 0.55.0, then the install, the tag and the release, each at the owner's word. The facts are `jobs/editor-facts.job.json`'s, on BETAs 1064 and 1067; where the plan and [plan/BRIEF-editor.md](plan/BRIEF-editor.md) differ, the plan is right.
 4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan").
@@ -346,8 +346,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4 and 5.8 and
 DESIGN.md 35 to 52 (47 on from 0.51.0, 52 from 0.52.0) have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - `editor.open`, `editor.setCursor` and `editor.setSelection` answer once that editor has the keyboard focus;
-- **Our pin is 0.54.0 in the sources** (`a57855b`, protocol 1.12; the owner, 2027-01-01), not installed. For contract 85 it asks `IaEditorWidgets.SignatureExpanded`. **0.55.0 is out and not taken** (`235d761`, protocol 1.13, its tag on origin): its suite has
-  the mends that 84 needs to pass whole, and passes on 84's sources (`20270101-020508-36220-1b5b`); what else is new is for the designer;
+- **Our pin is 0.55.0 in the sources**, the newest (`235d761`, protocol 1.13; the owner, 2027-01-01), not installed: conformance passes whole on it (160 tests, 102 passed, 58 skipped). For contract 85 it asks `IaEditorWidgets.SignatureExpanded`;
+  for the designer, once served, `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
 - 0.53.1, the pin before (`50e4223`, protocol 1.11): 83.0 has 0.53.0, whose code differs in the version alone. On BETA 1067 95 units of `automation` passed on it
   (`20261231-224755-187664-6924`), all but the two load units; conformance 157 tests, 84 passed, 73 skipped, none failed, the native picker case that failed on 0.53.0 among the passes. Once `editor.get` is served, `IaEditorState.OtherSelections` has
   the ranges of the cursors after the main one, Nothing with one cursor;

@@ -19,7 +19,7 @@ the record of each install.
 
 ### Changed
 
-- `ide --automation` is built with tbIDEAutomation 0.54.0.
+- `ide --automation` is built with tbIDEAutomation 0.55.0.
 
 ### Fixed
 
