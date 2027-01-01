@@ -338,14 +338,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 85.0).** In this order:
-1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
+1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). **The layout is next** (the owner, 2027-01-01): measured and planned as contract 86, its five decisions waiting for the owner, nothing built ([plan/PLAN-layout.md](plan/PLAN-layout.md)). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
-4. **Next, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
+4. **After the layout, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the language service, `language.*`, the rest of `IaEditorModel` ([plan/BRIEF-editor.md](plan/BRIEF-editor.md)); `EditorHook` wraps the page's own requests to it already, for whose the completion list is;
-   - the layout, `layout.*` and `toolWindow.list`;
    - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The network begins with the pin at 0.57.0 or later, for `networkAllow` (below);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
    - the Object Browser's lists in `element.*`, which the library's session asked for on 2027-01-01 (BRIEF-ui.md, "The Object Browser").
