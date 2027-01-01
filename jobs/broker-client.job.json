@@ -1,0 +1,19 @@
+{
+  "project": "tbLauncher",
+  "job": "broker-client",
+  "version": "0.11",
+  "params": { "beta": "1067", "tblaunch": "out/launcher" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/broker-client",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "/",
+      "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "client-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "run": ["node", "experiments/broker-client/check.mjs", "--exe", "{tblaunch}/tblaunch.exe", "--arch", "win32"] },
+    { "name": "client-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "run": ["node", "experiments/broker-client/check.mjs", "--exe", "{tblaunch}/tblaunch64.exe", "--arch", "win64"] }
+  ]
+}
