@@ -150,10 +150,22 @@ Module WebPanel
         HostForm.Panel.AreHostObjectsAllowed = False
         HostForm.Panel.IsWebMessageEnabled = False
         HostForm.Panel.AreBrowserAcceleratorKeysEnabled = False
+        ' under --automation a site can neither copy nor paste while the clipboard is private (contract 89)
+        If IdeAutomation.AutActive() Then
+            HostForm.Panel.AddScriptToExecuteOnDocumentCreated OutsideHook.OutsideHookSource(True)
+            HostForm.Panel.AddScriptToExecuteOnDocumentCreated OutsideHook.OutsideModeSource(IdeAutomation.AutClipboardMode())
+        End If
         SetAgent
         If wantZoom > 0 Then HostForm.Panel.ZoomFactor = wantZoom
         If Len(wantUrl) > 0 Then HostForm.Panel.Navigate wantUrl
         Place
+    End Sub
+
+    ' ide.setClipboard (contract 89), for the site shown and those to come.
+    Public Sub ClipboardMode(ByVal Mode As String)
+        If state <> PanelState.Live Then Exit Sub
+        HostForm.Panel.AddScriptToExecuteOnDocumentCreated OutsideHook.OutsideModeSource(Mode)
+        HostForm.Panel.ExecuteScript OutsideHook.OutsideModeSource(Mode)
     End Sub
 
     Public Sub OnError(ByVal Text As String)

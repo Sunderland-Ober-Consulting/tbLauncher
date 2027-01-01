@@ -241,6 +241,43 @@ Module IdeAutomation
         Return IIf(backend.TakeHeld(), "hold", "")
     End Function
 
+    ' ---- what leaves the IDE (contract 89; OutsideHook) ----
+
+    ' The page asks for a link to be opened (HostApp.Shell, or a window that is refused): True when it was opened, or the client told.
+    Public Function AutLinkAsked(ByVal Url As String) As Boolean
+        If backend Is Nothing Or server Is Nothing Or ending Then Return True
+        Return backend.OpenLink(Url)
+    End Function
+
+    ' The page asks for another command, which is not run.
+    Public Sub AutCommandAsked(ByVal Command As String)
+        If backend Is Nothing Or server Is Nothing Or ending Then Exit Sub
+        backend.ShellAsked "command", Command
+    End Sub
+
+    ' "private" or "system".
+    Public Function AutClipboardMode() As String
+        If server Is Nothing Then Return "private"
+        Return server.Config.Text("clipboard")
+    End Function
+
+    ' What a copy or a paste in the page asks first (HostApp.AutomationClipboard).
+    Public Function AutClipboardNow() As String
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "p", IaJson.NewBool(AutClipboardMode() = "private")
+        r.SetMember "t", IaJson.NewNull()
+        If Not server Is Nothing Then
+            If server.Clipboard.HasText Then r.SetMember "t", IaJson.NewString(server.Clipboard.Text)
+        End If
+        Return IaJson.Serialize(r)
+    End Function
+
+    ' The page copied a text, or what has none.
+    Public Sub AutCopied(ByVal HasText As Boolean, ByVal Text As String)
+        If server Is Nothing Then Exit Sub
+        If HasText Then server.Clipboard.SetText Text Else server.Clipboard.Clear
+    End Sub
+
     ' A native call of the IDE's, answered by the client (contract 78, IdePickers); Nothing when the run is ending.
     Public Function AutNative(ByVal Nc As IaNativeCall) As IaValue
         If server Is Nothing Or ending Then Return Nothing
@@ -737,9 +774,10 @@ Class IdeWebViewBackend
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
         ' the compiler's lifecycle (contract 63), from HostState, with or without the link; element.destroyed (contract 80) and
-        ' menu.changed (contract 83)
+        ' menu.changed (contract 83); the clipboard and the links (contract 89), for whose token the server serves clipboard.get and .set
         Dim life As Variant
-        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler", "element.destroyed", "menu.changed")
+        For Each life In Array("compiler.crashed", "compiler.restarted", "compiler.safeMode", "test.killCompiler", "element.destroyed", "menu.changed", _
+                "clipboard.private", "ide.setClipboard", "shell.intercept", "shell.requested", "ide.setShell", "test.openLink")
             a.AddItem IaJson.NewString(CStr(life))
         Next
         Return a
@@ -3059,10 +3097,52 @@ Class IdeWebViewBackend
         c.Fail IaWire.ErrCompilerDown, why, d
     End Sub
 
+    ' ---- what leaves the IDE (contract 89; plan/PLAN-outside.md) ------------------------------------
+
+    ' shell.requested {url} or {command}, under shell "intercept".
+    Friend Sub ShellAsked(ByVal kind As String, ByVal text As String)
+        If Server.Ended Or Server.Config.Text("shell") <> "intercept" Then Exit Sub
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember kind, IaJson.NewString(text)
+        Server.Emit "shell.requested", p
+    End Sub
+
+    ' A link, one OutsideUrlOk takes: told to the client, or opened in the user's browser under shell "run". The documentation
+    ' repository's tools have none opened whatever the setting.
+    Friend Function OpenLink(ByVal url As String) As Boolean
+        If Server.Config.Text("shell") <> "run" Then
+            ShellAsked "url", url
+            Return True
+        End If
+        If Environ$("TB_ADDIN_TEST") = "1" Then Return True
+        Return OutsideHook.OutsideOpen(url)
+    End Function
+
+    ' test.openLink {url}
+    Private Sub TestLink(ByVal c As IaCall)
+        Dim v As IaValue = c.Params.Member("url")
+        Dim link As String
+        If Not v Is Nothing Then
+            If v.Kind = iaString Then link = v.StrValue
+        End If
+        If LCase$(Left$(link, 7)) <> "http://" And LCase$(Left$(link, 8)) <> "https://" Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "member", IaJson.NewString("url")
+            c.Fail IaWire.ErrInvalidParams, "url must be a string that begins http:// or https://", d
+        ElseIf Not OutsideHook.OutsideUrlOk(link) Then
+            c.Fail IaWire.ErrRefused, "the IDE opens no address with a space, a quote or a control character"
+        ElseIf OpenLink(link) Then
+            c.Respond
+        Else
+            c.Fail IaWire.ErrRefused, "Windows did not open the link"
+        End If
+    End Sub
+
     ' configure: the library has checked its members and keeps them (IaServer.Config); IaRegistry checks registry and
     ' licence. This backend applies onDisconnect, which Ended honours; registry, which IdeSettings reads and writes from
     ' now on, with no passThrough of its own (the licence key is read from the real registry as without a tree, and
-    ' licence "none" is not done); and window without scale, which AutPlaceWindow gives the window. A member left out
+    ' licence "none" is not done); window without scale, which AutPlaceWindow gives the window; and clipboard and shell (contract 89),
+    ' which are read from Config at each use. A member left out
     ' of applied is not done (SPEC.md section 3.2).
     Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
         If c.Method = "configure" Then
@@ -3078,6 +3158,8 @@ Class IdeWebViewBackend
             If Not c.Params.Member("onDisconnect") Is Nothing Then applied.AddItem IaJson.NewString("onDisconnect")
             If Registry.Active Then applied.AddItem IaJson.NewString("registry")
             If Not c.Params.Member("projectOpens") Is Nothing Then applied.AddItem IaJson.NewString("projectOpens")
+            If Not c.Params.Member("clipboard") Is Nothing Then applied.AddItem IaJson.NewString("clipboard")
+            If Not c.Params.Member("shell") Is Nothing Then applied.AddItem IaJson.NewString("shell")
             Dim w As IaValue = c.Params.Member("window")
             If Not w Is Nothing Then
                 If w.Member("scale") Is Nothing Then applied.AddItem IaJson.NewString("window")
@@ -3090,6 +3172,20 @@ Class IdeWebViewBackend
         If Registry.Serve(c) Then Exit Sub
         If c.Method = "test.killCompiler" Then
             KillCompiler c
+            Exit Sub
+        End If
+        If c.Method = "test.openLink" Then
+            TestLink c
+            Exit Sub
+        End If
+        If c.Method = "ide.setShell" Then
+            c.Respond
+            Exit Sub
+        End If
+        If c.Method = "ide.setClipboard" Then
+            HostForm.ClipboardMode Server.Config.Text("clipboard")
+            WebPanel.ClipboardMode Server.Config.Text("clipboard")
+            c.Respond
             Exit Sub
         End If
         Dim d As IaValue = IaJson.NewObject()

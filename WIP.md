@@ -230,16 +230,18 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   and `pending`, of any code file, open or not; still tbIDEAutomation 0.58.0. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 108 passed, 55 skipped, none failed. `release-check` 4 of 4 (`20270101-180819-22176-715c`). The runs, and what is not checked, are in the plan, "Built so far".
 - **Contract 88 is the small mends with protocol 1.16, installed as 88.0** (plan/PLAN-mends.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The elements", "The dialog domain" and "The menus"; NOTES.md, "Contract 88"; `BoxHook`, `MenuHook`, `ElementHook`): greyed buttons, an add-in's ticks, Enabled Libraries' ticks,
   what an element says of itself, `tooltip`, and the Object Browser's lists; tbIDEAutomation 0.59.2. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 165 tests, 111 passed, 54 skipped, none failed. `release-check` 4 of 4 (`20270101-192545-29768-1ebf`). The runs, and what is not checked, are in the plan, "Built so far".
+- **Contract 89 is the clipboard and the links, built and not installed** (plan/PLAN-outside.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The clipboard and the links"; NOTES.md, "Contract 89"; `OutsideHook.twin`): `clipboard.*`, private by default, `ide.setClipboard`, `shell.requested`, `ide.setShell` and `test.openLink`.
+  Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 165 tests, 114 passed, 51 skipped, none failed. The runs, and what is not checked, are in the plan, "Built so far". Left: the commit, `release-check` on it, the install and the tag.
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
   `ide.setClipboard` are answered unsupported, and `clipboard.get`/`set` are served only if the backend serves them. The
   conformance suite's new case "an IDE without clipboard.private refuses it with unsupported" applies to tblaunch, which
-  lists no such token. **60.2 is built with 0.17.0** (`automation` 10 of 10, conformance 38 of 41 with the private
+  lists no such token until contract 89. **60.2 is built with 0.17.0** (`automation` 10 of 10, conformance 38 of 41 with the private
   clipboard's 3 skipped, `20261227-163137-85848-6749`; NOTES.md, "tbIDEAutomation pinned at 0.17.0").
   0.16.0 also brought `badLine` for a line that is not a JSON object or is over 64 MB, id null as invalidParams, menu
-  paths free of case and `&`, `wait.idle`/`wait.change`'s `except` (`IaIdleExcept`), and SPEC.md decision 22. Later, at a
-  time the owner sets: tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token: planned as contract 89 (plan/PLAN-outside.md).
+  paths free of case and `&`, `wait.idle`/`wait.change`'s `except` (`IaIdleExcept`), and SPEC.md decision 22. From contract 89
+  tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token.
 - **The relay's reply hold** (58.1; `Relay.twin`'s header, "The reply hold"): it keeps a whole compiler message from the
   page until it is released. From 61 its client is the RelayFeed under `--automation`; without it `ide` sends every byte
   as before. `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`).
@@ -344,7 +346,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 88.0).** In this order:
-1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). **Contracts 89 and 90, the clipboard with the links and the network, are planned and not begun** (the owner picked them): the five decisions of [plan/PLAN-outside.md](plan/PLAN-outside.md) wait for the owner, and nothing of them is built. **Begin there: put the five to the owner, then the plan's "Steps", 1.** Its facts are measured (`jobs/outside-facts.job.json`).
+1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). **Contract 89, the clipboard and the links, is built, checked and not installed**; the owner has taken the five decisions of [plan/PLAN-outside.md](plan/PLAN-outside.md). **Next: its `release-check`, install and tag at the owner's word, then contract 90, the network** (the plan's "Steps", 5), whose facts are measured (`jobs/outside-facts.job.json`).
+   The library's session has not been told of decisions 2 and 5, of which its protocol says nothing.
    `git status -sb` says whether `main` is ahead; what is ahead of 88.0's release changes nothing in `src/launcher/`.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
@@ -433,10 +436,9 @@ documentation repository has since reworded. The other eight pass (`--exclude re
      and save, and the hold of opens (73.0, 74.0, 77.0), and of the debugger model `debugger.evaluate` in the `test` context (76.0), and the dialog domain but its fields, with the commands (78.0), and the debugger's state, stops, error panel and breakpoints (79.0). Then the rest of the project
      model and of the debugger's, the editor's and capture's;
    - configure's other members: `licence: "none"` and `firstRun` (the compiler reads the real registry itself);
-     `clipboard` (the page's copy and paste go through the WebView2, routed through `IaServer.Clipboard` at a time the
-     owner sets; Status, "The clipboard"); `network`,
+     `network` (contract 90),
      `clock`, `quiet`, `substitutions`/`forbidden`, `recents`, `exitRequests`, `compiler`, each needing
-     the page intercepted; `shell`'s `shell.requested` event; `registry.addins`;
+     the page intercepted; `registry.addins`;
    - `io` beyond the file tree: a save, an import or an export;
    - a `ScriptedFeed` that replays `--wire` captures; the `--backend` form, which is a contract change;
    - **The control pipe's retirement**, in three steps the owner agreed to: (1) tbLauncher gave up the jobs that ran

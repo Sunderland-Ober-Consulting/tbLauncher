@@ -116,6 +116,9 @@
 //              program run and stopped, an argument, boxes, a picker, one that throws, one that holds the page, one too late
 //   mends      (contract 88, plan/PLAN-mends.md) a box's greyed buttons, an add-in's ticked menu entries, Enabled Libraries' ticks, and the controls
 //              that say what they are by an attribute, an add-in's and the Object Browser's
+//   clipboard, clipboardframes (contract 89, plan/PLAN-outside.md) the private clipboard by each way the IDE copies and pastes, and that a
+//              frame and the web panel can do neither; on a window station of their own (experiments/outside-facts/station.py)
+//   links      (contract 89) shell.requested for a link, another command and a window, and test.openLink
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -124,14 +127,21 @@
 // Rules: processes end by pid (launchOnDesktop's job ends what is left); nothing polls but the pipe's appearance, which has no
 // event to wait on (tools/tb-control.mjs does the same).
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { docsImport } from "../../tools/docs-root.mjs";
+import { COPIER_ARGS, copierPage, pressInPanel } from "../outside-facts/copier.mjs";
 
-const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
+// under station.py the IDE starts on the desktop this runs on, which is the station's, and no broker is asked
+const launchOnDesktop = process.env.LR_STATION === "1" ? launchHere : (await docsImport("scripts/lib/tb-ide.mjs")).launchOnDesktop;
+async function launchHere({ exe, args, env, stdout, stderr }) {
+  const [o, e] = [openSync(stdout, "w"), openSync(stderr, "w")];
+  const child = spawn(exe, args, { env, stdio: ["ignore", o, e] });
+  return { pid: child.pid, exited: new Promise((ok) => child.on("exit", (code) => { closeSync(o); closeSync(e); ok(code); })), launcher: { kill: () => child.kill() } };
+}
 const [given, ...wanted] = process.argv.slice(2);
 if (!given || !wanted.length || !process.env.LR_AUT_OUT || !process.env.TB_BETA) {
   console.error("usage: LR_AUT_OUT=<folder> TB_BETA=<n> node lifecycle-check.mjs <tblaunch.exe> <case>...");
@@ -4057,7 +4067,8 @@ async function layoutCase() {
     await until((_, w) => w.length === 1 && !w[0].visible);
     await sleep(500);
     await run("document.getElementById('addinButton-GlobalSearchAddInButton').onclick()");
-    l = await until((_, w) => w[0]?.visible);
+    // the panels are asked for before the windows: both are waited for, or the panels could be those of before
+    l = await until((l, w) => w[0]?.visible && of(l, "ADDIN_GlobalSearchAddInData")?.shown);
     w = (await windows())[0];
     const p = of(l, "ADDIN_GlobalSearchAddInData");
     say("the tool window shown by its add-in, where its panel is", w.visible && !w.docked && p.shown && JSON.stringify(p.bounds) === JSON.stringify(w.bounds) && p.bounds.w > 200, { w, p });
@@ -4951,7 +4962,195 @@ async function editorLens() {
   }, packLens);
 }
 
-const CASES = { language: languageCase, languagelate: languageLate, editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, mends: mendsCase, layout: layoutCase, layoutacts: layoutActs, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// ---- what leaves the IDE (contract 89, plan/PLAN-outside.md). The clipboard belongs to the window station, and a private desktop shares the
+// user's: these two run on one of their own, by experiments/outside-facts/station.py, and refuse to begin anywhere else. The system's
+// clipboard is then the station's, read and written by PowerShell beside the IDE.
+function stationClipboard() {
+  if (process.env.LR_STATION !== "1") throw new Error("this case runs under experiments/outside-facts/station.py alone: it would use the user's clipboard");
+  const ps = (script) => { const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 20000 }); if (r.status !== 0) throw new Error("the clipboard: " + r.stderr); return r.stdout.replace(/\r?\n$/, ""); };
+  return { set: () => ps("Set-Clipboard -Value 'SYSTEM'"), get: () => ps("Get-Clipboard -Raw") };
+}
+const CTRL = (k) => ({ action: "press", key: k, code: "Key" + k.toUpperCase(), modifiers: { ctrl: true } });
+
+async function clipboardCase() {
+  const system = stationClipboard();
+  await onDebuggerFacts("clipboard", async (x) => {
+    const { c, page, openAt } = x;
+    const say = (n, ok, d) => check("clipboard: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request(method, params, 30000); return r.result ?? { error: r.error?.code, message: r.error?.message, data: r.error?.data }; };
+    const key = (k) => ask("input.key", CTRL(k));
+    const now = async () => { const r = await ask("clipboard.get"); return r.formats?.length === 0 && r.text === null ? null : r.text; };
+    const caps = x.hello.params?.capabilities ?? [];
+    say("hello lists the clipboard's names", ["clipboard.private", "clipboard.get", "clipboard.set", "ide.setClipboard"].every((n) => caps.includes(n)), caps.filter((n) => /lipboard/.test(n)));
+    system.set();
+    const empty = await ask("clipboard.get");
+    say("nothing in it at first, though the system's has a text", empty.text === null && empty.formats?.length === 0, empty);
+    const entry = (v, from, to) => page.evaluate(`debugConsoleEntry.focus(); debugConsoleEntry.value = ${JSON.stringify(v)}; debugConsoleEntry.setSelectionRange(${from}, ${to}); 0`);
+    const entryNow = () => page.evaluate("debugConsoleEntry.value");
+    await entry("[]", 1, 1); await key("v");
+    say("a paste of nothing leaves the box as it is", await entryNow() === "[]", await entryNow());
+
+    await openAt(MAIN, 1);
+    const pick = (line) => page.evaluate(`editor.focus(); editor.setSelection(new monaco.Range(${line}, 1, ${line}, 12)); editor.getModel().getValueInRange(editor.getSelection())`);
+    const lineNow = (n) => page.evaluate(`editor.getModel().getLineContent(${n})`);
+    const undo = () => page.evaluate("editor.trigger('x', 'undo'); 0");
+    const word = await pick(1);
+    await key("c");
+    say("Ctrl+C in the code editor: clipboard.get has it at once", await now() === word, { word, now: await now() });
+    await ask("clipboard.set", { text: "' from the client " });
+    const second = await lineNow(2);
+    await page.evaluate("editor.setPosition({ lineNumber: 2, column: 1 }); 0"); await key("v");
+    const pasted = await page.evaluate(`new Promise((ok) => { let n = 0; const t = setInterval(() => { const l = editor.getModel().getLineContent(2); if (l !== ${JSON.stringify(second)} || ++n > 30) { clearInterval(t); ok(l); } }, 100); })`);
+    say("clipboard.set, and Ctrl+V in the code editor at once after it", pasted === "' from the client " + second, { second, pasted });
+    await undo();
+    await pick(1); await key("x");
+    const cut = await page.evaluate(`new Promise((ok) => { let n = 0; const t = setInterval(() => { const l = editor.getModel().getLineContent(1); if (!l.startsWith(${JSON.stringify(word)}) || ++n > 30) { clearInterval(t); ok(l); } }, 100); })`);
+    say("Ctrl+X in the code editor", await now() === word && !cut.startsWith(word), { now: await now(), cut });
+    await undo();
+
+    await entry("console words", 0, 7); await key("c");
+    say("Ctrl+C in a text box", await now() === "console" && await entryNow() === "console words", await now());
+    await entry("console words", 0, 8); await key("x");
+    say("Ctrl+X in it", await now() === "console " && await entryNow() === "words", { now: await now(), entry: await entryNow() });
+    await ask("clipboard.set", { text: "é € 漢 \"x\"" });
+    await entry("[]", 1, 1); await key("v");
+    const inBox = await entryNow();
+    await key("z");
+    say("clipboard.set and Ctrl+V in it, and one undo takes it back", inBox === "[é € 漢 \"x\"]" && await entryNow() === "[]", { inBox, after: await entryNow() });
+    await page.evaluate("(() => { const h = document.createElement('div'); h.id = 'shadowBox'; h.style.cssText = 'position:fixed;left:0;top:0;z-index:99999'; h.attachShadow({ mode: 'open' }).innerHTML = '<input value=\"shadow words\">'; document.body.append(h); const i = h.shadowRoot.querySelector('input'); i.focus(); i.setSelectionRange(0, 6); })()");
+    await key("c");
+    const shadow = await now();
+    await page.evaluate("document.getElementById('shadowBox').shadowRoot.querySelector('input').setSelectionRange(12, 12)"); await key("v");
+    say("a box in a shadow root, as an add-in's", shadow === "shadow" && await page.evaluate("document.getElementById('shadowBox').shadowRoot.querySelector('input').value") === "shadow wordsshadow", shadow);
+    await page.evaluate("document.getElementById('shadowBox').remove()");
+    await entry("by a command", 0, 2);
+    await page.evaluate("document.execCommand('copy')");
+    say("document.execCommand('copy'), as the Object Browser's", await now() === "by", await now());
+
+    const files = () => page.evaluate("Object.keys(fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources').entries)");
+    await page.evaluate(`fs.tree.resolvePath('twinbasic:${MAIN}').select(); ideCommands.tbProjectExplorer_SelectedItemsClipboardCopy.internalAction(); new Promise((ok) => setTimeout(ok, 500))`);
+    const copied = await ask("clipboard.get");
+    say("a file copied in the Project Explorer: no text and no format", copied.text === null && copied.formats?.length === 0, copied);
+    const before = (await files()).length;
+    const count = (n) => page.evaluate(`new Promise((ok) => { ideCommands.tbProjectExplorer_ClipboardPaste.internalAction(); let i = 0; const t = setInterval(() => { const k = Object.keys(fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources').entries).length; if (k === ${n} || ++i > 50) { clearInterval(t); ok(k); } }, 100); })`);
+    say("and its Paste makes the file", await count(before + 1) === before + 1, await files());
+    await page.evaluate("ideCommands.tbProjectExplorer_SelectedItemsClipboardCopyName.internalAction(); 0");
+    say("its Copy Name", /^startup/i.test(await now() ?? ""), await now());
+    say("the system's clipboard has kept its text through all of it", system.get() === "SYSTEM", system.get());
+
+    const toSystem = await ask("ide.setClipboard", { clipboard: "system" });
+    await entry("SYSTEM too", 0, 10); await key("c");
+    const refused = await ask("clipboard.get");
+    say("ide.setClipboard system: a copy goes to the system's, and clipboard.get is unsupported", JSON.stringify(toSystem) === "{}" && system.get() === "SYSTEM too" && refused.error === "unsupported", { toSystem, system: system.get(), refused });
+    system.set();
+    await entry("", 0, 0); await key("v");
+    say("and a paste comes from it", await entryNow() === "SYSTEM", await entryNow());
+    await pick(1); await key("c");
+    const theirs = await page.evaluate("new Promise((ok) => setTimeout(ok, 500))").then(() => system.get());
+    say("and so does the code editor's copy", theirs === word, theirs);
+    system.set();
+    await ask("ide.setClipboard", { clipboard: "private" });
+    say("private again: the store as it was", /^startup/i.test(await now() ?? ""), await now());
+    await entry("once more", 0, 4); await key("c");
+    say("and copies go to it", await now() === "once" && system.get() === "SYSTEM", { now: await now(), system: system.get() });
+  });
+}
+
+// The web panel's own WebView2 is pressed in over its debugging port; nothing of tblaunch's reaches it
+async function clipboardFrames() {
+  const system = stationClipboard();
+  const said = [];
+  const server = http.createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (req.url.startsWith("/said/")) { said.push(decodeURIComponent(req.url.slice(6))); return res.end(); }
+    if (!req.url.startsWith("/copier")) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
+    res.end(copierPage(req.url));
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const at = `http://127.0.0.1:${server.address().port}/copier`;
+  let over = false;
+  process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = COPIER_ARGS;
+  try {
+    await onDebuggerFacts("clipboardframes", async (x) => {
+      const { c, page, dir } = x;
+      const say = (n, ok, d) => check("clipboardframes: " + n, ok, d);
+      const pressing = pressInPanel(path.join(dir, "profile", "webpanel"), () => over).catch((e) => said.push("the panel was not pressed in: " + e.message));
+      const done = async (who) => { for (let i = 0; i < 75 && !said.includes(who + "-done"); i++) await sleep(200); return said.splice(0); };
+      const turned = (l, who) => l.includes(who + "-done") && l.some((t) => t.startsWith("api write refused")) && l.some((t) => t.startsWith("api read refused"));
+      const passed = (l, who) => l.includes("api written") && l.includes(`api read ${who} api`);
+      const press = async () => { for (const action of ["down", "up"]) await c.request("input.pointer", { action, x: 100, y: 100, button: "left" }); };
+      const show = async (q) => { await page.evaluate(`(() => { document.getElementById('copier')?.remove(); const i = document.createElement('iframe'); i.id = 'copier'; i.allow = 'clipboard-read; clipboard-write'; i.style.cssText = 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999;background:#fff'; const shown = new Promise((ok) => { i.onload = () => setTimeout(ok, 300); }); i.src = '${at}?${q}&who=frame'; document.body.append(i); return shown; })()`); };
+      const panel = (q) => page.evaluate(`hostAppObject.SetAdditionalWebview2Url('${at}?${q}&who=panel'); hostAppObject.SetAdditionalWebview2Pos(400, 100, 400, 300); hostAppObject.SetAdditionalWebview2Visibility(true); 0`);
+      system.set();
+      await show("1"); await press();
+      let l = await done("frame");
+      say("private: a page in a frame can neither copy nor paste", turned(l, "frame") && system.get() === "SYSTEM", { l, system: system.get() });
+      await panel("1");
+      l = await done("panel");
+      say("private: nor can a site in the web panel", turned(l, "panel") && system.get() === "SYSTEM", { l, system: system.get() });
+      say("and the store has nothing of either", (await c.request("clipboard.get", {})).result?.text === null);
+      // the frame is there before the change; the panel's next site is not
+      await show("2");
+      await c.request("ide.setClipboard", { clipboard: "system" });
+      await sleep(500);
+      await press();
+      l = await done("frame");
+      say("system: a frame that was there before can", passed(l, "frame"), l);
+      await panel("2");
+      l = await done("panel");
+      say("system: and a site opened after", passed(l, "panel"), l);
+      system.set();
+      await c.request("ide.setClipboard", { clipboard: "private" });
+      await show("3"); await press();
+      l = await done("frame");
+      say("private again: a frame made after it cannot", turned(l, "frame") && system.get() === "SYSTEM", { l, system: system.get() });
+      await page.evaluate("document.getElementById('copier').remove(); hostAppObject.SetAdditionalWebview2Visibility(false); 0");
+      over = true;
+      await pressing;
+    });
+  } finally { over = true; server.close(); server.closeAllConnections(); system.set(); }
+}
+
+// No link is opened for real: shell stays "intercept" but for a request that is checked to be taken
+async function linksCase() {
+  await onProject("links", () => null, async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("links: " + n, ok, d);
+    const caps = x.hello.params?.capabilities ?? [];
+    const names = ["test.openLink", "shell.requested", "shell.intercept", "ide.setShell"];
+    say("hello lists the links' names", names.every((n) => caps.includes(n)), caps.filter((n) => /shell|link/i.test(n)));
+    await c.request("subscribe", { events: ["shell.requested"] });
+    const told = (from) => c.lines.slice(from).filter((m) => m.event === "shell.requested").map((m) => m.params);
+    const url = "https://twinbasic.com/a?b=1&c=%20d";
+    let from = c.lines.length;
+    const r = await c.request("test.openLink", { url });
+    say("test.openLink: told before the answer", JSON.stringify(r.result) === "{}" && JSON.stringify(told(from)) === JSON.stringify([{ url }]) && c.lines.indexOf(r) > c.lines.findIndex((m) => m.event === "shell.requested"), { r, told: told(from) });
+    from = c.lines.length;
+    for (const bad of [undefined, 5, "", "ftp://x/", "file:///c:/x", "C:\\x.exe", "javascript:1"]) { const b = await c.request("test.openLink", { url: bad }); say(`test.openLink ${JSON.stringify(bad)}: invalidParams`, b.error?.code === "invalidParams" && b.error.data?.member === "url", b); }
+    const spaced = await c.request("test.openLink", { url: "https://x/ \"calc" });
+    say("one with a space and a quote is refused", spaced.error?.code === "refused", spaced);
+    say("and none of them was told", told(from).length === 0, told(from));
+    const shell = (cmd) => page.evaluate(`hostAppObject.Shell(${JSON.stringify(cmd)}).then((v) => v ?? null)`);
+    from = c.lines.length;
+    const answer = await shell(`cmd.exe /c start "link" "${url}"`);
+    say("a link of the page's own", answer === true && JSON.stringify(told(from)) === JSON.stringify([{ url }]), { answer, told: told(from) });
+    from = c.lines.length;
+    const other = await shell("notepad.exe x.txt");
+    say("another command: told, not run", other === false && JSON.stringify(told(from)) === JSON.stringify([{ command: "notepad.exe x.txt" }]), { other, told: told(from) });
+    from = c.lines.length;
+    await shell("taskkill /PID 999999999 /F");
+    say("the page's own ending of a compiler is none", told(from).length === 0, told(from));
+    const opened = await page.evaluate(`(() => { const w = window.open(${JSON.stringify(url)}); return w ? 'a window' : 'none'; })()`);
+    await c.when((m) => m.event === "shell.requested" && c.lines.indexOf(m) >= from, 5000, "shell.requested for a window").catch(() => null);
+    say("a window the page would open", JSON.stringify(told(from)) === JSON.stringify([{ url }]), { opened, told: told(from) });
+    const run = await c.request("ide.setShell", { shell: "run" });
+    const back = await c.request("ide.setShell", { shell: "intercept" });
+    say("ide.setShell is answered", JSON.stringify([run.result, back.result]) === "[{},{}]", { run, back });
+  }, { configure: { shell: "intercept", clipboard: "private" }, before: async (c, { configured }) => check("links: configure applied both", ["clipboard", "shell"].every((n) => configured.result?.applied?.includes(n)), configured) });
+}
+
+const CASES = { clipboard: clipboardCase, clipboardframes: clipboardFrames, links: linksCase, language: languageCase, languagelate: languageLate, editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, mends: mendsCase, layout: layoutCase, layoutacts: layoutActs, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

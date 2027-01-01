@@ -574,7 +574,7 @@ shows it.
   in the default browser (`ShellExecuteW`, no `cmd.exe`) and answers True, or False when Windows refuses. A URL with a
   quote, a space or a control character is not taken. With `--script`, or with `TB_ADDIN_TEST=1` in the environment,
   the log says `open <url>`, the answer is True, and nothing is opened. Any other command is logged, not run, and
-  answered False.
+  answered False. Under `--automation` the client is told, and the setting `shell` decides (version 89, below).
 - **A dropped file** (version 49): a `.twinproj`, `.vbp` or `.twinpack` file (the extension in any case) dropped on the IDE's
   page opens as File > Open Project opens it, with that file as the one chosen and no dialog, so the page asks first
   when the open project has unsaved changes. Of several files the first project opens. Any other file is ignored; the log names each.
@@ -904,11 +904,12 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
 (`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0; version 83 serves
 the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0; versions 84 and 85 serve the editor
 (`Sources/Ide/EditorHook.twin` and `PageEditor.twin`), built with 0.55.0 and 0.56.0; version 86 serves the layout
-(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0, and version 87 the compiler's language service (`EditorHook.twin`); version 88 is built with 0.59.2:
+(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0, and version 87 the compiler's language service (`EditorHook.twin`); version 88 is built with 0.59.2; version 89 keeps
+the clipboard and the links in the IDE (`Sources/Ide/OutsideHook.twin`):
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 15}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 16}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -937,14 +938,16 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
   `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`; from version 85 `editor.widgets`, `editor.decorations` and `editor.command`;
   from version 86 `layout.get`, `layout.show`, `layout.hide`, `layout.float`, `layout.dock`, `layout.set`, `layout.reset`, `layout.changed`, `toolWindow.list`,
   `toolWindow.show`, `toolWindow.hide` and `dialog.setField`; from version 87 `language.hover`, `language.definition`, `language.completion`,
-  `language.signatureHelp` and `language.pending`.
+  `language.signatureHelp` and `language.pending`; from version 89 `clipboard.private`, `clipboard.get`, `clipboard.set`, `ide.setClipboard`, `shell.intercept`, `shell.requested`,
+  `ide.setShell` and `test.openLink`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
   every key the tree lacks reading as a fresh install's (SPEC.md section 3.3; no `passThrough` of tblaunch's own, and the
   licence key is read from the real registry as without a tree, so `licence: "none"` is not done); and `window`, whose
   `clientSize` (logical pixels, at the monitor's scale) and `state` the window has when it is first shown, listed only when
-  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done. From version 77
+  `scale` is not given, since tblaunch lays out for the monitor's scale. Every other member is not done. From version 89 `clipboard` and
+  `shell` are among them ("The clipboard and the links", below), and from version 77
   `projectOpens` is one of them ("The hold of opens", below); in versions 62 to 76 `"hold"` was answered `unsupported` (data
   `{capability: "projectOpens.hold"}`), and before it was taken and left out of `applied`.
 - **`ready`** is `{project, window: {bounds, clientSize, scale}}`, sent once the WebView2 is there and the IDE's page has loaded,
@@ -1353,6 +1356,17 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
     with the `root` it had, which `element.*` no longer has, and its add-in is told nothing. A client that wants it kept sends `toolWindow.hide` first.
   - `addin` is the add-in's name when one add-in is loaded, and `""` with several, since the page is not told whose a tool window is: `""` does not mean the IDE's own.
   - The layout is the IDE's own setting: it goes to `configure`'s registry tree, or to the profile.
+- **The clipboard and the links** (version 89; plan/PLAN-outside.md): SPEC.md's `clipboard` and `shell` (sections 3.2 and 5.1), and `test.openLink`.
+  - **The clipboard is `private` unless the client asks for `system`**: every copy, cut and paste of the IDE's page uses a store in tblaunch, and the system's clipboard is neither read nor changed. That is so in the code editor, in any text box, an add-in's
+    too, and for the page's own commands, as Copy All of a panel. Up to version 88 all of them used the system's.
+  - A paste has the text of the last `clipboard.set` answered before it, and `clipboard.get` the last copy, at once. Two copies give their text a moment after they are asked for, files in the Project Explorer and the `Copy to clipboard` button of a box.
+  - **The store holds text.** After files were copied in the Project Explorer `clipboard.get` gives `text: null` and no format, and its Paste makes the files all the same, until another copy or a `clipboard.set`.
+  - **A page in a frame, and a site in the WEBPAGE panel, can neither copy nor paste under `private`**: nothing happens by key, and the web's clipboard API fails there with `NotAllowedError`.
+  - It is not for what does not go through the page: a program that the IDE runs, and an add-in that uses Windows' clipboard itself.
+  - `ide.setClipboard` holds from the next copy or paste on. Under `system`, `clipboard.get` and `clipboard.set` are `unsupported`, and the store keeps its text for when it is `private` again.
+  - **The links.** Under `shell: "intercept"`, the default, `shell.requested {url}` comes for each link that the page would open, by `Shell` or as a new window, and nothing is opened. Another command of the page's than a link is
+    `shell.requested {command}`; the page's ending of a compiler is none. Under `"run"` a link opens in the user's browser, and another command is still not run. With `TB_ADDIN_TEST=1` in the environment no link is opened.
+  - `test.openLink` takes an `http` or `https` address; one with a space, a quote or a control character is `refused`, as the IDE's own links with one are not taken.
 - **The menus** (version 83; plan/PLAN-menus.md): SPEC.md section 5.4's `menu.*`, over the page's own menus as `MenuHook` reports them (measured on BETA 1067, the plan's "Measured").
   - `menu.bar` is File to Help, and after them the menu of an add-in that adds one. `menu.items` has each open menu, a context menu and the list of the open tabs too, outermost first. `menu.changed` comes when either changes.
   - An item's `command` is the id it runs, left out for one that runs none of the IDE's commands (an add-in's, a panel's, a recent file's). `keys` are as drawn, several of them together (`CTRL+X / SHIFT+DELETE`).
@@ -1985,7 +1999,17 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 88.
+A build that reports none is version 1. The newest is 89.
+
+### Version 89 (2027-01-01)
+
+Under `--automation` the clipboard and the links stay in the IDE (plan/PLAN-outside.md). Asked for by the owner on 2027-01-01, who took the plan's five decisions as recommended; its network is a later version's. Changes from version 88:
+
+- **Changed** (section 2.8, the automation channel, "The clipboard and the links"): `clipboard` is `private` unless `configure` asks for `system`, where the IDE always used the system's.
+- **Added** (the same): `clipboard.private`, `clipboard.get`, `clipboard.set` and `ide.setClipboard`; `shell.intercept`, `shell.requested`, `ide.setShell` and `test.openLink`. `configure`'s `applied` has `clipboard` and `shell` when they are given.
+- **Changed**: under `shell: "run"` a link of the page's is opened, where under `--automation` none was.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 89.0**, and
+  `contractVersion` is 89.
 
 ### Version 88 (2027-01-01)
 

@@ -3654,3 +3654,13 @@ plan/PLAN-mends.md. On tbIDEAutomation 0.59.2, in `BoxHook`, `MenuHook` and `Ele
 - **A row that says it is one has its parts listed, the page's own rows do not**: `isRow` tells them apart where the role did before.
 - **An inner `role=dialog`, as the Object Browser's content has, is a panel**: the element of role `dialog` is the box, whose handle `dialog.list` gives.
 - **A menu that an add-in makes before it has added any entry does not open**: the IDE's fault, `addcustom-first-menu-dead` in the documentation repository. `menu.open` of it is `refused`.
+
+## Contract 89: the clipboard and the links (2027-01-01, after tblaunch 88.0, BETA 1067)
+
+plan/PLAN-outside.md. `OutsideHook` in the page, in its frames and in the web panel. Measured by `jobs/outside-facts.job.json`.
+
+- **The library answers `clipboard.get` and `clipboard.set` itself and tells the backend nothing**, so the page cannot be told of a `clipboard.set`. The page asks the host at each copy and paste instead, by `chrome.webview.hostObjects.sync`, whose call waits for the answer: under 1 ms, in a paste event
+  too (`frame-32`). So nothing is held twice, and the order of a set and a paste is the order they came in.
+- **A `null` from the page is an empty text in `HostApp`**, not `Null` nor missing: the first build kept "" for a copy without a text. The flag is an argument of its own.
+- **A script added for each document runs in frames of another origin too**, but cannot ask the host there. The mode goes to them by a message from the document around them, and to documents made later by a script of its own, added at each `ide.setClipboard`.
+- **The station's tests take turns by a mutex** (`experiments/outside-facts/station.py`), since Windows gives every station without a name the same one.

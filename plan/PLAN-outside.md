@@ -1,7 +1,7 @@
 # What leaves the IDE: the clipboard, links and the network (contracts 89 and 90)
 
 Written 2027-01-01 after 88.0. The owner picked the piece. Written against tbIDEAutomation 0.59.2 (SPEC.md 3.2, 5.1 and 5.12's `test.*`) and the page of BETAs 1064 and 1067.
-**Nothing is built: the five decisions below are the owner's first.**
+**The owner took the five decisions as recommended on 2027-01-01.** Contract 89 is built ("Built so far"); 90 is not begun.
 
 ## What a client gets
 
@@ -37,16 +37,22 @@ The clipboard belongs to the window station, and a private desktop shares the us
 11. The compilers made none in any run. An add-in runs in the compiler's process, and what it asks for by itself no way here stops.
 12. The hold costs 2 ms for a file of the page's, which is why the page's own address is let through first. The browser's arguments are fixed when it starts, so the proxy is there in every run under `--automation`, and passes on what the setting lets through.
 
+13. Left free, a page in a frame and the web panel both reach the system's clipboard; a script in each document stops them (`frame-32`, `20270101-205643-27392-fd1a`, where the frame's part under the script did not run; the unit `clipboardframes` has it).
+14. The page can call its host and wait for the answer, in a paste event too, in under 1 ms.
+
 Not measured: the proxy behind a company's own; how long the proxy's own work takes in tblaunch; a secure WebSocket.
 
 ## How it is to work
 
-1. **The clipboard**: a page hook, `OutsideHook`, has the store's text and turns the three ways of fact 1 to it. What is copied goes to the host, which puts it in the library's store; `clipboard.set` is answered once the page has it. Under `system` the hook lets all through.
+1. **The clipboard**: a page hook, `OutsideHook`, has the store's text and turns the three ways of fact 1 to it. What is copied goes to the host, which puts it in the library's store. **As built the page keeps no text**: the library answers `clipboard.set` without telling the backend, so the page asks the host at each copy and paste (fact 14). Under `system` the hook lets all through.
 2. **Links**: `Shell` and the refused window emit `shell.requested {url}`. Under `run` the link is opened in the user's browser. Any other command than a link is not run, as today.
 3. **The network, both ways of facts 8 and 9**: the hold first, which has the whole address and fails at once, on the page, its frames and its workers; behind it the proxy, for what the hold does not see; and the switches of fact 10. Each asks the library's `LetsThrough` when a request comes, so that `ide.setNetwork` holds from the next one on.
 4. What the proxy alone sees is told once, though the browser asks again within a second.
 
 ## Decisions
+
+All five were taken as recommended, (a) each time, by the owner on 2027-01-01. On 4 the owner added that the last of it, what no way here stops (fact 11), is for later and for PELoader: once it can run as a shim that sandboxes the processes started through it, on Windows too,
+it limits them to all but a direct `syscall` instruction.
 
 1. **One contract or two.** (a) Recommended: **two: 89 the clipboard and the links, 90 the network.** The first is measured whole and small, and can serve its tests at once. The network needs a proxy inside tblaunch, a server and a part of every run, which is to be checked by itself. (b) One: one install fewer.
 2. **A file copied in the Project Explorer** (fact 4). (a) Recommended: **it is kept in the page beside the store**, so that Paste works as it does; `clipboard.get` then gives `text: null` and no format, and a `clipboard.set` or another copy replaces it. (b) Its path as the text: then a client can read it, and a paste in the editor puts a path
@@ -55,6 +61,18 @@ Not measured: the proxy behind a company's own; how long the proxy's own work ta
    (c) They use the system's: then `private` is not.
 4. **How the network is stopped** (facts 8 to 10). (a) Recommended: **the hold, the proxy and the switches.** SPEC.md says "nothing leaves". (b) The hold alone: no server in tblaunch, and WebSockets, shared workers, the web panel and the browser's own connections go on.
 5. **What `network.requested` says of a request that the proxy alone saw.** (a) Recommended: **its `url` is `https://<host>/` or `wss://`'s as far as it is known, and its `method` `CONNECT`**, so that a client sees that the rest is not known. (b) It is not told: then the client does not know of it.
+
+## Built so far
+
+**Contract 89, steps 2 to 4 but the install** (2027-01-01): `OutsideHook.twin`, with `HostApp.AutomationClipboard`, `IdeAutomation.twin` and `WebPanel.twin`. On the 89.0 sources, on BETA 1067:
+- `automation` 125 of 126 without its load units (`20270101-210513-56284-a4b4`), those after it (`20270101-211820-37564-3bae`); conformance 165 tests, 114 passed, 51 skipped, none failed. The one was `layout`, whose check read the panels before the tool windows and could compare those of two moments:
+  mended in the check, and it passed 6 of 6 after it on both arches (`20270101-211916-51096-c2d3`, `20270101-211932-43412-b57d`, `20270101-211948-24812-7e45`);
+- `relay-hold` (`20270101-210451-45288-2770`) and `ide-handle` (`20270101-210457-47420-f9e9`) 3 of 3; `ide-tree` 26 of 26 (`20270101-211056-55584-8357`, its `edit-load` `20270101-211837-53332-5111`);
+- `landing` 30 of 31 (`20270101-211434-49668-4809`; `3-run`, 1067's own error, its samples 88.0's).
+
+On BETA 1064 the units `clipboard*`, `links*`, `editor*` and `input*` (`20270101-211003-37800-e1b7`).
+
+Not checked: a link opened for real under `shell: "run"`; an add-in's own copy and paste, but for a text box in a shadow root as one has; the form designer's copy and paste of controls; an image copied.
 
 ## Steps
 

@@ -189,6 +189,11 @@ Class HostForm
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated LayoutHook.LayoutHookSource()
         ' --automation (contract 84): the active editor, the tabs, the texts and their edits (EditorHook)
         If IdeAutomation.AutActive() Then WebView.AddScriptToExecuteOnDocumentCreated EditorHook.EditorHookSource()
+        ' --automation (contract 89): the private clipboard, in the page and in its frames (OutsideHook)
+        If IdeAutomation.AutActive() Then
+            WebView.AddScriptToExecuteOnDocumentCreated OutsideHook.OutsideHookSource(False)
+            WebView.AddScriptToExecuteOnDocumentCreated OutsideHook.OutsideModeSource(IdeAutomation.AutClipboardMode())
+        End If
         ' --automation (contract 67): the compilers load the add-ins of --addins alone, none without it (PageHook)
         If IdeAddins.Active() Then
             WebView.AddScriptToExecuteOnDocumentCreated PageHook.AddinsHookSource(IdeAddins.RootsJson())
@@ -263,6 +268,8 @@ Class HostForm
         IsHandled = True
         If FileDrop.IsFile(Uri) Then Exit Sub
         HostOpts.LogLine "new window refused: " & Uri
+        ' a link all the same (contract 89)
+        If IdeAutomation.AutActive() And OutsideHook.OutsideUrlOk(Uri) Then IdeAutomation.AutLinkAsked Uri
     End Sub
 
     Private Sub WebView_DownloadStarting(ResultFilePath As String, Cancel As Boolean, Handled As Boolean) Handles WebView.DownloadStarting
@@ -319,6 +326,13 @@ Class HostForm
 
     Public Sub PageSubscribe(ByVal EventName As String)
         WebView.SubscribeDevToolsProtocolEvent EventName
+    End Sub
+
+    ' ide.setClipboard (contract 89): for the frames there are, and the documents to come. The page itself asks the host at each use.
+    Public Sub ClipboardMode(ByVal Mode As String)
+        If Not ready Then Exit Sub
+        WebView.AddScriptToExecuteOnDocumentCreated OutsideHook.OutsideModeSource(Mode)
+        WebView.ExecuteScript OutsideHook.OutsideModeSource(Mode)
     End Sub
 
     ' Contract 50. A name not subscribed is no error, as a second subscribe is not.

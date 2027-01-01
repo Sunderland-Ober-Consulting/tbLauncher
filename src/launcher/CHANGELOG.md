@@ -7,6 +7,20 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 89.0 (contract 89), 2027-01-01
+
+### Added
+
+- `ide --automation`: the IDE copies and pastes on a clipboard of its own, and the user's is neither read nor changed. A client reads it by `clipboard.get` and writes it by `clipboard.set`.
+  `configure`'s `clipboard: "system"`, or `ide.setClipboard`, gives the IDE the user's clipboard, as before.
+- `ide --automation`: a client is told of each link that the IDE would open, by `shell.requested`. With `shell: "run"`, in `configure` or by `ide.setShell`, the link opens in the user's browser.
+  `test.openLink` has the IDE open a link.
+
+### Changed
+
+- `ide --automation`: **a client that reads or writes the user's clipboard around what it has the IDE do** has to ask for `clipboard: "system"` now.
+- `ide --automation`: while the clipboard is the IDE's own, a page in a frame and a site in the WEBPAGE panel can neither copy nor paste.
+
 ## 88.0 (contract 88), 2027-01-01
 
 ### Added

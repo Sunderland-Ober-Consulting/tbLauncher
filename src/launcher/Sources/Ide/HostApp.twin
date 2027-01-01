@@ -82,7 +82,8 @@ Class HostApp
     ' The page ends a compiler with `taskkill /PID <pid> /F`; that is done here by the
     ' compiler's job, and only for a compiler this host started. The page's other use is a
     ' link (the Help menu's, the licence purchase, the VIP supporters'), LinkOf: it is opened in the
-    ' default browser (contract 44). No other command is run, and it is answered False.
+    ' default browser (contract 44). No other command is run, and it is answered False. Under --automation the client is told of
+    ' either, and the link is opened only under shell "run" (contract 89).
     Public Function Shell(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
         On Error GoTo Failed
         Note "Shell", a, b, c, d, e
@@ -101,35 +102,27 @@ Class HostApp
         Dim url As String = LinkOf(cmd)
         If Len(url) = 0 Then
             HostOpts.LogLine "  not run"
+            If IdeAutomation.AutActive() And Len(cmd) > 0 Then IdeAutomation.AutCommandAsked cmd
             Return Answer(False)
         End If
         HostOpts.LogLine "  open " & url
         If IdeControl.CtrActive() Then IdeControl.CtrLink url
-        ' a test opens no browser: with a script or a client (an automation client's too: SPEC.md's shell "intercept"),
-        ' or under the docs repo's tools
-        If IdeOps.OpsActive() Or IdeAutomation.AutActive() Or Environ$("TB_ADDIN_TEST") = "1" Then Return Answer(True)
-        Dim verb As String = "open"
-        Return Answer(ShellExecuteW(0, StrPtr(verb), StrPtr(url), 0, 0, 1) > 32)
+        If IdeAutomation.AutActive() Then Return Answer(IdeAutomation.AutLinkAsked(url))
+        ' a test opens no browser: with a script or a client, or under the docs repo's tools
+        If IdeOps.OpsActive() Or Environ$("TB_ADDIN_TEST") = "1" Then Return Answer(True)
+        Return Answer(OutsideHook.OutsideOpen(url))
     Failed:
         Return Oops("Shell", Empty)
     End Function
 
     ' The URL of the page's command for a link, cmd.exe /c start "link" "<url>", when it is an http or https one; ""
-    ' for any other command. Some URLs come from a server (the VIP supporters'), so one with a quote, a space or a
-    ' control character is not taken.
+    ' for any other command.
     Private Function LinkOf(ByVal Cmd As String) As String
         Const HEAD As String = "cmd.exe /c start ""link"" """
         If LCase$(Left$(Cmd, Len(HEAD))) <> HEAD Or Right$(Cmd, 1) <> """" Then Return ""
         If Len(Cmd) < Len(HEAD) + 2 Then Return ""
         Dim url As String = Mid$(Cmd, Len(HEAD) + 1, Len(Cmd) - Len(HEAD) - 1)
-        If LCase$(Left$(url, 7)) <> "http://" And LCase$(Left$(url, 8)) <> "https://" Then Return ""
-        Dim i As Long
-        Dim c As Long
-        For i = 1 To Len(url)
-            c = AscW(Mid$(url, i, 1))
-            If (c >= 0 And c <= 32) Or c = 34 Then Return ""
-        Next
-        Return url
+        Return IIf(OutsideHook.OutsideUrlOk(url), url, "")
     End Function
 
     Public Function AllowCompilerProcessToSetForegroundWIndow(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
@@ -639,6 +632,20 @@ Class HostApp
         Return Empty
     Failed:
         Return Oops("AutomationView", Empty)
+    End Function
+
+    ' Under --automation (contract 89): the private clipboard, for OutsideHook. With no argument, {p: whether the clipboard is private,
+    ' t: the store's text, or null}; with two, a: whether what was copied has a text, and b: the text. The hook calls it and waits for the answer, so
+    ' it does nothing but that, and the text is not logged.
+    Public Function AutomationClipboard(Optional ByVal a As Variant, Optional ByVal b As Variant, Optional ByVal c As Variant, Optional ByVal d As Variant, Optional ByVal e As Variant, Optional ByVal f As Variant) As Variant
+        On Error GoTo Failed
+        If Not IdeAutomation.AutActive() Then Return Empty
+        If IsMissing(a) Then Return IdeAutomation.AutClipboardNow()
+        HostOpts.LogLine "call AutomationClipboard(" & IIf(Flag(a), CStr(Len(Text(b))) & " characters", "no text") & ")"
+        IdeAutomation.AutCopied Flag(a), Text(b)
+        Return Empty
+    Failed:
+        Return Oops("AutomationClipboard", Empty)
     End Function
 
     ' ---- G. dead in the page ------------------------------------------------------------

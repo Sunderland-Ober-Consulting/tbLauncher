@@ -1,0 +1,143 @@
+' What leaves the IDE under --automation (contract 89; plan/PLAN-outside.md): the clipboard and the links.
+'
+' The clipboard (OutsideHookSource): a script in each document of the IDE's WebView2 and of the web panel's. Under configure's clipboard
+' "private" the page's copies and pastes use the library's store (IaServer.Clipboard), which the host keeps and clipboard.get and
+' clipboard.set read and write, and the system's clipboard is neither read nor changed. The page copies and pastes in three ways: the code
+' editor asks the compiler (copyClipboardIDE, readClipboardIDE), a text box is the browser's own (the events copy, cut and paste), and the
+' rest is navigator.clipboard. Each asks the host first, by HostApp.AutomationClipboard: {p: whether it is private, t: the text or null}.
+' The call waits for its answer, so a paste has the clipboard.set answered before it and a clipboard.get the copy before it.
+' The store holds text alone. What else the IDE copied (the Project Explorer's files, which are HTML; the editor's extraData) is kept in the
+' page for as long as the store's text is the one it came with.
+' A page in a frame, and a site in the web panel, can neither copy nor paste under "private" (the owner, 2027-01-01). They cannot ask the host:
+' tblaunchClipboard(mode) tells each document, and it its frames. A document made later is told by a script of its own (OutsideModeSource).
+' experiments/automation/outside-hook.test.mjs runs this against a stand-in for the page.
+'
+' The links: OutsideUrlOk and OutsideOpen, for HostApp.Shell, a window the page would open, and test.openLink.
+Module OutsideHook
+
+    Public Function OutsideHookSource(ByVal InPanel As Boolean) As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  const PANEL = " & IIf(InPanel, "true", "false") & ", MAIN = !PANEL && window === window.top;" & vbLf
+        s = s & "  const WAYS = ['read', 'readText', 'write', 'writeText'];" & vbLf
+        s = s & "  const api = navigator.clipboard, real = {};" & vbLf
+        s = s & "  if (api) for (const k of WAYS) if (typeof api[k] === 'function') real[k] = api[k].bind(api);" & vbLf
+        s = s & "  const tellFrames = (mode) => { for (let i = 0; i < window.frames.length; i++) try { window.frames[i].postMessage({ tblaunchClipboard: mode }, '*'); } catch (e) {} };" & vbLf
+        s = s & "  let mode = 'private';" & vbLf
+        ' a frame, and the web panel: no copy and no paste under private. The mode comes from the host, or from the document around this one
+        s = s & "  if (!MAIN) {" & vbLf
+        s = s & "    const closed = () => mode !== 'system';" & vbLf
+        s = s & "    window.tblaunchClipboard = (m) => { mode = m; tellFrames(m); };" & vbLf
+        s = s & "    window.addEventListener('message', (e) => {" & vbLf
+        s = s & "      const m = e.data && typeof e.data === 'object' ? e.data.tblaunchClipboard : undefined;" & vbLf
+        s = s & "      if (typeof m !== 'string' || window === window.top || e.source !== window.parent) return;" & vbLf
+        s = s & "      e.stopImmediatePropagation();" & vbLf
+        s = s & "      window.tblaunchClipboard(m);" & vbLf
+        s = s & "    }, true);" & vbLf
+        s = s & "    for (const t of ['copy', 'cut', 'paste']) window.addEventListener(t, (e) => { if (e.isTrusted && closed()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);" & vbLf
+        s = s & "    for (const k of Object.keys(real)) api[k] = (...a) => (closed() ? Promise.reject(new DOMException('the clipboard is not open to this page', 'NotAllowedError')) : real[k](...a));" & vbLf
+        s = s & "    return;" & vbLf
+        s = s & "  }" & vbLf
+        ' the IDE's page: the text is the host's, asked for at each copy and paste with a call that waits for the answer
+        s = s & "  window.tblaunchClipboard = tellFrames;" & vbLf
+        s = s & "  const host = () => window.chrome.webview.hostObjects.sync.hostAppObject;" & vbLf
+        s = s & "  const ask = () => { try { const r = JSON.parse(host().AutomationClipboard()); if (r && typeof r.p === 'boolean') return r; } catch (e) {} return { p: true, t: null }; };" & vbLf
+        ' what the store cannot hold, kept beside it while its text is the one this came with
+        s = s & "  let kept = { text: null, html: null, extra: undefined };" & vbLf
+        s = s & "  const put = (text, html = null, extra = undefined) => { kept = { text, html, extra }; host().AutomationClipboard(text !== null, text ?? ''); };" & vbLf
+        s = s & "  const beside = (s) => (kept.text === s.t ? kept : { html: null, extra: undefined });" & vbLf
+        s = s & "  const ours = {" & vbLf
+        s = s & "    readText: async (s) => s.t ?? ''," & vbLf
+        s = s & "    writeText: async (s, t) => put(String(t))," & vbLf
+        s = s & "    read: async (s) => {" & vbLf
+        s = s & "      const o = {}, html = beside(s).html;" & vbLf
+        s = s & "      if (s.t !== null) o['text/plain'] = new Blob([s.t], { type: 'text/plain' });" & vbLf
+        s = s & "      if (html !== null) o['text/html'] = new Blob([html], { type: 'text/html' });" & vbLf
+        s = s & "      return Object.keys(o).length ? [new ClipboardItem(o)] : [];" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    write: async (s, items) => {" & vbLf
+        s = s & "      let text = null, html = null;" & vbLf
+        s = s & "      for (const i of items) for (const t of i.types) {" & vbLf
+        s = s & "        if (t === 'text/plain') text = await (await i.getType(t)).text();" & vbLf
+        s = s & "        else if (t === 'text/html') html = await (await i.getType(t)).text();" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      put(text, html);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  for (const k of Object.keys(real)) api[k] = (...a) => { const s = ask(); return s.p ? ours[k](s, ...a) : real[k](...a); };" & vbLf
+        ' the code editor's, which the page asks the compiler for
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    if (typeof DAPSocket !== 'function') return;" & vbLf
+        s = s & "    const proto = DAPSocket.prototype, request = proto.request;" & vbLf
+        s = s & "    proto.request = function (method, a, done) {" & vbLf
+        s = s & "      if (method !== 'copyClipboardIDE' && method !== 'readClipboardIDE') return request.apply(this, arguments);" & vbLf
+        s = s & "      const s = ask();" & vbLf
+        s = s & "      if (!s.p) return request.apply(this, arguments);" & vbLf
+        s = s & "      let body = {};" & vbLf
+        s = s & "      if (method === 'copyClipboardIDE') put(String(a.text), null, a.extraData);" & vbLf
+        s = s & "      else body = { text: s.t ?? '', extraData: beside(s).extra ?? 0 };" & vbLf
+        s = s & "      setTimeout(() => { if (typeof done === 'function') done({ success: true, body }); }, 0);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  });" & vbLf
+        ' the browser's own, in a text box: what the page or an add-in does with the event is let be done, on a copy of the event
+        s = s & "  const selected = (t) => {" & vbLf
+        s = s & "    if (t && typeof t.value === 'string' && typeof t.selectionStart === 'number') return t.type === 'password' ? '' : t.value.slice(t.selectionStart, t.selectionEnd);" & vbLf
+        s = s & "    return String(getSelection());" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const onEvent = (e) => {" & vbLf
+        s = s & "    if (!e.isTrusted) return;" & vbLf
+        s = s & "    const s = ask();" & vbLf
+        s = s & "    if (!s.p) return;" & vbLf
+        s = s & "    e.preventDefault();" & vbLf
+        s = s & "    e.stopImmediatePropagation();" & vbLf
+        s = s & "    const at = e.composedPath()[0], data = new DataTransfer();" & vbLf
+        s = s & "    if (e.type === 'paste') {" & vbLf
+        s = s & "      const html = beside(s).html;" & vbLf
+        s = s & "      if (s.t !== null) data.setData('text/plain', s.t);" & vbLf
+        s = s & "      if (html !== null) data.setData('text/html', html);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    const taken = !at.dispatchEvent(new ClipboardEvent(e.type, { clipboardData: data, bubbles: true, cancelable: true, composed: true }));" & vbLf
+        s = s & "    if (e.type === 'paste') {" & vbLf
+        s = s & "      if (!taken && s.t) document.execCommand('insertText', false, s.t);" & vbLf
+        s = s & "      return;" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    if (taken) {" & vbLf
+        s = s & "      const text = data.getData('text/plain'), html = data.getData('text/html');" & vbLf
+        s = s & "      if (text || html) put(text || null, html || null);" & vbLf
+        s = s & "      return;" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    const text = selected(at);" & vbLf
+        s = s & "    if (!text) return;" & vbLf
+        s = s & "    put(text);" & vbLf
+        s = s & "    if (e.type === 'cut') document.execCommand('delete');" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  for (const t of ['copy', 'cut', 'paste']) window.addEventListener(t, onEvent, true);" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+    ' For the documents made from now on. Mode is "private" or "system".
+    Public Function OutsideModeSource(ByVal Mode As String) As String
+        Return "if (typeof tblaunchClipboard === 'function') tblaunchClipboard('" & Mode & "');"
+    End Function
+
+    ' Whether Url is an http or https address that may be given to the system: some come from a server (the VIP supporters'), so one with a
+    ' quote, a space or a control character is not.
+    Public Function OutsideUrlOk(ByVal Url As String) As Boolean
+        If LCase$(Left$(Url, 7)) <> "http://" And LCase$(Left$(Url, 8)) <> "https://" Then Return False
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To Len(Url)
+            c = AscW(Mid$(Url, i, 1))
+            If (c >= 0 And c <= 32) Or c = 34 Then Return False
+        Next
+        Return True
+    End Function
+
+    ' Opens Url, one OutsideUrlOk takes, in the user's browser.
+    Public Function OutsideOpen(ByVal Url As String) As Boolean
+        Dim verb As String = "open"
+        Return ShellExecuteW(0, StrPtr(verb), StrPtr(Url), 0, 0, 1) > 32
+    End Function
+
+End Module
