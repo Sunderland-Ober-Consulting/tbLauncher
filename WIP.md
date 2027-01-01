@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 87.0, contract 87**, installed in `out/launcher/` from `2da2d1a` (2027-01-01; tagged `87.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20270101-181228-54576-d8b0`, compiled with BETA 1067), with tbIDEAutomation 0.58.0 (`9c05ed0`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 88.0, contract 88**, installed in `out/launcher/` from `29f5079` (2027-01-01; tagged `88.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20270101-192838-56312-e8cc`, compiled with BETA 1067), with tbIDEAutomation 0.59.2 (`7385d62`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -228,8 +228,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `dialog.setField` for a box with one text; tbIDEAutomation 0.58.0, protocol 1.15. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 106 passed, 57 skipped, none failed. The runs, and what is not checked, are in the plan, "Built so far".
 - **Contract 87 is the compiler's language service, installed as 87.0** (plan/PLAN-language.md, its four decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The language service"; NOTES.md, "Contract 87"; `EditorHook.twin`): `language.hover`, `definition`, `completion`, `signatureHelp`
   and `pending`, of any code file, open or not; still tbIDEAutomation 0.58.0. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 108 passed, 55 skipped, none failed. `release-check` 4 of 4 (`20270101-180819-22176-715c`). The runs, and what is not checked, are in the plan, "Built so far".
-- **Contract 88 is the small mends with protocol 1.16, built and not installed** (plan/PLAN-mends.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The elements", "The dialog domain" and "The menus"; NOTES.md, "Contract 88"; `BoxHook`, `MenuHook`, `ElementHook`): greyed buttons, an add-in's ticks, Enabled Libraries' ticks,
-  what an element says of itself, `tooltip`, and the Object Browser's lists; tbIDEAutomation 0.59.2. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 165 tests, 111 passed, 54 skipped, none failed. `release-check` has not run on it. The runs, and what is not checked, are in the plan, "Built so far".
+- **Contract 88 is the small mends with protocol 1.16, installed as 88.0** (plan/PLAN-mends.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The elements", "The dialog domain" and "The menus"; NOTES.md, "Contract 88"; `BoxHook`, `MenuHook`, `ElementHook`): greyed buttons, an add-in's ticks, Enabled Libraries' ticks,
+  what an element says of itself, `tooltip`, and the Object Browser's lists; tbIDEAutomation 0.59.2. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 165 tests, 111 passed, 54 skipped, none failed. `release-check` 4 of 4 (`20270101-192545-29768-1ebf`). The runs, and what is not checked, are in the plan, "Built so far".
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -343,14 +343,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2027-01-01, 88.0 built and committed, not installed).** In this order:
-1. **87.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53171587239`). **Contract 88 is committed and not installed** (3). `git status -sb` says whether `main` is ahead.
+**Where to resume (2027-01-01, after 88.0).** In this order:
+1. **88.0 is installed and tagged.** `main` and the tag `88.0` are the owner's to push, `main` first; the tag's push makes the release, whose SHA-256 is then compared with `out/launcher/tblaunch-88.0.twinproj`. 87.0 is pushed and released (run `53171587239`). Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Finish 88.0** ([plan/PLAN-mends.md](plan/PLAN-mends.md)): `jobs/release-check.job.json` on its commit ("Contract 88, tblaunch 88.0"; nothing in `src/launcher/` changes from then on), then ask the owner for the install (`jobs/install.job.json`), tag the commit `88.0`, copy `twinBASIC.exe` into the two IDE copies, and record it here and in the plan.
-   The push is the owner's, `main` first; then compare the release's SHA-256 with `out/launcher/tblaunch-88.0.twinproj`. Of the editor only `editor.setHiddenRanges` is not served, which no test found asks for.
+3. **The editor is done** but for `editor.setHiddenRanges`, which no test found asks for.
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
-4. **After it, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
+4. **Next, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The pin has `networkAllow`, for the network (below);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
 

@@ -88,7 +88,7 @@ All five taken by the owner as recommended (2027-01-01).
 
 ## Built so far (2027-01-01)
 
-Steps 1 to 6, as contract 88 (tblaunch 88.0). **Left: `release-check` on the commit, then the install, the tag and the release, each at the owner's word.**
+Steps 1 to 6, as contract 88. **Installed as 88.0** from `29f5079` (`20270101-192838-56312-e8cc`); `release-check` passed 4 of 4 on it (`20270101-192545-29768-1ebf`).
 
 - **On the same page the build lists what fact 7 counted**, one element more in Project Settings and 8 in the Object Browser, and the rule finds none left out (`20270101-185955-27344-5dbb`). A reading of Project Settings takes what it took on 87.0.
 - **Found while building:** a library turned off under Enabled Libraries leaves that list, and the press of a tick has to land beside the drag handle, so such a tick's bounds are where it is drawn.
