@@ -46,6 +46,24 @@ step and stop, and it closes the one gap of the ported `tbrun`, an unhandled err
 
 Where SPEC.md 5.2 to 5.5 does not fit the page, its session wants to be told before it is worked round.
 
+## The Object Browser (asked 2027-01-01)
+
+What the ported lane test `ide:object-browser` needs of `element.*` past contract 83, told by the library's session, which had run nothing. When to build it is the owner's to say.
+The page's code of BETAs 1064 and 1067 has the classes, `aria-pressed` and the splitter's tooltip named here; nothing was run.
+1. Its lists (`.tbob-listbox`, `aria-label` Components, Members, Search results) as role `list` with that name, their rows under them, and `focused`. The lists are virtual: the document has only a few of the rows at a time.
+2. A row's `selected` (class `tbob-active`). The row is a `<button role="option">`; the test takes `listItem` or `button`, with the glyph, the name and the text at the right as elements under it.
+3. `pressed` on Browse, Results and Aa (`aria-pressed`). The owner defined the state on 2027-01-01 (the library's DESIGN.md, decision 54, in no release yet): a button that stays on until it is clicked again, or another of its group is,
+   while it is on; one that the mouse holds down is not `pressed` for that.
+4. Taken for granted by the test: the splitter between the two lists is an element whose `name` is its tooltip ("Drag to resize component and member panes"); the open filter or sort list comes last in the tree; the box Project / Library is a
+   field of the dialog, for `dialog.setField`.
+
+It also waits for the editor (`readOnly` on the element of role `editor` among it: PLAN-editor.md), the private clipboard and `dialog.setField`. Where the page gives something else, that session changes the test.
+
+## The edit box in a tree's row (asked 2027-01-01)
+
+`ElementHook` lists nothing inside a `treeItem`, and the ported tests need the box there as a `textBox` with its `value` and `focused`: `ide:debugging` (six cases that double-click a variable) and the kit tests that rename a row. Read in the page's
+code of BETA 1067, not run: there is one such box, `renameInput`, which the row being edited draws as part of itself, for VARIABLES, WATCHES and the Project Explorer. Built in contract 84 (PLAN-editor.md, decision 7).
+
 ## The owner's to decide
 
 1. The slices and their order, and whether slice 1 is one contract or two.

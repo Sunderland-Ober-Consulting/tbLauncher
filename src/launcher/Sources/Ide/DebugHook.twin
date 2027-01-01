@@ -240,9 +240,11 @@ Module DebugHook
         s = s & "  const setMarks = (path, lines) => { marks.set(path, lines); tellMarks(); };" & vbLf
         s = s & "  const edits = new Map();" & vbLf
         s = s & "  let quiet = [];" & vbLf
-        s = s & "  const answeredEdit = (path) => {" & vbLf
-        s = s & "    edits.set(path, edits.get(path) - 1);" & vbLf
-        s = s & "    if (!edits.get(path)) edits.delete(path);" & vbLf
+        ' an answer is for every edit of the file sent before it too: the compiler never answers one that a later one has overtaken (contract 84;
+        ' counted one by one up to 83.0, which left the editor never at rest again after fast typing in a file of thousands of lines)
+        s = s & "  let editSerial = 0;" & vbLf
+        s = s & "  const answeredEdit = (path, n) => {" & vbLf
+        s = s & "    if (edits.has(path) && edits.get(path) <= n) edits.delete(path);" & vbLf
         s = s & "    const now = quiet.filter((q) => q.path === path && !edits.has(path));" & vbLf
         s = s & "    quiet = quiet.filter((q) => !now.includes(q));" & vbLf
         s = s & "    for (const q of now) setTimeout(q.then, 0);" & vbLf
@@ -258,11 +260,12 @@ Module DebugHook
         s = s & "      if (Array.isArray(a.simpleBreakpoints)) setMarks(doc, a.simpleBreakpoints.slice());" & vbLf
         s = s & "      const edit = c === 'textDocument/didChangeV2' && a.contentChanges !== null;" & vbLf
         s = s & "      const mine = life;" & vbLf
-        s = s & "      if (edit) { edits.set(doc, (edits.get(doc) || 0) + 1); stirred(); }" & vbLf
+        s = s & "      const n = edit ? ++editSerial : 0;" & vbLf
+        s = s & "      if (edit) { edits.set(doc, n); stirred(); }" & vbLf
         s = s & "      return request.call(this, c, a, function (r) {" & vbLf
         s = s & "        if (mine === life) {" & vbLf
         s = s & "          try { if (r && r.result && Array.isArray(r.result.breakpoints)) setMarks(doc, r.result.breakpoints.map((b) => b.line)); } catch (e) {}" & vbLf
-        s = s & "          if (edit) answeredEdit(doc);" & vbLf
+        s = s & "          if (edit) answeredEdit(doc, n);" & vbLf
         s = s & "        }" & vbLf
         s = s & "        if (typeof done === 'function') return done.apply(this, arguments);" & vbLf
         s = s & "      });" & vbLf

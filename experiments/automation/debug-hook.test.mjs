@@ -24,7 +24,7 @@ function page(text = {}) {
     event_stopped() { this.request("stackTrace", {}, () => this.request("scopes", {}, () => this.request("variables", {}, () => {}))); }
     answer(c, r = { success: true }) { const i = this.sent.findIndex((x) => x.c === c); assert.ok(i >= 0, "no " + c + " was sent"); this.sent.splice(i, 1)[0].done(r); }
   }
-  class Lsp { constructor() { this.points = {}; this.asked = 0; } request(c, a, done) { this.asked++; const u = a.textDocument.uri; if (a.simpleBreakpoints) this.points[u] = a.simpleBreakpoints; setTimeout(() => done({ result: c.endsWith("getDecorations") ? { breakpoints: (this.points[u] ?? []).map((line) => ({ line })) } : {} }), a.contentChanges ? 30 : 0); } }
+  class Lsp { constructor() { this.points = {}; this.asked = 0; } request(c, a, done) { this.asked++; const u = a.textDocument.uri; if (a.simpleBreakpoints) this.points[u] = a.simpleBreakpoints; if (!a.dropped) setTimeout(() => done({ result: c.endsWith("getDecorations") ? { breakpoints: (this.points[u] ?? []).map((line) => ({ line })) } : {} }), a.contentChanges ? 30 : 0); } }
   const log = [];
   const w = { location: { pathname: "/main.htm" }, document: { querySelector: () => null, querySelectorAll: () => [] }, setTimeout, clearTimeout, queueMicrotask, TextDecoder, Uint8Array, told, ops: log, performance, revealedLineTime: 0, awaitingDocumentDecorations: false, tblaunchOp: (o) => { const v = JSON.parse(JSON.stringify(o)); if (v.d) told.push(v.d); else log.push(v); },
     openEditors: { selectedEditorNode: null }, projectIsDirty: false, syncTitleBar() {}, g_SessionFilesystemTransactions: [], TransactionChangedBreakpoints: 200,
@@ -180,6 +180,16 @@ test("a breakpoint in a file that is not open: set, kept in the page's record, r
   assert.deepEqual(p.w.ops.findLast((o) => o.m).m, [[MAIN, [7, 9]]]);
   p.w.tblaunchDebugger.gone();
   assert.deepEqual(p.w.ops.findLast((o) => o.m).m, []);
+});
+
+test("an edit that a later one overtook is never answered: the later one's answer is for both", async () => {
+  const p = page({ [MAIN]: ["a = 1"] });
+  p.w.revealedLineTime = -1e9;
+  const send = (dropped) => p.w.lspSocket.request("textDocument/didChangeV2", { textDocument: { uri: "twinbasic:" + MAIN }, contentChanges: [{}], dropped }, () => {});
+  send(true);
+  send(false);
+  await tick(250);
+  assert.deepEqual(p.w.ops.filter((o) => "y" in o).map((o) => o.y), [false, true]);
 });
 
 test("one asked for while an edit is unanswered waits for the answer", async () => {

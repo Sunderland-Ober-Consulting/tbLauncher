@@ -906,7 +906,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 11}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 12}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -929,7 +929,10 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   `debugger.setBreakpoint`, `debugger.clearBreakpoint` and `debugger.clearBreakpoints`. From version 80 `element.find`,
   `element.describe`, `element.tree`, `element.items`, `element.bounds`, `element.hitTest`, `element.wait` and `element.destroyed`;
   from version 81 `input.pointer`, `input.drag`, `input.key`, `input.text`, `input.lastPress`, `element.click`, `element.hover` and
-  `element.scrollIntoView`; from version 83 `menu.bar`, `menu.items`, `menu.open`, `menu.invoke`, `menu.close` and `menu.changed`.
+  `element.scrollIntoView`; from version 83 `menu.bar`, `menu.items`, `menu.open`, `menu.invoke`, `menu.close` and `menu.changed`;
+  from version 84 `editor.get`, `editor.text`, `editor.tabs`, `editor.open`, `editor.setCursor`, `editor.setSelection`, `editor.replace`, `editor.setText`,
+  `editor.undoTo`, `editor.closeTab`, `editor.selectTab`, `editor.revealLine`, `editor.positionRect`, `editor.find`, `editor.changed`,
+  `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1104,7 +1107,8 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
     edit that moved one, a restart of the compiler puts it back at its old line: a fault of the IDE's, and `debugger.breakpoints` says where it is.
   - `wait.idle` holds for `debugger` while no program runs unpaused, a pause has its variables, and no command of the debugger's waits for what comes of it, so that a
     client can wait for it straight after `command.execute`; and for `editor` while every edit has been answered, no file is on its way into the editor, and a line
-    revealed is no longer moved back to (the page's 700 ms).
+    revealed is no longer moved back to (the page's 700 ms). The compiler never answers an edit that a later one of the same file has overtaken, and from version 84 the later one's answer
+    is for both; versions 79 to 83 waited for each, so that after fast typing in a file of thousands of lines `editor` never held again.
   - The variables, the watches, the hover and the memory pane are not served (withheld: not in `hello`).
 - **The elements** (version 80; plan/PLAN-elements.md): SPEC.md section 5.2 but the three actions ("The input", next), over the controls of the IDE's page
   (`ElementHook`; measured on BETA 1064 and 1067, the plan's "Measured"). Each request reads the page as it is then, 0.05 s or so, and up
@@ -1131,6 +1135,29 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   - A tooltip of a toolbar's is the browser's own, and is no element.
   - **Quick Find** (version 83) is a panel in the element of the editor: the boxes `Find` and `Replace` with their `value`, the toggles (`Match Case` and its like) as check boxes, the buttons (`Replace All`, `Next Match`, `Close`), and the count
     (`1 of 3`, `No results`) as a label's text. The page hides it when it closes and does not remove it: its elements are then not `visible`, and are not `gone`. With the focus in one of its boxes the editor is not `focused`.
+  - **A row's edit box** (version 84) is the one element inside a row of a tree: a `textBox` with its `value`, there while a variable's value, a watch or a name is edited.
+  - The element of role `editor` has the state `readOnly` (version 84) while the code editor shows a file that takes no typing, as a package's.
+- **The editor** (version 84; plan/PLAN-editor.md): SPEC.md section 5.8's state, tabs, texts and edits, over the IDE's code editor and its tabs
+  (`EditorHook`; measured on BETA 1064 and 1067, the plan's "Measured"). What is drawn (`editor.widgets`, `editor.decorations`), `editor.command`
+  and `language.*` are not served (withheld: not in `hello`).
+  - **`editor.open` is answered once the cursor stays where it is**: the page puts it back to the place of an open when the compiler's
+    decorations come, and after an edit within 0.7 s. A request of the editor's ends that, so a cursor set or an edit made next is not undone.
+    A place past the end is the last one there is, as in `editor.setCursor`.
+  - A file the project has not is `noSuchElement` with `{file}`. `Settings`, which the IDE shows in a box, and a form of a package, for which it has no
+    designer, are `refused`, and nothing is opened. Code and text files are of `kind` `code`, a picture `other`.
+  - **A form opens in its designer**, and the answer comes once its controls are there; a key pressed next reaches it. What is in it (`designer.*`) is not served.
+  - **A file's `version`** is kept over a close and a restart of the compiler: a file closed and opened again with the same text has the same version.
+  - **An edit is answered once the compiler has it**, or a later edit of that file. An edit made as the compiler goes waits for the next one, to which
+    the IDE sends the text again. A text file that is no code is not compiled: its edit is answered at once.
+  - **`editor.undoTo` is the editor's own undo and redo.** They stop at every version a client was given by `editor.text`, `replace`, `setText` or
+    `undoTo`, for a person at the keyboard too. A version that no undo leads to is `refused`, and the text stays: one between two letters somebody
+    typed, one undone and then edited over, one from before the file was closed. One the file never had is `invalidParams`. The compiler formats a line
+    that the cursor has left (`dim z as long`), and formats it again after an undo to the text before: `editor.changed` then tells of a new version.
+  - An edit, a cursor or a selection is for the active editor's file: a range that names another is `refused`, and so is an edit of a read-only file.
+  - **`editor.closeTab` of an edited file brings up the IDE's save box** ("The dialog domain"), and is answered when the box has closed the tab. After
+    Cancel it is `refused`.
+  - `editor.positionRect` has `visible` false for a place out of view and for a line in a fold.
+  - **Typing in a file of thousands of lines is slow in the IDE itself**: about 0.3 s for a letter in one of 8,000.
 - **The input** (version 81; plan/PLAN-elements.md): SPEC.md section 5.3, and section 5.2's `element.click`, `element.hover` and
   `element.scrollIntoView` (`PageInput`, and `ElementHook` in the page; measured on BETA 1064 and 1067, the plan's "Measured"). The browser takes each event
   where it takes the operating system's, so the page cannot tell it from a person's. The window needs neither the foreground nor a visible desktop, and can be minimized.
@@ -1907,7 +1934,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 83.
+A build that reports none is version 1. The newest is 84.
+
+### Version 84 (2027-01-01)
+
+A client opens, reads and edits the project's files in the IDE's editor (plan/PLAN-editor.md), on tbIDEAutomation 0.54.0, where version 83 had 0.53.0. Asked for by the owner on 2027-01-01, who took the plan's seven decisions as
+recommended. Changes from version 83:
+
+- **Added** (section 2.8, the automation channel, "The editor"): `editor.get`, `editor.text`, `editor.tabs`, `editor.open`, `editor.setCursor`, `editor.setSelection`, `editor.replace`, `editor.setText`, `editor.undoTo`, `editor.closeTab`,
+  `editor.selectTab`, `editor.revealLine`, `editor.positionRect`, `editor.find`, and the events `editor.changed`, `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`.
+- **Added** (section 2.8, "The elements"): the box that a row of a tree is edited in, and the state `readOnly` of the code editor.
+- **Changed** (section 2.8, "The debugger"): `wait.idle`'s `editor` holds again after fast typing in a long file, where versions 79 to 83 could wait for ever.
+- `hello` gives protocol 1.12, whose addition is for a request that tblaunch does not serve yet.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 84.0**, and
+  `contractVersion` is 84.
 
 ### Version 83 (2026-12-31)
 

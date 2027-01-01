@@ -1,0 +1,270 @@
+// The page's half of the editor (src/launcher/Sources/Ide/EditorHook.twin), run against a stand-in for the page: the versions of a text
+// over edits, undos, a close and an open; when an edit is acknowledged; when an open is over and what it leaves of the cursor; a tab
+// closed and its save box. No IDE.
+//   node --test experiments/automation/editor-hook.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { readFileSync } from "node:fs";
+
+const source = [...readFileSync(new URL("../../src/launcher/Sources/Ide/EditorHook.twin", import.meta.url), "utf8").matchAll(/^\s*s = s & "(.*)" & vbLf\s*$/gm)].map((m) => m[1].replaceAll('""', '"')).join("\n");
+const tick = (ms = 5) => new Promise((ok) => setTimeout(ok, ms));
+
+// a text with Monaco's ids and undo steps: edits that follow each other are one step until a stop is pushed, and a step undone is packed
+class Model {
+  constructor() {
+    Object.assign(this, { text: "", version: 1, alt: 1, past: [], future: [], open: false, heard: [], uri: { toString: () => "inmemory" } });
+    this._undoRedoService = { getElements: () => ({ past: this.past, future: this.future }) };
+  }
+  getValue() { return this.text; }
+  setValue(t) { this.text = t; this.alt = ++this.version; this.past = []; this.future = []; this.tell(); }
+  getAlternativeVersionId() { return this.alt; }
+  getFullModelRange() { return "all"; }
+  validateRange(r) { return r; }
+  validatePosition(p) { return p; }
+  getValueInRange() { return ""; }
+  getLineContent(n) { return this.text.split("\n")[n - 1]; }
+  getLineCount() { return this.text.split("\n").length; }
+  onDidChangeContent(f) { this.heard.push(f); }
+  tell() { for (const f of this.heard) f({ versionId: this.version }); }
+  pushStackElement() { this.open = false; }
+  put(t) {
+    const before = this.alt, was = this.text;
+    this.text = t;
+    this.alt = ++this.version;
+    const last = this.past.at(-1);
+    if (this.open && last) Object.assign(last._data, { afterVersionId: this.alt }), (last.now = t);
+    else this.past.push({ _data: { beforeVersionId: before, afterVersionId: this.alt }, was, now: t });
+    this.open = true;
+    this.future = [];
+    this.tell();
+  }
+  move(from, to, id, text) {
+    const e = this[from].pop();
+    if (!e) return;
+    if (e._data.beforeVersionId !== undefined) { const d = new DataView(new ArrayBuffer(16)); d.setUint32(0, e._data.beforeVersionId); d.setUint32(4, e._data.afterVersionId); e._data = d.buffer; }
+    this[to].push(e);
+    this.open = false;
+    this.version++;
+    this.alt = new DataView(e._data).getUint32(id);
+    this.text = e[text];
+    this.tell();
+  }
+  undo() { this.move("past", "future", 0, "was"); }
+  redo() { this.move("future", "past", 4, "now"); }
+}
+
+const A = "/P/Sources/A.twin";
+const B = "/P/Sources/B.twin";
+
+function page(texts = { [A]: "a1\na2", [B]: "b" }) {
+  const lines = [];
+  const asked = [];
+  const w = { location: { pathname: "/main.htm" }, setTimeout, clearTimeout, queueMicrotask, performance, TextDecoder, DataView, addEventListener() {}, MutationObserver: class { observe() {} }, awaitingDocumentDecorations: false, revealedLineTime: -1e9,
+    modalDialogs: [], context: { projectLoaded: { value: true } }, lockUICount: 0, g_RecentlyClosedTabs: [], tblaunchElements: { handleOf: (t) => t.handle }, hostAppObject: { AutomationView: (t) => lines.push(JSON.parse(t).editor) }, readOnly: false };
+  w.window = w;
+  const elements = [];
+  const bar = { addEventListener() {} };
+  const body = {};
+  w.document = { body, activeElement: body, getElementById: () => bar, querySelectorAll: () => elements, addEventListener: (n, f) => { if (n === "DOMContentLoaded") w.loaded = f; } };
+  const nodes = Object.fromEntries(Object.keys(texts).map((p) => [p, { getFullPath: () => p, isFolder: false }]));
+  w.fs = { tree: { resolvePath: (u) => nodes[u.replace("twinbasic:", "")] ?? null }, readFile: (n, f) => f(0, new TextEncoder().encode(texts[n.getFullPath()])) };
+  const born = [];
+  const ed = { model: null, at: { lineNumber: 1, column: 1 }, focused: false };
+  w.editor = { getModel: () => ed.model, getPosition: () => ed.at, setPosition: (p) => { ed.at = p; }, getSelections: () => [{ startLineNumber: ed.at.lineNumber, startColumn: ed.at.column, endLineNumber: ed.at.lineNumber, endColumn: ed.at.column }],
+    getVisibleRanges: () => [{ startLineNumber: 1, endLineNumber: 2 }], getScrollTop: () => 0, hasTextFocus: () => ed.focused, focus: () => { ed.focused = true; }, getOption: () => w.readOnly, revealPositionInCenterIfOutsideViewport() {},
+    pushUndoStop: () => ed.model.pushStackElement(), executeEdits: (_, [e]) => { ed.model.put(e.text); return true; }, onDidChangeModel(f) { w.modelChanged = f; },
+    onDidChangeCursorSelection() {}, onDidScrollChange() {}, onDidFocusEditorText() {}, onDidBlurEditorText() {}, onDidLayoutChange() {} };
+  w.monaco = { Range: class {}, editor: { EditorOption: { readOnly: 1 }, getModels: () => [], onDidCreateModel: (f) => born.push(f) } };
+  class Socket { request(c, a, done) { asked.push({ c, a, done }); } }
+  w.lspSocket = new Socket();
+  const reveal = (line, column) => { ed.at = { lineNumber: line, column }; w.revealed = [line, column]; w.revealedLineTime = performance.now(); };
+  w.parseDocumentDecorations = () => { w.awaitingDocumentDecorations = false; if (performance.now() - w.revealedLineTime < 700) reveal(...w.revealed); };
+  class Editors {
+    openFile(node, _p, _c, _s, line, column, _v, done) {
+      let n = node.openEditorNode;
+      if (!n) {
+        const m = new Model();
+        born.forEach((f) => f(m));
+        n = node.openEditorNode = { fileNode: node, type: "CodeEditor", monacoModelInstance: m };
+        elements.push({ editorNode: n, handle: elements.length + 1 + (w.shut ?? 0), innerText: node.getFullPath().split("/").pop(), isConnected: true, children: [], classList: { contains: (c) => c === "tabItemSelected" && w.openEditors.selectedEditorNode === n }, getBoundingClientRect: () => ({ x: 0, y: 0, width: 1, height: 1 }) });
+        m.setValue(texts[node.getFullPath()]);
+        m.ourChangeContentHandler = () => { const text = m.getValue(); setTimeout(() => w.lspSocket.request("textDocument/didChangeV2", { textDocument: { uri: "twinbasic:" + node.getFullPath() }, contentChanges: [{ text }] }, () => {}), 0); };
+        m.onDidChangeContent(m.ourChangeContentHandler);
+      }
+      if (this.selectedEditorNode !== n) { this.changeSelectedEditor(n); }
+      if (line) reveal(line, column);
+      if (done) done();
+    }
+    changeSelectedEditor(n) { this.selectedEditorNode = n; ed.model = n.monacoModelInstance; w.awaitingDocumentDecorations = true; w.modelChanged(); }
+    isDirtyEditor(n) { return !!n.dirty; }
+    closeFile(n) { if (n.dirty) w.modalDialogs.push({}); else this.closeFileNow(n); }
+    closeFileNow(n) {
+      const i = elements.findIndex((e) => e.editorNode === n);
+      elements[i].isConnected = false;
+      elements.splice(i, 1);
+      w.shut = (w.shut ?? 0) + 1;
+      delete n.fileNode.openEditorNode;
+      w.g_RecentlyClosedTabs.push(n.fileNode.getFullPath());
+      this.selectedEditorNode = elements[0]?.editorNode;
+      ed.model = this.selectedEditorNode?.monacoModelInstance ?? null;
+    }
+  }
+  w.openEditors = new Editors();
+  vm.createContext(w);
+  vm.runInContext(source, w);
+  w.loaded();
+  let serial = 0;
+  const all = (k) => lines.flatMap((l) => l[k] ?? []);
+  const p = { w, ed, asked, elements, texts, lines, answers: () => all("a"), events: () => all("e"), state: () => lines.filter((l) => l.s).at(-1).s, tabs: () => lines.filter((l) => l.t).at(-1).t,
+    answerTo: (n) => all("a").find((a) => a[0] === n)?.[1],
+    ask: (what, a = {}) => { w.tblaunchEditor(++serial, what, a); return serial; },
+    get: async (what, a) => { const n = p.ask(what, a); await tick(); return p.answerTo(n); },
+    drawn: () => w.parseDocumentDecorations(),
+    open: async (path, line, column) => { const n = p.ask("open", { path, line, column }); p.drawn(); await tick(); return p.answerTo(n); },
+    // the compiler answers what it was sent, the first first
+    compiler: () => { for (const x of asked.splice(0)) x.done({}); } };
+  return p;
+}
+
+test("an open is over once the page has drawn the decorations, and then the page puts no cursor back", async () => {
+  const p = page();
+  const n = p.ask("open", { path: A, line: 2, column: 1 });
+  await tick();
+  assert.equal(p.answerTo(n), undefined);
+  p.drawn();
+  await tick();
+  assert.deepEqual(p.answerTo(n), {});
+  assert.deepEqual(p.state(), { f: A, k: "code", l: 2, c: 1, s: [[2, 1, 2, 1]], tx: "", lt: "a2", n: 2, fo: true, top: 0, v: [1, 2] });
+  assert.deepEqual(p.events(), [["revealed", A, 2]]);
+  await p.get("cursor", { r: [1, 2] });
+  p.drawn();
+  assert.deepEqual({ ...p.ed.at }, { lineNumber: 1, column: 2 });
+  assert.equal((await p.get("open", { path: "/P/No.twin" })).x[0], "none");
+});
+
+test("each text has a version of its own, an undo gives the old one back, and an edit is answered when the compiler has it", async () => {
+  const p = page();
+  await p.open(A);
+  assert.deepEqual(await p.get("text", { path: A }), { text: "a1\na2", v: 1 });
+  const one = p.ask("set", { text: "one" });
+  await tick(20);
+  assert.equal(p.answerTo(one), undefined);
+  p.compiler();
+  await tick();
+  assert.deepEqual(p.answerTo(one), { v: 2 });
+  assert.deepEqual(p.events(), [["changed", A, 2], ["acked", A, 2]]);
+  const back = p.ask("undo", { v: 1 });
+  await tick(20);
+  p.compiler();
+  await tick();
+  assert.deepEqual(p.answerTo(back), { v: 1 });
+  assert.equal(p.ed.model.text, "a1\na2");
+  const again = p.ask("undo", { v: 2 });
+  await tick(20);
+  p.compiler();
+  await tick();
+  assert.deepEqual([p.answerTo(again), p.ed.model.text], [{ v: 2 }, "one"]);
+  assert.equal((await p.get("undo", { v: 9 })).x[0], "version");
+});
+
+test("a version somebody typed past is refused, one a client was given is not, and nor is any way lost by asking", async () => {
+  const p = page();
+  await p.open(A);
+  await p.get("text", { path: A });
+  p.ed.model.put("x");
+  p.ed.model.put("xy");
+  assert.equal((await p.get("text", { path: A })).v, 3);
+  p.ed.model.put("xyz");
+  const r = await p.get("undo", { v: 2 });
+  assert.equal(r.x[0], "refused");
+  assert.equal(p.ed.model.text, "xyz");
+  p.ask("undo", { v: 3 });
+  assert.equal(p.ed.model.text, "xy");
+  p.ask("undo", { v: 1 });
+  assert.equal(p.ed.model.text, "a1\na2");
+  p.ed.model.put("branch");
+  assert.equal((await p.get("undo", { v: 3 })).x[0], "refused");
+});
+
+test("several edits out: the first answer does not acknowledge the last; one lost to a restart is by the text sent again", async () => {
+  const p = page();
+  await p.open(A);
+  const one = p.ask("set", { text: "one" });
+  await tick(20);
+  const two = p.ask("set", { text: "two" });
+  await tick(20);
+  p.asked.shift().done({});
+  await tick();
+  assert.deepEqual([p.answerTo(one), p.answerTo(two)], [{ v: 2 }, undefined]);
+  p.asked.length = 0;
+  p.w.lspSocket.request("textDocument/didChangeV2", { textDocument: { uri: "twinbasic:" + A }, contentChanges: [{ text: "two" }] }, () => {});
+  p.compiler();
+  await tick();
+  assert.deepEqual(p.answerTo(two), { v: 3 });
+});
+
+test("closed and opened: the same text has the same version, another a new one", async () => {
+  const p = page();
+  await p.open(A);
+  await p.open(B);
+  const tab = () => p.elements.find((e) => e.editorNode.fileNode.getFullPath() === A).handle;
+  assert.deepEqual(await p.get("close", { h: tab() }), {});
+  await tick(130);
+  assert.deepEqual(p.lines.filter((l) => l.c).at(-1).c, [A]);
+  assert.equal((await p.get("text", { path: A })).v, 1);
+  await p.open(A);
+  assert.equal((await p.get("text", { path: A })).v, 1);
+  p.ed.model.put("dropped");
+  await p.get("close", { h: tab() });
+  assert.deepEqual(await p.get("text", { path: A }), { text: "a1\na2", v: 3 });
+  await p.open(A);
+  assert.equal((await p.get("undo", { v: 1 })).x[0], "refused");
+});
+
+test("an edited tab closed: over when the box closes it, refused when it is cancelled", async () => {
+  const p = page();
+  await p.open(A);
+  const n = p.ed.model && p.w.openEditors.selectedEditorNode;
+  n.dirty = true;
+  const h = p.elements[0].handle;
+  let c = p.ask("close", { h });
+  await tick(120);
+  assert.equal(p.answerTo(c), undefined);
+  p.w.modalDialogs.pop();
+  await tick(120);
+  assert.equal(p.answerTo(c).x[0], "refused");
+  c = p.ask("close", { h });
+  p.w.openEditors.closeFileNow(n);
+  p.w.modalDialogs.pop();
+  await tick(120);
+  assert.deepEqual(p.answerTo(c), {});
+  assert.deepEqual([p.state(), p.tabs()], [{ f: null }, []]);
+});
+
+test("a file asked for before the page has its tree waits for it; one that is there does not wait for a box", async () => {
+  const p = page();
+  const resolve = p.w.fs.tree.resolvePath;
+  p.w.fs.tree.resolvePath = () => null;
+  p.w.context.projectLoaded.value = false;
+  p.w.lockUICount = 1;
+  const n = p.ask("text", { path: A });
+  p.w.context.projectLoaded.value = true;
+  await tick(130);
+  assert.equal(p.answerTo(n), undefined);
+  p.w.fs.tree.resolvePath = resolve;
+  await tick(130);
+  assert.equal(p.answerTo(n).v, 1);
+  assert.equal((await p.get("text", { path: A })).v, 1);
+  p.w.lockUICount = 0;
+  assert.equal((await p.get("text", { path: "/P/No.twin" })).x[0], "none");
+});
+
+test("a read-only file takes no edit, and a range names the active editor's file", async () => {
+  const p = page();
+  await p.open(A);
+  assert.equal((await p.get("replace", { r: [1, 1, 1, 1], path: B, text: "x" })).x[0], "refused");
+  p.w.readOnly = true;
+  assert.equal((await p.get("set", { text: "x" })).x[0], "refused");
+  assert.equal(p.ed.model.text, "a1\na2");
+});

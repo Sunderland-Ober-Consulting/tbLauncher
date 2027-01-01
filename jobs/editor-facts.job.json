@@ -20,6 +20,11 @@
     { "name": "edit-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/editor-facts/facts.mjs", "edit-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
     { "name": "drawn-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/editor-facts/facts.mjs", "drawn-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
     { "name": "tabs-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/editor-facts/facts.mjs", "tabs-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
-    { "name": "designer-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/editor-facts/facts.mjs", "designer-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+    { "name": "designer-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/editor-facts/facts.mjs", "designer-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "open-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/editor-facts/facts.mjs", "open-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "edit-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/editor-facts/facts.mjs", "edit-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "drawn-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/editor-facts/facts.mjs", "drawn-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "tabs-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/editor-facts/facts.mjs", "tabs-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "designer-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/editor-facts/facts.mjs", "designer-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
   ]
 }

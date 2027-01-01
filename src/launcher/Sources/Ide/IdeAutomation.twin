@@ -639,6 +639,7 @@ Class IdeWebViewBackend
     Implements IaElementSource
     Implements IaInputSink
     Implements IaMenuModel
+    Implements IaEditorModel
     Implements IaWithheld
 
     Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
@@ -805,6 +806,10 @@ Class IdeWebViewBackend
         If Not v.Member("menus") Is Nothing Then
             pageMenus.Take v.Member("menus")
             If live Then Server.Emit "menu.changed", IaJson.NewObject()
+            Exit Sub
+        End If
+        If Not v.Member("editor") Is Nothing Then
+            EditorReport v.Member("editor"), live
             Exit Sub
         End If
         If Not v.Member("gone") Is Nothing Then
@@ -1791,6 +1796,10 @@ Class IdeWebViewBackend
             If Not lost Is Nothing Then lost.Fail IaWire.ErrRefused, "the IDE's page could not set a breakpoint"
             Exit Sub
         End If
+        If Left$(Tag, Len(EDITOR_TAG)) = EDITOR_TAG Then
+            If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then EditorLost Mid$(Tag, Len(EDITOR_TAG) + 1), JsonText
+            Exit Sub
+        End If
         If Left$(Tag, Len(COMMAND_TAG)) = COMMAND_TAG Then
             If ErrorCode <> 0 Or InStr(JsonText, """exceptionDetails""") > 0 Then CommandLost Mid$(Tag, Len(COMMAND_TAG) + 1), JsonText
             Exit Sub
@@ -1944,6 +1953,264 @@ Class IdeWebViewBackend
         Return pageMenus.Shown
     End Function
 
+    ' ---- the editor (contract 84; plan/PLAN-editor.md) -----------------------------------------------
+    ' The active editor and the tabs as EditorHook last sent them. The rest is asked of the page under a number, and answered by a
+    ' line of the hook's that has the state after it too, so that what a client reads next is no older than its answer.
+    Private shownEditor As New PageEditor
+    Private editorOps As New Collection      ' IaOperation, by the number
+    Private editorSerial As Long
+    Private Const EDITOR_TAG As String = "aut-editor "
+
+    ' {s, t, c, e, a} (EditorHook): what is there, then what happened, then the requests ended.
+    Private Sub EditorReport(ByVal v As IaValue, ByVal live As Boolean)
+        Dim stateNew As Boolean
+        Dim tabsNew As Boolean
+        shownEditor.Take v, stateNew, tabsNew
+        If stateNew And live Then Server.Changed "editor.get"
+        If tabsNew And live Then Server.Editors.TabsChanged
+        Dim i As Long
+        Dim list As IaValue = v.Member("e")
+        If Not list Is Nothing And live Then
+            For i = 0 To list.Count - 1
+                If Server.Ended Then Exit For
+                Dim file As String = list.ItemAt(i).ItemAt(1).StrValue
+                Dim number As Double = list.ItemAt(i).ItemAt(2).DblValue
+                Select Case list.ItemAt(i).ItemAt(0).StrValue
+                    Case "changed": Server.Editors.Changed file, CLngLng(number)
+                    Case "acked": Server.Editors.Acknowledged file, CLngLng(number)
+                    Case "revealed": Server.Editors.Revealed file, CLng(number)
+                End Select
+            Next
+        End If
+        Set list = v.Member("a")
+        If list Is Nothing Then Exit Sub
+        For i = 0 To list.Count - 1
+            EditorAnswered CStr(CLng(list.ItemAt(i).ItemAt(0).DblValue)), list.ItemAt(i).ItemAt(1)
+        Next
+    End Sub
+
+    Private Sub AskEditor(ByVal what As String, ByVal args As IaValue, ByVal op As IaOperation)
+        If Not HostState.MainCompilerStarted() Then
+            op.Fail IaWire.ErrRefused, "no project is open"
+            Exit Sub
+        End If
+        editorSerial += 1
+        editorOps.Add op, CStr(editorSerial)
+        Dim js As String = "tblaunchEditor(" & CStr(editorSerial) & ", '" & what & "', " & IaJson.Serialize(args) & ")"
+        HostForm.PageCdp "Runtime.evaluate", "{""expression"":" & Fmt.JsonQuote(js) & "}", EDITOR_TAG & CStr(editorSerial)
+    End Sub
+
+    ' The open request of that number, no longer open; Nothing for none.
+    Private Function TakeEditorOp(ByVal number As String) As IaOperation
+        Dim op As IaOperation
+        On Error Resume Next
+        Set op = editorOps(number)
+        On Error GoTo 0
+        If Not op Is Nothing Then editorOps.Remove number
+        Return op
+    End Function
+
+    ' What the page answered: {x: [code, why]} for a request it did not do, else what that request asks for.
+    Private Sub EditorAnswered(ByVal number As String, ByVal r As IaValue)
+        Dim op As IaOperation = TakeEditorOp(number)
+        If op Is Nothing Then Exit Sub
+        Dim m As IaValue = r.Member("x")
+        If Not m Is Nothing Then
+            Dim why As String = m.ItemAt(1).StrValue
+            Dim d As IaValue
+            Select Case m.ItemAt(0).StrValue
+                Case "none"
+                    If m.Count > 2 Then
+                        Set d = IaJson.NewObject()
+                        d.SetMember "file", m.ItemAt(2)
+                        op.Fail IaWire.ErrNoSuchElement, why, d
+                    Else
+                        op.NotFound
+                    End If
+                Case "version"
+                    Set d = IaJson.NewObject()
+                    d.SetMember "member", IaJson.NewString("version")
+                    op.Fail IaWire.ErrInvalidParams, why, d
+                Case Else
+                    op.Fail IaWire.ErrRefused, why
+            End Select
+            Exit Sub
+        End If
+        Set m = r.Member("v")
+        If Not m Is Nothing Then op.Version = CLngLng(m.DblValue)
+        Set m = r.Member("text")
+        If Not m Is Nothing Then op.Text = m.StrValue
+        Set m = r.Member("b")
+        If Not m Is Nothing Then
+            Set op.Rect = shownEditor.RectOf(m)
+            op.Visible = r.Member("on").BoolValue
+        End If
+        Set m = r.Member("p")
+        If Not m Is Nothing Then
+            Set op.Places = New Collection
+            Dim i As Long
+            Dim p As IaPlace
+            For i = 0 To m.Count - 1
+                Set p = New IaPlace
+                p.SetTo r.Member("f").StrValue, CLng(m.ItemAt(i).ItemAt(0).DblValue), CLng(m.ItemAt(i).ItemAt(1).DblValue)
+                op.Places.Add p
+            Next
+        End If
+        op.Complete
+    End Sub
+
+    Private Sub EditorLost(ByVal number As String, ByVal JsonText As String)
+        Dim op As IaOperation = TakeEditorOp(number)
+        HostOpts.LogLine "automation: the page did not take a request of the editor's: " & HostOpts.Brief(JsonText)
+        If Not op Is Nothing Then op.Fail IaWire.ErrRefused, "the IDE's page could not do it"
+    End Sub
+
+    Private Function IaEditorModel_State() As IaEditorState
+        Return shownEditor.State
+    End Function
+
+    Private Function IaEditorModel_Tabs() As Collection
+        Return shownEditor.Tabs
+    End Function
+
+    Private Function IaEditorModel_RecentlyClosed() As Collection
+        Return shownEditor.Closed
+    End Function
+
+    Private Sub IaEditorModel_Text(ByVal file As String, ByVal op As IaOperation)
+        If StillLoading(op) Then Exit Sub
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "path", IaJson.NewString(file)
+        AskEditor "text", o, op
+    End Sub
+
+    Private Sub IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        AskEditor "place", PlaceArgs(line, column), op
+    End Sub
+
+    Private Sub IaEditorModel_Find(ByVal what As String, ByVal op As IaOperation)
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "text", IaJson.NewString(what)
+        AskEditor "find", o, op
+    End Sub
+
+    Private Sub IaEditorModel_OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        If StillLoading(op) Then Exit Sub
+        HostOpts.LogLine "automation: editor.open " & file & ":" & CStr(line) & ":" & CStr(column)
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "path", IaJson.NewString(file)
+        o.SetMember "line", IaJson.NewInt(line)
+        o.SetMember "column", IaJson.NewInt(column)
+        AskEditor "open", o, op
+    End Sub
+
+    Private Sub IaEditorModel_SetCursor(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        AskEditor "cursor", PlaceArgs(line, column), op
+    End Sub
+
+    Private Sub IaEditorModel_SetSelection(ByVal range As IaRange, ByVal op As IaOperation)
+        AskEditor "select2", RangeArgs(range), op
+    End Sub
+
+    Private Sub IaEditorModel_Replace(ByVal range As IaRange, ByVal text As String, ByVal op As IaOperation)
+        Dim o As IaValue = RangeArgs(range)
+        o.SetMember "text", IaJson.NewString(text)
+        AskEditor "replace", o, op
+    End Sub
+
+    Private Sub IaEditorModel_SetText(ByVal text As String, ByVal op As IaOperation)
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "text", IaJson.NewString(text)
+        AskEditor "set", o, op
+    End Sub
+
+    Private Sub IaEditorModel_UndoTo(ByVal version As LongLong, ByVal op As IaOperation)
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "v", IaJson.NewInt(version)
+        AskEditor "undo", o, op
+    End Sub
+
+    Private Sub IaEditorModel_CloseTab(ByVal handle As Long, ByVal op As IaOperation)
+        AskEditor "close", TabArgs(handle), op
+    End Sub
+
+    Private Sub IaEditorModel_SelectTab(ByVal handle As Long, ByVal op As IaOperation)
+        AskEditor "select", TabArgs(handle), op
+    End Sub
+
+    Private Sub IaEditorModel_RevealLine(ByVal line As Long, ByVal at As String, ByVal op As IaOperation)
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "line", IaJson.NewInt(line)
+        o.SetMember "at", IaJson.NewString(at)
+        AskEditor "reveal", o, op
+    End Sub
+
+    Private Function TabArgs(ByVal handle As Long) As IaValue
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "h", IaJson.NewInt(handle)
+        Return o
+    End Function
+
+    Private Function PlaceArgs(ByVal line As Long, ByVal column As Long) As IaValue
+        Dim o As IaValue = IaJson.NewObject()
+        Dim r As IaValue = IaJson.NewArray()
+        r.AddItem IaJson.NewInt(line)
+        r.AddItem IaJson.NewInt(column)
+        o.SetMember "r", r
+        Return o
+    End Function
+
+    ' A range, and its file, "" for the active editor's.
+    Private Function RangeArgs(ByVal range As IaRange) As IaValue
+        Dim o As IaValue = IaJson.NewObject()
+        Dim r As IaValue = IaJson.NewArray()
+        r.AddItem IaJson.NewInt(range.StartPlace.Line)
+        r.AddItem IaJson.NewInt(range.StartPlace.Column)
+        r.AddItem IaJson.NewInt(range.EndPlace.Line)
+        r.AddItem IaJson.NewInt(range.EndPlace.Column)
+        o.SetMember "r", r
+        o.SetMember "path", IaJson.NewString(IIf(Len(range.StartPlace.File) > 0, range.StartPlace.File, range.EndPlace.File))
+        Return o
+    End Function
+
+    ' The rest of the model is withheld until its contract (IaWithheld_Withheld).
+
+    Private Sub IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaEditorModel_Widgets(ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Function IaEditorModel_PendingRequests() As Long
+        Return 0
+    End Function
+
+    Private Sub IaEditorModel_SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaEditorModel_Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaEditorModel_Hover(ByVal place As IaPlace, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaEditorModel_Definition(ByVal place As IaPlace, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaEditorModel_Completion(ByVal place As IaPlace, ByVal lazy As Boolean, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
+    Private Sub IaEditorModel_SignatureHelp(ByVal place As IaPlace, ByVal op As IaOperation)
+        NotServed op
+    End Sub
+
     ' ---- the input (contract 81; plan/PLAN-elements.md) ---------------------------------------------
     ' The library makes steps of each request, aims them by a reading of the elements, and hands them over one at a time.
     Private pageInput As New PageInput
@@ -1962,7 +2229,8 @@ Class IdeWebViewBackend
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
     ' the project model, the actions and the explorer; of the debugger model, all that shows a value (the
-    ' variables, the watches, the hover, the memory). The library's other
+    ' variables, the watches, the hover, the memory); of the editor model, what is drawn, the editor's own commands and
+    ' the compiler's language service. The library's other
     ' domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
         Dim a As IaValue = IaJson.NewArray()
@@ -1974,7 +2242,9 @@ Class IdeWebViewBackend
                 "explorer.reveal", "explorer.setMode", "explorer.setFilter", _
                 "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
                 "debugger.expand", "debugger.setValue", "debugger.hover", "debugger.memory.show", _
-                "debugger.memory.get")
+                "debugger.memory.get", _
+                "editor.decorations", "editor.widgets", "editor.command", _
+                "language.hover", "language.definition", "language.completion", "language.signatureHelp", "language.pending")
             a.AddItem IaJson.NewString(CStr(n))
         Next
         Return a

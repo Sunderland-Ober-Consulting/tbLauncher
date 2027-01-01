@@ -1,6 +1,6 @@
 // What the plan of the automation channel's editor is to rest on (plan/BRIEF-editor.md): how the page opens, edits and draws a file.
 //
-//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/editor-facts/facts.mjs <case>-<32|64> <tblaunch.exe>
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/editor-facts/facts.mjs <case>-<32|64>[-<name>] <tblaunch.exe>
 //
 // Cases: open (when the cursor of an open is final, and what moves it after), edit (the text's versions, undo, and the compiler's answer
 // to an edit), drawn (decorations, places, the hover, the completion list, the editor's own commands), tabs (the tabs and their closing)
@@ -20,7 +20,7 @@ function die(text) {
   process.exit(1);
 }
 const [run, exeArg] = process.argv.slice(2);
-const m = /^(open|edit|drawn|tabs|designer)-(32|64)$/.exec(run || "");
+const m = /^(open|edit|drawn|tabs|designer)-(32|64)(-[0-9]+)?$/.exec(run || "");
 if (!m || !exeArg) die("usage: facts.mjs <open|edit|drawn|tabs|designer>-<32|64> <tblaunch.exe>");
 const exe = path.resolve(exeArg);
 if (!process.env.LR_WV_OUT) die("LR_WV_OUT is not set");

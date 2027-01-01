@@ -34,12 +34,10 @@ To be measured, and told to that session where the page gives something else, be
 
 ## Where this stands (2027-01-01)
 
-**Begun at the owner's word, and stopped before anything was measured.** The page's code and the library's were read; nothing of the editor is built, and there is no plan yet. The next steps:
-1. **Run `jobs/editor-facts.job.json`** (`experiments/editor-facts/facts.js` and `facts.mjs`), on BETA 1067 and then with `--param beta=1064`. It is written and committed, the script parses and `drover check` passes, but **it has never run**: expect to mend a
-   step or two. Its cases: `open`, `edit` (both arches), `drawn`, `tabs`, `designer`. Each fact comes with a log of what the page's editor did meanwhile.
-2. Write `plan/PLAN-editor.md` on the facts, as [PLAN-menus.md](PLAN-menus.md) was, with its decisions put to the owner. Then the build.
+**Measured, and planned: [PLAN-editor.md](PLAN-editor.md)**, whose decisions the owner took; contract 84 is built on it. `jobs/editor-facts.job.json` has run on both BETAs. Of what follows, the plan's facts 12 and 20 correct two points: how an edit is acknowledged, and whose the
+completion list and the signature help are.
 
-### Read in the page's code, not run (BETA 1067's `main.js`)
+### Read in the page's code before anything was run (BETA 1067's `main.js`)
 
 - **The page puts the cursor back.** `revealLineInEditor` notes the place and the time, and `parseDocumentDecorations`, which runs when the compiler answers for the file, reveals that place again if less than 700 ms have passed since
   (`revealedLineTime`). It runs for the answer to an open (`textDocument/getDecorations`) and for the answer to an edit. So an open is final only after that answer (`awaitingDocumentDecorations` false), and a `setCursor` followed by an edit soon after an open

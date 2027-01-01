@@ -1,0 +1,99 @@
+' The active editor, the tabs and the files closed lately as the host has them (contract 84): what EditorHook last sent, as the
+' library's IaEditorState and IaTab, for IdeWebViewBackend's IaEditorModel.
+[COMCreatable(False)]
+Class PageEditor
+
+    ' The active editor; none until the hook has told of one.
+    Public State As New IaEditorState
+    ' IaTab, in the order drawn
+    Public Tabs As New Collection
+    ' the files closed lately, the latest first
+    Public Closed As New Collection
+
+    ' Takes a line of the hook's: what it has of the three.
+    Public Sub Take(ByVal v As IaValue, ByRef stateNew As Boolean, ByRef tabsNew As Boolean)
+        Dim m As IaValue = v.Member("s")
+        stateNew = Not m Is Nothing
+        If stateNew Then Set State = StateOf(m)
+        Dim i As Long
+        Set m = v.Member("t")
+        tabsNew = Not m Is Nothing
+        If tabsNew Then
+            Set Tabs = New Collection
+            For i = 0 To m.Count - 1
+                Tabs.Add TabOf(m.ItemAt(i))
+            Next
+        End If
+        Set m = v.Member("c")
+        If m Is Nothing Then Exit Sub
+        tabsNew = True
+        Set Closed = New Collection
+        For i = 0 To m.Count - 1
+            Closed.Add m.ItemAt(i).StrValue
+        Next
+    End Sub
+
+    Private Function StateOf(ByVal v As IaValue) As IaEditorState
+        Dim st As New IaEditorState
+        If v.Member("f").Kind <> iaString Then Return st
+        st.File = v.Member("f").StrValue
+        st.Kind = v.Member("k").StrValue
+        st.Focused = v.Member("fo").BoolValue
+        If st.Kind <> "code" Then Return st
+        st.Line = Whole(v, "l")
+        st.Column = Whole(v, "c")
+        st.SelectedText = v.Member("tx").StrValue
+        st.LineText = v.Member("lt").StrValue
+        st.LineCount = Whole(v, "n")
+        st.ScrollTop = Whole(v, "top")
+        st.FirstVisibleLine = CLng(v.Member("v").ItemAt(0).DblValue)
+        st.LastVisibleLine = CLng(v.Member("v").ItemAt(1).DblValue)
+        Dim list As IaValue = v.Member("s")
+        Dim i As Long
+        Dim r As IaRange
+        For i = 0 To list.Count - 1
+            Set r = RangeOf(st.File, list.ItemAt(i))
+            If i > 0 Then
+                If st.OtherSelections Is Nothing Then Set st.OtherSelections = New Collection
+                st.OtherSelections.Add r
+            ElseIf r.StartPlace.Line <> r.EndPlace.Line Or r.StartPlace.Column <> r.EndPlace.Column Then
+                Set st.Selection = r
+            End If
+        Next
+        Return st
+    End Function
+
+    Private Function RangeOf(ByVal file As String, ByVal a As IaValue) As IaRange
+        Dim r As New IaRange
+        Set r.StartPlace = New IaPlace
+        r.StartPlace.SetTo file, CLng(a.ItemAt(0).DblValue), CLng(a.ItemAt(1).DblValue)
+        Set r.EndPlace = New IaPlace
+        r.EndPlace.SetTo file, CLng(a.ItemAt(2).DblValue), CLng(a.ItemAt(3).DblValue)
+        Return r
+    End Function
+
+    Private Function TabOf(ByVal v As IaValue) As IaTab
+        Dim t As New IaTab
+        t.Handle = Whole(v, "h")
+        t.Name = v.Member("n").StrValue
+        t.File = v.Member("f").StrValue
+        t.Selected = v.Member("s").BoolValue
+        t.Dirty = v.Member("d").BoolValue
+        t.Loading = v.Member("l").BoolValue
+        Set t.Bounds = RectOf(v.Member("b"))
+        Set t.CloseBounds = RectOf(v.Member("x"))
+        Return t
+    End Function
+
+    ' [x, y, w, h], or null
+    Public Function RectOf(ByVal a As IaValue) As IaRect
+        If a.Kind <> iaArray Then Return Nothing
+        Dim r As New IaRect
+        r.SetTo a.ItemAt(0).DblValue, a.ItemAt(1).DblValue, a.ItemAt(2).DblValue, a.ItemAt(3).DblValue
+        Return r
+    End Function
+
+    Private Function Whole(ByVal v As IaValue, ByVal name As String) As Long
+        Return CLng(v.Member(name).DblValue)
+    End Function
+End Class

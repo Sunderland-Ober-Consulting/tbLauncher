@@ -1,0 +1,399 @@
+' The page hook of the editor, under --automation (contract 84; plan/PLAN-editor.md): in main.htm, the active editor, the tabs and the
+' texts' versions, told to the host (HostApp.AutomationView) once for what changes in a turn of the page, and what a request asks done.
+' A line is {editor: {s, t, c, e, a}}, each left out when it has nothing new:
+'   s  the active editor: {f file or null, k kind}, and for code {l, c the cursor, s [[line, column, line, column], ...] a range for each
+'      cursor, tx the main one's text, lt its line, n lines, fo focused, top, v [first, last] lines in view}
+'   t  the tabs: {h handle, n name, f file, s selected, d edited, l loading, b [x, y, w, h], x its close box or null}
+'   c  the files closed lately, the latest first
+'   e  what happened: ["changed" | "acked", file, version], ["revealed", file, line]
+'   a  the requests ended: [number, {...}], with x [code, why] for one that was not done
+' PageEditor keeps the last s, t and c for the library's IaEditorModel.
+'
+' A file's version is counted here: Monaco's own starts again each time a file is opened, the page's when the compiler restarts. A text gets
+' the next number of its file, and an undo or a redo gives back the number that text had.
+' The page puts the cursor back to the place of an open for 700 ms after it (revealedLineTime, in parseDocumentDecorations). A request takes
+' that time away, as the page itself does before it inserts code.
+' The compiler has an edit when the request that carried it, or a later one of that file, is answered. One lost to a restart is sent again by
+' the page. pendingChangeConfirmation does not tell it: the first answer clears it with others still out.
+' experiments/automation/editor-hook.test.mjs runs this against a stand-in for the page.
+Module EditorHook
+
+    Public Function EditorHookSource() As String
+        Dim s As String
+        s = s & "(() => {" & vbLf
+        s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
+        s = s & "  const files = new Map();" & vbLf
+        s = s & "  let events = [], answers = [], opens = [], waits = [], closes = [];" & vbLf
+        s = s & "  let lastS = '', lastT = '', lastC = '[]';" & vbLf
+        s = s & "  let due = false, slow = 0, ready = false;" & vbLf
+        ' ---- what is where
+        s = s & "  const plain = (uri) => String(uri).replace(/^twinbasic:/i, '');" & vbLf
+        s = s & "  const pathOf = (n) => (n && n.fileNode && typeof n.fileNode.getFullPath === 'function' ? n.fileNode.getFullPath() : '');" & vbLf
+        s = s & "  const nodeOf = (path) => { let n = null; try { n = fs.tree.resolvePath('twinbasic:' + path); } catch (e) {} return n && !n.isFolder ? n : null; };" & vbLf
+        s = s & "  const tabsOf = () => [...document.querySelectorAll('#codePanelTabs .tabItem')].filter((t) => t.editorNode);" & vbLf
+        s = s & "  const active = () => openEditors.selectedEditorNode || null;" & vbLf
+        s = s & "  const inCode = (n) => !!n && !!n.monacoModelInstance && editor.getModel() === n.monacoModelInstance;" & vbLf
+        s = s & "  const drawnModel = (n) => (n && n.monacoModelInstance && n.monacoModelInstance.ourChangeContentHandler ? n.monacoModelInstance : null);" & vbLf
+        s = s & "  const editorOf = (model) => { const t = tabsOf().find((x) => x.editorNode.monacoModelInstance === model); return t ? t.editorNode : null; };" & vbLf
+        ' ---- the versions: top the highest given, now the text's, alts the model's own ids to them, text the last text of a file with no model
+        s = s & "  const fileOf = (path) => { let f = files.get(path); if (!f) files.set(path, (f = { top: 0, now: 0, model: null, alts: new Map(), text: null, seq: 0, acked: 0 })); return f; };" & vbLf
+        s = s & "  const sameText = (f, text) => { if (!f.now || f.text !== text) f.now = ++f.top; f.text = text; };" & vbLf
+        s = s & "  const track = (path, model) => {" & vbLf
+        s = s & "    const f = fileOf(path);" & vbLf
+        s = s & "    if (f.model !== model) {" & vbLf
+        s = s & "      sameText(f, model.getValue());" & vbLf
+        s = s & "      f.text = null;" & vbLf
+        s = s & "      f.model = model;" & vbLf
+        s = s & "      f.alts = new Map([[model.getAlternativeVersionId(), f.now]]);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return f;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const trackActive = () => { const n = active(); const m = drawnModel(n); const p = pathOf(n); if (m && p) track(p, m); };" & vbLf
+        s = s & "  const acked = (path, f, seq, version) => {" & vbLf
+        s = s & "    if (seq <= f.acked) return;" & vbLf
+        s = s & "    f.acked = seq;" & vbLf
+        s = s & "    events.push(['acked', path, version]);" & vbLf
+        s = s & "    const now = waits.filter((w) => w.path === path && w.seq <= seq);" & vbLf
+        s = s & "    waits = waits.filter((w) => !now.includes(w));" & vbLf
+        s = s & "    for (const w of now) answer(w.n, { v: w.version });" & vbLf
+        s = s & "    later();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const changed = (model) => {" & vbLf
+        ' the text a model is made with is no edit
+        s = s & "    if (!model.ourChangeContentHandler) return;" & vbLf
+        s = s & "    const n = editorOf(model);" & vbLf
+        s = s & "    const path = pathOf(n);" & vbLf
+        s = s & "    if (!path) return;" & vbLf
+        s = s & "    const f = fileOf(path);" & vbLf
+        s = s & "    if (f.model !== model) { f.model = model; f.alts = new Map(); f.text = null; }" & vbLf
+        s = s & "    const alt = model.getAlternativeVersionId();" & vbLf
+        s = s & "    if (!f.alts.has(alt)) f.alts.set(alt, ++f.top);" & vbLf
+        s = s & "    f.now = f.alts.get(alt);" & vbLf
+        s = s & "    events.push(['changed', path, f.now]);" & vbLf
+        ' a text read again from the file is not sent; one that is no code is sent with no answer
+        s = s & "    const silent = n.dontFireContentChanged || (typeof isRebasingToExternalFile !== 'undefined' && isRebasingToExternalFile);" & vbLf
+        s = s & "    if (!silent) {" & vbLf
+        s = s & "      f.seq++;" & vbLf
+        s = s & "      if (n.type === 'TextEditor') acked(path, f, f.seq, f.now);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    later();" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- what is told
+        s = s & "  const box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };" & vbLf
+        s = s & "  const kindOf = (n) => (n.type === 'UIDesigner' ? 'designer' : n.type === 'CodeEditor' || n.type === 'TextEditor' ? 'code' : 'other');" & vbLf
+        s = s & "  const stateOf = () => {" & vbLf
+        s = s & "    const n = active();" & vbLf
+        s = s & "    const path = pathOf(n);" & vbLf
+        s = s & "    if (!path) return { f: null };" & vbLf
+        s = s & "    const k = kindOf(n);" & vbLf
+        s = s & "    if (k !== 'code' || !inCode(n)) {" & vbLf
+        s = s & "      const a = document.activeElement;" & vbLf
+        s = s & "      return { f: path, k: k === 'code' ? 'other' : k, fo: !a || a === document.body || !!(n.domContainer && n.domContainer.contains && n.domContainer.contains(a)) };" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    const m = editor.getModel();" & vbLf
+        s = s & "    const at = editor.getPosition();" & vbLf
+        s = s & "    const all = editor.getSelections() || [];" & vbLf
+        s = s & "    const seen = editor.getVisibleRanges();" & vbLf
+        s = s & "    return { f: path, k, l: at.lineNumber, c: at.column, s: all.map((r) => [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn])," & vbLf
+        s = s & "      tx: all.length ? m.getValueInRange(all[0]) : '', lt: m.getLineContent(at.lineNumber), n: m.getLineCount(), fo: editor.hasTextFocus(), top: Math.round(editor.getScrollTop())," & vbLf
+        s = s & "      v: seen.length ? [seen[0].startLineNumber, seen[seen.length - 1].endLineNumber] : [0, 0] };" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const tabs = () => tabsOf().map((t) => {" & vbLf
+        s = s & "    const n = t.editorNode;" & vbLf
+        s = s & "    const x = [...t.children].find((c) => c.classList.contains('tabItemIconRight'));" & vbLf
+        s = s & "    return { h: tblaunchElements.handleOf(t), n: t.innerText.trim(), f: pathOf(n), s: t.classList.contains('tabItemSelected'), d: !!openEditors.isDirtyEditor(n)," & vbLf
+        s = s & "      l: [...t.children].some((c) => c.classList.contains('progressSpinnerIcon')), b: box(t), x: x ? box(x) : null };" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const closedOf = () => (typeof g_RecentlyClosedTabs === 'undefined' || !g_RecentlyClosedTabs ? [] : [...g_RecentlyClosedTabs].reverse().map(plain));" & vbLf
+        s = s & "  const send = () => {" & vbLf
+        s = s & "    due = false;" & vbLf
+        s = s & "    const host = window.hostAppObject;" & vbLf
+        s = s & "    if (!host) { soon(); return; }" & vbLf
+        s = s & "    const o = {};" & vbLf
+        s = s & "    const put = (k, was, make) => { try { const v = make(); const j = JSON.stringify(v); if (j !== was) { o[k] = v; return j; } } catch (e) {} return was; };" & vbLf
+        s = s & "    lastS = put('s', lastS, stateOf);" & vbLf
+        s = s & "    lastT = put('t', lastT, tabs);" & vbLf
+        s = s & "    lastC = put('c', lastC, closedOf);" & vbLf
+        s = s & "    if (events.length) o.e = events;" & vbLf
+        s = s & "    if (answers.length) o.a = answers;" & vbLf
+        s = s & "    events = [];" & vbLf
+        s = s & "    answers = [];" & vbLf
+        s = s & "    if (Object.keys(o).length) try { host.AutomationView(JSON.stringify({ editor: o })); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
+        s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
+        s = s & "  const answer = (n, r) => { answers.push([n, r || {}]); later(); };" & vbLf
+        s = s & "  const no = (n, code, why) => answer(n, { x: [code, why] });" & vbLf
+        ' ---- an open: over once the page has called back and drawn the compiler's decorations, its own reveal with them, or 5 s without them
+        s = s & "  const mine = () => { try { revealedLineTime = undefined; } catch (e) {} };" & vbLf
+        s = s & "  const settle = () => {" & vbLf
+        s = s & "    const age = (o) => performance.now() - o.t;" & vbLf
+        ' one the page never calls back for
+        s = s & "    for (const o of opens.filter((x) => !x.back && age(x) > 30000)) { opens = opens.filter((x) => x !== o); if (o.n) no(o.n, 'refused', 'the page did not open ' + o.path); }" & vbLf
+        s = s & "    const over = opens.filter((o) => o.back && (!awaitingDocumentDecorations || age(o) > 5000));" & vbLf
+        s = s & "    if (!over.length) return;" & vbLf
+        s = s & "    opens = opens.filter((o) => !over.includes(o));" & vbLf
+        s = s & "    trackActive();" & vbLf
+        s = s & "    for (const o of over) {" & vbLf
+        s = s & "      if (o.line) events.push(['revealed', o.path, o.line]);" & vbLf
+        s = s & "      if (!o.n) continue;" & vbLf
+        s = s & "      mine();" & vbLf
+        s = s & "      const n = active();" & vbLf
+        s = s & "      if (pathOf(n) !== o.path) { no(o.n, 'refused', 'another file was opened meanwhile: ' + (pathOf(n) || 'none')); continue; }" & vbLf
+        s = s & "      if (inCode(n)) editor.focus(); else if (document.activeElement && document.activeElement !== document.body && !(n.domContainer && n.domContainer.contains(document.activeElement))) document.activeElement.blur();" & vbLf
+        s = s & "      answer(o.n);" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    later();" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const look = () => { settle(); if (opens.length) setTimeout(look, 100); };" & vbLf
+        s = s & "  const opened = (o) => { o.t = performance.now(); opens.push(o); if (opens.length === 1) setTimeout(look, 100); return o; };" & vbLf
+        s = s & "  let own = 0;" & vbLf
+        ' ---- what the requests ask. The code editor's file, or why there is none
+        s = s & "  const code = (n, path) => {" & vbLf
+        s = s & "    const a = active();" & vbLf
+        s = s & "    if (!a || !pathOf(a)) return no(n, 'refused', 'no editor is active');" & vbLf
+        s = s & "    if (!inCode(a) || kindOf(a) !== 'code') return no(n, 'refused', pathOf(a) + ' is not open in the code editor');" & vbLf
+        s = s & "    if (path && path !== pathOf(a)) return no(n, 'refused', path + ' is not the active editor\'s file: open it first');" & vbLf
+        s = s & "    trackActive();" & vbLf
+        s = s & "    return a;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const range = (r) => editor.getModel().validateRange(new monaco.Range(r[0], r[1], r[2], r[3]));" & vbLf
+        ' an edit, an undo step of its own; answered when the compiler has it
+        s = s & "  const edit = (n, a, where, text) => {" & vbLf
+        s = s & "    const path = pathOf(a);" & vbLf
+        s = s & "    if (editor.getOption(monaco.editor.EditorOption.readOnly)) return no(n, 'refused', path + ' is read-only');" & vbLf
+        s = s & "    const f = fileOf(path);" & vbLf
+        s = s & "    const from = f.seq;" & vbLf
+        s = s & "    mine();" & vbLf
+        s = s & "    editor.pushUndoStop();" & vbLf
+        s = s & "    const did = editor.executeEdits('tblaunch', [{ range: where, text, forceMoveMarkers: true }]);" & vbLf
+        s = s & "    editor.pushUndoStop();" & vbLf
+        s = s & "    if (did === false) return no(n, 'refused', 'the editor did not take the edit');" & vbLf
+        s = s & "    whenAcked(n, path, f, from);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const whenAcked = (n, path, f, from) => { if (f.seq === from || f.acked >= f.seq) answer(n, { v: f.now }); else waits.push({ n, path, seq: f.seq, version: f.now }); };" & vbLf
+        ' an undo step's ids, whether Monaco has packed it or not
+        s = s & "  const step = (e, uri) => {" & vbLf
+        s = s & "    if (e._editStackElementsMap) e = [...e._editStackElementsMap.values()].find((x) => x.matchesResource(uri)) || {};" & vbLf
+        s = s & "    const d = e._data;" & vbLf
+        s = s & "    if (!d) return [0, 0];" & vbLf
+        s = s & "    if (d.beforeVersionId !== undefined) return [d.beforeVersionId, d.afterVersionId];" & vbLf
+        s = s & "    const v = new DataView(d);" & vbLf
+        s = s & "    return [v.getUint32(0), v.getUint32(4)];" & vbLf
+        s = s & "  };" & vbLf
+        ' how many undos (above 0) or redos (below) lead from the text to the one of that id; 0 for none
+        s = s & "  const wayTo = (model, alt) => {" & vbLf
+        s = s & "    const { past, future } = model._undoRedoService.getElements(model.uri);" & vbLf
+        s = s & "    for (const [list, from, to, sign] of [[past, 1, 0, 1], [future, 0, 1, -1]]) {" & vbLf
+        s = s & "      const steps = list.map((e) => step(e, model.uri)).filter((x) => x[0] !== x[1]);" & vbLf
+        s = s & "      let at = model.getAlternativeVersionId();" & vbLf
+        s = s & "      for (let k = 1; k <= steps.length; k++) {" & vbLf
+        s = s & "        const e = steps.find((x) => x[from] === at);" & vbLf
+        s = s & "        if (!e) break;" & vbLf
+        s = s & "        at = e[to];" & vbLf
+        s = s & "        if (at === alt) return sign * k;" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    return 0;" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const hiddenLine = (line) => { try { const v = editor._getViewModel ? editor._getViewModel() : editor._modelData.viewModel; return v.getHiddenAreas().some((r) => line >= r.startLineNumber && line <= r.endLineNumber); } catch (e) { return false; } };" & vbLf
+        s = s & "  const acts = {" & vbLf
+        s = s & "    open(n, { path, line, column }) {" & vbLf
+        s = s & "      const node = nodeOf(path);" & vbLf
+        s = s & "      if (!node) return answer(n, { x: ['none', 'the project has no file ' + path, path] });" & vbLf
+        s = s & "      if (/^\/[^/]+\/Settings$/.test(path)) return no(n, 'refused', 'the IDE shows the project\'s settings in a box, not in an editor');" & vbLf
+        s = s & "      if (node.readOnly && /\.(tbform|tbcontrol|tbreport)$/i.test(path)) return no(n, 'refused', 'the IDE opens no designer for a read-only package: ' + path);" & vbLf
+        s = s & "      own = n;" & vbLf
+        s = s & "      try { openEditors.openFile(node, false, false, false, line || undefined, line ? column || 1 : undefined, undefined, () => {}); } finally { own = 0; }" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    select(n, { h }) {" & vbLf
+        s = s & "      const t = tabsOf().find((x) => tblaunchElements.handleOf(x) === h);" & vbLf
+        s = s & "      if (!t) return no(n, 'refused', 'the tab has gone');" & vbLf
+        s = s & "      const o = opened({ path: pathOf(t.editorNode), line: 0, n, back: false });" & vbLf
+        s = s & "      openEditors.changeSelectedEditor(t.editorNode);" & vbLf
+        s = s & "      o.back = true;" & vbLf
+        s = s & "      settle();" & vbLf
+        s = s & "    }," & vbLf
+        ' an edited one brings the page's save box: closed by Save or Discard Changes, still there after Cancel
+        s = s & "    close(n, { h }) {" & vbLf
+        s = s & "      const t = tabsOf().find((x) => tblaunchElements.handleOf(x) === h);" & vbLf
+        s = s & "      if (!t) return no(n, 'refused', 'the tab has gone');" & vbLf
+        s = s & "      const had = modalDialogs.length;" & vbLf
+        s = s & "      closes.push({ n, t, node: t.editorNode, box: null, going: false });" & vbLf
+        s = s & "      openEditors.closeFile(t.editorNode);" & vbLf
+        s = s & "      const c = closes.find((x) => x.n === n);" & vbLf
+        s = s & "      if (c && modalDialogs.length > had) c.box = modalDialogs[modalDialogs.length - 1];" & vbLf
+        s = s & "      lookCloses();" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    cursor(n, { r }) {" & vbLf
+        s = s & "      if (!code(n)) return;" & vbLf
+        s = s & "      mine();" & vbLf
+        s = s & "      editor.setPosition(editor.getModel().validatePosition({ lineNumber: r[0], column: r[1] }));" & vbLf
+        s = s & "      editor.revealPositionInCenterIfOutsideViewport(editor.getPosition(), 1);" & vbLf
+        s = s & "      editor.focus();" & vbLf
+        s = s & "      answer(n);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    select2(n, { r, path }) {" & vbLf
+        s = s & "      if (!code(n, path)) return;" & vbLf
+        s = s & "      mine();" & vbLf
+        s = s & "      editor.setSelection(range(r));" & vbLf
+        s = s & "      editor.revealRangeInCenterIfOutsideViewport(editor.getSelection(), 1);" & vbLf
+        s = s & "      editor.focus();" & vbLf
+        s = s & "      answer(n);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    reveal(n, { line, at }) {" & vbLf
+        s = s & "      if (!code(n)) return;" & vbLf
+        s = s & "      mine();" & vbLf
+        s = s & "      line = Math.min(line, editor.getModel().getLineCount());" & vbLf
+        s = s & "      if (at === 'top') editor.setScrollTop(editor.getTopForLineNumber(line), 1); else if (at === 'center') editor.revealLineInCenter(line, 1); else editor.revealLineInCenterIfOutsideViewport(line, 1);" & vbLf
+        s = s & "      answer(n);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    replace(n, { r, path, text }) { const a = code(n, path); if (a) edit(n, a, range(r), text); }," & vbLf
+        s = s & "    set(n, { text }) { const a = code(n); if (a) edit(n, a, editor.getModel().getFullModelRange(), text); }," & vbLf
+        s = s & "    undo(n, { v }) {" & vbLf
+        s = s & "      const a = code(n);" & vbLf
+        s = s & "      if (!a) return;" & vbLf
+        s = s & "      const path = pathOf(a);" & vbLf
+        s = s & "      const f = fileOf(path);" & vbLf
+        s = s & "      const m = editor.getModel();" & vbLf
+        s = s & "      if (v < 1 || v > f.top) return no(n, 'version', path + ' has had no version ' + v);" & vbLf
+        s = s & "      const from = f.seq;" & vbLf
+        s = s & "      if (v !== f.now) {" & vbLf
+        s = s & "        const alt = [...f.alts].find((x) => x[1] === v);" & vbLf
+        s = s & "        if (!alt) return no(n, 'refused', 'no undo leads to version ' + v + ' of ' + path + ': the file has been closed or read again since');" & vbLf
+        s = s & "        const way = wayTo(m, alt[0]);" & vbLf
+        s = s & "        if (!way) return no(n, 'refused', 'no undo leads to version ' + v + ' of ' + path + ': it lies between two steps of the undo, or was undone and edited over');" & vbLf
+        s = s & "        if (editor.getOption(monaco.editor.EditorOption.readOnly)) return no(n, 'refused', path + ' is read-only');" & vbLf
+        s = s & "        mine();" & vbLf
+        ' the page groups the compiler's formatting of a line with the edit before it, and a group is undone as one: each step is to count
+        s = s & "        try { const u = m._undoRedoService; const k = u._editStacks.get(u.getUriComparisonKey(m.uri)); for (const e of [...k._past, ...k._future]) e.groupId = 0; } catch (e) {}" & vbLf
+        s = s & "        for (let k = 0; k < Math.abs(way); k++) if (way > 0) m.undo(); else m.redo();" & vbLf
+        s = s & "        if (f.now !== v) return no(n, 'refused', 'the editor\'s undo led to version ' + f.now + ', not ' + v);" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      editor.pushUndoStop();" & vbLf
+        s = s & "      whenAcked(n, path, f, from);" & vbLf
+        s = s & "    }," & vbLf
+        ' the version a client is given can be gone back to: the undo stops there
+        s = s & "    text(n, { path }) {" & vbLf
+        s = s & "      path = path || pathOf(active());" & vbLf
+        s = s & "      const node = path && nodeOf(path);" & vbLf
+        s = s & "      if (!node) return no(n, 'none', '');" & vbLf
+        s = s & "      const m = drawnModel(node.openEditorNode);" & vbLf
+        s = s & "      if (m) { const f = track(path, m); m.pushStackElement(); return answer(n, { text: m.getValue(), v: f.now }); }" & vbLf
+        s = s & "      fs.readFile(node, (result, data) => {" & vbLf
+        s = s & "        try {" & vbLf
+        s = s & "          if (!(result >= 0)) return no(n, 'none', '');" & vbLf
+        s = s & "          const bytes = new Uint8Array(data);" & vbLf
+        s = s & "          if (bytes.includes(0)) return no(n, 'refused', path + ' is not text');" & vbLf
+        s = s & "          const text = new TextDecoder().decode(bytes);" & vbLf
+        s = s & "          const f = fileOf(path);" & vbLf
+        s = s & "          sameText(f, text);" & vbLf
+        s = s & "          f.model = null;" & vbLf
+        s = s & "          answer(n, { text, v: f.now });" & vbLf
+        s = s & "        } catch (e) { no(n, 'refused', 'the page could not read it: ' + e.message); }" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    place(n, { r }) {" & vbLf
+        s = s & "      const a = active();" & vbLf
+        s = s & "      if (!a || !inCode(a) || kindOf(a) !== 'code') return no(n, 'none', '');" & vbLf
+        s = s & "      const m = editor.getModel();" & vbLf
+        s = s & "      const [line, column] = r;" & vbLf
+        s = s & "      if (line > m.getLineCount() || column > m.getLineMaxColumn(line)) return no(n, 'none', '');" & vbLf
+        s = s & "      const at = editor.getScrolledVisiblePosition({ lineNumber: line, column });" & vbLf
+        s = s & "      const next = column < m.getLineMaxColumn(line) ? editor.getScrolledVisiblePosition({ lineNumber: line, column: column + 1 }) : null;" & vbLf
+        s = s & "      let w = next && next.top === at.top ? next.left - at.left : 0;" & vbLf
+        s = s & "      if (!(w > 0)) w = editor.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth;" & vbLf
+        s = s & "      const d = editor.getDomNode().getBoundingClientRect();" & vbLf
+        s = s & "      const i = editor.getLayoutInfo();" & vbLf
+        s = s & "      const x = at.left + w / 2, y = at.top + at.height / 2;" & vbLf
+        s = s & "      answer(n, { b: [d.x + at.left, d.y + at.top, w, at.height], on: !hiddenLine(line) && x >= i.contentLeft && x < i.contentLeft + i.contentWidth && y >= 0 && y < i.height });" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    find(n, { text }) {" & vbLf
+        s = s & "      const a = active();" & vbLf
+        s = s & "      if (!a || !inCode(a) || kindOf(a) !== 'code') return answer(n, { p: [] });" & vbLf
+        s = s & "      answer(n, { f: pathOf(a), p: editor.getModel().findMatches(text, false, false, true, null, false, 100000).map((x) => [x.range.startLineNumber, x.range.startColumn]) });" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  const lookCloses = () => {" & vbLf
+        s = s & "    for (const c of [...closes]) {" & vbLf
+        s = s & "      const gone = !c.t.isConnected;" & vbLf
+        s = s & "      if (!gone && (c.going || (c.box && modalDialogs.includes(c.box)))) continue;" & vbLf
+        s = s & "      closes = closes.filter((x) => x !== c);" & vbLf
+        s = s & "      if (gone) answer(c.n); else no(c.n, 'refused', 'the tab was not closed: its save prompt was cancelled');" & vbLf
+        s = s & "    }" & vbLf
+        s = s & "    if (closes.length) setTimeout(lookCloses, 100);" & vbLf
+        s = s & "  };" & vbLf
+        ' a file is asked for by its path: the client has been told of the project's files a moment before the page has its own tree of them
+        s = s & "  const there = (path) => !!context.projectLoaded.value && (!!nodeOf(path) || !lockUICount);" & vbLf
+        s = s & "  window.tblaunchEditor = (n, what, a, tries = 0) => { try { if ((what === 'open' || what === 'text') && a.path && tries < 100 && !(ready && there(a.path))) { setTimeout(window.tblaunchEditor, 100, n, what, a, tries + 1); return; }" & vbLf
+        s = s & "    if (!ready) return no(n, 'refused', 'the editor is not there yet'); acts[what](n, a); } catch (e) { no(n, 'refused', 'the page could not do it: ' + e.message); } };" & vbLf
+        ' ---- where the page tells it
+        s = s & "  const wrap = () => {" & vbLf
+        s = s & "    const proto = Object.getPrototypeOf(openEditors);" & vbLf
+        s = s & "    const open = proto.openFile;" & vbLf
+        s = s & "    proto.openFile = function (...args) {" & vbLf
+        s = s & "      const n = own;" & vbLf
+        s = s & "      own = 0;" & vbLf
+        s = s & "      let path = '';" & vbLf
+        s = s & "      try { path = args[0].getFullPath(); } catch (e) {}" & vbLf
+        s = s & "      if (!path || (!n && !args[4])) return open.apply(this, args);" & vbLf
+        s = s & "      const o = opened({ path, line: args[4] || 0, n, back: false });" & vbLf
+        s = s & "      while (args.length < 8) args.push(undefined);" & vbLf
+        s = s & "      const done = args[7];" & vbLf
+        s = s & "      args[7] = function () { o.back = true; try { if (typeof done === 'function') return done.apply(this, arguments); } finally { settle(); } };" & vbLf
+        s = s & "      return open.apply(this, args);" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const shut = proto.closeFileNow;" & vbLf
+        s = s & "    proto.closeFileNow = function (node) {" & vbLf
+        s = s & "      try {" & vbLf
+        s = s & "        for (const c of closes) if (c.node === node) c.going = true;" & vbLf
+        s = s & "        const path = pathOf(node);" & vbLf
+        s = s & "        const m = drawnModel(node);" & vbLf
+        s = s & "        if (m && path) {" & vbLf
+        s = s & "          const f = track(path, m);" & vbLf
+        s = s & "          f.text = m.getValue();" & vbLf
+        s = s & "          f.model = null;" & vbLf
+        s = s & "          f.alts = new Map();" & vbLf
+        s = s & "          const lost = waits.filter((w) => w.path === path);" & vbLf
+        s = s & "          waits = waits.filter((w) => !lost.includes(w));" & vbLf
+        s = s & "          for (const w of lost) no(w.n, 'refused', path + ' was closed before the compiler had the edit');" & vbLf
+        s = s & "        }" & vbLf
+        s = s & "      } catch (e) {}" & vbLf
+        s = s & "      try { return shut.apply(this, arguments); } finally { soon(); }" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const parse = window.parseDocumentDecorations;" & vbLf
+        s = s & "    window.parseDocumentDecorations = function () { try { return parse.apply(this, arguments); } finally { settle(); } };" & vbLf
+        s = s & "    const language = Object.getPrototypeOf(lspSocket);" & vbLf
+        s = s & "    const request = language.request;" & vbLf
+        s = s & "    language.request = function (c, a, done) {" & vbLf
+        s = s & "      if (c !== 'textDocument/didChangeV2' || !a || !a.contentChanges) return request.apply(this, arguments);" & vbLf
+        s = s & "      const path = plain(a.textDocument.uri);" & vbLf
+        s = s & "      const f = fileOf(path);" & vbLf
+        s = s & "      const seq = f.seq, version = f.now;" & vbLf
+        s = s & "      return request.call(this, c, a, function () { try { if (typeof done === 'function') return done.apply(this, arguments); } finally { acked(path, f, seq, version); } });" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    const listen = (m) => m.onDidChangeContent(() => changed(m));" & vbLf
+        s = s & "    monaco.editor.getModels().forEach(listen);" & vbLf
+        s = s & "    monaco.editor.onDidCreateModel(listen);" & vbLf
+        s = s & "    editor.onDidChangeModel(() => { trackActive(); later(); });" & vbLf
+        s = s & "    for (const on of ['onDidChangeCursorSelection', 'onDidScrollChange', 'onDidFocusEditorText', 'onDidBlurEditorText', 'onDidLayoutChange']) editor[on](later);" & vbLf
+        s = s & "    const bar = document.getElementById('codePanelTabs');" & vbLf
+        s = s & "    new MutationObserver(later).observe(bar, { childList: true, subtree: true, attributes: true, characterData: true });" & vbLf
+        s = s & "    bar.addEventListener('scroll', soon);" & vbLf
+        s = s & "    window.addEventListener('resize', soon);" & vbLf
+        s = s & "    for (const on of ['focusin', 'focusout']) document.addEventListener(on, soon);" & vbLf
+        s = s & "    ready = true;" & vbLf
+        s = s & "    trackActive();" & vbLf
+        s = s & "    later();" & vbLf
+        s = s & "  };" & vbLf
+        ' the page makes its editor and its sockets a moment after its script has run
+        s = s & "  const start = () => {" & vbLf
+        s = s & "    try { if (editor && editor.onDidChangeModel && monaco && lspSocket && openEditors && document.getElementById('codePanelTabs')) return wrap(); } catch (e) {}" & vbLf
+        s = s & "    setTimeout(start, 100);" & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', start);" & vbLf
+        s = s & "})();" & vbLf
+        Return s
+    End Function
+
+End Module

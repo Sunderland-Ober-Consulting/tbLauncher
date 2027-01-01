@@ -7,6 +7,24 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 84.0 (contract 84), 2027-01-01
+
+### Added
+
+- `ide --automation`: a client can open a file at a line, read its text, set the cursor and the selection, edit it and go back to an earlier version, by `editor.open`, `editor.text`, `editor.setCursor`, `editor.setSelection`,
+  `editor.replace`, `editor.setText` and `editor.undoTo`. An edit is answered once the compiler has it.
+- `ide --automation`: a client can list the editor's tabs, and switch to or close one, by `editor.tabs`, `editor.selectTab` and `editor.closeTab`; and find a text, scroll to a line and learn where a place is drawn, by `editor.find`,
+  `editor.revealLine` and `editor.positionRect`.
+- `ide --automation`: the box in which a variable's value, a watch or a file's name is edited is among the elements, and the code editor says when its file is read-only.
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.54.0.
+
+### Fixed
+
+- `ide --automation`: `wait.idle` for `editor` no longer waits for ever after fast typing in a file of thousands of lines.
+
 ## 83.0 (contract 83), 2026-12-31
 
 ### Added

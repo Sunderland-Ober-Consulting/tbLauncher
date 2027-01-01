@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.11 from tbIDEAutomation 0.53.1, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.12 from tbIDEAutomation 0.54.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -229,8 +229,8 @@ async function lifecycle() {
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
     // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
-    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0
-    check("hello: protocol 1.11", p.protocol?.major === 1 && p.protocol?.minor === 11, p.protocol);
+    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0 (contract 84)
+    check("hello: protocol 1.12", p.protocol?.major === 1 && p.protocol?.minor === 12, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -3963,7 +3963,332 @@ async function debuggerErrors() {
   });
 }
 
-const CASES = { elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// ---- the editor (contract 84, plan/PLAN-editor.md)
+const LONG = "/DebuggerFacts/Sources/Long.twin";
+const BIG = "/DebuggerFacts/Sources/Big.twin";
+function packEditor(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/debugger-facts/src"), tree, { recursive: true });
+  const sources = path.join(tree, "Sources");
+  const code = (n) => Array.from({ length: n }, (_, i) => `    Public Function Number${i}() As Long\r\n        Dim value As Long\r\n        value = ${i}\r\n        Number${i} = value\r\n    End Function\r\n`).join("");
+  writeFileSync(path.join(sources, "Long.twin"), `Module LongModule\r\n${code(119)}End Module\r\n`);
+  writeFileSync(path.join(sources, "Big.twin"), `Module BigModule\r\n${code(1600).replaceAll("Number", "Big")}End Module\r\n`);
+  mkdirSync(path.join(tree, "Resources"), { recursive: true });
+  writeFileSync(path.join(tree, "Resources", "words.txt"), "some words\r\n");
+  const file = path.join(dir, "DebuggerFacts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+async function onEditor(variant, then, pack = packEditor) {
+  await onProject(variant, pack, async (x) => {
+    const { c } = x;
+    await c.request("subscribe", { events: ["editor.*"] });
+    const ask = async (method, params = {}) => { const r = await c.request("editor." + method, params, 30000); return r.result ?? { error: r.error?.code, message: r.error?.message, data: r.error?.data }; };
+    const told = (from, event) => c.lines.slice(from).filter((m) => m.event === "editor." + event).map((m) => m.params);
+    await then({ ...x, ask, told, say: (n, ok, d) => check(variant + ": " + n, ok, d), tab: async (file) => (await ask("tabs")).tabs.find((t) => t.file === file) });
+  });
+}
+const place = (line, column) => ({ line, column });
+const at = (g, file, line, column) => g.file === file && g.kind === "code" && g.line === line && g.column === column && g.focused === true;
+
+async function editorCase() {
+  await onEditor("editor", async (x) => {
+    const { c, page, ask, told, say, tab } = x;
+    const caps = x.hello.params?.capabilities ?? [];
+    const names = ["get", "text", "tabs", "open", "setCursor", "setSelection", "replace", "setText", "undoTo", "closeTab", "selectTab", "revealLine", "positionRect", "find", "changed", "editAcknowledged", "revealed", "tabsChanged"].map((n) => "editor." + n);
+    say("hello lists the editor's names, and none of what is withheld", names.every((n) => caps.includes(n)) && !caps.some((n) => /^language\.|^editor\.(widgets|decorations|command|setHiddenRanges|hiddenRanges)$/.test(n)), caps.filter((n) => /^(editor|language)\./.test(n)));
+    let g = await ask("get");
+    say("with no file open: file and kind null", g.file === null && g.kind === null && g.selections.length === 0, g);
+
+    // the cursor of an open is final, and one put right after it stays, although the page puts its own back for 700 ms
+    let from = c.lines.length;
+    g = await ask("open", { file: LONG, line: 300, column: 5 });
+    say("a file opened for the first time at a place", at(g, LONG, 300, 5) && g.lineText === "        Number59 = value" && g.lineCount === 598 && g.visibleRange.firstLine <= 300 && g.visibleRange.lastLine >= 300 && g.selection === null, g);
+    say("editor.revealed tells of it", told(from, "revealed").some((p) => p.file === LONG && p.line === 300), told(from, "revealed"));
+    await ask("open", { file: OTHER });
+    g = await ask("open", { file: LONG, line: 200 });
+    say("another, and back at a line with no column", at(g, LONG, 200, 1), g);
+    g = await ask("setCursor", place(210, 3));
+    await sleep(900);
+    say("a cursor put at once after an open is still there 0.9 s later", at(g, LONG, 210, 3) && at(await ask("get"), LONG, 210, 3), await ask("get"));
+    await page.evaluate("debugConsoleEntry.focus(); 0");
+    for (const end = Date.now() + 3000; (await ask("get")).focused && Date.now() < end; ) await sleep(50);
+    say("the focus elsewhere: focused false", (await ask("get")).focused === false);
+    g = await ask("setSelection", { range: { start: { file: LONG, ...place(210, 9) }, end: { file: LONG, ...place(210, 17) } } });
+    say("a selection takes the focus back", g.focused && g.selectedText === "Number41" && g.selections.length === 1 && g.selection.start.column === 9, g);
+    g = await ask("setCursor", place(9999, 9999));
+    say("a place past the end is the last", g.line === 598, { line: g.line, column: g.column });
+
+    // the view
+    await ask("revealLine", { line: 100, at: "top" });
+    g = await ask("get");
+    say("revealLine at the top, the cursor where it was", g.visibleRange.firstLine === 100 && g.line === 598, g.visibleRange);
+    let r = await ask("positionRect", place(100, 5));
+    say("positionRect of a place in view", r.visible && r.rect.w > 3 && r.rect.h > 10, r);
+    r = await ask("positionRect", place(400, 5));
+    say("one out of view: visible false", r.visible === false && !r.error, r);
+    await ask("revealLine", { line: 400, at: "center" });
+    say("and revealed: true", (await ask("positionRect", place(400, 5))).visible === true);
+    say("a place outside the text is invalidParams", (await ask("positionRect", place(9999, 1))).error === "invalidParams");
+    r = await ask("find", { text: "Number41" });
+    say("find: every place", r.places?.length === 2 && r.places[0].file === LONG && r.places[0].line === 207 && r.places[1].line === 210, r);
+    await page.evaluate("editor.setPosition({ lineNumber: 2, column: 1 }); editor.focus(); executeIdeCommand('tbEditor_Fold'); new Promise((ok) => setTimeout(ok, 600))");
+    await ask("revealLine", { line: 2, at: "top" });
+    r = [await ask("positionRect", place(2, 5)), await ask("positionRect", place(4, 5)), await ask("positionRect", place(8, 5))];
+    say("a line in a fold is not visible, those about it are", r[0].visible && !r[1].visible && r[2].visible, r);
+
+    // the tabs
+    let t = await ask("tabs");
+    say("the tabs", t.tabs.length === 2 && t.tabs.every((y) => y.name && y.closeBounds?.w > 0 && y.bounds.w > 0 && !y.loading && !y.dirty) && t.tabs.find((y) => y.file === LONG).selected, t);
+    from = c.lines.length;
+    const other = await tab(OTHER);
+    say("selectTab", JSON.stringify(await ask("selectTab", { handle: other.handle })) === "{}" && (await ask("get")).file === OTHER && told(from, "tabsChanged").length > 0);
+    say("closeTab of a clean one", JSON.stringify(await ask("closeTab", { handle: other.handle })) === "{}");
+    t = await ask("tabs");
+    g = await ask("get");
+    say("it is gone, first of the closed, and the other is active", t.tabs.length === 1 && t.recentlyClosed[0] === OTHER && g.file === LONG, { t, file: g.file });
+
+    // what is no code, and what is not opened
+    g = await ask("open", { file: "/DebuggerFacts/Resources/words.txt" });
+    say("a text file", g.file === "/DebuggerFacts/Resources/words.txt" && g.lineText === "some words" && g.focused, g);
+    r = await ask("open", { file: LONG + ".nope" });
+    say("a file that is not there", r.error === "noSuchElement" && r.data?.file === LONG + ".nope", r);
+    r = await ask("open", { file: "/DebuggerFacts/Settings" });
+    say("the Settings are refused, and no box is up", r.error === "refused" && (await c.request("dialog.list", {})).result.dialogs.length === 0, r);
+    const own = await page.evaluate("(() => { let out = null; const go = (n) => { for (const e of Object.values(n.entries || {})) { if (out) return; if (e.isFolder) go(e); else if (/\\.twin$/.test(e.name) && /\\/Packages\\//.test(e.getFullPath())) out = e.getFullPath(); } }; go(fs.tree.rootFolder); return out; })()");
+    g = await ask("open", { file: own, line: 1 });
+    const node = async () => (await c.request("element.find", { selector: { role: "editor" } }, 30000)).result?.nodes?.[0];
+    say("a package's file opens, and the editor is readOnly", g.file === own && (await node())?.states.includes("readOnly"), { own, g, states: (await node())?.states });
+    r = await ask("setText", { text: "x" });
+    say("it takes no edit", r.error === "refused", r);
+    await ask("open", { file: LONG });
+    say("nor is the editor readOnly with another", !(await node()).states.includes("readOnly"));
+  });
+}
+
+async function editorEdits() {
+  await onEditor("editoredit", async (x) => {
+    const { c, ask, told, say, tab } = x;
+    const idle = async () => (await c.request("wait.idle", { for: ["editor"], quietMs: 0, timeout: 15000 }, 20000)).result?.idle;
+    const range = (l, k, l2 = l, k2 = k) => ({ start: place(l, k), end: place(l2, k2) });
+    const type = (text) => c.request("input.text", { text }, 30000);
+    const text = async (file = LONG) => ask("text", { file });
+
+    let r = await text(OTHER);
+    say("the text of a file that is not open", /^Module Other/.test(r.text) && Number.isInteger(r.version), { version: r.version, start: r.text?.slice(0, 20) });
+    say("a file the project has not", (await text(LONG + ".nope")).error === "noSuchElement");
+
+    // an edit soon after an open: the cursor stays, and the compiler has it when it is answered
+    await ask("open", { file: LONG, line: 240, column: 1 });
+    await ask("setCursor", place(245, 1));
+    const first = (await text()).version;
+    let from = c.lines.length;
+    r = await ask("replace", { range: range(245, 1), text: "' " });
+    const v2 = r.version;
+    const acked = told(from, "editAcknowledged"), changed = told(from, "changed");
+    say("replace: a new version, told as changed and then as acknowledged, before the answer", v2 === first + 1 && changed.length === 1 && changed[0].version === v2 && changed[0].file === LONG && acked.length === 1 && acked[0].version === v2, { r, changed, acked });
+    say("the editor is idle then", (await idle()) === true);
+    await sleep(900);
+    let g = await ask("get");
+    say("and the page has not put the cursor back", g.line === 245, { line: g.line, column: g.column });
+    r = await ask("undoTo", { version: first });
+    say("undoTo the version before", r.version === first && (await text()).version === first && !(await text()).text.includes("' "), r);
+    r = await ask("undoTo", { version: v2 });
+    say("and forward again", r.version === v2 && (await text()).text.includes("' "), r);
+    await ask("undoTo", { version: first });
+
+    // the compiler formats a line once the cursor has left it, which the page makes one undo with the edit before
+    await ask("setCursor", place(245, 1));
+    r = await ask("replace", { range: range(245, 1), text: "        dim z as long\n" });
+    await ask("setCursor", place(300, 1));
+    const line = async () => (await text()).text.split("\r\n")[244];
+    for (const end = Date.now() + 5000; (await line()).includes("dim z") && Date.now() < end; ) await sleep(100);
+    const formatted = [await line(), (await text()).version];
+    from = c.lines.length;
+    const raw = await ask("undoTo", { version: r.version });
+    await sleep(500);
+    const since = told(from, "changed").map((p) => p.version);
+    say("a line the compiler has formatted since: the version before that is reached", formatted[0].includes("Dim z As Long") && formatted[1] > r.version && raw.version === r.version && since[0] === r.version, { formatted, r, raw, since, line: await line() });
+    console.log("  the compiler formats it again: " + JSON.stringify({ since, line: await line() }));
+    await ask("undoTo", { version: first });
+
+    // typing: the versions a client was given can be gone back to, those between them not
+    await ask("setCursor", place(245, 1));
+    await type("ab");
+    const ab = await text();
+    from = c.lines.length;
+    await type("cdef");
+    const after = await text();
+    const between = told(from, "changed").map((p) => p.version).find((v) => v !== after.version);
+    r = await ask("undoTo", { version: between });
+    say("a version between two letters is refused, and the text is as it was", r.error === "refused" && (await text()).version === after.version, { r, between });
+    r = await ask("undoTo", { version: ab.version });
+    say("one given to the client while typing", r.version === ab.version && (await text()).text === ab.text, r);
+    r = await ask("undoTo", { version: first });
+    say("and the first", r.version === first, r);
+    say("a version it never had is invalidParams", (await ask("undoTo", { version: 99999 })).error === "invalidParams");
+
+    // the whole text; line ends; a range in another file
+    const whole = await text();
+    r = await ask("setText", { text: "Module LongModule\nEnd Module\n" });
+    say("setText, its line ends the file's", (await text()).text === "Module LongModule\r\nEnd Module\r\n", r);
+    await ask("undoTo", { version: whole.version });
+    say("undone", (await text()).text === whole.text);
+    r = await ask("replace", { range: { start: { file: OTHER, ...place(1, 1) }, end: { file: OTHER, ...place(1, 1) } }, text: "x" });
+    say("an edit of a file that is not the active one is refused", r.error === "refused", r);
+
+    // several edits sent without waiting: each is answered with its own version
+    const many = await Promise.all([1, 2, 3].map((n) => c.request("editor.replace", { range: range(10, 1), text: "' " + n + "\n" }, 30000)));
+    const done = many.filter((m) => m.result).map((m) => m.result.version);
+    say("edits sent at once: answered in turn or busy", done.length >= 1 && new Set(done).size === done.length && many.every((m) => m.result || m.error.code === "busy"), many.map((m) => m.result ?? m.error.code));
+
+    // an edit as the compiler restarts: the page sends it again to the next one
+    const pid = (await c.request("compiler.get", {})).result.pid;
+    await x.page.evaluate("executeIdeCommand('tbCompiler_Restart'); new Promise((ok) => setTimeout(ok, 60))");
+    r = await c.request("editor.replace", { range: range(5, 1), text: "' r\n" }, 40000);
+    const next = (await c.request("compiler.get", {})).result.pid;
+    say("an edit made as the compiler restarts is answered by the next one", Number.isInteger(r.result?.version) && next !== pid && next !== null, { r, pid, next });
+    await x.settled();
+    say("the text has it", (await text()).text.split("\r\n")[4] === "' r");
+
+    // an edited tab closed: the save box
+    const close = async (button) => { const h = (await tab(LONG)).handle; const p = c.request("editor.closeTab", { handle: h }, 40000); const a = await answerPrompt(c, button); return { r: await p, a: a.answer, text: a.box.text }; };
+    say("its tab is dirty", (await tab(LONG)).dirty === true);
+    let k = await close("Cancel");
+    say("closeTab cancelled: refused, and it is there", k.r.error?.code === "refused" && !!(await tab(LONG)), k);
+    k = await close("Discard Changes");
+    say("discarded: closed, and the text is the saved one's again, under a new version", JSON.stringify(k.r.result) === "{}" && !(await tab(LONG)) && (await text()).text === whole.text && (await text()).version > after.version, k);
+    await ask("open", { file: LONG, line: 3 });
+    r = await ask("undoTo", { version: first });
+    say("a version from before the close is refused", r.error === "refused", r);
+    await ask("replace", { range: range(1, 1), text: "' kept\n" });
+    k = await close("Save");
+    say("saved: closed, the text kept", JSON.stringify(k.r.result) === "{}" && (await text()).text.startsWith("' kept\r\n"), k);
+
+    // a text file, whose edits the page sends with no answer
+    await ask("open", { file: "/DebuggerFacts/Resources/words.txt", line: 1 });
+    r = await ask("replace", { range: range(1, 1), text: "more " });
+    say("an edit of a text file", (await ask("text", {})).text.startsWith("more some words") && Number.isInteger(r.version), r);
+  });
+}
+
+// a file of 8,000 lines: what an open, an edit and typing cost there
+async function editorBig() {
+  await onEditor("editorbig", async (x) => {
+    const { c, ask, say } = x;
+    const timed = async (act) => { const t = Date.now(); const r = await act(); return [r, Date.now() - t]; };
+    const [g, open] = await timed(() => ask("open", { file: BIG, line: 6000, column: 1 }));
+    say("opened at line 6000", at(g, BIG, 6000, 1) && g.lineCount === 8003, g);
+    const before = await ask("text", {});
+    const [r, edit] = await timed(() => ask("replace", { range: { start: place(6000, 1), end: place(6000, 1) }, text: "' " }));
+    const letters = "the quick brown fox jumps over";
+    await ask("setCursor", place(6000, 3));
+    const [typed, typing] = await timed(() => c.request("input.text", { text: letters }, 60000));
+    const [idle, calm] = await timed(() => c.request("wait.idle", { for: ["editor"], quietMs: 0, timeout: 60000 }, 70000));
+    const after = await ask("text", {});
+    say("edited and typed into", Number.isInteger(r.version) && !typed.error && idle.result?.idle && after.text.split("\r\n")[5999].startsWith("' " + letters), { r, typed, idle, line: after.text.split("\r\n")[5999] });
+    const [u, undo] = await timed(() => ask("undoTo", { version: before.version }));
+    say("undone whole", u.version === before.version && (await ask("text", {})).text === before.text, u);
+    console.log(`  ms: open ${open}, edit ${edit}, ${letters.length} letters ${typing}, idle after ${calm}, undo ${undo}`);
+  });
+}
+
+// a file asked for at once when project.opened comes, before the page has its own tree of the project's files
+async function editorEarly() {
+  await onEditor("editorearly", async (x) => {
+    const { c, file, say } = x;
+    const got = [];
+    for (let i = 0; i < 6; i++) {
+      await c.request("project.close", { discard: true }, 30000);
+      const from = c.lines.length;
+      const opening = c.request("project.open", { path: file }, 60000);
+      await x.after(from, "project.opened");
+      const [text, open] = await Promise.all([c.request("editor.text", { file: OTHER }, 30000), i % 2 ? c.request("editor.text", { file: LONG }, 30000) : opening.then(() => c.request("editor.open", { file: LONG, line: 7 }, 30000))]);
+      got.push([text.result ? "text" : text.error, open.result ? open.result.line ?? "text" : open.error]);
+      await opening;
+    }
+    say("six times, each answered", got.every(([a, b]) => a === "text" && (b === 7 || b === "text")), got);
+  });
+}
+
+// typing into that file with no more than 83.0 serves, so that an installed tblaunch can be run beside a build (jobs/editor-big.job.json):
+// what the letters cost, which edits the compiler never answers, and whether the editor comes to rest
+async function bigTyping() {
+  await onProject("bigtyping", packEditor, async (x) => {
+    const { c, page } = x;
+    await page.evaluate("new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:" + BIG + "'), false, false, false, 6000, 1, undefined, () => setTimeout(ok, 1500)))");
+    await page.evaluate("(() => { window.__asks = []; const p = Object.getPrototypeOf(lspSocket), f = p.request; p.request = function (m, a, done) { if (!/didChangeV2/.test(m)) return f.apply(this, arguments); const o = { at: performance.now(), ms: null }; window.__asks.push(o); return f.call(this, m, a, function () { o.ms = performance.now() - o.at; return done && done.apply(this, arguments); }); }; editor.focus(); return 0; })()");
+    const t = Date.now();
+    const typed = await c.request("input.text", { text: "' the quick brown fox jumps" }, 60000);
+    const typing = Date.now() - t;
+    const idle = await c.request("wait.idle", { for: ["editor"], quietMs: 0, timeout: 25000 }, 30000);
+    const rest = Date.now() - t - typing;
+    const asks = JSON.parse(await page.evaluate("JSON.stringify(window.__asks.map((a) => a.ms === null ? null : Math.round(a.ms)))"));
+    console.log(`  bigtyping: 27 letters ${typing} ms, at rest after ${rest} ms more; ${asks.length} edits sent, never answered ${asks.filter((a) => a === null).length}: ${JSON.stringify(asks)}; awaiting ${await page.evaluate("String(awaitingDocumentDecorations)")}`);
+    check("bigtyping: typed, and the editor at rest within 25 s", !typed.error && idle.result?.idle === true, { typed, idle });
+  });
+}
+
+async function editorForm() {
+  const pack = (dir) => {
+    const file = path.join(dir, "form.twinproj");
+    const imp = spawnSync(exe, ["import", file, path.resolve("projects/form-ocx/src")], { encoding: "utf8", windowsHide: true });
+    if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+    return file;
+  };
+  await onEditor("editorform", async (x) => {
+    const { c, page, ask, say, tab } = x;
+    const FORM = "/FormOcx/Sources/ChildBlue.tbform", CODE = "/FormOcx/Sources/ChildBlue.twin";
+    const vars = "openEditors.selectedEditorNode.domContainer.globalVars";
+    const all = async () => { await c.request("input.key", { action: "press", key: "a", code: "KeyA", modifiers: { ctrl: true } }, 30000); return page.evaluate(vars + ".selectedControls.length"); };
+    for (const [when, before] of [["the first time", null], ["after its code", CODE]]) {
+      if (before) say("its code", (await ask("open", { file: before, line: 3 })).kind === "code");
+      const g = await ask("open", { file: FORM });
+      say("a form opened " + when + ": its designer, with the focus", g.file === FORM && g.kind === "designer" && g.focused === true && g.line === 0 && g.lineCount === 0 && g.selections.length === 0 && g.lineText === "", g);
+      const controls = await page.evaluate(vars + ".designer.children.length");
+      const selected = await all();
+      say("a key pressed next reaches it: Ctrl+A selects its controls", controls > 0 && selected > 0, { controls, selected });
+    }
+    say("setCursor and setText are refused", (await ask("setCursor", place(1, 1))).error === "refused" && (await ask("setText", { text: "" })).error === "refused");
+    say("its tab", (await tab(FORM))?.selected === true);
+    const r = await ask("open", { file: "/FormOcx/Packages/VB/Sources/DESIGNERS/tbObjectDesigner_FORM.tbform" });
+    say("a form of a package is refused, and no box is up", r.error === "refused" && (await c.request("dialog.list", {})).result.dialogs.length === 0, r);
+  }, pack);
+}
+
+// the box a tree's row is edited in: a new watch's, a variable's value, a file's name
+async function rowBox() {
+  await onDebuggerFacts("rowbox", async (x) => {
+    const { c, page, go } = x;
+    const say = (n, ok, d) => check("rowbox: " + n, ok, d);
+    const boxes = async () => (await c.request("element.tree", {}, 30000)).result.nodes.filter((n) => n.role === "textBox" && /renameInput/.test(n.id));
+    const appears = async (what) => { for (const end = Date.now() + 5000; Date.now() < end; await sleep(100)) { const b = await boxes(); if (b.length) return b; } throw new Error("no box for " + what); };
+    const key = (k) => c.request("input.key", { action: "press", key: k, code: k }, 30000);
+    say("none at first", (await boxes()).length === 0);
+    await c.request("command.execute", { id: "tbWatches_Add" }, 30000);
+    let [b, ...more] = await appears("a watch");
+    say("a new watch's: a textBox with the focus, in its row", more.length === 0 && b.visible && b.focused === true && b.properties.value !== undefined && b.bounds.w > 0, b);
+    const hit = (await c.request("element.hitTest", { x: b.bounds.x + b.bounds.w / 2, y: b.bounds.y + b.bounds.h / 2 }, 30000)).result;
+    say("the hit test there is the box, its parent the row", hit?.node?.handle === b.handle, hit?.node);
+    await c.request("input.text", { text: "total" }, 30000);
+    say("its value is what is typed", (await boxes())[0]?.properties.value.endsWith("total"), (await boxes())[0]?.properties);
+    await key("Enter");
+    // a variable's value, at a pause
+    await x.runAt(MAIN, 6);
+    const spot = await page.evaluate("(() => { const n = Object.values(variablesPanel.tree.rootFolder.entries).flatMap((e) => [e, ...Object.values(e.entries || {})]).find((e) => /^total\\b/.test(e.name)); const r = n && n.innerDiv && n.innerDiv.getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2, n.innerDiv.innerText] : null; })()");
+    say("the variable's row is drawn", !!spot, spot);
+    await c.request("input.pointer", { action: "doubleClick", x: spot[0], y: spot[1] }, 30000);
+    [b, ...more] = await appears("a variable");
+    say("a variable's, by a double-click", more.length === 0 && b.focused === true && b.properties.value === "5", b);
+    await key("Escape");
+    for (const end = Date.now() + 3000; (await boxes()).length && Date.now() < end; ) await sleep(100);
+    say("Escape, and it has gone", (await boxes()).length === 0);
+    await go("tbDebug_Stop");
+  });
+}
+
+const CASES = { editor: editorCase, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {
