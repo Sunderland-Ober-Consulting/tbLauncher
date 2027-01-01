@@ -344,13 +344,12 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 88.0).** In this order:
-1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
+1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). **Contracts 89 and 90, the clipboard with the links and the network, are planned and not begun** (the owner picked them): the five decisions of [plan/PLAN-outside.md](plan/PLAN-outside.md) wait for the owner. `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done** but for `editor.setHiddenRanges`, which no test found asks for.
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
-4. **Next, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
-   - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The pin has `networkAllow`, for the network (below);
+4. **After them, the owner's to pick.** What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
 
    "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 to 85 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
