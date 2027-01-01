@@ -1,0 +1,24 @@
+{
+  "project": "tbLauncher",
+  "job": "layout-facts",
+  "version": "0.11",
+  "params": { "beta": "1067", "out": "out/layout-facts" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/layout-facts",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "/",
+      "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "prepare", "plain": true, "cwd": "..", "run": ["node", "experiments/webview-ide/wv-job.mjs", "prepare"] },
+    { "name": "build", "plain": true, "cwd": "..", "width": [1, 2], "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
+    { "name": "panels-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/layout-facts/facts.mjs", "panels-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "tools-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/layout-facts/facts.mjs", "tools-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "tools-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/layout-facts/facts.mjs", "tools-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "panels-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/layout-facts/facts.mjs", "panels-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "tools-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/layout-facts/facts.mjs", "tools-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+  ]
+}
