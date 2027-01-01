@@ -45,7 +45,7 @@ Written 2027-01-01 after 85.0. The owner picked the piece. Written against tbIDE
 17. Its close box closes it for good: the add-in hears of it, and Global Search makes a new one, hidden, within 10 ms, with another root.
 18. **A layout used closes every tool window**, and the add-in makes it again 20 to 90 ms later: shown where the layout has it, else hidden.
 19. **One that floats and is shown is lost by that**: it is in no document, its add-in hears nothing, and its button shows nothing. A layout that has it then throws in the page, half built. This is `layout-loses-addin-toolwindow` in the documentation repository's
-    BUGS-TO-REPORT.md, found on 1042 and there still on 1064 and 1067. **What that report says of a docked one does not hold on them**: it was closed, and made again. Hidden first, a floating one is not lost.
+    BUGS-TO-REPORT.md, found on 1042 and there still on 1064 and 1067. **What that report says of a docked one does not hold on them** where it was docked here: it was closed, and made again. Docked at the outermost level it is lost ("Built so far"). Hidden first, a floating one is not lost.
 20. After a compiler restart the window is back where it was, shown, about 1.5 s later; until then it is "(currently unavailable)".
 21. Nothing the page is told names the add-in a tool window belongs to, as with the buttons (contract 80).
 
@@ -99,8 +99,9 @@ With decision 1: that a docked tool window is no longer lost (fact 19), which it
 
 Every step, as contract 86. **Installed as 86.0** from `11ead5b` (`20270101-162507-34252-c76e`); `release-check` passed 4 of 4 on it (`20270101-162131-5960-330a`).
 
-- **The library's session was asked** for actions that a backend can refuse (decision 1), and gave them in tbIDEAutomation 0.58.0 (`9c05ed0`, protocol 1.15), the pin from here on. It found no misfit in how the answers are given. One point stays open with it: its
-  `addin:toolwindow-layouts` has a docked tool window lost too, where fact 18 saw it made again; only a run of that test can tell.
+- **The library's session was asked** for actions that a backend can refuse (decision 1), and gave them in tbIDEAutomation 0.58.0 (`9c05ed0`, protocol 1.15), the pin from here on. It found no misfit in how the answers are given. The point left open with it, a docked
+  tool window that its `addin:toolwindow-layouts` has lost too where fact 18 saw it made again, **is settled by its runs** (its word of 2027-01-01, BETA 1067, win32): a layout loses a docked one only when it is docked at the outermost level, beside the whole default layout.
+  Docked deeper, beside DEBUG CONSOLE or below TOOLBAR, it is closed and made again, over CDP and on 86.0 alike. In those two places `layout.dock` does not put it at the outermost level, so that test's two docked cases cannot be made over the protocol; no other target was tried. Nothing changes here.
 - **`LayoutHook.twin` and `PageLayout.twin`**: `layout.get`, `toolWindow.list` and `layout.changed`. What makes a line is the page's functions that change the panels, a press or the focus (a floating panel comes to the front), a change of a panel's size, and a
   change of a title. `experiments/automation/layout-hook.test.mjs` runs the hook without an IDE.
 - **The title of a tool window comes from the page's own title element**: in a window the IDE has lost, the header no longer holds it.
