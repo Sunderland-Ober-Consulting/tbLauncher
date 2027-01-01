@@ -10,6 +10,7 @@ End Module
 Private Class FactsAddin
     Implements AddIn
     Private WithEvents Host As Host
+    Private TooEarly As tbIDE.Menu
     Private Mends As tbIDE.Menu
     Private Entry As MenuEntry
     Private Pane As ToolWindow
@@ -25,6 +26,12 @@ Private Class FactsAddin
 
     Private Sub Host_OnProjectLoaded()
         Const PICTURE As String = "<svg xmlns=""http://www.w3.org/2000/svg"" viewBox=""0 0 16 16""><rect width=""16"" height=""16"" fill=""#238BE6""/></svg>"
+        ' a menu made before the add-in has added any entry is drawn on the bar and does not open (the page's addMenu throws)
+        Set TooEarly = Host.Menus.AddCustom("TooEarly")
+        TooEarly.AddEntry "Inside"
+        Set Entry = Host.Menus.FileMenu.AddEntry("Mends ticked")
+        Entry.Checked = True
+        Set Entry = Host.Menus.FileMenu.AddEntry("Mends plain")
         Set Mends = Host.Menus.AddCustom("Mends")
         Set Entry = Mends.AddEntry("Ticked")
         Entry.Checked = True
@@ -43,10 +50,6 @@ Private Class FactsAddin
         Set Entry = Mends.AddEntry("More")
         Dim Inner As MenuEntry = Entry.Children.AddEntry("Ticked inside")
         Inner.Checked = True
-        Set Entry = Host.Menus.FileMenu.AddEntry("Mends ticked")
-        Entry.Checked = True
-        Set Entry = Host.Menus.FileMenu.AddEntry("Mends plain")
-
         Set Pane = Host.ToolWindows.Add("Mends controls", "MendsControls")
         Pane.Title = "MENDS CONTROLS"
         With Pane.RootDomElement.Properties

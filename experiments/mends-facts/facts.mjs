@@ -142,18 +142,21 @@ try {
   const ready = await line((m) => m.event === "ready", 60000, "ready");
   await request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: 30000 }, 40000);
   fact("ready", { project: ready.params.project, beta: process.env.TB_BETA, unit });
-  fact("the add-in's line", (await request("console.wait", { text: "[MendsAddin] registered", timeout: 30000 }, 35000)).line ?? "none");
+  fact("the add-in's line", (await request("console.wait", { since: 0, pattern: "[MendsAddin] registered", timeout: 30000 }, 35000)).line ?? "none");
   await page("openEditors.openFile(fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources/Startup.twin'), false, false, false, 1, 1); 0");
   await sleep(1000);
 
   // ---- an add-in's menu entries
   const DATA = "currentMenuDescriptor.filter(Boolean).flat().filter((t) => t && t.name).map((t) => ({ name: t.name, icon: t.iconData64 ? t.iconData64.slice(0, 12) + ' ' + t.iconData64.length : t.iconData64, action: typeof t.action, members: Object.keys(t).join() }))";
+  const early = await request("menu.open", { path: ["TooEarly"] });
+  fact("a menu made before any entry", { opened: early.error ?? early.items.map((i) => i.text), handlers: await page("[...document.querySelectorAll('#rootMenu1Inner .menuItem')].filter((e) => /TooEarly|Mends/.test(e.innerText)).map((e) => [e.innerText, typeof e.onmousedown])") });
+  await request("menu.close");
   for (const menu of ["Mends", "File"]) {
     const o = await request("menu.open", { path: [menu] });
     await sleep(500);
     const told = (await request("menu.items")).open?.at(-1) ?? [];
     fact(`the menu ${menu}, told`, o.error ?? told.filter((i) => menu === "Mends" || /Mends/.test(i.text)).map((i) => ({ text: i.text, enabled: i.enabled, checked: i.checked, submenu: i.submenu })));
-    fact(`the menu ${menu}, as the page has it`, (await page(DATA)).filter((i) => menu === "Mends" || /Mends/.test(i.name)));
+    fact(`the menu ${menu}, as the page has it`, (await page(DATA).catch((e) => [{ name: "Mends: " + e.message }])).filter((i) => menu === "Mends" || /Mends/.test(i.name)));
     await request("menu.close");
   }
   // the page's own builder, wrapped: whether each item it gives back is the entry of the same place
