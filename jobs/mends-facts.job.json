@@ -15,8 +15,11 @@
   "processes": [
     { "name": "prepare", "plain": true, "cwd": "..", "run": ["node", "experiments/addins-facts/prepare.mjs"] },
     { "name": "build", "plain": true, "cwd": "..", "width": [1, 2], "run": ["node", "build.mjs", "launcher", "--beta", "{beta}", "--out", "{jobdir}\\build", "--jobs", "{n}"] },
-    { "name": "facts-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/mends-facts/facts.mjs", "facts-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
-    { "name": "facts-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/mends-facts/facts.mjs", "facts-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
-    { "name": "facts-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/mends-facts/facts.mjs", "beta1064-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
+    { "name": "menus-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/mends-facts/facts.mjs", "menus-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "boxes-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/mends-facts/facts.mjs", "boxes-32", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "menus-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/mends-facts/facts.mjs", "menus-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "boxes-64", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "run": ["node", "experiments/mends-facts/facts.mjs", "boxes-64", "{jobdir}\\build\\launcher\\tblaunch64.exe"] },
+    { "name": "menus-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/mends-facts/facts.mjs", "menus-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] },
+    { "name": "boxes-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare", "build"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/mends-facts/facts.mjs", "boxes-32-1064", "{jobdir}\\build\\launcher\\tblaunch.exe"] }
   ]
 }

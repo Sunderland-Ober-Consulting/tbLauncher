@@ -2,7 +2,7 @@
 // menu entries, of a box's greyed buttons, of the ticks in Project Settings and of the controls that only say what they are by an
 // attribute, beside what the page holds.
 //
-//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/mends-facts/facts.mjs <name>-<32|64> <tblaunch.exe>
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/mends-facts/facts.mjs <menus|boxes>-<32|64>[-<name>] <tblaunch.exe>
 //
 // One `ide --automation` on a private desktop, over projects/debugger-facts, with MendsAddin (addin/) built first. What is looked at in
 // the page goes through TBLAUNCH_TEST_PAGE_SCRIPT, as experiments/automation/lifecycle-check.mjs has it. Exit 0 when every step was
@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const die = (text) => { console.log(`facts: FAILED: ${text}`); process.exit(1); };
 const [unit, exeArg] = process.argv.slice(2);
-if (!/^[a-z0-9]+-(32|64)$/.test(unit || "") || !exeArg) die("usage: facts.mjs <name>-<32|64> <tblaunch.exe>");
+if (!/^(menus|boxes)-(32|64)(-[0-9]+)?$/.test(unit || "") || !exeArg) die("usage: facts.mjs <menus|boxes>-<32|64> <tblaunch.exe>");
 if (!process.env.LR_WV_OUT || !process.env.TB_BETA) die("LR_WV_OUT or TB_BETA is not set");
 const exe = path.resolve(exeArg);
 const work = path.join(path.resolve(process.env.LR_WV_OUT), `${unit}-work`);
@@ -146,6 +146,7 @@ try {
   await page("openEditors.openFile(fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources/Startup.twin'), false, false, false, 1, 1); 0");
   await sleep(1000);
 
+  if (unit.startsWith('menus')) {
   // ---- an add-in's menu entries
   const DATA = "currentMenuDescriptor.filter(Boolean).flat().filter((t) => t && t.name).map((t) => ({ name: t.name, icon: t.iconData64 ? t.iconData64.slice(0, 12) + ' ' + t.iconData64.length : t.iconData64, action: typeof t.action, members: Object.keys(t).join() }))";
   const early = await request("menu.open", { path: ["TooEarly"] });
@@ -173,6 +174,7 @@ try {
   // ---- tooltips that are no title
   fact("tooltips of rows and tabs", await page(`(() => { const rows = [...document.querySelectorAll('.treeItemInner')]; const by = {}; for (const e of rows) { const t = e.treeNode && e.treeNode.tree; const k = e.onmouseenter ? 'shows one' : 'shows none'; by[k] = (by[k] || 0) + 1; } const n = fs.tree.resolvePath('twinbasic:/DebuggerFacts/Sources/Startup.twin'); return { rows: by, projectTree: { showTooltips: !!fs.tree.showTooltips, onTooltip: typeof fs.tree.onTooltip, ofARow: n.toolTip }, tabs: [...document.querySelectorAll('.tabItem')].map((e) => [!!e.onmouseenter, e.title, e.editorNode && e.editorNode.fileNode.toolTip]) }; })()`));
 
+  } else {
   // ---- the boxes
   await dialog("Project Settings, References", "tbProject_ShowReferences", async (box) => {
     fact("the ticks: each list's cells", await page(`['referencesListNew', 'allReferencesListNew', 'referencesListOuter', 'packagesList'].map((c) => [c, document.getElementsByClassName(c).length]).concat([...new Set([...${TOP_BOX}.querySelectorAll('.tickIcon2, .tickIcon2empty, .tickIconInProgress')].map((t) => { const p = t.parentElement; return p.className + ' in ' + p.parentElement.parentElement.className + ': ' + [...p.children].map((k) => k.className + (k.title ? ' (' + k.title + ')' : '')).join(' + '); }))].map((s) => [s, 0]))`));
@@ -181,7 +183,7 @@ try {
     fact("the ticks: roles told in the dialog", roles);
     fact("the ticks: the first list's row, told", t.slice(t.findIndex((e) => /⠿/.test(e.text)) - 2).slice(0, 8).map((e) => [e.role, e.name, e.text, e.id, e.properties]));
     fact("a greyed button, answered", await request("dialog.answer", { handle: box.handle, button: box.buttons[0].caption }, 15000).catch((e) => String(e.message)));
-    fact("and the box is still up", (await request("dialog.list")).dialogs.length);
+    fact("and the boxes up after it", (await request("dialog.list")).dialogs.map((d) => [d.title, d.handle === box.handle]));
   });
   await dialog("IDE Options", "tbIde_ShowIDEOptions");
   await dialog("Manage Keyboard Shortcuts", "tbKeyboardShortcuts_ShowManageKeyboardShortcuts");
@@ -191,6 +193,7 @@ try {
     fact("Object Browser: told today", { elements: t.length, first: t.slice(0, 60).map((e) => [e.role, e.name.slice(0, 40), e.text.slice(0, 40), e.states.join()]) });
     fact("Object Browser: its rows in the page", await page(`(() => { const d = ${TOP_BOX}; const rows = [...d.querySelectorAll('[role=option]')]; return { lists: [...d.querySelectorAll('[role=listbox]')].map((l) => [l.getAttribute('aria-label'), l.querySelectorAll('[role=option]').length, l.scrollHeight, l.clientHeight]), rows: rows.length, first: rows.slice(0, 3).map((e) => e.outerHTML.slice(0, 400)), selected: rows.filter((e) => e.getAttribute('aria-selected') === 'true').map((e) => e.innerText) }; })()`));
   });
+  }
   await request("quit", { code: 0 }).catch(() => {});
   const code = await within(ide.exited, 15000, "tblaunch's end");
   fact("tblaunch ended", code);
