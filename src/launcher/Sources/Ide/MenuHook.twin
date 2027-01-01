@@ -6,6 +6,8 @@
 ' The page has each open menu as data (currentMenuDescriptor, subMenuStack) with the element drawn for each item (domObject), which
 ' is where the command and the tick come from. The items it hides are left out: Edit has each name twice, for the code editor and the
 ' form designer, one of them hidden, and a path takes the first item of its name.
+' An add-in's entry has ck always, but one with a submenu (contract 88): the page draws a ticked one with a picture and notes it nowhere, so
+' its builder of them (buildExtensibilityMenu) is wrapped, which gives back one item for each entry, in order.
 ' experiments/automation/menu-hook.test.mjs runs this against a stand-in for the page.
 Module MenuHook
 
@@ -27,7 +29,9 @@ Module MenuHook
         s = s & "    const inside = (b) => x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;" & vbLf
         s = s & "    return inside(m) && inside({ x: 0, y: 0, width: innerWidth, height: innerHeight }) ? [r.x, r.y, r.width, r.height] : null;" & vbLf
         s = s & "  };" & vbLf
+        s = s & "  const addinTicks = new WeakMap();" & vbLf
         s = s & "  const tickOf = (t, ticks) => {" & vbLf
+        s = s & "    if (addinTicks.has(t)) return addinTicks.get(t);" & vbLf
         s = s & "    if (t.codicon === 'check' || t.iconClass === 'tickIcon') return true;" & vbLf
         s = s & "    if (t.iconClass === 'noTickIcon') return false;" & vbLf
         s = s & "    if ('codicon' in t && !t.codicon && (ticks || /_(Toggle|SwitchTo)/.test(String(t.action)))) return false;" & vbLf
@@ -90,6 +94,13 @@ Module MenuHook
         s = s & "      const f = window[name];" & vbLf
         s = s & "      if (typeof f === 'function') window[name] = function () { try { return f.apply(this, arguments); } finally { later(); } };" & vbLf
         s = s & "    }" & vbLf
+        s = s & "    const build = window.buildExtensibilityMenu;" & vbLf
+        s = s & "    if (typeof build === 'function') window.buildExtensibilityMenu = function (addin, menu, then) {" & vbLf
+        s = s & "      return build.call(this, addin, menu, (items) => {" & vbLf
+        s = s & "        try { const all = menu && menu.children ? Object.values(menu.children) : []; if (all.length === items.length) items.forEach((t, i) => { if (t.name && !t.hoverAction) addinTicks.set(t, !!all[i].checked); }); } catch (e) {}" & vbLf
+        s = s & "        return then(items);" & vbLf
+        s = s & "      });" & vbLf
+        s = s & "    };" & vbLf
         ' the bar changes with an add-in's menu and the language; what else changes in it makes no other line
         s = s & "    const bar = document.getElementById('rootMenu1Inner');" & vbLf
         s = s & "    if (bar) new MutationObserver(soon).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] });" & vbLf

@@ -7,6 +7,26 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 88.0 (contract 88), 2027-01-01
+
+### Added
+
+- `ide --automation`: a control that says what it is by an attribute (`role`, `aria-*`, `tabindex`, `title`) is an element, with its states, `pressed` among them: a row, a list or a group that an add-in makes, and the lists and rows of the Object Browser.
+- `ide --automation`: an element's tooltip is its property `tooltip`.
+- `ide --automation`: an add-in's menu entry tells whether it is ticked, by `checked`.
+
+### Fixed
+
+- `ide --automation`: a greyed button of a box, as Apply Changes before anything has changed, is not `enabled` in `dialog.list`, and `dialog.answer` with it is refused as `disabled`. It was answered as done, and nothing happened.
+- `ide --automation`: the ticks under Enabled Libraries, in Project Settings > References, are check boxes, as those of the other libraries are.
+- `ide --automation`: `test.holdResponse` holds the compiler's answers on the channel `language`.
+- `ide --automation`: `element.click` and `element.hover` scroll first to a control that is partly hidden and covered at its centre.
+
+### Changed
+
+- `ide --automation`: some of the ids that tblaunch makes up by counting (`.../label[16]`) are others than before, in Project Settings, the Object Browser and an add-in's tool windows.
+- `ide --automation` is built with tbIDEAutomation 0.59.2.
+
 ## 87.0 (contract 87), 2027-01-01
 
 ### Added

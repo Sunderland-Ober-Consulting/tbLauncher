@@ -10,6 +10,8 @@
 ' An element is one that has an id, a command, a text or an input of its own, or is of a kind known here; what lies between is left
 ' out, and the parent is the nearest one kept. Of the code editor only itself, its caret, and the error panel, Quick Find, the hover with its links,
 ' the add-ins' widgets and the CodeLens entries drawn in it (the last three from contract 85).
+' From contract 88 (plan/PLAN-mends.md; SPEC.md section 4, "What has an element") one that says what it is by role, aria-*, tabindex or title
+' is listed too, outside the code editor; its role and states are then what it says, and its title is the property tooltip.
 ' A handle is the element's for as long as it is in the page. A tree's row goes by its path in its tree, so it keeps its handle when
 ' the page draws the rows anew, as it does after each compile. What has gone is told by the next reading, or by one line,
 ' {gone: [handle, ...]} (HostApp.AutomationView), 100 ms after the page removed something, once anything was read.
@@ -132,18 +134,33 @@ Module ElementHook
         s = s & "  const isLink = (e) => e.tagName === 'A' && inEditor(e);" & vbLf
         ' where an element is drawn: the IDE's styles give a hover's link no width, and its label is drawn past it, so such a one has its text's place
         s = s & "  const rectOf = (e) => {" & vbLf
+        ' a press on the handle beside a tick does not turn it, so the tick is where it is drawn
+        s = s & "    if (e.children.length === 2 && tickOf(e)) return tickIn(e).getBoundingClientRect();" & vbLf
         s = s & "    const r = e.getBoundingClientRect();" & vbLf
         s = s & "    if ((r.width && r.height) || !isLink(e)) return r;" & vbLf
         s = s & "    try { const t = document.createRange(); t.selectNodeContents(e); return t.getBoundingClientRect(); } catch (x) { return r; }" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const isToolWindow = (e) => !!e.shadowRoot && /^toolWindow/.test(e.id);" & vbLf
+        ' the page's own row of a tree or a list, listed whole; a row that only says so has its parts listed
+        s = s & "  const isRow = (e) => cls(e, 'treeItemInner');" & vbLf
+        ' what an element says it is (contract 88): a role of the protocol's, '' for one with no counterpart, null for none. The code editor's own say
+        ' nothing here
+        s = s & "  const SAID = { button: 'button', checkbox: 'checkBox', switch: 'checkBox', radio: 'checkBox', link: 'link', tab: 'tab', tablist: 'tabStrip', tree: 'tree', treeitem: 'treeItem', textbox: 'textBox', searchbox: 'textBox', combobox: 'comboBox', img: 'image', menu: 'menu', menuitem: 'menuItem', toolbar: 'toolbar'," & vbLf
+        s = s & "    listbox: 'list', list: 'list', table: 'list', grid: 'list', option: 'listItem', listitem: 'listItem', row: 'listItem' };" & vbLf
+        s = s & "  const ARIA = ['aria-label', 'aria-pressed', 'aria-checked', 'aria-selected', 'aria-expanded', 'aria-disabled', 'tabindex'];" & vbLf
+        s = s & "  const editorsOwn = (e) => { for (let x = e; x; x = up(x)) { if (isAddinWidget(x)) return false; if (isEditor(x)) return true; } return false; };" & vbLf
+        s = s & "  const saidRole = (e) => { const r = e.getAttribute('role'); return !r || r === 'presentation' || r === 'none' || editorsOwn(e) ? null : SAID[r] || ''; };" & vbLf
+        s = s & "  const says = (e) => { const r = e.getAttribute('role'); return !!((r && r !== 'presentation' && r !== 'none') || e.title || ARIA.some((a) => e.getAttribute(a) !== null)) && !editorsOwn(e); };" & vbLf
+        s = s & "  const isTrue = (e, a) => e.getAttribute(a) === 'true';" & vbLf
         s = s & "  const commandOf = (e) => {" & vbLf
         s = s & "    const c = e.contextAwareBoundCommand || e.boundCommand;" & vbLf
         s = s & "    return Array.isArray(c) ? c[0] : typeof c === 'string' ? c : (window.tblaunchMenus && window.tblaunchMenus.commandOf(e)) || '';" & vbLf
         s = s & "  };" & vbLf
-        ' a tick the page draws itself, alone in its cell: ticked, not, or asked for and not answered yet; '' for any other element
+        ' a tick the page draws itself, alone in its cell or beside the handle a reference is dragged by: ticked, not, or asked for and not answered yet; '' for any other element
         s = s & "  const TICKS = { tickIcon2: 'checked', tickIcon2empty: 'clear', tickIconInProgress: 'loading' };" & vbLf
-        s = s & "  const tickOf = (e) => { const k = e.children.length === 1 && e.children[0]; return (k && TICKS[Object.keys(TICKS).find((c) => cls(k, c))]) || ''; };" & vbLf
+        s = s & "  const tickKind = (k) => TICKS[Object.keys(TICKS).find((c) => cls(k, c))] || '';" & vbLf
+        s = s & "  const tickIn = (e) => { const c = e.children; return c.length === 1 ? c[0] : c.length === 2 && cls(c[0], 'tbpsRefDragIcon') ? c[1] : null; };" & vbLf
+        s = s & "  const tickOf = (e) => { const k = tickIn(e); return k ? tickKind(k) : ''; };" & vbLf
         s = s & "  const roleOf = (e, p) => {" & vbLf
         s = s & "    if (e === document.body) return 'window';" & vbLf
         s = s & "    const t = e.tagName;" & vbLf
@@ -151,13 +168,15 @@ Module ElementHook
         s = s & "    if (isLens(e)) return runs(e) ? 'link' : 'label';" & vbLf
         s = s & "    if (isLink(e)) return 'link';" & vbLf
         s = s & "    if (isHover(e) || isAddinWidget(e)) return 'panel';" & vbLf
-        s = s & "    if (cls(e, 'treeItemInner')) { const r = nodeOf(e); return r && r.tree && r.tree.isSimpleList ? 'listItem' : 'treeItem'; }" & vbLf
+        s = s & "    if (isRow(e)) { const r = nodeOf(e); return r && r.tree && r.tree.isSimpleList ? 'listItem' : 'treeItem'; }" & vbLf
         s = s & "    if (cls(e, 'modalDialogContainer')) return 'dialog';" & vbLf
         s = s & "    if (e.id === 'contextMenu' || e.id === 'contextMenuSUB') return 'menu';" & vbLf
         s = s & "    if (cls(e, 'contextMenuItem')) return 'menuItem';" & vbLf
         s = s & "    if (e.id === 'rootMenu1Inner') return 'menuBar';" & vbLf
         s = s & "    if (tickOf(e)) return 'checkBox';" & vbLf
         s = s & "    if (t !== 'TEXTAREA' && findPart(e)) return cls(e, 'matchesCount') ? 'label' : e.getAttribute('role') === 'checkbox' ? 'checkBox' : 'button';" & vbLf
+        s = s & "    const said = saidRole(e);" & vbLf
+        s = s & "    if (said) return said;" & vbLf
         s = s & "    if (t === 'SELECT') return 'comboBox';" & vbLf
         s = s & "    if (t === 'TEXTAREA') return 'textBox';" & vbLf
         s = s & "    if (t === 'INPUT') return /^(checkbox|radio)$/i.test(e.type) ? 'checkBox' : /^(button|submit)$/i.test(e.type) ? 'button' : 'textBox';" & vbLf
@@ -178,11 +197,12 @@ Module ElementHook
         s = s & "    if (cls(e, 'sectionRoot')) return 'panel';" & vbLf
         ' many of the page's containers have a handler of their own: only one with nothing in it is a button
         s = s & "    if ((e.onclick || e.onmousedown || e.onpointerdown || e.onmouseup) && !e.children.length) return 'button';" & vbLf
+        s = s & "    if (said === '') return e.children.length ? 'panel' : 'label';" & vbLf
         s = s & "    return own(e) ? 'label' : 'panel';" & vbLf
         s = s & "  };" & vbLf
         ' an element the IDE's user would name: it has an id, a command, a text or an input of its own, or is one of the known kinds
         s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e) || tickOf(e) || isFind(e) || findPart(e) || isHover(e) || isLink(e) || isLens(e)" & vbLf
-        s = s & "    || cls(e, 'tree') || cls(e, 'treeItemInner') || cls(e, 'tabItem') || cls(e, 'contextMenuItem') || cls(e, 'modalDialogContainer') || cls(e, 'msgBoxButton') || cls(e, 'sectionRoot') || cls(e, 'dockElementResizer') || cls(e, 'errorWidgetButton') || own(e));" & vbLf
+        s = s & "    || cls(e, 'tree') || cls(e, 'treeItemInner') || cls(e, 'tabItem') || cls(e, 'contextMenuItem') || cls(e, 'modalDialogContainer') || cls(e, 'msgBoxButton') || cls(e, 'sectionRoot') || cls(e, 'dockElementResizer') || cls(e, 'errorWidgetButton') || own(e) || says(e));" & vbLf
         s = s & "  const used = new Set();" & vbLf
         ' the first number that may be free for each made id, so that thousands of like siblings are not counted from 0 each; none once an id is free again
         s = s & "  const nextFree = new Map();" & vbLf
@@ -205,7 +225,7 @@ Module ElementHook
         s = s & "  };" & vbLf
         s = s & "  const rowText = (e) => { const t = e.querySelector('.itemNode'); return ((t && t.innerText) || e.innerText || '').trim(); };" & vbLf
         s = s & "  const textOf = (e, role) => {" & vbLf
-        s = s & "    if (role === 'treeItem' || role === 'listItem') return rowText(e);" & vbLf
+        s = s & "    if (isRow(e)) return rowText(e);" & vbLf
         s = s & "    if (role === 'link' || isLens(e)) return (e.innerText || '').trim();" & vbLf
         s = s & "    if (role === 'textBox' || role === 'comboBox' || role === 'editor' || e.shadowRoot) return '';" & vbLf
         s = s & "    return own(e);" & vbLf
@@ -217,11 +237,14 @@ Module ElementHook
         s = s & "  const statesOf = (e, role) => {" & vbLf
         s = s & "    const s = [];" & vbLf
         s = s & "    const t = nodeOf(e);" & vbLf
-        s = s & "    if (cls(e, 'tabItemSelected') || cls(e, 'treeItemSelected') || cls(e, 'isMenuItemSelected')) s.push('selected');" & vbLf
+        s = s & "    if (cls(e, 'tabItemSelected') || cls(e, 'treeItemSelected') || cls(e, 'isMenuItemSelected') || isTrue(e, 'aria-selected')) s.push('selected');" & vbLf
         s = s & "    const tick = tickOf(e);" & vbLf
-        s = s & "    if (role === 'checkBox' && (e.checked || tick === 'checked' || e.getAttribute('aria-checked') === 'true')) s.push('checked');" & vbLf
+        s = s & "    if ((role === 'checkBox' && (e.checked || tick === 'checked')) || isTrue(e, 'aria-checked')) s.push('checked');" & vbLf
+        s = s & "    if (isTrue(e, 'aria-pressed')) s.push('pressed');" & vbLf
         s = s & "    if (tick === 'loading') s.push('loading');" & vbLf
+        s = s & "    const opened = e.getAttribute('aria-expanded');" & vbLf
         s = s & "    if (t && t.isFolder) s.push(t.isCollapsed ? 'collapsed' : 'expanded');" & vbLf
+        s = s & "    else if (opened === 'true' || opened === 'false') s.push(opened === 'true' ? 'expanded' : 'collapsed');" & vbLf
         s = s & "    if (role === 'textBox' && e.readOnly) s.push('readOnly');" & vbLf
         ' the code editor with a file that takes no typing, as a package's (contract 84)
         s = s & "    if (role === 'editor') try { if (editor.getDomNode() === e && editor.getOption(monaco.editor.EditorOption.readOnly)) s.push('readOnly'); } catch (x) {}" & vbLf
@@ -234,8 +257,12 @@ Module ElementHook
         s = s & "    const o = {};" & vbLf
         s = s & "    const c = commandOf(e);" & vbLf
         s = s & "    if (c) o.command = c;" & vbLf
-        s = s & "    if (role === 'textBox') o.value = e.value;" & vbLf
-        s = s & "    if (role === 'comboBox') { o.value = e.selectedOptions && e.selectedOptions[0] ? e.selectedOptions[0].text : ''; o.itemCount = e.options ? e.options.length : 0; }" & vbLf
+        ' a tab shows its file's path by the page's own tooltip; a tree's row has one too, which the page makes only for the pointer, so it is not told
+        s = s & "    const tip = e.title || (role === 'tab' && e.editorNode && e.editorNode.fileNode && e.editorNode.fileNode.toolTip);" & vbLf
+        s = s & "    if (tip) o.tooltip = tip;" & vbLf
+        s = s & "    if (role === 'textBox') o.value = e.value === undefined ? (e.innerText || '').trim() : e.value;" & vbLf
+        s = s & "    if (role === 'comboBox' && e.tagName !== 'SELECT') o.value = e.value === undefined ? (e.innerText || '').trim() : e.value;" & vbLf
+        s = s & "    else if (role === 'comboBox') { o.value = e.selectedOptions && e.selectedOptions[0] ? e.selectedOptions[0].text : ''; o.itemCount = e.options ? e.options.length : 0; }" & vbLf
         s = s & "    const tick = tickOf(e);" & vbLf
         s = s & "    if (role === 'checkBox' && tick !== 'loading') o.checked = !!e.checked || tick === 'checked' || e.getAttribute('aria-checked') === 'true';" & vbLf
         s = s & "    if (role === 'tab') { const f = e.editorNode && pathOf(e.editorNode.fileNode); if (f) o.file = f; }" & vbLf
@@ -284,8 +311,8 @@ Module ElementHook
         s = s & "      h = handleOf(x);" & vbLf
         s = s & "      role = roleOf(x, role);" & vbLf
         s = s & "      if (role === 'editor') within = true;" & vbLf
-        s = s & "      else if ((role === 'treeItem' || role === 'listItem') && rowBox(x) === e) return handleOf(e);" & vbLf
-        s = s & "      else if (role === 'treeItem' || role === 'listItem' || role === 'comboBox' || role === 'link' || isLens(x)) break;" & vbLf
+        s = s & "      else if (isRow(x) && rowBox(x) === e) return handleOf(e);" & vbLf
+        s = s & "      else if (isRow(x) || x.tagName === 'SELECT' || role === 'link' || isLens(x)) break;" & vbLf
         s = s & "    }" & vbLf
         s = s & "    return h;" & vbLf
         s = s & "  };" & vbLf
@@ -382,8 +409,8 @@ Module ElementHook
         s = s & "          const has = e === active || (role === 'editor' && !!active && e.contains(active) && !findPart(active));" & vbLf
         s = s & "          out.push([h, parent, id, role, nameOf(e, role, text), text, [r.x, r.y, r.width, r.height], (box && st.visibility === 'visible' ? 1 : 0) + (off ? 0 : 2) + (has ? 4 : 0), statesOf(e, role), propsOf(e, role)]);" & vbLf
         s = s & "          if (role === 'editor') { inside(e, h, id, box, scope); return; }" & vbLf
-        s = s & "          if (role === 'treeItem' || role === 'listItem') { const i = rowBox(e); if (i) take(i, h, id, role, box, scope); return; }" & vbLf
-        s = s & "          if (role === 'comboBox' || role === 'link' || isLens(e)) return;" & vbLf
+        s = s & "          if (isRow(e)) { const i = rowBox(e); if (i) take(i, h, id, role, box, scope); return; }" & vbLf
+        s = s & "          if (e.tagName === 'SELECT' || role === 'link' || isLens(e)) return;" & vbLf
         s = s & "          if (isHover(e)) { for (const a of e.querySelectorAll('a')) take(a, h, id, role, box, scope); return; }" & vbLf
         s = s & "        }" & vbLf
         s = s & "        const s = isToolWindow(e) || isAddinWidget(e) ? id : scope;" & vbLf

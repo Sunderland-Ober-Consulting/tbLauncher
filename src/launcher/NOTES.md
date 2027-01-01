@@ -3643,3 +3643,14 @@ plan/PLAN-language.md. In `EditorHook`, whose wrap of the page's requests counts
 - **What is out when the compiler goes is ended by the host** (`CompilerGone`), since the page never hears of it; the hook forgets it at the next `onConnected`, and begins its next list.
 - **A language answer's id is a string, its request's a number**, and the library compares them as JSON, so `test.holdResponse` holds nothing on that channel (0.58.0; its session was told). The unit keeps the answers back in the page instead.
 - **The suite's "signature help says whether it is expanded" skips**: its project `ConformanceDemo` has no package, so the `MsgBox` it calls is no name there.
+
+## Contract 88: the small mends (2027-01-01, after tblaunch 87.0, BETA 1067)
+
+plan/PLAN-mends.md. On tbIDEAutomation 0.59.2, in `BoxHook`, `MenuHook` and `ElementHook`. Measured by `jobs/mends-facts.job.json`, whose add-in (`experiments/mends-facts/addin`) the unit `mends` uses too.
+
+- **The page greys a box's button by the class `disabled` alone**, `pointer-events: none`, so a press on it lands on what is behind and `dialog.answer` had nothing to complain of.
+- **An add-in's tick is a picture put in place of the entry's own**, noted nowhere in the menu's data. `buildExtensibilityMenu`, which makes the items from the add-in's entries, is wrapped: one item for each entry, in order.
+- **A tick under Enabled Libraries shares its cell with the handle**, whose own click handler stops the press. So such a tick's bounds are where it is drawn, not its cell's. Turned off, a library leaves that list.
+- **A row that says it is one has its parts listed, the page's own rows do not**: `isRow` tells them apart where the role did before.
+- **An inner `role=dialog`, as the Object Browser's content has, is a panel**: the element of role `dialog` is the box, whose handle `dialog.list` gives.
+- **A menu that an add-in makes before it has added any entry does not open**: the IDE's fault, `addcustom-first-menu-dead` in the documentation repository. `menu.open` of it is `refused`.

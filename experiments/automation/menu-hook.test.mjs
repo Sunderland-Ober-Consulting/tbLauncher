@@ -21,7 +21,8 @@ class El {
   getBoundingClientRect() { const [x, y, width, height] = this.at; return { x, y, width, height }; }
 }
 
-function page() {
+// with `builds` the page has an add-in's menu builder too, as main.js has it: an item for each entry, the tick only a picture
+function page(builds) {
   const told = [];
   const bar = new El("div", {}, new El("div", { id: "rootMenuFile", cls: "menuItem", text: "File", at: [0, 0, 33, 25] }), new El("div", { cls: "menuItem", text: "My Add-in", at: [33, 0, 60, 25] }),
     new El("div", { id: "rootMenuTextOuter", text: "a title" }), new El("div", { id: "rootMenuDevTools", cls: "menuItem hide", text: "DEVTOOLS", at: [0, 0, 0, 0] }), new El("div", { id: "rootMenuAdmin", cls: "menuItem" }));
@@ -36,6 +37,7 @@ function page() {
   w.showContextSubMenu = (items) => { const element = new El("div", { at: [200, 25, 200, 300] }); draw(element, items); w.subMenuStack.push({ element, descriptor: items }); };
   w.closeSubMenusFrom = () => { w.subMenuStack.length = 0; };
   w.hideContextMenu = () => { w.context.activeMenu.value = false; w.closeSubMenusFrom(1); };
+  if (builds) w.buildExtensibilityMenu = builds;
   vm.createContext(w);
   vm.runInContext(sourceOf("MenuHook"), w);
   loaded();
@@ -68,6 +70,17 @@ test("a tick: told, told as off where the menu has ticks or the command is a tog
   assert.deepEqual(await got([{ name: "Dark", codicon: "check", action: "a" }, { name: "Light", codicon: undefined, action: "b" }, { name: "More", action: "c" }]), [true, false, undefined]);
   assert.deepEqual(await got([{ name: "One", iconClass: "tickIcon" }, { name: "Two", iconClass: "noTickIcon" }]), [true, false]);
   assert.deepEqual(await got([{ name: "Quick Find...", codicon: "", action: "tbFindWidget_ShowFind" }, { name: "Resize", codicon: "", action: "tbPanels_TogglePreventDockedResize" }, { name: "Save", codicon: "save" }]), [undefined, false, undefined]);
+});
+
+test("an add-in's entries: ticked or not, each by what the add-in has; none for one with a submenu, nor when the builder gives another number", async () => {
+  const items = (menu) => Object.values(menu.children).map((c) => (c.children ? { name: c.caption, hoverAction() {} } : { name: c.caption, action() {}, iconData64: c.checked ? "a tick" : c.iconData64 }));
+  const menu = { children: { a: { caption: "Ticked", checked: true }, b: { caption: "Plain", checked: false }, c: { caption: "Pictured", iconData64: "a tick" }, d: { caption: "More", children: {} } } };
+  for (const [builds, want] of [[(x, m, then) => then(items(m)), [true, false, false, undefined]], [(x, m, then) => then(items(m).slice(1)), [undefined, undefined, undefined]]]) {
+    const p = page(builds);
+    p.w.buildExtensibilityMenu("an add-in", menu, (list) => p.w.showContextMenu([...list]));
+    await tick();
+    assert.deepEqual(p.now().open[0].map((i) => i.ck), want);
+  }
 });
 
 test("a submenu, its going, and the end; an item out of the window has no place", async () => {

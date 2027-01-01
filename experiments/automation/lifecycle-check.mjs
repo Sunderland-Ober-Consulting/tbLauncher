@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.15 from tbIDEAutomation 0.57.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.16 from tbIDEAutomation 0.59.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -114,6 +114,8 @@
 //              whose time runs out with the prompt up
 //   commands   (the same, step 5) command.list against the page's table, command.get, and command.execute: unknown, disabled, a
 //              program run and stopped, an argument, boxes, a picker, one that throws, one that holds the page, one too late
+//   mends      (contract 88, plan/PLAN-mends.md) a box's greyed buttons, an add-in's ticked menu entries, Enabled Libraries' ticks, and the controls
+//              that say what they are by an attribute, an add-in's and the Object Browser's
 //   tree       (contract 68, plan/PLAN-tree-profile.md) a project folder: ready and ide.get name it; a second run on it is
 //              refused; the work folder is in the profile, nothing in LOCALAPPDATA; a run ended by its pid frees it
 //              (tree, above)
@@ -229,8 +231,8 @@ async function lifecycle() {
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
     // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
-    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0, 1.13 from 0.55.0 (contract 84), 1.14 from 0.56.0 (contract 85), 1.15 from 0.57.0 (contract 86)
-    check("hello: protocol 1.15", p.protocol?.major === 1 && p.protocol?.minor === 15, p.protocol);
+    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0, 1.13 from 0.55.0 (contract 84), 1.14 from 0.56.0 (contract 85), 1.15 from 0.57.0 (contract 86), 1.16 from 0.59.0 (contract 88)
+    check("hello: protocol 1.16", p.protocol?.major === 1 && p.protocol?.minor === 16, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -3418,11 +3420,11 @@ async function elementsCase() {
     const good = (n) => typeof n.properties.checked === "boolean" && n.states.includes("checked") === n.properties.checked;
     const drawnTicks = await page.evaluate("(() => { const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }; return ['.tickIcon2', '.tickIcon2empty'].map((c) => [...document.querySelectorAll('.referencesListNew ' + c)].filter((e) => shown(e.parentElement)).length); })()");
     say("the References page's ticks are check boxes, in the dialog by its handle", told.length > 0 && told.every(good) && told.length >= drawnTicks[0] + drawnTicks[1] && told.some((n) => n.properties.checked), { count: told.length, checked: told.filter((n) => n.properties.checked).length, drawnTicks, first: told[0] });
-    // of the first column, a reference's own tick, the lowest; brought into view first, since a click that scrolls would move its place
+    // of the first column of the libraries that are not enabled (one enabled has a handle beside its tick, and leaves its list when it is turned off: `mends`), the lowest; brought into view first, since a click that scrolls would move its place
     // the page draws the list anew as the references load, and what was read is stale then: chosen again
     let free = null;
     for (let i = 0; i < 20 && !free; i++) {
-      const all = await ticks();
+      const all = (await ticks()).filter((n) => n.childCount === 0);
       const lowest = all.filter((n) => n.bounds.x === Math.min(...all.map((t) => t.bounds.x))).at(-1);
       await ask("scrollIntoView", { handle: lowest?.handle ?? 0 });
       free = (await ask("describe", { handle: lowest?.handle ?? 0 })).node ?? null;
@@ -3857,6 +3859,115 @@ async function elementAddins() {
   }, { args: ["--addins", A] });
 }
 
+// Contract 88 (plan/PLAN-mends.md): a box's greyed buttons, an add-in's ticked menu entries, the ticks of Enabled Libraries, and the controls
+// that only say what they are, in an add-in's tool window and in the Object Browser. The add-in is experiments/mends-facts/addin.
+async function mendsCase() {
+  const A = path.join(OUT, "mends-addins-" + path.basename(exe, ".exe"));
+  for (const arch of ["win32", "win64"]) {
+    const b = spawnSync(exe, ["build", path.resolve("experiments/mends-facts/addin/MendsAddin"), "--arch", arch, "--out", path.join(A, arch), "--ide", INSTALL.exe], { encoding: "utf8", windowsHide: true });
+    if (b.status !== 0) { check("mends: the add-in builds for " + arch, false, (b.stdout || "") + (b.stderr || "")); return; }
+  }
+  await onProject("mends", packDebuggerFacts, async (x) => {
+    const { c, page } = x;
+    const say = (n, ok, d) => check("mends: " + n, ok, d);
+    const ask = async (method, params = {}) => { const r = await c.request(method, params, 30000); return r.result ?? { error: r.error?.code, message: r.error?.message }; };
+    const under = async (root) => (await ask("element.find", { selector: { within: root, visibleFirst: false }, all: true })).nodes ?? [];
+    await ask("console.wait", { since: 0, pattern: "[MendsAddin] registered", timeout: 20000 });
+    await page.evaluate("new Promise((ok) => openEditors.openFile(fs.tree.resolvePath('twinbasic:" + MAIN + "'), false, false, false, 1, 1, undefined, () => setTimeout(ok, 500)))");
+
+    // ---- an add-in's menu entries
+    const ticks = (r) => Object.fromEntries((r.items ?? []).filter((i) => !i.separator).map((i) => [i.text, i.checked ?? "none"]));
+    let r = ticks(await ask("menu.open", { path: ["Mends"] }));
+    say("an add-in's entries, each ticked or not, but one with a submenu", JSON.stringify(r) === JSON.stringify({ Ticked: true, Plain: false, Cleared: false, Pictured: false, "Ticked picture": true, Greyed: false, "Ticked greyed": true, More: "none" }), r);
+    r = ticks(await ask("menu.open", { path: ["Mends", "More"] }));
+    say("in a submenu of its", r["Ticked inside"] === true, r);
+    r = ticks(await ask("menu.open", { path: ["File"] }));
+    say("in the IDE's own menu, whose other items have none", r["Mends ticked"] === true && r["Mends plain"] === false && r["Open Project..."] === "none", r);
+    await ask("menu.close");
+
+    // ---- the controls an add-in made
+    const win = (await ask("toolWindow.list")).windows?.find((w) => w.id === "MendsControls");
+    let all = await under(win?.root ?? 0);
+    const named = (l, name) => l.find((n) => n.name === name);
+    const row = named(all, "Mends row");
+    say("a row that says it is one: its state, its tooltip, no text of its own", row?.role === "listItem" && row.text === "" && row.states.join() === "collapsed" && row.properties.tooltip === "A row of the facts'", row);
+    const parts = row ? (await under(row.handle)).map((n) => [n.text, n.properties.tooltip ?? null]) : [];
+    say("and holds its parts", JSON.stringify(parts) === '[["First",null],["Second","From the facts"]]', parts);
+    const text = (l, t) => l.find((n) => n.text === t);
+    say("a button that is pressed, and one greyed", text(all, "Toggle")?.states.includes("pressed") && text(all, "Toggle").enabled && text(all, "Greyed")?.role === "button" && !text(all, "Greyed").enabled, [text(all, "Toggle"), text(all, "Greyed")]);
+    say("a group and what takes the focus are elements, what only lays out is not", named(all, "A group")?.role === "panel" && all.length === 12, all.map((n) => [n.role, n.name, n.text]));
+
+    // ---- a button half below the tool window's lower edge: scrolled to and pressed (tbIDEAutomation 0.59.2)
+    const cut = await page.evaluate(`(() => {
+      const host = [...document.querySelectorAll('*')].find((e) => e.shadowRoot && e.persistenceId === 'MendsControls');
+      const box = host.shadowRoot.querySelector('#mendsBox');
+      const pad = document.createElement('div'), b = document.createElement('button'), after = document.createElement('div');
+      b.textContent = 'Half hidden'; b.style.cssText = 'display:block;height:24px;width:120px'; after.style.height = '200px'; window.__halfHits = 0; b.onclick = () => { window.__halfHits++; };
+      box.append(pad, b, after);
+      let holds = host; while (holds && !/auto|scroll/.test(getComputedStyle(holds).overflowY)) holds = holds.parentElement;
+      const edge = (holds || host).getBoundingClientRect().bottom; pad.style.height = Math.max(0, edge - 8 - b.getBoundingClientRect().top) + 'px';
+      const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { top: r.top, bottom: r.bottom, edge, scrolls: !!holds, over: at && (at.id || at.className) };
+    })()`);
+    all = await under(win?.root ?? 0);
+    r = await ask("element.click", { handle: text(all, "Half hidden")?.handle ?? 0 });
+    say("a button half below the edge of its tool window is scrolled to and pressed", !r.error && (await page.evaluate("window.__halfHits")) === 1, { r, cut });
+
+    // ---- a box's greyed button, and the ticks under Enabled Libraries
+    const open = async (id) => { await ask("command.execute", { id }); return (await ask("dialog.wait", { kind: "dialog", timeout: 15000 })).dialog; };
+    const shut = async () => { for (let i = 0; i < 10; i++) { const up = (await ask("dialog.list")).dialogs ?? []; if (!up.length) return; await ask("dialog.close", { handle: up.at(-1).handle }); await sleep(200); } };
+    const enabled = async (caption) => (await ask("dialog.list")).dialogs?.at(-1)?.buttons.find((b) => b.caption === caption)?.enabled;
+    let box = await open("tbProject_ShowReferences");
+    say("Apply Changes is greyed, Cancel is not", (await enabled("Apply Changes")) === false && (await enabled("Cancel")) === true, box?.buttons);
+    r = await ask("dialog.answer", { handle: box?.handle ?? 0, button: "Apply Changes" });
+    say("an answer with the greyed one is disabled, and the box stays", r.error === "disabled" && (await ask("dialog.list")).dialogs.length === 1, r);
+    await c.request("element.wait", { selector: { role: "checkBox", within: box?.handle }, state: "visible", timeout: 10000 }, 15000);
+    const LIST = ".referencesListNew > .referencesListRow";
+    let rows = 0;
+    for (let i = 0; i < 50 && !rows; i++) { await sleep(100); rows = await page.evaluate("document.querySelectorAll('" + LIST + " .tbpsRefDragIcon').length"); }
+    // each row's own tick, where the page draws it
+    const drawn = () => page.evaluate("[...document.querySelectorAll('" + LIST + "')].map((w) => { const t = w.querySelector('.referencesListColEnabled').lastElementChild; const r = t.getBoundingClientRect(); return { x: r.x, y: r.y, on: t.className === 'tickIcon2', free: !w.querySelector('.tbpsRefDragDisabled'), name: w.innerText.replace(/\\s+/g, ' ').slice(0, 60) }; })");
+    const told = async () => { const t = (await ask("element.find", { selector: { role: "checkBox", within: box.handle, visibleFirst: false }, all: true })).nodes ?? []; return (await drawn()).map((d) => ({ d, n: t.find((n) => Math.abs(n.bounds.x - d.x) < 1 && Math.abs(n.bounds.y - d.y) < 1) })); };
+    let list = await told();
+    say("every library enabled has its tick, a check box as the page draws it", rows > 0 && list.length === rows && list.every(({ d, n }) => n && n.properties.checked === d.on), { rows, list: list.map(({ d, n }) => [d.name, d.on, d.free, n?.role, n?.properties]) });
+    say("and the handle beside it, with its tooltip", (await under(box.handle)).some((n) => n.text === "\u283f" && n.properties.tooltip === "Drag to reorder"));
+    const free = list.find(({ d, n }) => d.free && n);
+    r = await ask("element.click", { handle: free?.n.handle ?? 0 });
+    let turned = false;
+    for (let i = 0; i < 30 && !turned; i++) { await sleep(100); list = await told(); turned = list.length === rows - 1 && !list.some(({ d }) => d.name === free?.d.name); }
+    say("a click on one turns it off: it leaves the list, whose other ticks are as they were", !r.error && turned && list.every(({ d, n }) => n && n.properties.checked === d.on), { r, free, now: (await drawn()).map((d) => [d.name, d.on]) });
+    let on = false;
+    for (let i = 0; i < 30 && !on; i++) { on = await enabled("Apply Changes"); if (!on) await sleep(100); }
+    say("and Apply Changes is greyed no more", on === true);
+    await shut();
+
+    // ---- the Object Browser
+    box = await open("tbShowObjectBrowser");
+    await c.request("element.wait", { selector: { role: "listItem", within: box?.handle }, state: "visible", timeout: 15000 }, 20000);
+    all = await under(box?.handle ?? 0);
+    const lists = all.filter((n) => n.role === "list");
+    say("the Object Browser's three lists, by name", lists.map((n) => n.name).join() === "Components,Members,Search results", lists);
+    const items = async (name) => (await under(lists.find((n) => n.name === name)?.handle ?? 0)).filter((n) => n.role === "listItem");
+    let comps = await items("Components");
+    say("its components are rows, one selected", comps.length >= 2 && comps.filter((n) => n.states.includes("selected")).length === 1, comps);
+    const other = comps.find((n) => !n.states.includes("selected"));
+    const inRow = (await under(other?.handle ?? 0)).map((n) => n.text);
+    say("a row holds its glyph and its name", inRow.length === 2 && /^(Startup|Other)$/.test(inRow[1]), inRow);
+    await ask("element.click", { handle: other?.handle ?? 0 });
+    let chosen = null;
+    for (let i = 0; i < 30 && !chosen; i++) { await sleep(100); comps = await items("Components"); chosen = comps.find((n) => n.name === other?.name && n.states.includes("selected")); }
+    say("a press chooses another, and it alone is selected", !!chosen && comps.filter((n) => n.states.includes("selected")).length === 1, comps);
+    const press = async () => Object.fromEntries((await under(box.handle)).filter((n) => ["Browse", "Results", "Aa"].includes(n.text)).map((n) => [n.text, n]));
+    let b = await press();
+    say("Browse is pressed, Results and Aa are not", b.Browse?.states.includes("pressed") && !b.Results?.states.includes("pressed") && !b.Aa?.states.includes("pressed"), b);
+    await ask("element.click", { handle: b.Results?.handle ?? 0 });
+    for (let i = 0; i < 30 && !b.Results?.states.includes("pressed"); i++) { await sleep(100); b = await press(); }
+    say("and the other way round after a press on Results", b.Results?.states.includes("pressed") && !b.Browse?.states.includes("pressed"), b);
+    say("the splitter between the lists has its tooltip as its name", (await under(box.handle)).some((n) => n.name === "Drag to resize component and member panes" && n.properties.tooltip === n.name));
+    await shut();
+  }, { args: ["--addins", A] });
+}
+
 // Contract 86: the panels, Global Search's tool window and the layouts, each change made by the page's own functions or by a press.
 async function layoutCase() {
   const install = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
@@ -4287,7 +4398,17 @@ async function languageCase() {
     // the count
     for (let i = 0; i < 50 && (await ask("pending")).count; i++) await sleep(100);
     say("at rest nothing is out", (await ask("pending")).count === 0);
-    // the compiler's answers kept from the page by the page itself: test.holdResponse holds none on this channel with tbIDEAutomation 0.58.0
+    // an answer held by the client, on this channel from tbIDEAutomation 0.59.1 on
+    await c.request("subscribe", { events: ["test.responseHeld"] });
+    const hold = await c.request("test.holdResponse", { channel: "language", method: "textDocument/hover" });
+    const from = c.lines.length;
+    const held = ask("hover", langAt("Module", "Mod"));
+    const ended = await Promise.race([held.then(() => "the hover"), sleep(700).then(() => "the release")]);
+    const heldNow = (await ask("pending")).count;
+    await c.request("test.releaseResponses", {});
+    const after = await held;
+    say("an answer held on the channel language: counted meanwhile, and given once released", !hold.error && ended === "the release" && heldNow === 1 && after.markdown !== undefined && c.lines.slice(from).some((m) => m.event === "test.responseHeld"), { hold, ended, heldNow, after, events: c.lines.slice(from).filter((m) => m.event) });
+    // the compiler's answers kept from the page by the page itself
     const counted = async () => { let n = 0; for (let i = 0; i < 30 && !n; i++) { await sleep(50); n = (await ask("pending")).count; } return n; };
     await page.evaluate("window.__kept = []; lspSocket.onReceivedObject = function (o) { window.__kept.push(o); }; editor.executeEdits('x', [{ range: new monaco.Range(1, 1, 1, 1), text: ' ' }]); 0");
     let count = await counted();
@@ -4830,7 +4951,7 @@ async function editorLens() {
   }, packLens);
 }
 
-const CASES = { language: languageCase, languagelate: languageLate, editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, layout: layoutCase, layoutacts: layoutActs, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+const CASES = { language: languageCase, languagelate: languageLate, editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, mends: mendsCase, layout: layoutCase, layoutacts: layoutActs, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

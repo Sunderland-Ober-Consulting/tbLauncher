@@ -1,7 +1,7 @@
 # The small mends, with protocol 1.16 (contract 88)
 
 Written 2027-01-01 after 87.0. The owner set the piece (PLAN-language.md, decision 4). Written against tbIDEAutomation 0.59.1, and 0.59.2 read since (SPEC.md 4, "What has an element", and 5.5) and the page of BETAs 1064 and 1067.
-**Nothing is built: the five decisions below are the owner's first.**
+**The owner took the five decisions as recommended (2027-01-01), and it is built** ("Built so far", at the end).
 
 ## What a client gets
 
@@ -59,6 +59,8 @@ Not measured: a dialog that a real add-in has changed (the help add-in's editors
 
 ## Decisions
 
+All five taken by the owner as recommended (2027-01-01).
+
 1. **The pin.** (a) Recommended: **0.59.2** (`7385d62`, protocol 1.16; its tag is on GitHub). No backend interface changes. Over 0.59.1 it scrolls once to a target of `element.click` or `element.hover` that is partly hidden, whatever covers its centre, where it was `covered` at once. Its two new cases, and "signature help says whether it is expanded", which skipped with 0.58.0, have run on no real IDE: where one fails, its session is told what it says before anything is called ours.
    (b) Left at 0.58.0, with the mends alone: then `hello` stays at 1.15, and a client cannot know that the rule holds.
 2. **Where the rule holds.** SPEC.md asks it of dialogs and tool windows.
@@ -83,3 +85,18 @@ Not measured: a dialog that a real add-in has changed (the help add-in's editors
 5. Units in `jobs/automation.job.json` on both arches and on BETA 1064: each greyed button before and after a change, and `disabled` from `dialog.answer`; the facts add-in's menus and controls; Enabled Libraries' ticks; the Object Browser's lists, a row chosen, Browse and Results pressed. More tests in
    `element-hook.test.mjs` and `menu-hook.test.mjs`. The library's suite.
 6. CONTRACT.md, CHANGELOG.md, NOTES.md, contract 88 and the version; then every job. An install at the owner's word.
+
+## Built so far (2027-01-01)
+
+Steps 1 to 6, as contract 88 (tblaunch 88.0). **Left: `release-check` on the commit, then the install, the tag and the release, each at the owner's word.**
+
+- **On the same page the build lists what fact 7 counted**, one element more in Project Settings and 8 in the Object Browser, and the rule finds none left out (`20270101-185955-27344-5dbb`). A reading of Project Settings takes what it took on 87.0.
+- **Found while building:** a library turned off under Enabled Libraries leaves that list, and the press of a tick has to land beside the drag handle, so such a tick's bounds are where it is drawn.
+- **The library's three cases that had run on no real IDE pass**: the controls of an add-in's tool window, those of Manage Keyboard Shortcuts, and "signature help says whether it is expanded".
+
+**The checks:** the units `mends` and `mends-64`, with the add-in of the facts job; a hold on the channel `language` in `language`; 4 more tests in `element-hook.test.mjs` and 1 in `menu-hook.test.mjs`. `elements` presses a tick of the libraries that are not enabled from now on.
+
+**Every job on the final sources**, on BETA 1067: `automation` 120 of 120 (`20270101-190227-42660-2b6b`) and its load units (`20270101-192426-23292-ce70`), conformance 165 tests, 111 passed, 54 skipped, none failed; `ide-tree` (`20270101-191041-55852-f28f`, `20270101-192445-56432-cc09`),
+`relay-hold` (`20270101-190152-30752-489d`) and `ide-handle` (`20270101-190205-53496-dfde`) whole; `landing` 30 of 31 (`20270101-191327-20952-91fa`; `3-run`, 1067's own error, its 253 samples 87.0's). On BETA 1064 the units `mends*`, `menus*`, `element*`, `boxes*`, `language*`, `quickfind*` and `input*` (`20270101-190954-17280-23f7`).
+
+**Not checked:** a dialog that a real add-in has changed, as the help add-in's editors; the Toolbox, whose tools are `listItem` by their `role=option` now (read); the Memory pane and the Data Explorer; the lane test `ide:object-browser` itself, which the library's session runs.

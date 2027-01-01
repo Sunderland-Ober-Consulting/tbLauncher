@@ -886,7 +886,7 @@ Code 0 differs from `--script`'s 4: a tool that chooses File > Exit has what it 
 `why` of `exiting` is `quit`, `page`, `exit-after` or `failed: <why>`.
 
 **The automation channel (`--automation <name> --profile <dir>`, version 59).** A client operates the IDE over the named pipe
-`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.15 from version 86, 1.14 from version 85, 1.13 from version 84, 1.11 from version 82, 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
+`\\.\pipe\<name>` in the IDE automation library's protocol: tbIDEAutomation's `spec/SPEC.md` (protocol 1.16 from version 88, 1.15 from version 86, 1.14 from version 85, 1.13 from version 84, 1.11 from version 82, 1.10 from version 81, 1.9 from version 80, 1.6 from version 79, 1.4 from version 76, 1.3 from version 70, 1.2 from version 69, 1.1 from version 65, 1.0 before), whose sections 1 to 3
 this paragraph does not repeat, served by the library compiled into tblaunch (`IaServer`, `IaPipeHost`) over tblaunch's WebView
 backend. Source: `Sources/Ide/IdeAutomation.twin`. Version 59 serves the lifecycle, SPEC.md section 3; version 60 adds the
 registry tree, configure's window and the io condition; version 61 the compiler link (`Sources/Automation/RelayFeed.twin`);
@@ -904,7 +904,7 @@ version 78 serves the dialog domain (`Sources/Ide/BoxHook.twin`, `PageBoxes.twin
 (`Sources/Ide/PageInput.twin`), built with 0.51.0; version 82 is built with 0.52.0; version 83 serves
 the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0; versions 84 and 85 serve the editor
 (`Sources/Ide/EditorHook.twin` and `PageEditor.twin`), built with 0.55.0 and 0.56.0; version 86 serves the layout
-(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0, and version 87 the compiler's language service (`EditorHook.twin`):
+(`Sources/Ide/LayoutHook.twin` and `PageLayout.twin`), built with 0.58.0, and version 87 the compiler's language service (`EditorHook.twin`); version 88 is built with 0.59.2:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
@@ -1118,6 +1118,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
   (`ElementHook`; measured on BETA 1064 and 1067, the plan's "Measured"). Each request reads the page as it is then, 0.05 s or so, and up
   to about 0.5 s with the project's settings open; an `element.wait` reads it again and again until it ends.
   - **An element is a control that means something in the IDE**: one with an id, a command, a text or an input of its own, a row of a tree, a tab, a panel.
+    From version 88 so is one that says what it is, by a `role`, an `aria-*` attribute, a `tabindex` or a `title`, whoever put it there ("What an element says of itself", below).
     What only lays these out is left out, and an element's parent is the nearest one that is not. Of the code editor there are the editor, its caret,
     the error panel and, from version 83, Quick Find; its text is not an element.
   - **`id`** is the page's own where it has one (`buildIcon`), and two elements never have the same, but for add-ins' buttons (next). A tool window's is `toolWindow/<the add-in's id for it>`, and an element in it
@@ -1127,8 +1128,14 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
     use one id have buttons of the same id, told apart by their `name`, the caption.
   - `properties` has `command` for a control bound to one (the one that would run now, where it has two), for a menu's item from version 83 on; `value` for a text box and a
     drop-down, `checked`, `itemCount`, a tab's `file`, and the `path` of a row of the project tree. `states` are `selected`, `checked`, `expanded`, `collapsed`, `readOnly`,
-    `modal` and `dropTarget`.
-  - A tick that the page draws itself, as on Project Settings' References page, is a `checkBox` with `checked` from version 82 (a `panel` with no state in 80 and 81). While the page waits for the
+    `pressed` (version 88), `modal` and `dropTarget`.
+  - **What an element says of itself** (version 88; plan/PLAN-mends.md; SPEC.md section 4, "What has an element") holds in the whole window but the code editor's own. Its `role` is the protocol's of that name; `option`, `listitem` and `row` are `listItem`, `listbox`, `table` and
+    `grid` are `list`, `switch` and `radio` are `checkBox`. Any other is a `panel` when it holds others and else a `label`, `dialog` too, so that an element of role `dialog` is always one of `dialog.list`. `presentation` and `none` say nothing. `aria-pressed`, `aria-checked`, `aria-selected` and `aria-expanded` give the
+    states `pressed`, `checked`, `selected`, and `expanded` or `collapsed`. Such a row has its parts as elements, and no text that is theirs.
+  - `properties.tooltip` (version 88) is the element's `title`, also where its `name` is the same, and of a tab its file's path. **A row of a tree has none**, though the IDE shows one: it makes it when the pointer comes.
+  - **The Object Browser** (version 88): its lists are `Components`, `Members` and `Search results`, with the rows in view alone, as the page has no others; so `element.items` gives none for them. A row's `name` is its tooltip, and its glyph and its name are elements in it.
+  - **The ids made by counting changed in version 88** where an element came between: in Project Settings, the Object Browser and an add-in's tool windows.
+  - A tick that the page draws itself, as on Project Settings' References page, is a `checkBox` with `checked` from version 82 (a `panel` with no state in 80 and 81), and under Enabled Libraries, where a handle to drag the library by stands beside it, from version 88. While the page waits for the
     answer to a press on it, it has the state `loading` and no `checked`. The page may draw the list anew after a press, and the tick is then another element.
   - **A handle** lasts while its element is in the page, and a row of a tree keeps its own when the page draws the rows anew, as it does after a compile. A restart of the
     compiler empties the project tree, so its rows have new handles after one. `element.destroyed` comes about 0.1 s after an element has gone, or with the next request.
@@ -1145,8 +1152,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
     element each. **The entries of an add-in are drawn anew when they are asked for again**, as after an edit, and are then other elements: a client presses one by its selector, not by a handle it kept.
   - The element of role `editor` has the state `readOnly` (version 84) while the code editor shows a file that takes no typing, as a package's.
 - **The editor** (version 84; plan/PLAN-editor.md): SPEC.md section 5.8's state, tabs, texts and edits, over the IDE's code editor and its tabs
-  (`EditorHook`; measured on BETA 1064 and 1067, the plan's "Measured"). `language.*` is not
-  served (withheld: not in `hello`).
+  (`EditorHook`; measured on BETA 1064 and 1067, the plan's "Measured"). `language.*` is served from version 87 ("The language service").
   - **`editor.open` is answered once the cursor stays where it is**: the page puts it back to the place of an open when the compiler's
     decorations come, and after an edit within 0.7 s. A request of the editor's ends that, so a cursor set or an edit made next is not undone.
     A place past the end is the last one there is, as in `editor.setCursor`.
@@ -1308,7 +1314,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
     text to fill and no other input** (version 86), as the one that asks for a layout's name: there it has the one field `text`, its `label` the words before it (`Name:`).
     `dialog.setField` puts a text in it, and the input sent after it reaches the page after the text. Versions 78 to 85 had no fields, and did not serve `dialog.setField`.
   - Only the topmost box takes a press, as for a person: the buttons of those beneath have `enabled` false, and pressing one is
-    `disabled`. From version 81 `dialog.answer {button}` is a press of the pointer at the button's middle, answered once it is made, where versions 78 to 80 had the page press
+    `disabled`. From version 88 that holds for a button that the IDE has greyed too, as Save Changes before anything has changed; before, it was given as `enabled`, and an answer with it was `{}` and did nothing. From version 81 `dialog.answer {button}` is a press of the pointer at the button's middle, answered once it is made, where versions 78 to 80 had the page press
     it and answered before. `dialog.close` presses the close box, or does what Escape does where there is none. A progress box has neither, so
     `dialog.close` is answered and the box stays.
   - **The pickers**: each of the page's nine calls for a file or a folder is a dialog of kind `native`, by the names SPEC.md gives them,
@@ -1331,7 +1337,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
   - **`language.completion` and `language.signatureHelp` end the list that the IDE has open**, in the compiler: it stays open, but rows not drawn yet get no type until the next key.
   - **`compilerDown`** with no compiler running, in Safe Mode, while one starts, and for a request that is out when its compiler goes. A client waits for `compiler` and asks again.
   - `language.pending` counts the page's requests on the language connection that have no answer, a client's own among them, and the DEBUG CONSOLE's requests for its list. An edit that a later one of its file has overtaken is not counted, and a new compiler begins with none.
-  - `test.holdResponse` on the channel `language` holds nothing with tbIDEAutomation 0.58.0: the library does not find the request of an answer there.
+  - `test.holdResponse` on the channel `language` holds an answer from version 88 (tbIDEAutomation 0.59.1); in version 87 it held none.
 - **The layout** (version 86; plan/PLAN-layout.md): SPEC.md section 5.6, over the page's own panels as `LayoutHook` reports them (measured on BETAs 1064 and 1067, the plan's "Measured").
   - `layout.get` gives the IDE's 18 panels and one for each add-in's tool window, shown or not. An `id` is the page's (`DEBUG CONSOLE`, `ADDIN_<the tool window's id>`); a `title` is what the panel's header says, which can differ (`PROBLEMS` has
     `DIAGNOSTICS`), or the id where it says nothing (`TOOLBAR`). `z` is 0 for a docked one.
@@ -1350,7 +1356,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0;
 - **The menus** (version 83; plan/PLAN-menus.md): SPEC.md section 5.4's `menu.*`, over the page's own menus as `MenuHook` reports them (measured on BETA 1067, the plan's "Measured").
   - `menu.bar` is File to Help, and after them the menu of an add-in that adds one. `menu.items` has each open menu, a context menu and the list of the open tabs too, outermost first. `menu.changed` comes when either changes.
   - An item's `command` is the id it runs, left out for one that runs none of the IDE's commands (an add-in's, a panel's, a recent file's). `keys` are as drawn, several of them together (`CTRL+X / SHIFT+DELETE`).
-  - `checked` is `true` for an item with the IDE's tick. It is `false` where another item of the menu has a tick or the item's command is a toggle, and else left out. An add-in's own tick is a picture, and is not told.
+  - `checked` is `true` for an item with the IDE's tick. It is `false` where another item of the menu has a tick or the item's command is a toggle, and else left out. An add-in's entry has it always from version 88, but for one with a submenu; before, it had none.
   - **An item that the IDE hides is not there**: Edit has `Undo` for the code editor and for the form designer, and shows one of them. An item that cannot be reached, in a window lower than its menu, has `bounds` null, and a path to it is `notVisible`.
   - **What is on follows the focus.** The editor's items of Edit are on only when the code editor had the focus as the menu opened, and the IDE does not give it back when a menu is closed with Escape, for a person either. So a client that has opened a
     menu to look at it focuses the editor again before `menu.invoke` of such an item, or runs the command.
@@ -1979,7 +1985,20 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 87.
+A build that reports none is version 1. The newest is 88.
+
+### Version 88 (2027-01-01)
+
+What a dialog, a menu and a tool window hold is told as SPEC.md of tbIDEAutomation 0.59.2 has it, where version 87 had 0.58.0 (plan/PLAN-mends.md). Asked for by the owner on 2027-01-01, who took the plan's five decisions as recommended. Changes from version 87:
+
+- **Changed** (section 2.8, the automation channel, "The dialog domain"): a button that the IDE has greyed is not `enabled`, and `dialog.answer` with it is `disabled`, where it was `{}`.
+- **Added** ("The elements"): an element that says what it is by an attribute, with its role and states (`pressed` is new); `properties.tooltip`; the lists and rows of the Object Browser. Some ids made by counting are others than before.
+- **Changed** ("The elements"): a tick under Enabled Libraries is a `checkBox`, where it was a `panel`.
+- **Added** ("The menus"): `checked` of an add-in's entry.
+- **Changed** by the library: `test.holdResponse` holds on the channel `language`, and `compiler.response` has its request's `id` and `ms` there; `element.click` and `element.hover` scroll once to a target that is partly hidden, whatever covers it.
+- `hello` gives protocol 1.16.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 88.0**, and
+  `contractVersion` is 88.
 
 ### Version 87 (2027-01-01)
 

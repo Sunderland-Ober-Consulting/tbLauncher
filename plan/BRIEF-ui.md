@@ -57,7 +57,7 @@ Where SPEC.md 5.2 to 5.5 does not fit the page, its session wants to be told bef
 
 ## The Object Browser (asked 2027-01-01)
 
-What the ported lane test `ide:object-browser` needs of `element.*` past contract 83, told by the library's session, which had run nothing. When to build it is the owner's to say: PLAN-mends.md, decision 3.
+What the ported lane test `ide:object-browser` needs of `element.*` past contract 83, told by the library's session, which had run nothing. Built in contract 88 (PLAN-mends.md, decision 3), but for the rows that are not in view.
 The page's code of BETAs 1064 and 1067 has the classes, `aria-pressed` and the splitter's tooltip named here; nothing was run.
 1. Its lists (`.tbob-listbox`, `aria-label` Components, Members, Search results) as role `list` with that name, their rows under them, and `focused`. The lists are virtual: the document has only a few of the rows at a time.
 2. A row's `selected` (class `tbob-active`). The row is a `<button role="option">`; the test takes `listItem` or `button`, with the glyph, the name and the text at the right as elements under it.

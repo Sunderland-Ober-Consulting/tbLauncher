@@ -22,7 +22,7 @@ class El {
   get children() { return this.childNodes.filter((c) => c instanceof El); }
   get isConnected() { for (let e = this; e; e = e.parentElement || e.host) if (e === El.page?.body) return true; return false; }
   get innerText() { return this.childNodes.map((c) => (c instanceof El ? c.innerText : c.data)).join(""); }
-  getAttribute() { return null; }
+  getAttribute(a) { return this.attrs?.[a] ?? null; }
   getRootNode() { let e = this; while (e.parentElement) e = e.parentElement; return e.host ? e : El.page.w; }
   get clientLeft() { return 0; }
   get clientTop() { return 0; }
@@ -254,6 +254,44 @@ test("a tick the page draws is a check box: ticked, clear, or waiting for its an
   const { by } = page(cell("tickIcon2"), cell("tickIcon2empty"), cell("tickIconInProgress"), new El("div", { id: "plain", onclick() {} }, new El("div", { cls: "other" }))).read();
   const of = (id) => [by[id].role, by[id].props.checked, by[id].states.join()];
   assert.deepEqual(["tickIcon2", "tickIcon2empty", "tickIconInProgress", "plain"].map(of), [["checkBox", true, "checked"], ["checkBox", false, ""], ["checkBox", undefined, "loading"], ["panel", undefined, ""]]);
+});
+
+test("a reference's tick, beside the handle it is dragged by: a check box where the tick is drawn, and the handle in it", () => {
+  const grip = new El("div", { cls: "tbpsRefDragIcon", text: "\u283f", title: "Drag to reorder", at: [0, 0, 10, 20] });
+  const { by, n } = page(new El("div", { id: "cell", onclick() {}, at: [0, 0, 40, 20] }, grip, new El("div", { cls: "tickIcon2", at: [10, 0, 30, 20] })), new El("div", { id: "other", onclick() {} }, new El("div"), new El("div", { cls: "tickIcon2" }))).read();
+  assert.deepEqual([by.cell.role, by.cell.props.checked, by.cell.at, by.other.role], ["checkBox", true, [10, 0, 30, 20], "panel"]);
+  assert.deepEqual(n.filter((e) => e[1] === by.cell.h).map((e) => [e[3], e[9].tooltip]), [["label", "Drag to reorder"]]);
+});
+
+test("what says what it is, by role, aria-*, tabindex or title: listed with its states and its tooltip, its parts under it", () => {
+  const said = (tag, attrs, more = {}, ...kids) => new El(tag, { attrs, ...more }, ...kids);
+  const text = (t, more = {}) => new El("span", { text: t, ...more });
+  const r = page(new El("div", { id: "box" },
+    said("div", { role: "listitem", "aria-label": "A row", "aria-expanded": "false" }, { title: "Its tooltip" }, text("First"), text("Second", { title: "Of the second" })),
+    said("button", { role: "option", "aria-selected": "true" }, {}, text("Chosen")), said("button", { "aria-pressed": "true" }, { text: "Toggle" }), said("span", { role: "button", "aria-disabled": "true" }, { text: "Greyed" }),
+    said("div", { role: "listbox", tabindex: "0", "aria-label": "Members" }, {}, said("div", { role: "presentation" }, {}, text("In it"))), said("section", { role: "dialog" }, {}, text("Inside")),
+    said("div", { role: "status" }), new El("div", { title: "Drag to resize" }), new El("div"))).read();
+  const at = (h) => r.n.filter((e) => e[1] === h).map((e) => [e[3], e[4], e[5], e[8].join(), e[9].tooltip ?? ""]);
+  const box = r.by.box.h;
+  assert.deepEqual(at(box), [["listItem", "A row", "", "collapsed", "Its tooltip"], ["listItem", "", "", "selected", ""], ["button", "Toggle", "Toggle", "pressed", ""], ["button", "Greyed", "Greyed", "", ""],
+    ["list", "Members", "", "", ""], ["panel", "", "", "", ""], ["label", "", "", "", ""], ["panel", "Drag to resize", "", "", "Drag to resize"]]);
+  const kids = r.n.filter((e) => e[1] === box).map((e) => e[0]);
+  assert.deepEqual(at(kids[0]).map((e) => [e[2], e[4]]), [["First", ""], ["Second", "Of the second"]]);
+  assert.deepEqual([at(kids[1])[0][2], at(kids[4])[0][2], r.n.find((e) => e[5] === "Greyed")[7] & 2], ["Chosen", "In it", 0]);
+});
+
+test("the code editor's own elements are listed no more for what they say", () => {
+  const r = page(new El("div", { cls: "monaco-editor", id: "ed" }, new El("div", { cls: "errorWidget", id: "panel" }, new El("div", { attrs: { role: "button", "aria-label": "x" } }), new El("div", { title: "y" })))).read();
+  assert.deepEqual(r.n.map((e) => e[3]), ["window", "editor", "panel"]);
+});
+
+test("a tab has its file's path as its tooltip, a tree's row none", () => {
+  const box = new El("div", { cls: "tree", id: "explorer" });
+  const p = page(new El("div", { cls: "tabItem", id: "aTab", editorNode: { fileNode: { toolTip: "/P/Sources/A.twin", getFullPath: () => "/P/Sources/A.twin" } } }), box);
+  treeOf(["A.twin"], p.w).draw(box);
+  const r = p.read();
+  assert.equal(r.by.aTab.props.tooltip, "/P/Sources/A.twin");
+  assert.ok(r.n.filter((e) => e[3] === "treeItem").length === 2 && r.n.filter((e) => e[3] === "treeItem").every((e) => e[9].tooltip === undefined));
 });
 
 test("a drag: from the browser's own dragstart, unless the page refuses it, to its end; over once the page has had a dragover there", () => {
