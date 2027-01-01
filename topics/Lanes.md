@@ -54,6 +54,11 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
   again. Before a long run that nobody watches, ask the owner whether the machine may sleep.
 - **To tell a change of tblaunch's from one of the machine's**, run the installed tblaunch beside the build in one job: `jobs/console-control.job.json` does it for `console`. It showed that a check that had begun to fail failed on 79.0 as well
   (NOTES.md, "Contract 80"). Defender's real-time protection comes and goes on this machine, and what opens and closes many files is slow while it is on.
+- **A check of `lifecycle-check.mjs` that waits for what a person's typing brings waits for its last state, not its first**: the list or the signature help after the first word is there before the rest is typed (contract 85's `editordrawn`, which
+  passed on win64 and failed on win32). An element that the page draws anew is pressed by its selector, not by a handle read before.
+- **A new protocol number fails `automation`'s `lifecycle`**, which has it written in its check of `hello`: change it with the pin.
+- **Every job before a release, one after another** (the checkout is held by one at a time): `relay-hold`, `ide-handle`, `automation` without its load units, `automation --param beta=1064` with `--only` for the units of what changed, `ide-tree` without `edit-load`, `landing`,
+  then the load units alone. 19 minutes on 2027-01-01. Then the commit, and `release-check` on it.
 - **`addins` cannot be repeated** with `--repeat`: its folders have fixed names. `pickers`, `evaluate` and `runs` can, and the `build-*` units have a folder for each try too, though none has been repeated.
 - **A shared service is declared with `"cwd": "/"`** and `"{root}/../modules/PicoLanes/services/<name>/hold.py"`, both together, in every job file and in
   `tools/run-expect-job.mjs`, which writes one (2026-12-30; before, `"cwd": ".."` and the relative path). With `".."` the service works in the checkout whose

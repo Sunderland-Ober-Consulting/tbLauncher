@@ -3,7 +3,7 @@
 Received 2026-12-30 from tbIDEAutomation's session, sent as drafted on the owner's word. **A proposal, and no go-ahead** for a contract, a pin
 or an install. Of slice 1 the commands, the boxes and the pickers are done, as contract 78
 (78.0; [PLAN-commands-boxes.md](PLAN-commands-boxes.md)); its three settings are undecided. The first piece of the debugger
-is done as contract 79 (79.0; [PLAN-debugger.md](PLAN-debugger.md)). The elements are done as contract 80 (80.0) and input as contract 81 (81.0; [PLAN-elements.md](PLAN-elements.md)); the menus are built as contract 83 ([PLAN-menus.md](PLAN-menus.md)). Where it differs from tbIDEAutomation 0.44.0, that goes first
+is done as contract 79 (79.0; [PLAN-debugger.md](PLAN-debugger.md)). The elements are done as contract 80 (80.0) and input as contract 81 (81.0; [PLAN-elements.md](PLAN-elements.md)); the menus as contract 83 (83.0; [PLAN-menus.md](PLAN-menus.md)), and the editor, which is not in this brief, as contracts 84 and 85 ([PLAN-editor.md](PLAN-editor.md)). Where it differs from tbIDEAutomation 0.44.0, that goes first
 (WIP.md, "What the library's versions ask of the parts to come"): a button is found by its command's id, not as `toolbar.build`. Kept here in short; what it says of the documentation's tools and of the
 library is that session's, not checked here. Section numbers are SPEC.md's (tbIDEAutomation 0.42.3).
 
@@ -13,6 +13,15 @@ By a script's count over the documentation's tools, 68 are still to be ported an
 together, without it, open 4 more than today. With the private clipboard and the network it opens 10 more tools and 37 of `bug_repro`'s lane
 reproducers. The library does the aiming, waiting, matching and settling against a model the backend implements, and
 withholds what `IaWithheld` names, so each slice can be a contract of its own.
+
+## What the waiting tests need (as of 85.0, 2027-01-01)
+
+By the library's session's messages and [BRIEF-editor.md](BRIEF-editor.md), not counted here. Of the 24 lane tests that need the editor, which is served now, 4 need the editor alone, 9 the layout too (`layout.*`, `toolWindow.list`) and 14 the language service.
+Named one by one:
+- `addin:integration`: `capture.text`, `options.get` and `options.set` (the option `aiModels`), `layout.get`, and the network with `networkAllow` (a stand-in AI service on 127.0.0.1). Its other needs are served: `editor.*` and the CodeLens links.
+- `addin:panes`: the network with `networkAllow` (a page of the test's own server in a tool window's iframe), `web.frames` and `web.devtools` answering for that frame's own document, and `ide.internalError` for an exception the page's script does not catch.
+- `ide:object-browser`: "The Object Browser", below.
+- The suite's "signature help says whether it is expanded": `language.signatureHelp`. It has run on no IDE.
 
 ## The slices
 
@@ -24,7 +33,7 @@ withholds what `IaWithheld` names, so each slice can be a contract of its own.
    - `dialog.*` for native pickers and message boxes: `IaServer.NativeCall`, at the host object's calls that open them. The suite's native
      picker case also needs the menus.
    - `clipboard.private`: the page's copy and paste through `IaServer.Clipboard`.
-   - `network` `"off"` and `"record"`, with `network.requested`: the WebView2's requests. With `test.requestPackageList`, the package-server case.
+   - `network` `"off"` and `"record"`, with `network.requested`: the WebView2's requests, and from protocol 1.15 (0.57.0) `networkAllow`, for which a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request. With `test.requestPackageList`, the package-server case.
    - `shell` `"intercept"`, with `shell.requested`: the host object's `Shell`. With `test.openLink`, the link case.
    - It also lets `project.close` with unsaved changes and no `discard`, and `project.open` over unsaved changes, show the page's box for the
      client to answer, where contract 74 refuses both.
@@ -52,12 +61,12 @@ What the ported lane test `ide:object-browser` needs of `element.*` past contrac
 The page's code of BETAs 1064 and 1067 has the classes, `aria-pressed` and the splitter's tooltip named here; nothing was run.
 1. Its lists (`.tbob-listbox`, `aria-label` Components, Members, Search results) as role `list` with that name, their rows under them, and `focused`. The lists are virtual: the document has only a few of the rows at a time.
 2. A row's `selected` (class `tbob-active`). The row is a `<button role="option">`; the test takes `listItem` or `button`, with the glyph, the name and the text at the right as elements under it.
-3. `pressed` on Browse, Results and Aa (`aria-pressed`). The owner defined the state on 2027-01-01 (the library's DESIGN.md, decision 54, in no release yet): a button that stays on until it is clicked again, or another of its group is,
+3. `pressed` on Browse, Results and Aa (`aria-pressed`). The owner defined the state on 2027-01-01 (the library's DESIGN.md, decision 54): a button that stays on until it is clicked again, or another of its group is,
    while it is on; one that the mouse holds down is not `pressed` for that.
 4. Taken for granted by the test: the splitter between the two lists is an element whose `name` is its tooltip ("Drag to resize component and member panes"); the open filter or sort list comes last in the tree; the box Project / Library is a
    field of the dialog, for `dialog.setField`.
 
-It also waits for the editor (`readOnly` on the element of role `editor` among it: PLAN-editor.md), the private clipboard and `dialog.setField`. Where the page gives something else, that session changes the test.
+It also waits for the private clipboard and `dialog.setField`; the editor it needs is served (84.0). Where the page gives something else, that session changes the test.
 
 ## The edit box in a tree's row (asked 2027-01-01)
 

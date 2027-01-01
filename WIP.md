@@ -338,13 +338,15 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 85.0).** In this order:
-1. **85.0 is installed and tagged.** `main` and the tag `85.0` are the owner's to push, `main` first; the tag's push makes the release. 84.0 is pushed and released. `git status -sb` says whether `main` is ahead.
+1. **85.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53137320024`). Nothing is under way: no contract is begun, and the next piece is the owner's to pick (4). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
-4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
-   - the private clipboard, the network and the shell (the rest of its slice 1);
+4. **Next, the owner's to pick**; none has a plan yet. What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
+   - the language service, `language.*`, the rest of `IaEditorModel` ([plan/BRIEF-editor.md](plan/BRIEF-editor.md)); `EditorHook` wraps the page's own requests to it already, for whose the completion list is;
+   - the layout, `layout.*` and `toolWindow.list`;
+   - the private clipboard, the network and the shell (the rest of BRIEF-ui.md's slice 1). The network begins with the pin at 0.57.0 or later, for `networkAllow` (below);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
    - the Object Browser's lists in `element.*`, which the library's session asked for on 2027-01-01 (BRIEF-ui.md, "The Object Browser").
 
@@ -352,7 +354,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
    install and the release, each at the owner's word.
 
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4, 5.8 and 5.13 and
-DESIGN.md 35 to 57 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
+DESIGN.md 35 to 59 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
 - **Our pin is 0.56.0** (`99990f6`, protocol 1.14; the owner, 2027-01-01), in 85.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
 - **0.57.0 is out and not taken** (`368e9d9`, protocol 1.15, by its session's word of 2027-01-01): `configure`'s `networkAllow`, origins let through under `network` "off" and "record". It is for the network, once served: a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request;
 - from 0.51.0 `capture.text` needs a colour on at least one run, once it is served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
@@ -367,7 +369,7 @@ A message to another session goes to its name as `ListAgents` gives it (`tbIDEAu
   part of it did not hold (`r`, `there`, `thereLater`);
 - the conformance suite's "quit answers, exiting is the last line" found the profile still held 1.1 s after the exit code (EPERM;
   `20261229-010133-24296-be5e`), once in the runs whose logs are kept;
-- `landing`'s `3-run`: 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
+- `landing`'s `3-run` fails on 1067 for 253 samples, the same ones from 84.0 to 85.0: compare the ids in the `FAIL` lines of its log with the last run's (85.0's, `20270101-120714-52340-7c91`), not the count alone. Besides them, 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
   `20261230-144558-147132-0268`), and none in the run after;
 - `run.stoppedExecution` in `json-same` (NOTES.md, "A compiler lost after the exe" and "Contract 59").
 
