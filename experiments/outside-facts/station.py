@@ -6,6 +6,8 @@ The clipboard belongs to the window station, so a program on a private desktop s
 Exits 90 with a line when the station cannot be made or is the user's, and starts nothing then; 91 when the program ran out of time.
 """
 import ctypes
+import msvcrt
+import os
 import subprocess
 import sys
 from ctypes import wintypes as w
@@ -17,6 +19,7 @@ for lib, name, res, args in [
     (user, "CreateWindowStationW", H, [w.LPCWSTR, w.DWORD, w.DWORD, H]), (user, "GetProcessWindowStation", H, []), (user, "SetProcessWindowStation", w.BOOL, [H]),
     (user, "CreateDesktopW", H, [w.LPCWSTR, H, H, w.DWORD, w.DWORD, H]), (user, "GetUserObjectInformationW", w.BOOL, [H, ctypes.c_int, H, w.DWORD, ctypes.POINTER(w.DWORD)]),
     (user, "GetClipboardSequenceNumber", w.DWORD, []),
+    (kernel, "CreateMutexW", H, [H, w.BOOL, w.LPCWSTR]), (kernel, "WaitForSingleObject", w.DWORD, [H, w.DWORD]),
     (kernel, "CreateJobObjectW", H, [H, w.LPCWSTR]), (kernel, "SetInformationJobObject", w.BOOL, [H, ctypes.c_int, H, w.DWORD]), (kernel, "AssignProcessToJobObject", w.BOOL, [H, H]), (kernel, "GetCurrentProcess", H, []),
 ]:
     f = getattr(lib, name)
@@ -35,6 +38,10 @@ def stop(text):
 
 
 ALL = 0x10000000
+# one at a time: every station with no name is the same one. Windows lets the next one in when this process ends
+turn = kernel.CreateMutexW(None, False, "Local\\tblaunch-station")
+if not turn or kernel.WaitForSingleObject(turn, 600000) not in (0, 0x80):
+    stop("the station was not free in 10 minutes")
 was = name_of(user.GetProcessWindowStation())
 users = user.GetClipboardSequenceNumber()
 # with no name Windows gives it one; a name of ours needs an administrator
@@ -46,7 +53,7 @@ if mine.lower() in ("winsta0", was.lower()):
     stop(f"the station is the user's, {mine}")
 # Windows gives every station with no name in a logon session the same one, and it can outlive a run with its clipboard: what an earlier run
 # of this left there is emptied, and anything else is left alone, unshown, with nothing started
-LEFT_BY_US = {"SYSTEM", "Module Star", "console", "console ", "shadow", "by", "Startup.twin"}
+LEFT_BY_US = {"SYSTEM", "Module Star", "console", "console ", "shadow", "by", "Startup.twin", "frame words", "frame api", "panel words", "panel api"}
 user.OpenClipboard.argtypes, user.GetClipboardData.restype, user.GetClipboardData.argtypes = [H], H, [w.UINT]
 kernel.GlobalLock.restype, kernel.GlobalLock.argtypes, kernel.GlobalUnlock.argtypes = H, [H], [H]
 if user.CountClipboardFormats():
@@ -92,9 +99,12 @@ class PI(ctypes.Structure):
 kernel.CreateProcessW.argtypes = [w.LPCWSTR, w.LPWSTR, H, H, w.BOOL, w.DWORD, H, w.LPCWSTR, H, H]
 kernel.WaitForSingleObject.argtypes = [H, w.DWORD]
 kernel.GetExitCodeProcess.argtypes = [H, ctypes.POINTER(w.DWORD)]
-si, pi = SI(cb=ctypes.sizeof(SI), desktop=f"{mine}\\tblaunch-facts"), PI()
+out = [msvcrt.get_osfhandle(n) for n in (1, 2)]
+for h in out:
+    os.set_handle_inheritable(h, True)
+si, pi = SI(cb=ctypes.sizeof(SI), desktop=f"{mine}\\tblaunch-facts", flags=0x100, o=out[0], e=out[1]), PI()
 line = ctypes.create_unicode_buffer(subprocess.list2cmdline(sys.argv[2:]))
-if not kernel.CreateProcessW(None, line, None, None, False, 0x08000000, None, None, ctypes.byref(si), ctypes.byref(pi)):
+if not kernel.CreateProcessW(None, line, None, None, True, 0x08000000, None, None, ctypes.byref(si), ctypes.byref(pi)):
     stop("the program did not start")
 waited = kernel.WaitForSingleObject(pi.p, int(float(sys.argv[1]) * 1000))
 code = w.DWORD()

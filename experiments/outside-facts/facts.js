@@ -106,6 +106,43 @@ async function clipboardCase() {
   await rounds('with a store of ours');
 }
 
+// a page in a frame and the web panel: whether each reaches the system's clipboard, and whether a script put in every document stops it
+// (blocker.js, which works where the address has "block"); and whether the page can call its host and wait for the answer, in a paste too
+async function frameCase() {
+  await ready();
+  const A = 'http://127.0.0.1:' + p.ports.a, HITS = 'http://localhost:' + p.hits + '/';
+  const system = () => ev("window.focus(); navigator.clipboard.read().then(async (l) => { const o = {}; for (const i of l) for (const t of i.types) o[t] = (await (await i.getType(t)).text()).slice(0, 120); return o; }, (e) => 'refused: ' + e)", true);
+  const mark = () => ev("window.focus(); navigator.clipboard.writeText('SYSTEM').then(() => 1, (e) => 'refused: ' + e)", true);
+  const said = async (who) => { const all = []; await tb.poll(async () => { all.push(...JSON.parse(await ev(`fetch(${J(HITS)}).then((r) => r.text())`, true)).hits); return all.some((h) => h.includes(who + '-done')); }, { timeout: 15000, interval: 200 }); return all.filter((h) => h.includes('/said/')).map((h) => decodeURIComponent(h.split('/said/')[1])); };
+  const click = async (x, y) => { for (const type of ['mousePressed', 'mouseReleased']) await tb.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); };
+  const first = await system();
+  if (typeof first !== 'object' || Object.keys(first).length) throw new Error('the clipboard is not an empty one of our own: nothing was written to it');
+  await fact('20 calls of the host that wait for the answer', () => ev("(() => { const h = chrome.webview.hostObjects.sync.hostAppObject, t = performance.now(); let v; for (let i = 0; i < 20; i++) v = h.GetOSTextScaleFactor(); return { v, ms: Math.round(performance.now() - t) }; })()"));
+  await fact('one inside a paste event', async () => {
+    await mark();
+    await ev("debugConsoleEntry.focus(); debugConsoleEntry.value = ''; window.addEventListener('paste', (e) => { const t = performance.now(); try { window.__sync = { trusted: e.isTrusted, v: chrome.webview.hostObjects.sync.hostAppObject.GetOSTextScaleFactor(), ms: performance.now() - t }; } catch (x) { window.__sync = String(x); } }, { capture: true, once: true }); 0");
+    const base = { key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86, modifiers: 2 };
+    await tb.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base }); await tb.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await tb.sleep(400);
+    return { sync: await ev('window.__sync'), value: await ev('debugConsoleEntry.value') };
+  });
+  for (const mode of ['free', 'block']) {
+    await fact('a page in a frame copies and reads, ' + mode, async () => {
+      const m = await mark();
+      await ev(`(() => { const i = document.createElement('iframe'); i.id = 'factsFrame'; i.allow = 'clipboard-read; clipboard-write'; i.style.cssText = 'position:fixed;left:0;top:0;width:300px;height:200px;z-index:99999;background:#fff'; i.src = '${A}/copier?${mode}&who=frame'; document.body.append(i); return 1; })()`);
+      await tb.sleep(1500); await click(100, 100);
+      const r = { marked: m, said: await said('frame'), system: await system() };
+      await ev("document.getElementById('factsFrame').remove(); 0"); return r;
+    });
+    await fact('the web panel copies and reads, ' + mode, async () => {
+      const m = await mark();
+      await ev(`hostAppObject.SetAdditionalWebview2Url('${A}/copier?${mode}&who=panel'); hostAppObject.SetAdditionalWebview2Pos(100, 100, 400, 300); hostAppObject.SetAdditionalWebview2Visibility(true); 0`);
+      const r = { marked: m, said: await said('panel') };
+      await ev("hostAppObject.SetAdditionalWebview2Visibility(false); 0"); await tb.sleep(300); await click(5, 5); r.system = await system(); return r;
+    });
+  }
+  await mark();
+}
+
 async function networkCase() {
   const A = 'http://127.0.0.1:' + p.ports.a, B = 'http://127.0.0.1:' + p.ports.b, HITS = 'http://localhost:' + p.hits + '/';
   const byProxy = p.case === 'proxy' || p.case === 'quiet', attach = p.case === 'attach';
@@ -173,6 +210,6 @@ async function networkCase() {
 }
 
 let failed = '';
-try { await (p.case === 'clipboard' ? clipboardCase() : networkCase()); } catch (e) { failed = String(e.stack || e); }
+try { await (p.case === 'clipboard' ? clipboardCase() : p.case === 'frame' ? frameCase() : networkCase()); } catch (e) { failed = String(e.stack || e); }
 await save(failed);
 tb.exit(failed ? 1 : 0);

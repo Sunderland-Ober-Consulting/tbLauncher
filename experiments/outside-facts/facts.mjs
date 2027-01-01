@@ -1,9 +1,10 @@
 // What the plan of the private clipboard, the network and the shell is to rest on (plan/PLAN-outside.md).
 //
-//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|network|attach|proxy|quiet>-<32|64>[-<name>] <tblaunch.exe>
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|frame|network|attach|proxy|quiet>-<32|64>[-<name>] <tblaunch.exe>
 //
 // clipboard: by which ways the IDE copies and pastes, and whether each can be turned to a store of our own with the system's clipboard left
 // alone. It runs on a window station of its own (station.py), since a private desktop shares the user's clipboard.
+// frame: whether a page in a frame, and the web panel, reach that clipboard, and whether a script in each document stops them.
 // network: which requests of the page, its frames and workers a hold on the DevTools domain Fetch sees and stops, and which connections
 // the IDE's processes make by themselves. Every request asked for goes to servers of this script's on 127.0.0.1; the page's own servers
 // are failed before they are asked.
@@ -18,13 +19,14 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { docsImport } from "../../tools/docs-root.mjs";
+import { COPIER_ARGS, copierPage, pressInPanel } from "./copier.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const die = (text) => { console.log(`facts: FAILED: ${text}`); process.exit(1); };
 const [unit, exeArg] = process.argv.slice(2);
-const m = /^(clipboard|network|attach|proxy|quiet)-(32|64)(-[0-9]+)?$/.exec(unit || "");
-if (!m || !exeArg) die("usage: facts.mjs <clipboard|network|attach|proxy|quiet>-<32|64> <tblaunch.exe>");
+const m = /^(clipboard|frame|network|attach|proxy|quiet)-(32|64)(-[0-9]+)?$/.exec(unit || "");
+if (!m || !exeArg) die("usage: facts.mjs <clipboard|frame|network|attach|proxy|quiet>-<32|64> <tblaunch.exe>");
 if (!process.env.LR_WV_OUT || !process.env.TB_BETA) die("LR_WV_OUT or TB_BETA is not set");
 const exe = path.resolve(exeArg);
 const work = path.join(path.resolve(process.env.LR_WV_OUT), `${unit}-work`);
@@ -49,6 +51,10 @@ function server(name) {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "no-store");
     if (req.url.startsWith("/redirect")) { res.writeHead(302, { Location: `http://127.0.0.1:${ports.b}/redirected` }); return res.end(); }
+    if (req.url.startsWith("/copier")) {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      return res.end(copierPage(req.url));
+    }
     if (req.url.startsWith("/frame")) {
       res.writeHead(200, { "Content-Type": "text/html" });
       return res.end(`<body>frame<script>fetch('http://127.0.0.1:${ports.b}/from-frame').then(()=>parent.postMessage('frame fetch ok','*'),()=>parent.postMessage('frame fetch failed','*'));const w=new WebSocket('ws://127.0.0.1:${ports.b}/ws-from-frame');w.onopen=()=>parent.postMessage('frame ws open','*');w.onerror=()=>parent.postMessage('frame ws failed','*');</script>`);
@@ -103,6 +109,13 @@ delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
 if (m[1] === "proxy") env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--proxy-server=http://127.0.0.1:${proxy.address().port} --proxy-bypass-list=<-loopback>;localhost`;
 // quiet: with what keeps the browser engine from connecting for itself. The last --disable-features wins, so tblaunch's own is in it
 if (m[1] === "quiet") env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--proxy-server=http://127.0.0.1:${proxy.address().port} --proxy-bypass-list=<-loopback>;localhost --disable-background-networking --disable-component-update --disable-domain-reliability --disable-features=msEnhancedTrackingPreventionEnabled,DnsOverHttps,DnsOverHttpsUpgrade,AsyncDns`;
+// frame: the blocker in every document of the IDE's WebView2, and a debugging port by which the web panel is pressed in (copier.mjs)
+const BLOCKER = `if (/block/.test(location.search)) { for (const t of ['copy', 'cut', 'paste']) window.addEventListener(t, (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true); for (const k of ['read', 'readText', 'write', 'writeText']) try { navigator.clipboard[k] = () => Promise.reject(new DOMException('no clipboard here', 'NotAllowedError')); } catch {} }`;
+if (m[1] === "frame") {
+  writeFileSync(path.join(work, "blocker.js"), BLOCKER);
+  env.TBLAUNCH_TEST_PAGE_SCRIPT = path.join(work, "blocker.js");
+  env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = COPIER_ARGS;
+}
 delete env.WEBVIEW2_USER_DATA_FOLDER;
 const args = ["ide", project, "--ide", install.exe, "--script", path.join(here, "facts.js"), "--out", out, "--read", work, "--settings", "tbide-test", "--no-save", "--default-settings", "--answer-dialogs",
   "--udf", path.join(work, "udf"), "--log", path.join(work, "ide.log"), "--exit-after", "70"];
@@ -119,13 +132,15 @@ async function connections(pid, ended) {
 }
 
 let text = "";
-if (m[1] === "clipboard") {
+if (m[1] === "clipboard" || m[1] === "frame") {
+  let gone = false;
+  if (m[1] === "frame") pressInPanel(path.join(work, "udf", "webpanel"), () => gone, BLOCKER).catch((e) => console.log(`facts: the panel was not pressed in: ${e?.message ?? e}`));
   text = await new Promise((done) => {
     const c = spawn(process.env.PYTHON || "python", ["-X", "utf8", path.join(here, "station.py"), "85", exe, ...args], { env, windowsHide: true });
     let t = "";
     c.stdout.on("data", (d) => (t += d));
     c.stderr.on("data", (d) => (t += d));
-    c.on("close", (code) => done(t + `\nexit ${code}`));
+    c.on("close", (code) => { gone = true; done(t + `\nexit ${code}`); });
   });
 } else {
   const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
@@ -148,6 +163,6 @@ if (!existsSync(file)) {
 }
 const r = JSON.parse(readFileSync(file, "utf8"));
 for (const f of r.facts) console.log(tidy(`fact: ${f.name}: ${JSON.stringify(f.got)}`));
-if (m[1] !== "clipboard") console.log(tidy(`fact: connections to other machines, seen in so many looks: ${JSON.stringify([...remote])}`));
+if (m[1] !== "clipboard" && m[1] !== "frame") console.log(tidy(`fact: connections to other machines, seen in so many looks: ${JSON.stringify([...remote])}`));
 if (r.failed) die(`the script failed: ${r.failed}`);
 process.exit(0);
