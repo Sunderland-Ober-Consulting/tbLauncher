@@ -239,7 +239,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   clipboard's 3 skipped, `20261227-163137-85848-6749`; NOTES.md, "tbIDEAutomation pinned at 0.17.0").
   0.16.0 also brought `badLine` for a line that is not a JSON object or is over 64 MB, id null as invalidParams, menu
   paths free of case and `&`, `wait.idle`/`wait.change`'s `except` (`IaIdleExcept`), and SPEC.md decision 22. Later, at a
-  time the owner sets: tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token.
+  time the owner sets: tblaunch routes the page's copy and paste through `IaServer.Clipboard` and lists the token: planned as contract 89 (plan/PLAN-outside.md).
 - **The relay's reply hold** (58.1; `Relay.twin`'s header, "The reply hold"): it keeps a whole compiler message from the
   page until it is released. From 61 its client is the RelayFeed under `--automation`; without it `ide` sends every byte
   as before. `tblaunch relayholdtest` checks it (`jobs/relay-hold.job.json`).
@@ -344,10 +344,13 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 ## Next
 
 **Where to resume (2027-01-01, after 88.0).** In this order:
-1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). **Contracts 89 and 90, the clipboard with the links and the network, are planned and not begun** (the owner picked them): the five decisions of [plan/PLAN-outside.md](plan/PLAN-outside.md) wait for the owner. `git status -sb` says whether `main` is ahead.
+1. **88.0 is installed, tagged, pushed and released**, the release's `.twinproj` the install's bytes (run `53180784257`). **Contracts 89 and 90, the clipboard with the links and the network, are planned and not begun** (the owner picked them): the five decisions of [plan/PLAN-outside.md](plan/PLAN-outside.md) wait for the owner, and nothing of them is built. **Begin there: put the five to the owner, then the plan's "Steps", 1.** Its facts are measured (`jobs/outside-facts.job.json`).
+   `git status -sb` says whether `main` is ahead; what is ahead of 88.0's release changes nothing in `src/launcher/`.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **The editor is done** but for `editor.setHiddenRanges`, which no test found asks for.
+3. **The editor is done** but for `editor.setHiddenRanges`, which no test found asks for, **and for one rule that came after 88.0, a small mend at the owner's word**: a breakpoint set or cleared is an edit to `wait.idle`'s `editor`, which does not hold from the key, command or request on until the compiler has acknowledged it, the
+   time before the change is sent included (tbIDEAutomation `767735f`, its DESIGN.md decision 62, the owner's of 2027-01-01; no new version, protocol 1.16). 88.0 does not do it: `DebugHook`'s `wrapLanguage` counts a `didChangeV2` only with `contentChanges !== null` (read), and the page sends a key's change from a `setTimeout(0)` (that session's reading).
+   Seen by that session in one run of the ported `ide:breakpoints` on 88.0: F9, a wait for `editor`, a save and a restart, and the breakpoint was back. Its port waits by `language.pending` meanwhile, and nothing waits on this. `editor.changed` and `editor.editAcknowledged` stay about the text alone. The suite has no case for it.
    The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
 4. **After them, the owner's to pick.** What each opens of the documentation's lane tests is in [plan/BRIEF-ui.md](plan/BRIEF-ui.md), "What the waiting tests need":
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
@@ -363,6 +366,9 @@ DESIGN.md 35 to 60 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 
+**Two messages that the owner has been asked about, and that are not sent:** to the documentation repository's session, that a layout loses a docked tool window only when it is docked at the outermost level, where its BUGS-TO-REPORT.md says always (plan/PLAN-layout.md, "Built so far"); and to the library's, that its three cases which had run on no real IDE pass on 88.0
+(plan/PLAN-mends.md, "Built so far"). To the PicoLanes session it could be said that both of our clients work on its new broker (topics/Lanes.md, "The pin").
+
 **Waiting on others:** nothing. PicoLanes 0.35.0 to 0.43.0 are out and not taken; the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md), "The pin", has what each brings).
 A message to another session goes to its name as `ListAgents` gives it (`tbIDEAutomation-10` on 2027-01-01): the address in an older message of its may have gone stale.
 
@@ -371,7 +377,7 @@ A message to another session goes to its name as `ListAgents` gives it (`tbIDEAu
   part of it did not hold (`r`, `there`, `thereLater`);
 - the conformance suite's "quit answers, exiting is the last line" found the profile still held 1.1 s after the exit code (EPERM;
   `20261229-010133-24296-be5e`), once in the runs whose logs are kept;
-- `landing`'s `3-run` fails on 1067 for 253 samples, the same ones from 84.0 to 88.0's sources: compare the ids in the `FAIL` lines of its log with the last run's (85.0's, `20270101-120714-52340-7c91`), not the count alone. Besides them, 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
+- `landing`'s `3-run` fails on 1067 for 253 samples, the same ones from 84.0 to 88.0's sources: compare the ids in the `FAIL` lines of its log with the last run's (88.0's, `20270101-191327-20952-91fa`), not the count alone. Besides them, 5 more findings, all of VBFLXGRD18's `CheckBoxes.md#5`, in 2 runs under load (`20261229-211016-14556-8dcd`,
   `20261230-144558-147132-0268`), and none in the run after;
 - typed fast, the DEBUG CONSOLE now and then shows no list though the compiler gave a signature, 2 of 20 on 86.0 and on 87.0's sources alike (`jobs/debugger-control.job.json`, `20270101-171940-17912-78fe`); `editordrawn` types again then;
 - `automation`'s `debugger` on BETA 1064, "continued: the break takes effect in the program's own code", failed once (`20270101-170316-36672-4329`) and in none of 8 repeats, nor of 8 with 86.0;
