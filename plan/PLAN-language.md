@@ -83,7 +83,7 @@ All four taken by the owner as recommended (2027-01-01).
 
 ## Built so far (2027-01-01)
 
-Steps 1 to 5, as contract 87 (tblaunch 87.0). **Left: `release-check` on the commit, then the install, the tag and the release, each at the owner's word.**
+Steps 1 to 5, as contract 87. **Installed as 87.0** from `2da2d1a` (`20270101-181228-54576-d8b0`); `release-check` passed 4 of 4 on it (`20270101-180819-22176-715c`).
 
 - **In `EditorHook`**: `service` (the file, its edits' answer, the connection), `completionAt` (the page's own form), `inTurn` (one list after another) and `counted` (what has no answer). The host's half is `AskLanguage` and `LanguageGone` in `IdeAutomation.twin`, and `PageEditor`.
 - **Otherwise than "How it is to work" says:** a completion is sent without the character before the caret, or the compiler gives a list of one line after a space or `=`; for the signatures it is sent. And the count goes to the host by itself, 20 ms after it changed.

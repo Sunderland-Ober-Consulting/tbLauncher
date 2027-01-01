@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 86.0, contract 86**, installed in `out/launcher/` from `11ead5b` (2027-01-01; tagged `86.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20270101-162507-34252-c76e`, compiled with BETA 1067), with tbIDEAutomation 0.58.0 (`9c05ed0`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 87.0, contract 87**, installed in `out/launcher/` from `2da2d1a` (2027-01-01; tagged `87.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20270101-181228-54576-d8b0`, compiled with BETA 1067), with tbIDEAutomation 0.58.0 (`9c05ed0`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -226,8 +226,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`). `release-check` 4 of 4 (`20270101-122116-27640-e8e8`).
 - **Contract 86 is the layout, installed as 86.0** (plan/PLAN-layout.md, its five decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The layout"; NOTES.md, "Contract 86"; `LayoutHook.twin`, `PageLayout.twin`): `layout.*`, `toolWindow.*`, and
   `dialog.setField` for a box with one text; tbIDEAutomation 0.58.0, protocol 1.15. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 106 passed, 57 skipped, none failed. The runs, and what is not checked, are in the plan, "Built so far".
-- **Contract 87 is the compiler's language service, built and not installed** (plan/PLAN-language.md, its four decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The language service"; NOTES.md, "Contract 87"; `EditorHook.twin`): `language.hover`, `definition`, `completion`, `signatureHelp`
-  and `pending`, of any code file, open or not; still tbIDEAutomation 0.58.0. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 108 passed, 55 skipped, none failed. `release-check` has not run on it. The runs, and what is not checked, are in the plan, "Built so far".
+- **Contract 87 is the compiler's language service, installed as 87.0** (plan/PLAN-language.md, its four decisions taken by the owner as recommended on 2027-01-01; CONTRACT.md 2.8, "The language service"; NOTES.md, "Contract 87"; `EditorHook.twin`): `language.hover`, `definition`, `completion`, `signatureHelp`
+  and `pending`, of any code file, open or not; still tbIDEAutomation 0.58.0. Every job passed on its sources, on BETA 1067, but for 1067's own error in `landing` (30 of 31); conformance 163 tests, 108 passed, 55 skipped, none failed. `release-check` 4 of 4 (`20270101-180819-22176-715c`). The runs, and what is not checked, are in the plan, "Built so far".
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -341,9 +341,9 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2027-01-01, 87.0 built and committed, not installed).** In this order:
-1. **Finish 87.0**: run `jobs/release-check.job.json` on its commit ("Contract 87, tblaunch 87.0"; nothing in `src/launcher/` changes from then on), then ask the owner for the install (`jobs/install.job.json`; [topics/Building.md](topics/Building.md), "Installing"), tag the commit `87.0`, copy `twinBASIC.exe` into the two IDE copies, and
-   record it here and in [plan/PLAN-language.md](plan/PLAN-language.md). The push, `main` first and then the tag, is the owner's; then compare the release's SHA-256 with `out/launcher/tblaunch-87.0.twinproj`. **86.0 is the one installed, tagged, pushed and released** (run `53158785749`). `git status -sb` says whether `main` is ahead.
+**Where to resume (2027-01-01, after 87.0).** In this order:
+1. **87.0 is installed and tagged**, and its commit is on `origin/main`. The tag `87.0` is the owner's to push, which makes the release; then compare the release's SHA-256 with `out/launcher/tblaunch-87.0.twinproj`. 86.0 is pushed and released (run `53158785749`).
+   Nothing is under way: the next contract is the small mends (3). `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
 3. **Then the small mends with the pin at 0.59.1 or later, a contract of their own** (the owner, 2027-01-01: PLAN-language.md, decision 4); what they are is below, "What the library's versions ask". It has no plan yet. Of the editor only `editor.setHiddenRanges` is not served, which no test found asks for.
@@ -413,7 +413,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83"); the editor (84.0 and 85.0; Status, "Contract 84" and "Contract 85"), the layout (86.0; Status, "Contract 86") and the compiler's language service (87.0, not installed; Status, "Contract 87").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83"); the editor (84.0 and 85.0; Status, "Contract 84" and "Contract 85"), the layout (86.0; Status, "Contract 86") and the compiler's language service (87.0; Status, "Contract 87").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    waited on `input.key` alone, served from 81.0. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
