@@ -1,0 +1,23 @@
+{
+  "project": "tbLauncher",
+  "job": "outside-facts",
+  "version": "0.11",
+  "params": { "beta": "1067", "out": "out/outside-facts", "tblaunch": "out/launcher" },
+  "env": { "TB_BETA": "{beta}", "NODE_NO_WARNINGS": "1", "LR_WV_OUT": "{root}\\..\\{out}" },
+  "logs": "../out/drover/outside-facts",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "/",
+      "run": ["python", "{root}/../modules/PicoLanes/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-4",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "prepare", "plain": true, "cwd": "..", "run": ["node", "experiments/addins-facts/prepare.mjs"] },
+    { "name": "clipboard-32", "plain": true, "cwd": "..", "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-32", "{tblaunch}/tblaunch.exe"] },
+    { "name": "network-32", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "network-32", "{tblaunch}/tblaunch.exe"] },
+    { "name": "clipboard-64", "plain": true, "cwd": "..", "after": ["prepare"], "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-64", "{tblaunch}/tblaunch64.exe"] },
+    { "name": "clipboard-1064", "plain": true, "cwd": "..", "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "clipboard-32-1064", "{tblaunch}/tblaunch.exe"] },
+    { "name": "network-1064", "plain": true, "cwd": "..", "uses": ["tbbroker"], "after": ["prepare"], "env": { "TB_BETA": "1064" }, "run": ["node", "experiments/outside-facts/facts.mjs", "network-32-1064", "{tblaunch}/tblaunch.exe"] }
+  ]
+}

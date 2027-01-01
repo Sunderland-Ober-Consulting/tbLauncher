@@ -1,0 +1,122 @@
+// What the plan of the private clipboard, the network and the shell is to rest on (plan/PLAN-outside.md).
+//
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/outside-facts/facts.mjs <clipboard|network>-<32|64>[-<name>] <tblaunch.exe>
+//
+// clipboard: by which ways the IDE copies and pastes, and whether each can be turned to a store of our own with the system's clipboard left
+// alone. It runs on a window station of its own (station.py), since a private desktop shares the user's clipboard.
+// network: which requests of the page, its frames and workers a hold on the DevTools domain Fetch sees and stops, and which connections
+// the IDE's processes make by themselves. Every request asked for goes to servers of this script's on 127.0.0.1; the page's own servers
+// are failed before they are asked.
+// Exit 0 when every step was taken, whatever the facts are.
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { docsImport } from "../../tools/docs-root.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "../..");
+const die = (text) => { console.log(`facts: FAILED: ${text}`); process.exit(1); };
+const [unit, exeArg] = process.argv.slice(2);
+const m = /^(clipboard|network)-(32|64)(-[0-9]+)?$/.exec(unit || "");
+if (!m || !exeArg) die("usage: facts.mjs <clipboard|network>-<32|64> <tblaunch.exe>");
+if (!process.env.LR_WV_OUT || !process.env.TB_BETA) die("LR_WV_OUT or TB_BETA is not set");
+const exe = path.resolve(exeArg);
+const work = path.join(path.resolve(process.env.LR_WV_OUT), `${unit}-work`);
+if (existsSync(work)) die(`${work} exists: the job's prepare empties LR_WV_OUT first`);
+const out = path.join(work, "script-out");
+for (const d of ["script-out", "appdata", "temp", "udf"]) mkdirSync(path.join(work, d), { recursive: true });
+const install = (await docsImport("scripts/lib/tb-install.mjs")).listIdes().find((i) => String(i.build) === process.env.TB_BETA);
+if (!install) die(`no install of BETA ${process.env.TB_BETA} on the Desktop`);
+const tidy = (v) => String(v).replaceAll("\\\\", "\\").split(work + "\\").join("<work>\\").split(process.env.USERPROFILE || "\0").join("%USERPROFILE%");
+
+const tree = path.join(work, "src");
+cpSync(path.join(root, "projects", "debugger-facts", "src"), tree, { recursive: true });
+const project = path.join(work, "DebuggerFacts.twinproj");
+const packed = spawnSync(exe, ["import", project, tree], { encoding: "utf8", windowsHide: true });
+if (packed.status !== 0) die(`tblaunch import exited ${packed.status}: ${(packed.stdout || "") + (packed.stderr || "")}`);
+
+// ---- two servers of our own: what reaches them
+const hits = [];
+function server(name) {
+  const s = http.createServer((req, res) => {
+    hits.push(`${name} ${req.method} ${req.url}`);
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Cache-Control", "no-store");
+    if (req.url.startsWith("/redirect")) { res.writeHead(302, { Location: `http://127.0.0.1:${ports.b}/redirected` }); return res.end(); }
+    if (req.url.startsWith("/frame")) {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      return res.end(`<body>frame<script>fetch('http://127.0.0.1:${ports.b}/from-frame').then(()=>parent.postMessage('frame fetch ok','*'),()=>parent.postMessage('frame fetch failed','*'));const w=new WebSocket('ws://127.0.0.1:${ports.b}/ws-from-frame');w.onopen=()=>parent.postMessage('frame ws open','*');w.onerror=()=>parent.postMessage('frame ws failed','*');</script>`);
+    }
+    res.writeHead(200, { "Content-Type": req.url.endsWith(".js") ? "text/javascript" : "text/plain" });
+    res.end(req.url.endsWith(".js") ? "window.__scriptRan = true;" : "ok");
+  });
+  s.on("upgrade", (req, socket) => {
+    hits.push(`${name} UPGRADE ${req.url}`);
+    const key = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
+    socket.on("error", () => {});
+  });
+  let taken = 0;
+  s.on("connection", () => { taken++; });
+  return new Promise((ok) => s.listen(0, "127.0.0.1", () => ok({ s, port: s.address().port, connections: () => taken })));
+}
+const [a, b] = [await server("a"), await server("b")];
+const ports = { a: a.port, b: b.port };
+writeFileSync(path.join(work, "params.json"), JSON.stringify({ case: m[1], ports }));
+// the script asks for what has reached the servers by a request that the hold lets through
+const hitsServer = http.createServer((req, res) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.end(JSON.stringify({ hits: hits.splice(0), connections: [a.connections(), b.connections()] })); });
+await new Promise((ok) => hitsServer.listen(0, "127.0.0.1", ok));
+writeFileSync(path.join(work, "params.json"), JSON.stringify({ case: m[1], ports, hits: hitsServer.address().port }));
+
+const env = { ...process.env, APPDATA: path.join(work, "appdata"), TEMP: path.join(work, "temp"), TMP: path.join(work, "temp") };
+delete env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS;
+delete env.WEBVIEW2_USER_DATA_FOLDER;
+const args = ["ide", project, "--ide", install.exe, "--script", path.join(here, "facts.js"), "--out", out, "--read", work, "--settings", "tbide-test", "--no-save", "--default-settings", "--answer-dialogs",
+  "--udf", path.join(work, "udf"), "--log", path.join(work, "ide.log"), "--exit-after", "70"];
+
+// ---- the connections of the IDE's processes to other machines
+const remote = new Map();
+async function connections(pid, ended) {
+  const ps = (script) => new Promise((ok) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true }, (e, o) => ok(o || "")));
+  while (!ended()) {
+    const text = await ps(`$all = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name; $in = @{${pid}=1}; for ($i=0; $i -lt 6; $i++) { foreach ($p in $all) { if ($in[[int]$p.ParentProcessId]) { $in[[int]$p.ProcessId]=1 } } }; $names=@{}; foreach ($p in $all) { $names[[int]$p.ProcessId]=$p.Name }; Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $in[[int]$_.OwningProcess] -and $_.RemoteAddress -notmatch '^(127\\.|::1|0\\.0\\.0\\.0|::$)' } | ForEach-Object { $names[[int]$_.OwningProcess] + ' ' + $_.RemoteAddress + ':' + $_.RemotePort + ' ' + $_.State }`);
+    for (const l of text.split(/\r?\n/).filter(Boolean)) remote.set(l, (remote.get(l) ?? 0) + 1);
+    await new Promise((ok) => setTimeout(ok, 300));
+  }
+}
+
+let text = "";
+if (m[1] === "clipboard") {
+  text = await new Promise((done) => {
+    const c = spawn(process.env.PYTHON || "python", ["-X", "utf8", path.join(here, "station.py"), "85", exe, ...args], { env, windowsHide: true });
+    let t = "";
+    c.stdout.on("data", (d) => (t += d));
+    c.stderr.on("data", (d) => (t += d));
+    c.on("close", (code) => done(t + `\nexit ${code}`));
+  });
+} else {
+  const { launchOnDesktop } = await docsImport("scripts/lib/tb-ide.mjs");
+  const run = await launchOnDesktop({ exe, args, tag: "tblaunch-outside", env, dialogs: "close", stdout: path.join(work, "stdout.txt"), stderr: path.join(work, "stderr.txt") });
+  let over = false;
+  const code = run.exited.then((c) => { over = true; return c; });
+  const watch = connections(run.pid, () => over);
+  const t = setTimeout(() => run.launcher.kill(), 85000);
+  text = `exit ${await code}`;
+  clearTimeout(t);
+  await watch;
+}
+for (const s of [a.s, b.s, hitsServer]) { s.close(); s.closeAllConnections(); }
+console.log(tidy(text.trim()));
+const file = path.join(out, "results.json");
+if (!existsSync(file)) {
+  for (const f of ["ide.log", "stderr.txt"]) if (existsSync(path.join(work, f))) console.log(tidy(readFileSync(path.join(work, f), "utf8").slice(-2500)));
+  die("the script wrote no results.json");
+}
+const r = JSON.parse(readFileSync(file, "utf8"));
+for (const f of r.facts) console.log(tidy(`fact: ${f.name}: ${JSON.stringify(f.got)}`));
+if (m[1] === "network") console.log(tidy(`fact: connections to other machines, seen in so many looks: ${JSON.stringify([...remote])}`));
+if (r.failed) die(`the script failed: ${r.failed}`);
+process.exit(0);
