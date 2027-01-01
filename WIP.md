@@ -364,7 +364,7 @@ DESIGN.md 35 to 60 have the owner's decisions, which go before [plan/BRIEF-ui.md
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
   `Changed "explorer.get"` is called when either changes;
 
-**Waiting on others:** nothing. PicoLanes 0.35.0 to 0.41.0 are out and not taken; the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md), "The pin", has what each brings).
+**Waiting on others:** nothing. PicoLanes 0.35.0 to 0.43.0 are out and not taken; the pin moves at the owner's word ([topics/Lanes.md](topics/Lanes.md), "The pin", has what each brings).
 A message to another session goes to its name as `ListAgents` gives it (`tbIDEAutomation-10` on 2027-01-01): the address in an older message of its may have gone stale.
 
 **Seen now and then, no fault of tblaunch's found:**
