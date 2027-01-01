@@ -102,3 +102,26 @@ test("one line for the changes of a turn, and none when nothing is new; a title'
   await tick(130);
   assert.equal(p.of("PROPERTIES").t, "Properties - Command1");
 });
+
+test("what the IDE cannot do is refused before the page's function runs, and a failure of the page's is told", async () => {
+  const p = await page();
+  const ran = [];
+  for (const n of ["createNewDockGroupFromTwoElements", "removeDockedElement", "moveToFloatingPanel", "closePanelBySectionHeader", "showToolWindow"]) p.w[n] = () => { ran.push(n); };
+  p.w.setActivePanelLayoutName = () => { throw new Error("half done"); };
+  const lines = [];
+  p.w.hostAppObject.AutomationView = (t) => lines.push(JSON.parse(t));
+  const ask = (...a) => { p.w.tblaunchLayout(5, ...a); return lines.at(-1).done; };
+  assert.deepEqual(ask("dock", "TOOLBAR", "EDITOR", "tab"), [5, "the IDE has no tabs of panels"]);
+  assert.match(ask("dock", "TOOLBAR", "WATCHES", "left")[1], /WATCHES, which is not shown/);
+  p.body.add(p.P.WATCH.box);
+  assert.match(ask("dock", "TOOLBAR", "WATCHES", "left")[1], /WATCHES, which floats/);
+  assert.match(ask("show", "NOPE")[1], /no such panel/);
+  const t = panel("ADDIN_A", "MINE", "floatingPanel");
+  p.w.toolWindowsById.A = Object.assign(new El("sectionRoot"), { persistenceId: "A", sectionHeader: t.header, bodyElement: { style: {} }, isConnected: false });
+  for (const a of [["toolShow", "A"], ["show", "ADDIN_A"], ["float", "ADDIN_A", 1, 2, 3, 4], ["dock", "ADDIN_A", "EDITOR", "left"]]) assert.match(ask(...a)[1], /has lost/);
+  assert.deepEqual(ask("toolHide", "A"), [5, ""]);
+  assert.deepEqual(ask("set", "Mine"), [5, "the IDE failed at it: half done"]);
+  assert.deepEqual(ran, []);
+  assert.deepEqual(ask("hide", "TOOLBAR"), [5, ""]);
+  assert.deepEqual(ran, ["closePanelBySectionHeader"]);
+});

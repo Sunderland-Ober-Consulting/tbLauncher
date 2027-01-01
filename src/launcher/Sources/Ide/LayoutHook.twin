@@ -5,6 +5,8 @@
 ' out where there is none; a tool window {i the add-in's id for it, t, v visible, d, b, r the handle of its element}.
 ' The panels are found by the page's own objects, as its isPanelIdDocked does: one that was docked, and is not in the layout put back, is
 ' in no document. A tool window that the page has lost is still one it lists (the documentation's layout-loses-addin-toolwindow).
+' The host asks for a change with tblaunchLayout(n, what, ...args), and is answered by a line {layout, done: [n, why]}: layout is null when
+' nothing is new, and why "" or the reason it was not done. What each does is what the page does for its command, a title dragged or a drop.
 ' experiments/automation/layout-hook.test.mjs runs this against a stand-in for the page.
 Module LayoutHook
 
@@ -13,14 +15,14 @@ Module LayoutHook
         s = s & "(() => {" & vbLf
         s = s & "  if (!/main\.htm$/i.test(location.pathname)) return;" & vbLf
         s = s & "  const cls = (e, c) => !!e && !!e.classList && e.classList.contains(c);" & vbLf
-        ' the page's own panels, by its objects, in the order its code makes them; one it has not made yet is left out
-        s = s & "  const OWN = [() => fs.tree, () => openEditors.tree, () => outlinePanel.tree, () => historyPanel.tree, () => problemsPanel.tree, () => callStackPanel.tree, () => variablesPanel.tree, () => watchPanel.tree, () => debugConsolePanel," & vbLf
-        s = s & "    () => packageManagerPanel._this, () => codeEditorDockablePanel._this, () => toolboxDockablePanel._this, () => propertiesDockablePanel._this, () => toolbarPanel._this, () => traceOutputPanel, () => webpagePanel._this, () => findReplacePanel._this, () => hexEditorPanel._this];" & vbLf
+        ' the page's own panels, by the objects it gives its showToolWindow, in the order its code makes them; one it has not made yet is left out
+        s = s & "  const OWN = [() => fs, () => openEditors, () => outlinePanel, () => historyPanel, () => problemsPanel, () => callStackPanel, () => variablesPanel, () => watchPanel, () => debugConsolePanel," & vbLf
+        s = s & "    () => packageManagerPanel, () => codeEditorDockablePanel, () => toolboxDockablePanel, () => propertiesDockablePanel, () => toolbarPanel, () => traceOutputPanel, () => webpagePanel, () => findReplacePanel, () => hexEditorPanel];" & vbLf
         s = s & "  const tools = () => { try { return Object.entries(toolWindowsById); } catch (e) { return []; } };" & vbLf
         s = s & "  const headers = () => {" & vbLf
         s = s & "    const out = [];" & vbLf
-        s = s & "    for (const f of OWN) { let h; try { h = f().sectionHeader; } catch (e) {} if (h && h.panelId) out.push([h, null]); }" & vbLf
-        s = s & "    for (const [, w] of tools()) if (w.sectionHeader) out.push([w.sectionHeader, w]);" & vbLf
+        s = s & "    for (const f of OWN) { let o, h; try { o = f(); let n = o; if (n._this) n = n._this; if (n.tree) n = n.tree; h = n.sectionHeader; } catch (e) {} if (h && h.panelId) out.push([h, null, o]); }" & vbLf
+        s = s & "    for (const [, w] of tools()) if (w.sectionHeader) out.push([w.sectionHeader, w, null]);" & vbLf
         s = s & "    return out;" & vbLf
         s = s & "  };" & vbLf
         ' the box a panel is in: a floating one's own, or the docked one's place in the rows and columns
@@ -91,6 +93,83 @@ Module LayoutHook
         s = s & "    if (text === last) return;" & vbLf
         s = s & "    last = text;" & vbLf
         s = s & "    try { host.AutomationView(text); } catch (e) {}" & vbLf
+        s = s & "  };" & vbLf
+        ' ---- the actions: each gives why it was not done, or nothing
+        s = s & "  const LOST = 'the IDE has lost this tool window';" & vbLf
+        s = s & "  const NONE = 'there is no such panel any more';" & vbLf
+        s = s & "  const find = (id) => headers().find(([h]) => h.panelId === id) || null;" & vbLf
+        s = s & "  const lost = (w) => !!w && !document.body.contains(w);" & vbLf
+        s = s & "  const makeVisible = (w, value) => addInEvents.toolWindowSetVisible({ id: w.toolWindowId, value, internalCall: true });" & vbLf
+        ' a tool window that floats hidden is shown first: the page then gives it the size its add-in asked for
+        s = s & "  const unhide = (w) => { if (w && !placeOf(w.sectionHeader)) makeVisible(w, true); };" & vbLf
+        s = s & "  const does = {" & vbLf
+        s = s & "    show(id) {" & vbLf
+        s = s & "      const p = find(id);" & vbLf
+        s = s & "      if (!p) return NONE;" & vbLf
+        s = s & "      const [, w, own] = p;" & vbLf
+        s = s & "      if (lost(w)) return LOST;" & vbLf
+        s = s & "      if (w) makeVisible(w, true); else showToolWindow(own, true);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    hide(id) {" & vbLf
+        s = s & "      const p = find(id);" & vbLf
+        s = s & "      if (!p) return NONE;" & vbLf
+        s = s & "      const [h, w] = p;" & vbLf
+        s = s & "      if (!placeOf(h)) return;" & vbLf
+        s = s & "      if (w) addInEvents.toolWindowClose({ id: w.toolWindowId }); else closePanelBySectionHeader(h);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    float(id, x, y, width, height) {" & vbLf
+        s = s & "      const p = find(id);" & vbLf
+        s = s & "      if (!p) return NONE;" & vbLf
+        s = s & "      const [h, w] = p;" & vbLf
+        s = s & "      if (lost(w)) return LOST;" & vbLf
+        s = s & "      unhide(w);" & vbLf
+        s = s & "      const at = placeOf(h);" & vbLf
+        s = s & "      if (at === 'floating') {" & vbLf
+        s = s & "        const box = boxOf(h);" & vbLf
+        s = s & "        Object.assign(box.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' });" & vbLf
+        s = s & "        if (box.onfocusin) box.onfocusin({});" & vbLf
+        s = s & "      } else {" & vbLf
+        s = s & "        const fixed = cls(h.parentNode, 'nonResizableParent');" & vbLf
+        s = s & "        if (at === 'docked') removeDockedElement(boxOf(h));" & vbLf
+        s = s & "        const now = moveToFloatingPanel(h, x, y, width, height);" & vbLf
+        s = s & "        if (fixed && now) { now.parentNode.classList.add('nonResizableParent'); now.parentNode.parentNode.classList.add('nonResizable'); }" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      savePanelsConfiguration();" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    dock(id, target, side) {" & vbLf
+        s = s & "      if (side === 'tab') return 'the IDE has no tabs of panels';" & vbLf
+        s = s & "      const p = find(id), t = find(target);" & vbLf
+        s = s & "      if (!p || !t) return NONE;" & vbLf
+        s = s & "      const [h, w] = p;" & vbLf
+        s = s & "      if (lost(w)) return LOST;" & vbLf
+        ' beside a panel that is not docked the page's function would take its document apart
+        s = s & "      const where = placeOf(t[0]);" & vbLf
+        s = s & "      if (where !== 'docked') return 'nothing can be docked beside ' + target + ', which ' + (where ? 'floats' : 'is not shown');" & vbLf
+        s = s & "      unhide(w);" & vbLf
+        s = s & "      let box = boxOf(h);" & vbLf
+        s = s & "      const at = placeOf(h);" & vbLf
+        s = s & "      if (at !== 'docked') {" & vbLf
+        s = s & "        const part = h.parentNode;" & vbLf
+        s = s & "        if (at === 'floating') { box.parentNode.removeChild(box); floatingBuiltinToolwindows = removeItemOnce(floatingBuiltinToolwindows, box); }" & vbLf
+        s = s & "        box = createDOMElement(undefined, 'div', 'dockElementContainer');" & vbLf
+        s = s & "        if (h.sectionRoot && h.sectionRoot.isFixedHeight) box.isFixedHeight = true;" & vbLf
+        s = s & "        createResizerBar(box);" & vbLf
+        s = s & "        box.appendChild(part);" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      const beside = boxOf(t[0]);" & vbLf
+        s = s & "      const first = side === 'left' || side === 'top';" & vbLf
+        s = s & "      createNewDockGroupFromTwoElements(side === 'left' || side === 'right', beside, first ? box : beside, first ? beside : box);" & vbLf
+        s = s & "    }," & vbLf
+        s = s & "    set(name) { setActivePanelLayoutName(name); }," & vbLf
+        s = s & "    toolShow(id) { const w = toolWindowsById[id]; if (!w) return NONE; if (lost(w)) return LOST; makeVisible(w, true); }," & vbLf
+        s = s & "    toolHide(id) { const w = toolWindowsById[id]; if (!w) return NONE; if (!lost(w)) makeVisible(w, false); }," & vbLf
+        s = s & "  };" & vbLf
+        s = s & "  window.tblaunchLayout = (n, what, ...args) => {" & vbLf
+        s = s & "    let why = '';" & vbLf
+        s = s & "    try { why = does[what](...args) || ''; } catch (e) { why = 'the IDE failed at it: ' + ((e && e.message) || e); }" & vbLf
+        s = s & "    let layout = null;" & vbLf
+        s = s & "    try { const r = read(); const text = r ? JSON.stringify({ layout: r }) : ''; if (text && text !== last) { last = text; layout = r; } } catch (e) {}" & vbLf
+        s = s & "    window.hostAppObject.AutomationView(JSON.stringify({ layout, done: [n, why] }));" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const later = () => { if (!due) { due = true; queueMicrotask(send); } };" & vbLf
         s = s & "  function soon() { if (!slow) slow = setTimeout(() => { slow = 0; send(); }, 100); }" & vbLf
