@@ -1,7 +1,7 @@
 // What the plan of the automation channel's language service is to rest on (plan/PLAN-language.md): what the compiler answers to a hover, a
 // definition, a completion and a signature help, asked as the page asks them, and what such a request does to the page.
 //
-//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/language-facts/facts.mjs <answers|state>-<32|64>[-<name>] <tblaunch.exe>
+//   TB_BETA=<n> LR_WV_OUT=<folder> node experiments/language-facts/facts.mjs <answers|state|shapes|closed>-<32|64>[-<name>] <tblaunch.exe>
 //
 // One IDE each (experiments/webview-ide/run-tbide.mjs: a private desktop, nothing saved); facts.js takes the steps, over
 // projects/debugger-facts with Lang.twin added. Exit 0 when every step was taken, whatever the facts are.
@@ -18,8 +18,8 @@ function die(text) {
   process.exit(1);
 }
 const [run, exeArg] = process.argv.slice(2);
-const m = /^(answers|state)-(32|64)(-[0-9]+)?$/.exec(run || "");
-if (!m || !exeArg) die("usage: facts.mjs <answers|state>-<32|64> <tblaunch.exe>");
+const m = /^(answers|state|shapes|closed)-(32|64)(-[0-9]+)?$/.exec(run || "");
+if (!m || !exeArg) die("usage: facts.mjs <answers|state|shapes|closed>-<32|64> <tblaunch.exe>");
 const exe = path.resolve(exeArg);
 if (!process.env.LR_WV_OUT) die("LR_WV_OUT is not set");
 const work = path.join(path.resolve(process.env.LR_WV_OUT), `${run}-work`);
