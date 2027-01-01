@@ -153,7 +153,7 @@ members of `acts` in `EditorHook`, answering by `answer(n, {...})`; `hiddenLine`
 
 ### Built so far, contract 85 (2027-01-01)
 
-All of it, in the sources as 85.0, **neither committed nor installed**. Every job on them, on BETA 1067:
+All of it. **Installed as 85.0** from `5412d8b` (`20270101-131545-2868-5ef2`). Every job on them, on BETA 1067:
 - `automation` 111 of 111 (`20270101-115658-34912-8fb4`, its load units `20270101-121340-18136-c58e`; `lifecycle`, whose check had the old protocol number, `20270101-121538-26312-6674`), conformance 162 tests, 106 passed, 56 skipped, none failed;
   `ide-tree` 26 of 26 (`20270101-120637-31304-0052`, `20270101-121459-41264-3e8d`), `relay-hold` (`20270101-115619-49928-00db`) and `ide-handle` (`20270101-115632-46956-10d0`) 3 of 3, `landing` 30 of 31 (`20270101-120714-52340-7c91`; `3-run`, 1067's own error, its 253 samples 84.0's).
   On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`).
@@ -161,4 +161,4 @@ All of it, in the sources as 85.0, **neither committed nor installed**. Every jo
 
 Other than planned: whose a list is, is told by which of the two asked, not by the focus; a hover and an add-in's widget are elements too, since SPEC.md section 4 has their links as elements and `editor.widgets` gives a widget's `root`. NOTES.md, "Contract 85", has what was found.
 
-**Not checked:** an add-in's widget in a real editor (the stand-in's alone); several signatures at once; the IDE's own CodeLens entry with no command, which none was seen to have; the suite's "signature help says whether it is expanded", which waits for `language.signatureHelp`. **To do:** `release-check` on the commit.
+**Not checked:** an add-in's widget in a real editor (the stand-in's alone); several signatures at once; the IDE's own CodeLens entry with no command, which none was seen to have; the suite's "signature help says whether it is expanded", which waits for `language.signatureHelp`. `release-check` passed 4 of 4 on `5412d8b` (`20270101-122116-27640-e8e8`).

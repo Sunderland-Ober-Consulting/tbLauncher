@@ -29,8 +29,8 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Status
 
-- **tblaunch 84.0, contract 84**, installed in `out/launcher/` from `a16a6d1` (2027-01-01; tagged `84.0`, as every version
-  from 57.1 is; `jobs/install.job.json`, `20270101-112525-48992-6335`, compiled with BETA 1067), with tbIDEAutomation 0.55.0 (`235d761`) compiled in, its windowed `twinBASIC.exe`
+- **tblaunch 85.0, contract 85**, installed in `out/launcher/` from `5412d8b` (2027-01-01; tagged `85.0`, as every version
+  from 57.1 is; `jobs/install.job.json`, `20270101-131545-2868-5ef2`, compiled with BETA 1067), with tbIDEAutomation 0.56.0 (`99990f6`) compiled in, its windowed `twinBASIC.exe`
   copied into the owner's IDE copies (`twinBASIC_IDE_BETA_1063_tblaunch`, `..._1064_tblaunch`). Checked against
   twinBASIC BETAs up to 1067; 1010 is the oldest it accepts. `out/launcher/tblaunch-1.exe` is a stray 57.1 copy of
   unknown origin, left alone.
@@ -71,7 +71,7 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `IaWithheld` lets a backend serve part of a model, and the suite's args template takes `{project}`
   (`experiments/automation/conformance.mjs`). The compiler model, its step 2, is being built (next bullet), on facts
   `jobs/automation-facts.job.json` measured (`20261227-200429-19548-09b8`, `20261227-201723-84912-5ea1`; the plan's
-  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in 84, 0.56.0 in the sources since).
+  "Measured for the compiler model"). The pin has moved on since (0.31.0 in 64, 0.32.0 in 65, 0.33.0 in 66, 0.34.0 in 69, 0.35.0 in 70, 0.37.0 in 72, 0.38.0 in 73 to 75, 0.42.1 in 76 and 77, 0.43.0 in 78, 0.47.0 in 79, 0.50.0 in 80, 0.51.0 in 81, 0.52.0 in 82, 0.53.0 in 83, 0.55.0 in 84, 0.56.0 in 85).
 - **Contract 63 is the compiler model, installed as 63.0** (CONTRACT.md 2.8, "The compiler model";
   plan/PLAN-compiler-model.md, "Built so far"; NOTES.md, "Contract 63"). The owner took the plan and its four decisions
   as recommended (2026-12-27). Five steps: step 1 `8eec1a0` (`problems.get` from `ProblemStore`, the panel's rows from
@@ -220,10 +220,10 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
   `editor.*` but what is drawn and the editor's commands, the box a tree's row is edited in, `readOnly` on the editor, and `wait.idle`'s `editor`, which could hang from 79.0 on; tbIDEAutomation 0.55.0, protocol 1.13. Every job on `a16a6d1`'s sources, on BETA 1067:
   `automation` 107 of 107, conformance 160 tests, 102 passed, 58 skipped, none failed; `ide-tree` 26 of 26, `relay-hold` and `ide-handle` 3 of 3, `landing` 30 of 31 (`3-run`, 1067's own error, the samples 83.0's); `release-check` 4 of 4
   (`20270101-112453-45800-1f2a`). The runs, and what is not checked, are in the plan, "Built so far".
-- **Contract 85 is what the editor draws, and its commands: built and checked, neither committed nor installed** (plan/PLAN-editor.md, "Built so far, contract 85"; CONTRACT.md 2.8, "The editor" and "The elements"; NOTES.md, "Contract 85"): `editor.widgets`, `editor.decorations`,
+- **Contract 85 is what the editor draws, and its commands, installed as 85.0** (plan/PLAN-editor.md, "Built so far, contract 85"; CONTRACT.md 2.8, "The editor" and "The elements"; NOTES.md, "Contract 85"): `editor.widgets`, `editor.decorations`,
   `editor.command`; a hover's links, the add-ins' widgets and the CodeLens entries among the elements; tbIDEAutomation 0.56.0, protocol 1.14. On these sources, on BETA 1067: `automation` 111 of 111 (`20270101-115658-34912-8fb4`, its load units `20270101-121340-18136-c58e`; `lifecycle`, whose check had the old protocol number, `20270101-121538-26312-6674`), conformance 162 tests, 106 passed, 56 skipped, none failed;
   `ide-tree` 26 of 26 (`20270101-120637-31304-0052`, `20270101-121459-41264-3e8d`), `relay-hold` (`20270101-115619-49928-00db`) and `ide-handle` (`20270101-115632-46956-10d0`) 3 of 3, `landing` 30 of 31 (`20270101-120714-52340-7c91`; `3-run`, 1067's own error, its 253 samples 84.0's).
-  On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`).
+  On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`). `release-check` 4 of 4 (`20270101-122116-27640-e8e8`).
 - **The clipboard, answered by tbIDEAutomation 0.17.0** (tag `0.17.0`, on its origin; its session, 2026-12-27, on the
   owner's word, who chose both ways out): a backend gets `clipboard.private` only by listing the token in
   `IaIdeBackend.Capabilities`; without it the default is `system`, `configure {clipboard: "private"}` and
@@ -337,23 +337,23 @@ something, go in a topic or in NOTES.md. History goes nowhere: git keeps it. Wha
 
 ## Next
 
-**Where to resume (2027-01-01, after 84.0).** In this order:
-1. **84.0 is installed and tagged, and `main` and the tag are pushed** (the owner, 2027-01-01). `git status -sb` says whether `main` is ahead.
+**Where to resume (2027-01-01, after 85.0).** In this order:
+1. **85.0 is installed and tagged.** `main` and the tag `85.0` are the owner's to push, `main` first; the tag's push makes the release. 84.0 is pushed and released. `git status -sb` says whether `main` is ahead.
 2. **BETA 1067's check is done** (NOTES.md, "BETA 1067 re-check"), and the documentation repository's session was told of its error in two packages;
    the run checks' baselines stay 1064's until a beta without it ([topics/Betas.md](topics/Betas.md), "Left by BETA 1067").
-3. **Contract 85, the editor's second part, is built and every job has passed on it** (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85"). Left, each at the owner's word: the commit, then `jobs/release-check.job.json` on it, the install, the tag `85.0` and the push.
-   The library's session is to be told that its add-in CodeLens case passes.
+3. **The editor is done but for `language.*` and `editor.setHiddenRanges`**: contract 85, its second part, is installed (Status; [plan/PLAN-editor.md](plan/PLAN-editor.md), "Built so far, contract 85").
+   The library's session was sent word on 2027-01-01 that its add-in CodeLens case passes, and what 85.0 answers where SPEC.md leaves it open.
 4. **After it, the owner's to pick.** Of the library's proposal ([plan/BRIEF-ui.md](plan/BRIEF-ui.md)) are left:
    - the private clipboard, the network and the shell (the rest of its slice 1);
    - the rest of the debugger: the variables, the watches, the hover, the memory pane and the `repl` context (plan/PLAN-debugger.md, "Related, and not in this plan");
    - the Object Browser's lists in `element.*`, which the library's session asked for on 2027-01-01 (BRIEF-ui.md, "The Object Browser").
 
-   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 to 84 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
+   "Waiting on the owner", below, has the smaller candidates. Each goes as contracts 78 to 85 did: the facts measured by a job, a plan in `plan/` with its decisions put to the owner, then the build, the texts, every job, the
    install and the release, each at the owner's word.
 
 **What the library's versions ask of the parts to come.** SPEC.md 4, 5.4, 5.8 and 5.13 and
 DESIGN.md 35 to 57 have the owner's decisions, which go before [plan/BRIEF-ui.md](plan/BRIEF-ui.md) where they differ:
-- **Our pin is 0.56.0** in the sources (`99990f6`, protocol 1.14; the owner, 2027-01-01); 84.0 has 0.55.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
+- **Our pin is 0.56.0** (`99990f6`, protocol 1.14; the owner, 2027-01-01), in 85.0. For the designer, once served, it asks `IaControl.Locked`, and a control array's index in `IaControl.Name` (`Command2(0)`);
 - **0.57.0 is out and not taken** (`368e9d9`, protocol 1.15, by its session's word of 2027-01-01): `configure`'s `networkAllow`, origins let through under `network` "off" and "record". It is for the network, once served: a backend asks `IaServer.Config.LetsThrough(url)` before it fails a request;
 - from 0.51.0 `capture.text` needs a colour on at least one run, once it is served. Of 0.48.0 tblaunch does not give a Save As picker's `fileName` yet, nor was the default button that Tab moves looked at;
 - from 0.49.0, once `explorer.get` is served, each row of its file view has `linked` and `missing` in its data (the page's `isLinked` and `isError`), and
@@ -400,7 +400,7 @@ documentation repository has since reworded. The other eight pass (`--exclude re
    the lifecycle (59.0); what 59.0 left, with configure's `registry` and `window` (60.0) (Status, "The automation channel");
    the RelayFeed (61.0; Status, "Contract 61"); the pin at 0.25.0 (62.0; Status, "Contract 62"); the compiler model
    (63.0; Status, "Contract 63"); the console model but `console.input` (70.0; Status, "Contract 70");
-   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83"); the editor's first part (84.0; Status, "Contract 84").
+   the build model (72.0; Status, "Contract 72"); the dialog domain and the commands (78.0; Status, "Contract 78"); the debugger's state, stops, error panel and breakpoints (79.0; Status, "Contract 79"); the elements but the three actions that press or scroll (80.0; Status, "Contract 80"), and those with the input (81.0; Status, "Contract 81"); the menus (83.0; Status, "Contract 83"); the editor but the compiler's language service (84.0 and 85.0; Status, "Contract 84" and "Contract 85").
    `ide --addins <dir>` is contract 67, installed as 67.0 (Status, "Contract 67"). The library's add-in shortcut case
    waited on `input.key` alone, served from 81.0. A project folder's work folder in
    `--profile` and `ready.project` the folder are contract 68, installed as 68.0 (Status, "Contract 68"). The library's
