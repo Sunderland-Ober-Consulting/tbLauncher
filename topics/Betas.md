@@ -40,6 +40,8 @@ only its name here. Look at each again on a new beta.
   it: the margin and the compiler have it on line 16. Restart the compiler without saving (`tbCompiler_Restart`): both have it on 14, on another statement. The page's log of
   breakpoint changes gets an entry when one is toggled or all are cleared, and none when an edit moves one, and it is replayed into the new compiler. Shown by the last step of
   `jobs/debugger-facts.job.json`'s `breakpoints` units; the project is `projects/debugger-facts`.
+- **The compiler ends at a request that lacks a member** (BETA 1064 and 1067, both arches; found 2027-01-01; **not reported**): `textDocument/completion` without the text's version or without `origCaretLine` and `origCaretColumn`, and
+  `textDocument/lazyCompletion` for a row with no number (a keyword's). The page sends none of them, so a person does not meet it; a client of the compiler's own can. Shown by `jobs/language-facts.job.json`, `shapes` and the last step of `details`.
 - **The page goes on showing a paused program after an access violation at a pause inside `DoEvents`** (BETA 995 to 1067): break into a loop of `DoEvents`, evaluate anything in the DEBUG CONSOLE, and the program ends, while
   the count of pauses behind the debugger's buttons stays at 1. The documentation repository has the crash itself, as `bugs/break-in-doevents-evaluate-crash`; whether it tells of the buttons was not looked at.
   Shown by the last step of the `breaks` units.
