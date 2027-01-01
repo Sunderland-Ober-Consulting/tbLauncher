@@ -7,6 +7,19 @@ A version is `<contract>.<n>`. The first part is the contract version, the numbe
 that contract: 9.0 is the first install of contract 9, 9.1 the next. Versions before 9.0 were numbered later, from
 the record of each install.
 
+## 85.0 (contract 85), 2027-01-01
+
+### Added
+
+- `ide --automation`: a client can read the hover, the completion list and the signature help that the editor shows, and the add-ins' widgets in it, by `editor.widgets`.
+- `ide --automation`: a client can read what each line of the open file is marked with, by `editor.decorations`: its breakpoint, its bookmark, its error or warning, whether it is folded away, and whether `#If` leaves it out.
+- `ide --automation`: a client can run a command of the editor's own, or an add-in's, by `editor.command`.
+- `ide --automation`: the links above a procedure (CodeLens, such as `run Module1.Main`), the links in a hover, and what an add-in draws in the editor are among the controls that `element.find` finds and `element.click` presses.
+
+### Changed
+
+- `ide --automation` is built with tbIDEAutomation 0.56.0.
+
 ## 84.0 (contract 84), 2027-01-01
 
 ### Added

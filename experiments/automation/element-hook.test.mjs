@@ -23,7 +23,7 @@ class El {
   get isConnected() { for (let e = this; e; e = e.parentElement || e.host) if (e === El.page?.body) return true; return false; }
   get innerText() { return this.childNodes.map((c) => (c instanceof El ? c.innerText : c.data)).join(""); }
   getAttribute() { return null; }
-  getRootNode() { return El.page.w; }
+  getRootNode() { let e = this; while (e.parentElement) e = e.parentElement; return e.host ? e : El.page.w; }
   get clientLeft() { return 0; }
   get clientTop() { return 0; }
   get clientWidth() { return this.at[2]; }
@@ -32,7 +32,7 @@ class El {
   getBoundingClientRect() { const [x, y, width, height] = this.at; return { x, y, width, height }; }
   contains(o) { for (let e = o; e; e = e.parentElement) if (e === this) return true; return false; }
   *all() { for (const c of this.children) { yield c; yield* c.all(); } }
-  querySelectorAll(sel) { return [...this.all()].filter((e) => e.classList.contains(sel.slice(1))); }
+  querySelectorAll(sel) { return [...this.all()].filter((e) => (sel[0] === "." ? e.classList.contains(sel.slice(1)) : e.tagName === sel.toUpperCase())); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
 }
 
@@ -65,8 +65,9 @@ function page(...content) {
   w.removeEventListener = (t, f) => heard[t]?.delete(f);
   const fire = (t, e = {}) => { for (const f of [...(heard[t] ?? [])]) f(e); };
   El.page = { w, body, changed: (r) => seen.forEach((f) => f([r])) };
-  let loaded = () => {};
-  w.document = { body, addEventListener: (_, f) => { loaded = f; }, activeElement: body, querySelectorAll: (s) => body.querySelectorAll(s),
+  const starts = [];
+  const loaded = () => starts.forEach((f) => f());
+  w.document = { body, addEventListener: (_, f) => starts.push(f), activeElement: body, querySelectorAll: (s) => body.querySelectorAll(s),
     elementFromPoint: (x, y) => [body, ...body.all()].filter((e) => { const [a, b, c, d] = e.at; return x >= a && y >= b && x < a + c && y < b + d; }).sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).at(-1) ?? null };
   w.window = w;
   vm.createContext(w);
@@ -76,7 +77,7 @@ function page(...content) {
   w.draw = vm.runInContext("(function (draw) { return treeViewItem.prototype.render.call(this, draw); })", w);
   const read = (ask = {}) => { const r = JSON.parse(JSON.stringify(w.tblaunchElements.read(ask))); r.by = Object.fromEntries(r.n.map((e) => [e[2], { h: e[0], parent: e[1], role: e[3], name: e[4], text: e[5], at: e[6], visible: !!(e[7] & 1), enabled: !!(e[7] & 2), focused: !!(e[7] & 4), states: e[8], props: e[9] }])); return r; };
   const press = (e) => { fire("pointerdown", { composedPath: () => [e] }); return w.tblaunchElements.landed(); };
-  return { w, body, told, read, fire, press };
+  return { w, body, told, read, fire, press, loaded };
 }
 const button = (more = {}) => new El("div", { id: "buildIcon", cls: "icon", boundCommand: "tbBuild_Start", unalteredTitle: "Build", at: [20, 30, 16, 16], ...more });
 
@@ -308,4 +309,44 @@ test("what the code editor holds is brought into view by the editor's own scroll
   p.w.editor = { getDomNode: () => ed, getPosition: () => null, getScrollTop: () => 1000, getScrollLeft: () => 0, setScrollPosition: (o) => { to = o; stop.at = [120, 280, 50, 20]; }, render() {} };
   assert.equal(p.w.tblaunchElements.scroll(p.read().n.find((e) => e[5] === "Stop")[0]), "");
   assert.deepEqual([to.scrollTop, to.scrollLeft, stop.scrolled], [1120, 0, undefined]);
+});
+
+test("over the editor's text: a hover with its links alone, and an add-in's widget with what it holds", () => {
+  const link = new El("a", { text: "Press me", at: [90, 5, 0, 10] }, new El("span", { text: "!" }));
+  const word = new El("span", { text: "Dim n As Long" });
+  const hover = new El("div", { cls: "monaco-hover" }, word, new El("p", {}, link));
+  const inside = new El("a", { text: "Run probe" });
+  const root = new El("div", {}, inside);
+  root.host = new El("div", { id: "addinWidgetId900" });
+  root.host.shadowRoot = root;
+  const ed = new El("div", { cls: "monaco-editor" }, new El("div", { cls: "view-line", text: "Dim x" }), hover, root.host);
+  const elsewhere = new El("a", { text: "not in the editor" });
+  const p = page(ed, elsewhere);
+  p.w.activeAddinWidgets = { 900: root.host };
+  p.w.document.createRange = () => ({ selectNodeContents(e) { this.e = e; }, getBoundingClientRect() { return { x: 20, y: 6, width: 50, height: 9 }; } });
+  const r = p.read();
+  assert.deepEqual(r.n.slice(1).map((e) => [e[3], e[5]]), [["editor", ""], ["panel", ""], ["link", "Press me!"], ["panel", ""], ["link", "Run probe"], ["label", "not in the editor"]]);
+  const [, e, h, l, a, i] = r.n;
+  assert.deepEqual([h[1], l[1], a[1], a[2], i[1]], [e[0], h[0], e[0], "addinWidgetId900", a[0]]);
+  assert.deepEqual([...l[6]], [20, 6, 50, 9]);
+  assert.equal(p.press(link.children[0]), l[0]);
+  assert.equal(p.press(word), h[0]);
+  assert.equal(p.w.tblaunchElements.handleOf(root.host), a[0]);
+});
+
+test("the CodeLens entries: a link each, a label for one with no command, and nothing for the bar between two", () => {
+  const own = (title) => new El("div", { cls: "codeLensWidget" }, new El("div", { cls: "codeLensWidgetIndent" }), new El("div", { cls: "codeLensWidgetText", text: title, onclick() {} }));
+  const [run, plain] = [own("run Main"), own("no command")];
+  const two = new El("span", { cls: "codelens-decoration" }, new El("a", { text: "one", id: "0" }), new El("span", { text: "|" }), new El("span", { text: "two" }), new El("span", { text: "|" }), new El("a", { text: "three", id: "2" }));
+  const ed = new El("div", { cls: "monaco-editor" }, run, plain, two);
+  const p = page(ed);
+  Object.assign(p.w, { pendingCodeLensWidgets: [], addCodeLens: (w) => p.w.pendingCodeLensWidgets.push({ _codeLensWidget: w }) });
+  p.loaded();
+  p.w.addCodeLens(run, 1, "", "tb.run");
+  p.w.addCodeLens(plain, 1, "", "");
+  const r = p.read();
+  assert.deepEqual(r.n.slice(2).map((e) => [e[3], e[5]]), [["link", "run Main"], ["label", "no command"], ["link", "one"], ["label", "two"], ["link", "three"]]);
+  assert.ok(r.n.slice(2).every((e) => e[1] === r.n[1][0]));
+  assert.equal(p.press(two.children[4]), r.n.at(-1)[0]);
+  assert.equal(p.press(two.children[1]), r.n[1][0]);
 });

@@ -8,7 +8,8 @@
 ' {i index, t text, s selected, b bounds or null, x expanded, k children, p its path in the project}, or null.
 '
 ' An element is one that has an id, a command, a text or an input of its own, or is of a kind known here; what lies between is left
-' out, and the parent is the nearest one kept. Of the code editor only itself, its caret, and the error panel and Quick Find drawn in it.
+' out, and the parent is the nearest one kept. Of the code editor only itself, its caret, and the error panel, Quick Find, the hover with its links,
+' the add-ins' widgets and the CodeLens entries drawn in it (the last three from contract 85).
 ' A handle is the element's for as long as it is in the page. A tree's row goes by its path in its tree, so it keeps its handle when
 ' the page draws the rows anew, as it does after each compile. What has gone is told by the next reading, or by one line,
 ' {gone: [handle, ...]} (HostApp.AutomationView), 100 ms after the page removed something, once anything was read.
@@ -110,6 +111,31 @@ Module ElementHook
         ' Quick Find's widget, in the code editor (contract 83): its controls have their names and states in the attributes for screen readers
         s = s & "  const isFind = (e) => cls(e, 'find-widget');" & vbLf
         s = s & "  const findPart = (e) => { if (!cls(e, 'matchesCount') && !e.getAttribute('aria-label')) return false; for (let x = e; x; x = up(x)) if (isFind(x)) return true; return false; };" & vbLf
+        ' what the editor shows over its text (contract 85): the hover, of which only the links are listed, and an add-in's widget, whose elements are its own
+        s = s & "  const isHover = (e) => cls(e, 'monaco-hover');" & vbLf
+        s = s & "  const isAddinWidget = (e) => !!e.shadowRoot && /^addinWidgetId/.test(e.id);" & vbLf
+        s = s & "  const inEditor = (e) => { for (let x = up(e); x; x = up(x)) if (isEditor(x)) return true; return false; };" & vbLf
+        ' a CodeLens entry: the page's own, one to a line, or one of an add-in's that Monaco draws side by side, with a bar between each two
+        s = s & "  const isLens = (e) => { const p = e.parentElement; return !!p && ((cls(p, 'codeLensWidget') && cls(e, 'codeLensWidgetText')) || (cls(p, 'codelens-decoration') && [...p.children].indexOf(e) % 2 === 0)); };" & vbLf
+        ' whether it runs a command: the page's own is noted as the page makes it (addCodeLens), and Monaco draws one as a link
+        s = s & "  const idle = new WeakSet();" & vbLf
+        s = s & "  const runs = (e) => (cls(e, 'codeLensWidgetText') ? !idle.has(e) : e.tagName === 'A');" & vbLf
+        s = s & "  document.addEventListener('DOMContentLoaded', () => {" & vbLf
+        s = s & "    const add = window.addCodeLens;" & vbLf
+        s = s & "    if (typeof add !== 'function') return;" & vbLf
+        s = s & "    window.addCodeLens = function (line, column, title, command) {" & vbLf
+        s = s & "      const r = add.apply(this, arguments);" & vbLf
+        s = s & "      try { const w = pendingCodeLensWidgets[pendingCodeLensWidgets.length - 1]; if (!command) idle.add(w._codeLensWidget.querySelector('.codeLensWidgetText')); } catch (x) {}" & vbLf
+        s = s & "      return r;" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "  });" & vbLf
+        s = s & "  const isLink = (e) => e.tagName === 'A' && inEditor(e);" & vbLf
+        ' where an element is drawn: the IDE's styles give a hover's link no width, and its label is drawn past it, so such a one has its text's place
+        s = s & "  const rectOf = (e) => {" & vbLf
+        s = s & "    const r = e.getBoundingClientRect();" & vbLf
+        s = s & "    if ((r.width && r.height) || !isLink(e)) return r;" & vbLf
+        s = s & "    try { const t = document.createRange(); t.selectNodeContents(e); return t.getBoundingClientRect(); } catch (x) { return r; }" & vbLf
+        s = s & "  };" & vbLf
         s = s & "  const isToolWindow = (e) => !!e.shadowRoot && /^toolWindow/.test(e.id);" & vbLf
         s = s & "  const commandOf = (e) => {" & vbLf
         s = s & "    const c = e.contextAwareBoundCommand || e.boundCommand;" & vbLf
@@ -122,6 +148,9 @@ Module ElementHook
         s = s & "    if (e === document.body) return 'window';" & vbLf
         s = s & "    const t = e.tagName;" & vbLf
         s = s & "    if (isEditor(e)) return 'editor';" & vbLf
+        s = s & "    if (isLens(e)) return runs(e) ? 'link' : 'label';" & vbLf
+        s = s & "    if (isLink(e)) return 'link';" & vbLf
+        s = s & "    if (isHover(e) || isAddinWidget(e)) return 'panel';" & vbLf
         s = s & "    if (cls(e, 'treeItemInner')) { const r = nodeOf(e); return r && r.tree && r.tree.isSimpleList ? 'listItem' : 'treeItem'; }" & vbLf
         s = s & "    if (cls(e, 'modalDialogContainer')) return 'dialog';" & vbLf
         s = s & "    if (e.id === 'contextMenu' || e.id === 'contextMenuSUB') return 'menu';" & vbLf
@@ -152,7 +181,7 @@ Module ElementHook
         s = s & "    return own(e) ? 'label' : 'panel';" & vbLf
         s = s & "  };" & vbLf
         ' an element the IDE's user would name: it has an id, a command, a text or an input of its own, or is one of the known kinds
-        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e) || tickOf(e) || isFind(e) || findPart(e)" & vbLf
+        s = s & "  const kept = (e) => !!(e === document.body || e.id || e.boundCommand || INPUTS.test(e.tagName) || e.onclick || e.onmousedown || e.onpointerdown || isEditor(e) || tickOf(e) || isFind(e) || findPart(e) || isHover(e) || isLink(e) || isLens(e)" & vbLf
         s = s & "    || cls(e, 'tree') || cls(e, 'treeItemInner') || cls(e, 'tabItem') || cls(e, 'contextMenuItem') || cls(e, 'modalDialogContainer') || cls(e, 'msgBoxButton') || cls(e, 'sectionRoot') || cls(e, 'dockElementResizer') || cls(e, 'errorWidgetButton') || own(e));" & vbLf
         s = s & "  const used = new Set();" & vbLf
         ' the first number that may be free for each made id, so that thousands of like siblings are not counted from 0 each; none once an id is free again
@@ -177,6 +206,7 @@ Module ElementHook
         s = s & "  const rowText = (e) => { const t = e.querySelector('.itemNode'); return ((t && t.innerText) || e.innerText || '').trim(); };" & vbLf
         s = s & "  const textOf = (e, role) => {" & vbLf
         s = s & "    if (role === 'treeItem' || role === 'listItem') return rowText(e);" & vbLf
+        s = s & "    if (role === 'link' || isLens(e)) return (e.innerText || '').trim();" & vbLf
         s = s & "    if (role === 'textBox' || role === 'comboBox' || role === 'editor' || e.shadowRoot) return '';" & vbLf
         s = s & "    return own(e);" & vbLf
         s = s & "  };" & vbLf
@@ -243,17 +273,19 @@ Module ElementHook
         ' the box a row is edited in, a variable's value or a file's name (contract 84): of what a row holds the only element listed
         s = s & "  const rowBox = (row) => row.querySelector('#renameInput');" & vbLf
         s = s & "  const keptAt = (e) => {" & vbLf
-        s = s & "    let h = 0, role = '', within = false;" & vbLf
+        s = s & "    let h = 0, role = '', within = false, hover = false;" & vbLf
         s = s & "    for (const x of inOrder(e)) {" & vbLf
         s = s & "      if (SKIP.test(x.tagName)) break;" & vbLf
-        s = s & "      if (within && !cls(x, 'errorWidget') && !isFind(x)) continue;" & vbLf
+        s = s & "      if (within && !cls(x, 'errorWidget') && !isFind(x) && !isHover(x) && !isAddinWidget(x) && !isLens(x)) continue;" & vbLf
+        s = s & "      if (hover && !isLink(x)) continue;" & vbLf
         s = s & "      within = false;" & vbLf
+        s = s & "      if (isHover(x)) hover = true;" & vbLf
         s = s & "      if (!kept(x)) continue;" & vbLf
         s = s & "      h = handleOf(x);" & vbLf
         s = s & "      role = roleOf(x, role);" & vbLf
         s = s & "      if (role === 'editor') within = true;" & vbLf
         s = s & "      else if ((role === 'treeItem' || role === 'listItem') && rowBox(x) === e) return handleOf(e);" & vbLf
-        s = s & "      else if (role === 'treeItem' || role === 'listItem' || role === 'comboBox') break;" & vbLf
+        s = s & "      else if (role === 'treeItem' || role === 'listItem' || role === 'comboBox' || role === 'link' || isLens(x)) break;" & vbLf
         s = s & "    }" & vbLf
         s = s & "    return h;" & vbLf
         s = s & "  };" & vbLf
@@ -267,7 +299,7 @@ Module ElementHook
         s = s & "  const dragAt = (x, y) => (!drag || drag.defaultPrevented ? 'none' : over && Math.abs(over[0] - x) <= 1 && Math.abs(over[1] - y) <= 1 ? 'over' : 'due');" & vbLf
         ' ---- a scroll into view (contract 81): nothing moves for an element in full view, since a scroll moves whatever holds it
         s = s & "  const inView = (e) => {" & vbLf
-        s = s & "    const r = e.getBoundingClientRect();" & vbLf
+        s = s & "    const r = rectOf(e);" & vbLf
         s = s & "    const inside = (x, y, w, h) => r.x >= x - 1 && r.y >= y - 1 && r.x + r.width <= x + w + 1 && r.y + r.height <= y + h + 1;" & vbLf
         s = s & "    if (!inside(0, 0, innerWidth, innerHeight)) return false;" & vbLf
         s = s & "    for (let a = up(e); a; a = up(a)) {" & vbLf
@@ -279,7 +311,7 @@ Module ElementHook
         s = s & "    return true;" & vbLf
         s = s & "  };" & vbLf
         s = s & "  const anyInView = (e) => {" & vbLf
-        s = s & "    const r = e.getBoundingClientRect();" & vbLf
+        s = s & "    const r = rectOf(e);" & vbLf
         s = s & "    let x0 = Math.max(0, r.x), y0 = Math.max(0, r.y), x1 = Math.min(innerWidth, r.x + r.width), y1 = Math.min(innerHeight, r.y + r.height);" & vbLf
         s = s & "    for (let a = up(e); a; a = up(a)) {" & vbLf
         s = s & "      const s = getComputedStyle(a);" & vbLf
@@ -292,7 +324,7 @@ Module ElementHook
         s = s & "  };" & vbLf
         ' the code editor scrolls by its own call, and is drawn at once: the browser's would move the boxes it draws its lines in
         s = s & "  const scrollEditor = (ed, e, d) => {" & vbLf
-        s = s & "    const r = e.getBoundingClientRect(), b = d.getBoundingClientRect();" & vbLf
+        s = s & "    const r = rectOf(e), b = d.getBoundingClientRect();" & vbLf
         s = s & "    const by = (a, w, from, size) => (a < from ? a - from : a + w > from + size ? Math.min(a - from, a + w - from - size) : 0);" & vbLf
         s = s & "    ed.setScrollPosition({ scrollTop: ed.getScrollTop() + by(r.y, r.height, b.y, b.height), scrollLeft: ed.getScrollLeft() + by(r.x, r.width, b.x, b.width) }, 1);" & vbLf
         s = s & "    ed.render(true);" & vbLf
@@ -307,17 +339,21 @@ Module ElementHook
         s = s & "      editor.revealPositionInCenterIfOutsideViewport(editor.getPosition(), 1);" & vbLf
         s = s & "      return '';" & vbLf
         s = s & "    }" & vbLf
-        s = s & "    const r = e.getBoundingClientRect();" & vbLf
+        s = s & "    const r = rectOf(e);" & vbLf
         s = s & "    if (!r.width || !r.height) return 'the element is not drawn';" & vbLf
         s = s & "    if (inView(e)) return '';" & vbLf
         s = s & "    const d = typeof editor !== 'undefined' && editor && editor.getDomNode && editor.getDomNode();" & vbLf
-        s = s & "    if (d && d !== e && d.contains(e)) { scrollEditor(editor, e, d); return anyInView(e) ? '' : 'it cannot be scrolled into view'; }" & vbLf
+        s = s & "    let held = false, hover = false;" & vbLf
+        s = s & "    for (let x = up(e); x; x = up(x)) { if (x === d) held = true; if (isHover(x)) hover = true; }" & vbLf
+        ' a long hover scrolls by itself, and not the text under it
+        s = s & "    if (held && !hover) { scrollEditor(editor, e, d); return anyInView(e) ? '' : 'it cannot be scrolled into view'; }" & vbLf
         s = s & "    return new Promise((ok) => {" & vbLf
         s = s & "      const heard = [window, e.getRootNode()];" & vbLf
         s = s & "      const end = () => { clearTimeout(t); for (const w of heard) w.removeEventListener('scrollend', end, true); ok(anyInView(e) ? '' : 'it cannot be scrolled into view'); };" & vbLf
         s = s & "      const t = setTimeout(end, 500);" & vbLf
         s = s & "      for (const w of heard) w.addEventListener('scrollend', end, true);" & vbLf
-        s = s & "      e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });" & vbLf
+        s = s & "      const to = hover ? 'nearest' : 'center';" & vbLf
+        s = s & "      e.scrollIntoView({ block: to, inline: to, behavior: 'instant' });" & vbLf
         s = s & "    });" & vbLf
         s = s & "  };" & vbLf
         ' ---- a reading: each element [handle, parent, id, role, name, text, [x, y, w, h], flags, states, properties], flags 1 visible, 2 enabled, 4 focused
@@ -340,19 +376,20 @@ Module ElementHook
         s = s & "          here.add(h);" & vbLf
         s = s & "          role = roleOf(e, parentRole);" & vbLf
         s = s & "          id = idOf(e, h, role, parentId, scope);" & vbLf
-        s = s & "          const r = e.getBoundingClientRect();" & vbLf
+        s = s & "          const r = rectOf(e);" & vbLf
         s = s & "          const text = textOf(e, role);" & vbLf
         s = s & "          const off = e.disabled === true || cls(e, 'disabledCommand') || cls(e, 'disabled') || cls(e, 'contextMenuItemDisabled') || e.getAttribute('aria-disabled') === 'true';" & vbLf
         s = s & "          const has = e === active || (role === 'editor' && !!active && e.contains(active) && !findPart(active));" & vbLf
         s = s & "          out.push([h, parent, id, role, nameOf(e, role, text), text, [r.x, r.y, r.width, r.height], (box && st.visibility === 'visible' ? 1 : 0) + (off ? 0 : 2) + (has ? 4 : 0), statesOf(e, role), propsOf(e, role)]);" & vbLf
         s = s & "          if (role === 'editor') { inside(e, h, id, box, scope); return; }" & vbLf
         s = s & "          if (role === 'treeItem' || role === 'listItem') { const i = rowBox(e); if (i) take(i, h, id, role, box, scope); return; }" & vbLf
-        s = s & "          if (role === 'comboBox') return;" & vbLf
+        s = s & "          if (role === 'comboBox' || role === 'link' || isLens(e)) return;" & vbLf
+        s = s & "          if (isHover(e)) { for (const a of e.querySelectorAll('a')) take(a, h, id, role, box, scope); return; }" & vbLf
         s = s & "        }" & vbLf
-        s = s & "        const s = isToolWindow(e) ? id : scope;" & vbLf
+        s = s & "        const s = isToolWindow(e) || isAddinWidget(e) ? id : scope;" & vbLf
         s = s & "        for (const k of kids(e)) take(k, h, id, role, box, s);" & vbLf
         s = s & "      };" & vbLf
-        ' of the code editor's own elements only the caret, and the error panel and Quick Find drawn in it
+        ' of the code editor's own elements only the caret, and what is drawn over its text
         s = s & "      const inside = (e, h, id, box, scope) => {" & vbLf
         s = s & "        const layer = e.querySelector('.cursors-layer');" & vbLf
         s = s & "        const ed = typeof editor !== 'undefined' && editor && editor.getDomNode && editor.getDomNode();" & vbLf
@@ -364,7 +401,8 @@ Module ElementHook
         s = s & "          const cid = idOf({ id: '' }, c, 'caret', id, scope);" & vbLf
         s = s & "          out.push([c, h, cid, 'caret', '', '', at ? [r.x + at.left, r.y + at.top, 2, at.height] : [r.x, r.y, 0, 0], (box && at ? 1 : 0) + 2, [], {}]);" & vbLf
         s = s & "        }" & vbLf
-        s = s & "        for (const w of [...e.querySelectorAll('.errorWidget'), ...e.querySelectorAll('.find-widget')]) take(w, h, id, 'editor', box, scope);" & vbLf
+        s = s & "        const widgets = typeof activeAddinWidgets === 'undefined' ? [] : Object.values(activeAddinWidgets).filter((w) => e.contains(w));" & vbLf
+        s = s & "        for (const w of [...e.querySelectorAll('.errorWidget'), ...e.querySelectorAll('.find-widget'), ...e.querySelectorAll('.monaco-hover'), ...e.querySelectorAll('.codeLensWidgetText'), ...[...e.querySelectorAll('.codelens-decoration')].flatMap((l) => [...l.children].filter(isLens)), ...widgets]) take(w, h, id, 'editor', box, scope);" & vbLf
         s = s & "      };" & vbLf
         s = s & "      take(document.body, 0, '', '', true, '');" & vbLf
         s = s & "      const r = { n: out };" & vbLf

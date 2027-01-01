@@ -906,7 +906,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
 
 - **The pipe** is made before any window exists, as SPEC.md section 1 says: for the starting user alone, local clients only, one
   client at a time. A program that connects and leaves before it sends a byte is not the client, as with `--control`.
-- **`hello`** is the first line: `{protocol: {major: 1, minor: 13}, ide: {build, version, product}, pid, capabilities, arch}`.
+- **`hello`** is the first line: `{protocol: {major: 1, minor: 14}, ide: {build, version, product}, pid, capabilities, arch}`.
   `build` is the install's BETA number and `version` its DLL's version (0 and `""` when they cannot be read), `product` is
   `twinBASIC IDE in tblaunch <version>`, `pid` tblaunch's, `arch` `win32`. `capabilities` are the library's own methods and events,
   and from version 60 the registry's: `registry`, `registry.read`, `registry.write` and `registry.changed` (not `registry.addins`).
@@ -932,7 +932,7 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   `element.scrollIntoView`; from version 83 `menu.bar`, `menu.items`, `menu.open`, `menu.invoke`, `menu.close` and `menu.changed`;
   from version 84 `editor.get`, `editor.text`, `editor.tabs`, `editor.open`, `editor.setCursor`, `editor.setSelection`, `editor.replace`, `editor.setText`,
   `editor.undoTo`, `editor.closeTab`, `editor.selectTab`, `editor.revealLine`, `editor.positionRect`, `editor.find`, `editor.changed`,
-  `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`.
+  `editor.editAcknowledged`, `editor.revealed` and `editor.tabsChanged`; from version 85 `editor.widgets`, `editor.decorations` and `editor.command`.
 - **`configure`** must be the client's first request, and **no window, page server or WebView2 exists until it is answered**.
   The library checks its members. Version 59 takes `onDisconnect` only. From version 60 `applied` lists, of those given:
   `onDisconnect`; `registry`, whose tree the IDE's settings are read from and written into in place of the GetSetting store,
@@ -1136,10 +1136,13 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   - **Quick Find** (version 83) is a panel in the element of the editor: the boxes `Find` and `Replace` with their `value`, the toggles (`Match Case` and its like) as check boxes, the buttons (`Replace All`, `Next Match`, `Close`), and the count
     (`1 of 3`, `No results`) as a label's text. The page hides it when it closes and does not remove it: its elements are then not `visible`, and are not `gone`. With the focus in one of its boxes the editor is not `focused`.
   - **A row's edit box** (version 84) is the one element inside a row of a tree: a `textBox` with its `value`, there while a variable's value, a watch or a name is edited.
+  - **Over the editor's text** (version 85), each a descendant of the element of the editor: the hover, a panel of which only the links are elements (role `link`, the label as `text`, the target as `name`); an
+    add-in's widget, a panel with the widget's own elements; and the CodeLens entries. An entry is a `link`, or a `label` when it runs no command, with its title as `text`, as `▶   run Module1.Main`. Entries side by side are an
+    element each. **The entries of an add-in are drawn anew when they are asked for again**, as after an edit, and are then other elements: a client presses one by its selector, not by a handle it kept.
   - The element of role `editor` has the state `readOnly` (version 84) while the code editor shows a file that takes no typing, as a package's.
 - **The editor** (version 84; plan/PLAN-editor.md): SPEC.md section 5.8's state, tabs, texts and edits, over the IDE's code editor and its tabs
-  (`EditorHook`; measured on BETA 1064 and 1067, the plan's "Measured"). What is drawn (`editor.widgets`, `editor.decorations`), `editor.command`
-  and `language.*` are not served (withheld: not in `hello`).
+  (`EditorHook`; measured on BETA 1064 and 1067, the plan's "Measured"). `language.*` is not
+  served (withheld: not in `hello`).
   - **`editor.open` is answered once the cursor stays where it is**: the page puts it back to the place of an open when the compiler's
     decorations come, and after an edit within 0.7 s. A request of the editor's ends that, so a cursor set or an edit made next is not undone.
     A place past the end is the last one there is, as in `editor.setCursor`.
@@ -1157,6 +1160,16 @@ the menus (`Sources/Ide/MenuHook.twin` and `PageMenus.twin`), built with 0.53.0:
   - **`editor.closeTab` of an edited file brings up the IDE's save box** ("The dialog domain"), and is answered when the box has closed the tab. After
     Cancel it is `refused`.
   - `editor.positionRect` has `visible` false for a place out of view and for a line in a fold.
+  - **`editor.widgets`** (version 85) gives what the code editor shows at that moment, so a client asks again until what it waits for is there.
+    - `completion` and `signatureHelp` are the IDE's own list and help. The DEBUG CONSOLE uses the same two: while they are its, they are left out here.
+    - A row's `kind` is the IDE's name for it with a small first letter (`variable`, `function`, `enumMember`, `keyword`, `info`). `info` is the hint after `=`, as `[datatype: Long]`, a row like the others. `detail` is the type, which the IDE asks the compiler for
+      only as it draws the row: the answer waits for those asked for, 1 s at most, and a row not drawn yet has `""`. `selected` is -1 until an arrow key.
+    - `parameter` counts from 0. With several signatures, `active` is the first one that the arguments typed fit.
+    - `links` are a hover's targets, as `command:<id>` or a URL. An add-in's widget has its handle as `root`.
+  - **`editor.decorations`** (version 85): `classes` are the IDE's own names (`breakpointActiveGlyph`, `procSplitterBar`, `activeDebugLineClass`), without the colours of the words, and can change with a BETA. `folded` is true of each line that a fold hides, not of the line
+    that stands for them. `excluded` is true of a line of code that `#If` leaves out, not of the `#If` and `#End If` lines, nor of a blank line between them. `marker` is the worst of those that begin on the line.
+  - **`editor.command`** (version 85) takes the id of a command of the code editor's (`cursorDown`, `editor.action.selectAll`) or of an add-in's, not the IDE's own (`command.execute` has those). `args` is an array: an add-in's command gets its members one by one, one of the
+    editor's the first. It is answered once the command has ended, or after 5 s. One that fails is `refused`, with its message; an id the editor does not have is `unknownCommand`.
   - **Typing in a file of thousands of lines is slow in the IDE itself**: about 0.3 s for a letter in one of 8,000.
 - **The input** (version 81; plan/PLAN-elements.md): SPEC.md section 5.3, and section 5.2's `element.click`, `element.hover` and
   `element.scrollIntoView` (`PageInput`, and `ElementHook` in the page; measured on BETA 1064 and 1067, the plan's "Measured"). The browser takes each event
@@ -1934,7 +1947,17 @@ written against it, beside the newest. So this file documents every version stil
 - an entry is removed only when no tool uses that version any more, and the removal is noted here.
 
 The version is the contract version that tblaunch reports (`--version`, `contractVersion`, section 2).
-A build that reports none is version 1. The newest is 84.
+A build that reports none is version 1. The newest is 85.
+
+### Version 85 (2027-01-01)
+
+A client reads what the IDE's editor draws, and runs the editor's own commands (plan/PLAN-editor.md, "Contract 85"), on tbIDEAutomation 0.56.0, where version 84 had 0.55.0. Asked for by the owner on 2027-01-01. Changes from version 84:
+
+- **Added** (section 2.8, the automation channel, "The editor"): `editor.widgets`, `editor.decorations` and `editor.command`.
+- **Added** (section 2.8, "The elements"): the hover with its links, the add-ins' widgets and the CodeLens entries, in the element of the editor.
+- `hello` gives protocol 1.14.
+- Every other verb and option, and `ide` without `--automation`, is unchanged. **tblaunch is 85.0**, and
+  `contractVersion` is 85.
 
 ### Version 84 (2027-01-01)
 

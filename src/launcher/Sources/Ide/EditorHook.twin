@@ -1,4 +1,4 @@
-' The page hook of the editor, under --automation (contract 84; plan/PLAN-editor.md): in main.htm, the active editor, the tabs and the
+' The page hook of the editor, under --automation (contracts 84 and 85; plan/PLAN-editor.md): in main.htm, the active editor, the tabs and the
 ' texts' versions, told to the host (HostApp.AutomationView) once for what changes in a turn of the page, and what a request asks done.
 ' A line is {editor: {s, t, c, e, a}}, each left out when it has nothing new:
 '   s  the active editor: {f file or null, k kind}, and for code {l, c the cursor, s [[line, column, line, column], ...] a range for each
@@ -15,6 +15,8 @@
 ' that time away, as the page itself does before it inserts code.
 ' The compiler has an edit when the request that carried it, or a later one of that file, is answered. One lost to a restart is sent again by
 ' the page. pendingChangeConfirmation does not tell it: the first answer clears it with others still out.
+' The completion list and the signature help are the page's own, one pair for the code editor and the DEBUG CONSOLE. Whose they are is told by
+' which of the two asked the compiler last (getLiveDebugIntellisenseMonaco, getLiveDebugIntellisense), not by the focus.
 ' experiments/automation/editor-hook.test.mjs runs this against a stand-in for the page.
 Module EditorHook
 
@@ -196,7 +198,21 @@ Module EditorHook
         s = s & "    }" & vbLf
         s = s & "    return 0;" & vbLf
         s = s & "  };" & vbLf
-        s = s & "  const hiddenLine = (line) => { try { const v = editor._getViewModel ? editor._getViewModel() : editor._modelData.viewModel; return v.getHiddenAreas().some((r) => line >= r.startLineNumber && line <= r.endLineNumber); } catch (e) { return false; } };" & vbLf
+        s = s & "  const hiddenAreas = () => { try { const v = editor._getViewModel ? editor._getViewModel() : editor._modelData.viewModel; return v.getHiddenAreas(); } catch (e) { return []; } };" & vbLf
+        s = s & "  const hiddenLine = (line, areas = hiddenAreas()) => areas.some((r) => line >= r.startLineNumber && line <= r.endLineNumber);" & vbLf
+        ' ---- what is drawn (contract 85)
+        s = s & "  let lists = { mine: false, sigs: [] };" & vbLf
+        s = s & "  const KINDS = ['Text', 'Method', 'Function', 'Constructor', 'Field', 'Variable', 'Class', 'Interface', 'Module', 'Property', 'Unit', 'Value', 'Enum', 'Keyword', 'Snippet', 'Color', 'File', 'Reference', 'Folder', 'EnumMember', 'Constant', 'Struct', 'Event', 'Operator', 'TypeParameter', 'GotoTarget', 'EventNoParams', 'Info', 'EnumSuggestedPrefix'];" & vbLf
+        s = s & "  const kindName = (t) => { const k = KINDS.find((x) => window['CompletionKind' + x] === t); return k ? k[0].toLowerCase() + k.slice(1) : ''; };" & vbLf
+        s = s & "  const isDrawn = (e) => { const r = e.getBoundingClientRect(); return e.isConnected && r.width > 0 && r.height > 0; };" & vbLf
+        s = s & "  const hoverOf = () => [...editor.getDomNode().querySelectorAll('.monaco-hover')].find((h) => !h.classList.contains('hidden') && isDrawn(h) && h.innerText.trim());" & vbLf
+        s = s & "  const addinOf = () => (typeof activeAddinWidgets === 'undefined' ? [] : Object.values(activeAddinWidgets)).filter((w) => isDrawn(w) && editor.getDomNode().contains(w));" & vbLf
+        ' the compiler counts a signature's parameters from 1
+        s = s & "  const activeParam = (g) => (g.activeParam > 0 ? g.activeParam - 1 : 0);" & vbLf
+        s = s & "  const SEVERITY = { 8: 1, 4: 2, 2: 3, 1: 4 };" & vbLf
+        s = s & "  const registry = () => window.require('vs/platform/commands/common/commands').CommandsRegistry;" & vbLf
+        ' what the editor itself runs, by its own trigger; anything else is a command of the page's or an add-in's, which takes its arguments one by one
+        s = s & "  const ofEditor = (id) => { if (/^(type|replacePreviousChar|composition(Type|Start|End)|paste|cut)$/.test(id)) return true; try { return !!window.require('vs/editor/browser/editorExtensions').EditorExtensionsRegistry.getEditorCommand(id); } catch (e) { return true; } };" & vbLf
         s = s & "  const acts = {" & vbLf
         s = s & "    open(n, { path, line, column }) {" & vbLf
         s = s & "      const node = nodeOf(path);" & vbLf
@@ -308,6 +324,57 @@ Module EditorHook
         s = s & "      const x = at.left + w / 2, y = at.top + at.height / 2;" & vbLf
         s = s & "      answer(n, { b: [d.x + at.left, d.y + at.top, w, at.height], on: !hiddenLine(line) && x >= i.contentLeft && x < i.contentLeft + i.contentWidth && y >= 0 && y < i.height });" & vbLf
         s = s & "    }," & vbLf
+        ' a row's type comes some 0.1 s after the row is drawn: those asked for are waited for, 1 s at most
+        s = s & "    widgets(n, { since = performance.now() }) {" & vbLf
+        s = s & "      if (!inCode(active())) return answer(n, { w: {} });" & vbLf
+        s = s & "      const w = {};" & vbLf
+        s = s & "      const rows = lists.mine && context.activeDebugConsoleIntellisense.value ? debugConsoleEntryIntellisenseList.dataNodesDATA || [] : null;" & vbLf
+        s = s & "      if (rows && rows.some((x) => x.requestedData && !x.gotData) && performance.now() - since < 1000) { setTimeout(window.tblaunchEditor, 100, n, 'widgets', { since }); return; }" & vbLf
+        s = s & "      if (rows) w.c = { r: rows.map((x) => [x.l, kindName(x.t), x.gotData && x.type ? String(x.type) : '']), s: debugConsoleEntryIntellisenseListItemSelectedIndex, b: box(debugConsoleEntryIntellisenseBox) };" & vbLf
+        s = s & "      if (lists.mine && context.activeSignatureHelp.value && lists.sigs.length) {" & vbLf
+        s = s & "        const i = Math.max(0, lists.sigs.findIndex((g) => g.activeParam > 0));" & vbLf
+        s = s & "        w.s = { l: lists.sigs.map((g) => g.label), a: i, p: activeParam(lists.sigs[i]), x: !!sigHelpIsExpanded };" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      const h = hoverOf();" & vbLf
+        s = s & "      if (h) w.h = { t: h.innerText, l: [...h.querySelectorAll('a')].map((a) => (a.dataset && a.dataset.href) || a.getAttribute('href') || '').filter(Boolean), b: box(h) };" & vbLf
+        s = s & "      w.a = addinOf().map((e) => [e.id, box(e), tblaunchElements.handleOf(e)]);" & vbLf
+        s = s & "      answer(n, { w });" & vbLf
+        s = s & "    }," & vbLf
+        ' each line [line, flags, classes, severity, message]: flags 1 breakpoint, 2 left out by #If, 4 in a fold, 8 bookmark; a marker is its first line's
+        s = s & "    decorations(n, { a, z }) {" & vbLf
+        s = s & "      const node = active();" & vbLf
+        s = s & "      if (!inCode(node) || kindOf(node) !== 'code') return answer(n, { d: [] });" & vbLf
+        s = s & "      const m = editor.getModel();" & vbLf
+        s = s & "      z = Math.min(z, m.getLineCount());" & vbLf
+        s = s & "      const areas = hiddenAreas();" & vbLf
+        s = s & "      const lines = [];" & vbLf
+        s = s & "      for (let i = a; i <= z; i++) lines.push({ f: hiddenLine(i, areas) ? 4 : 0, c: new Set(), v: 0, t: '' });" & vbLf
+        s = s & "      const each = (r, whole, f) => { const end = !whole && r.endLineNumber > r.startLineNumber && r.endColumn === 1 ? r.endLineNumber - 1 : r.endLineNumber; for (let i = Math.max(a, r.startLineNumber); i <= Math.min(z, end); i++) f(lines[i - a]); };" & vbLf
+        s = s & "      for (const { range: r, options: o } of m.getAllDecorations()) {" & vbLf
+        s = s & "        const empty = r.startLineNumber === r.endLineNumber && r.startColumn === r.endColumn;" & vbLf
+        s = s & "        if (!empty && /(^| )basicConditionalCompilationExcludedCode( |$)/.test(o.inlineClassName || '')) each(r, o.isWholeLine, (l) => { l.f |= 2; });" & vbLf
+        s = s & "        const names = [o.className, o.glyphMarginClassName, o.marginClassName, o.linesDecorationsClassName].filter(Boolean).join(' ').split(/ +/).filter(Boolean);" & vbLf
+        s = s & "        if (names.length) each(r, o.isWholeLine, (l) => { for (const c of names) l.c.add(c); });" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      for (const k of monaco.editor.getModelMarkers({ resource: m.uri })) {" & vbLf
+        s = s & "        const l = lines[k.startLineNumber - a], v = SEVERITY[k.severity] || 4;" & vbLf
+        s = s & "        if (l && (!l.v || v < l.v)) { l.v = v; l.t = k.message; }" & vbLf
+        s = s & "      }" & vbLf
+        s = s & "      answer(n, { d: lines.map((l, i) => [a + i, l.f | (l.c.has('breakpointActiveGlyph') ? 1 : 0) | (l.c.has('bookmarkActiveGlyph') ? 8 : 0), [...l.c], l.v, l.t]) });" & vbLf
+        s = s & "    }," & vbLf
+        ' answered once the command has ended, or after 5 s of one that goes on
+        s = s & "    command(n, { id, args }) {" & vbLf
+        s = s & "      const action = editor.getAction(id);" & vbLf
+        s = s & "      if (!action && !registry().getCommand(id)) return no(n, 'none', '');" & vbLf
+        s = s & "      if (!code(n)) return;" & vbLf
+        s = s & "      const list = Array.isArray(args) ? args : args === undefined || args === null ? [] : [args];" & vbLf
+        s = s & "      mine();" & vbLf
+        s = s & "      const ran = action ? action.run(list[0]) : ofEditor(id) ? editor.trigger('tblaunch', id, list[0]) : editor._commandService.executeCommand(id, ...list);" & vbLf
+        s = s & "      let over = false;" & vbLf
+        s = s & "      const end = (why) => { if (over) return; over = true; clearTimeout(limit); if (why === undefined) answer(n); else no(n, 'refused', 'the command failed: ' + why); };" & vbLf
+        s = s & "      const limit = setTimeout(end, 5000);" & vbLf
+        s = s & "      Promise.resolve(ran).then(() => end(), (e) => end(String((e && e.message) || e)));" & vbLf
+        s = s & "    }," & vbLf
         s = s & "    find(n, { text }) {" & vbLf
         s = s & "      const a = active();" & vbLf
         s = s & "      if (!a || !inCode(a) || kindOf(a) !== 'code') return answer(n, { p: [] });" & vbLf
@@ -372,6 +439,23 @@ Module EditorHook
         s = s & "      const seq = f.seq, version = f.now;" & vbLf
         s = s & "      return request.call(this, c, a, function () { try { if (typeof done === 'function') return done.apply(this, arguments); } finally { acked(path, f, seq, version); } });" & vbLf
         s = s & "    };" & vbLf
+        s = s & "    const asks = (name, at, mine) => {" & vbLf
+        s = s & "      const ask = window[name];" & vbLf
+        s = s & "      if (typeof ask !== 'function') return;" & vbLf
+        s = s & "      window[name] = function (...args) {" & vbLf
+        s = s & "        const id = debugConsoleIntellisenseRequestId;" & vbLf
+        s = s & "        const done = args[at];" & vbLf
+        s = s & "        args[at] = function (...r) {" & vbLf
+        ' one that another has followed is not shown, nor is the DEBUG CONSOLE's look for a declaration
+        s = s & "          const aside = id !== debugConsoleIntellisenseRequestId || (!mine && typeof g_afterNextIntelliseResults !== 'undefined' && !!g_afterNextIntelliseResults);" & vbLf
+        s = s & "          if (!aside) lists = { mine, sigs: r[3] || [] };" & vbLf
+        s = s & "          return done.apply(this, r);" & vbLf
+        s = s & "        };" & vbLf
+        s = s & "        return ask.apply(this, args);" & vbLf
+        s = s & "      };" & vbLf
+        s = s & "    };" & vbLf
+        s = s & "    asks('getLiveDebugIntellisenseMonaco', 3, true);" & vbLf
+        s = s & "    asks('getLiveDebugIntellisense', 1, false);" & vbLf
         s = s & "    const listen = (m) => m.onDidChangeContent(() => changed(m));" & vbLf
         s = s & "    monaco.editor.getModels().forEach(listen);" & vbLf
         s = s & "    monaco.editor.onDidCreateModel(listen);" & vbLf

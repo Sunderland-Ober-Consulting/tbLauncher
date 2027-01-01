@@ -268,3 +268,99 @@ test("a read-only file takes no edit, and a range names the active editor's file
   assert.equal((await p.get("set", { text: "x" })).x[0], "refused");
   assert.equal(p.ed.model.text, "a1\na2");
 });
+
+// what the page draws: its own list and help, Monaco's hover, decorations and markers
+function drawnPage() {
+  const p = page({ [A]: "l1\nl2\nl3\nl4\nl5\nl6", [B]: "b" });
+  const w = p.w;
+  const el = (at, more = {}) => ({ isConnected: true, classList: { contains: () => false }, innerText: "", getBoundingClientRect: () => ({ x: at[0], y: at[1], width: at[2], height: at[3] }), querySelectorAll: () => [], ...more });
+  p.hovers = [];
+  p.el = el;
+  const dom = el([0, 0, 500, 500], { querySelectorAll: () => p.hovers, contains: () => true });
+  Object.assign(w.editor, { getDomNode: () => dom, _getViewModel: () => ({ getHiddenAreas: () => p.hidden ?? [] }), getAction: (id) => p.actions?.[id] ?? null, trigger: (_, id, a) => p.ran.push(["trigger", id, a]), _commandService: { executeCommand: async (id, ...a) => { p.ran.push(["execute", id, ...a]); if (id === "bad") throw new Error("no good"); } } });
+  p.ran = [];
+  w.monaco.editor.getModelMarkers = () => p.markers ?? [];
+  w.require = (n) => (/commands$/.test(n) ? { CommandsRegistry: { getCommand: (id) => (["cursorDown", "own", "bad"].includes(id) ? {} : undefined) } } : { EditorExtensionsRegistry: { getEditorCommand: (id) => (id === "cursorDown" ? {} : undefined) } });
+  w.context.activeDebugConsoleIntellisense = { value: false };
+  w.context.activeSignatureHelp = { value: false };
+  Object.assign(w, { debugConsoleIntellisenseRequestId: 0, debugConsoleEntryIntellisenseListItemSelectedIndex: -1, debugConsoleEntryIntellisenseList: { dataNodesDATA: [] }, debugConsoleEntryIntellisenseBox: el([5, 6, 7, 8]), sigHelpIsExpanded: false, CompletionKindVariable: 6, CompletionKindEnumMember: 20, CompletionKindInfo: 28 });
+  return p;
+}
+// the page's two ways to ask, each with its answer given by hand; they are there before the hook wraps them
+function asking(p) {
+  const out = [];
+  const { w } = p;
+  // wrapped when the editor is there, which page() has already waited for: so the wrap is run again over these
+  w.getLiveDebugIntellisenseMonaco = (_a, _b, _c, done) => out.push(done);
+  w.getLiveDebugIntellisense = (_a, done) => out.push(done);
+  w.loaded();
+  const show = (rows, sigs) => { w.debugConsoleEntryIntellisenseList.dataNodesDATA = rows; w.context.activeDebugConsoleIntellisense.value = rows.length > 0; w.context.activeSignatureHelp.value = sigs.length > 0; };
+  const ask = (name) => { const id = ++w.debugConsoleIntellisenseRequestId; const done = (_w, _c, rows, sigs) => { if (id === w.debugConsoleIntellisenseRequestId) show(rows, sigs); }; if (name === "editor") w.getLiveDebugIntellisenseMonaco({}, false, false, done); else w.getLiveDebugIntellisense({}, done); return out.at(-1); };
+  return ask;
+}
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test("the completion list and the signature help: the editor's, not the DEBUG CONSOLE's, nor an answer that came too late", async () => {
+  const p = drawnPage();
+  const ask = asking(p);
+  await p.open(A);
+  assert.deepEqual(plain(await p.get("widgets")), { w: { a: [] } });
+  const sigs = [{ label: "F(a, b)", activeParam: 2, params: [] }];
+  ask("editor")("", 1, [{ l: "twice", t: 6, gotData: true, type: "Long" }, { l: "vbYes", t: 20 }, { l: "[datatype: Long]", t: 28 }], sigs);
+  assert.deepEqual(plain(await p.get("widgets")).w, { c: { r: [["twice", "variable", "Long"], ["vbYes", "enumMember", ""], ["[datatype: Long]", "info", ""]], s: -1, b: [5, 6, 7, 8] }, s: { l: ["F(a, b)"], a: 0, p: 1, x: false }, a: [] });
+  ask("console")("", 1, [{ l: "x", t: 6 }], sigs);
+  assert.deepEqual(plain(await p.get("widgets")).w, { a: [] });
+  const late = ask("console");
+  ask("editor")("", 1, [{ l: "y", t: 6 }], []);
+  late("", 1, [{ l: "z", t: 6 }], sigs);
+  assert.deepEqual(plain(await p.get("widgets")).w.c.r, [["y", "variable", ""]]);
+});
+
+test("a row's type that is on its way is waited for, for a second at most", async () => {
+  const p = drawnPage();
+  const ask = asking(p);
+  await p.open(A);
+  const row = { l: "twice", t: 6, i: 1, requestedData: true };
+  ask("editor")("", 1, [row], []);
+  const n = p.ask("widgets");
+  await tick(50);
+  assert.equal(p.answerTo(n), undefined);
+  Object.assign(row, { gotData: true, type: "Long" });
+  await tick(120);
+  assert.deepEqual(plain(p.answerTo(n)).w.c.r, [["twice", "variable", "Long"]]);
+  row.gotData = false;
+  const never = p.ask("widgets");
+  await tick(1300);
+  assert.deepEqual(plain(p.answerTo(never)).w.c.r, [["twice", "variable", ""]]);
+});
+
+test("the hover that is shown, with its links; and an add-in's widget", async () => {
+  const p = drawnPage();
+  await p.open(A);
+  p.hovers = [p.el([1, 1, 9, 9], { innerText: "old", classList: { contains: (c) => c === "hidden" } }), p.el([1, 2, 3, 4], { innerText: "Dim n As  Long", querySelectorAll: () => [{ dataset: { href: "command:x" } }] })];
+  p.w.activeAddinWidgets = { 900: p.el([10, 20, 30, 40], { id: "addinWidgetId900", handle: 77 }), 901: p.el([0, 0, 0, 0], { id: "addinWidgetId901", handle: 78 }) };
+  assert.deepEqual(plain(await p.get("widgets")).w, { h: { t: "Dim n As  Long", l: ["command:x"], b: [1, 2, 3, 4] }, a: [["addinWidgetId900", [10, 20, 30, 40], 77]] });
+});
+
+test("the lines' marks: classes without the words' colours, code left out, a fold, and the worst marker of a line", async () => {
+  const p = drawnPage();
+  await p.open(A);
+  const d = (a, b, c, e, options) => ({ range: { startLineNumber: a, startColumn: b, endLineNumber: c, endColumn: e }, options });
+  p.ed.model.getAllDecorations = () => [d(1, 1, 1, 3, { inlineClassName: "basicKeyword" }), d(1, 3, 1, 3, { inlineClassName: "basicConditionalCompilationExcludedCode" }), d(2, 1, 2, 3, { inlineClassName: "basicConditionalCompilationExcludedCode" }),
+    d(3, 1, 3, 1, { glyphMarginClassName: "marginGlyph breakpointActiveGlyph" }), d(4, 1, 6, 1, { className: "folded-background" }), d(3, 1, 3, 1, { glyphMarginClassName: "marginGlyph bookmarkActiveGlyph" })];
+  p.hidden = [{ startLineNumber: 5, endLineNumber: 6 }];
+  p.markers = [{ startLineNumber: 2, severity: 4, message: "warn" }, { startLineNumber: 2, severity: 8, message: "bad" }, { startLineNumber: 2, severity: 1, message: "hint" }];
+  assert.deepEqual(plain(await p.get("decorations", { a: 1, z: 99 })).d, [[1, 0, [], 0, ""], [2, 2, [], 1, "bad"], [3, 9, ["marginGlyph", "breakpointActiveGlyph", "bookmarkActiveGlyph"], 0, ""], [4, 0, ["folded-background"], 0, ""], [5, 4, ["folded-background"], 0, ""], [6, 4, [], 0, ""]]);
+  assert.deepEqual(plain(await p.get("decorations", { a: 3, z: 3 })).d.map((l) => l[0]), [3]);
+  assert.deepEqual(plain(await p.get("decorations", { a: 50, z: 60 })).d, []);
+});
+
+test("a command: the editor's by its trigger, another with its arguments one by one, one that fails, and none of that id", async () => {
+  const p = drawnPage();
+  await p.open(A);
+  p.actions = { fold: { run: async (a) => { p.ran.push(["action", a]); } } };
+  for (const [id, args] of [["cursorDown", [{ n: 1 }]], ["own", ["again", 2]], ["own", undefined], ["fold", undefined]]) assert.deepEqual(plain(await p.get("command", { id, args })), {});
+  assert.deepEqual(plain(p.ran), [["trigger", "cursorDown", { n: 1 }], ["execute", "own", "again", 2], ["execute", "own"], ["action", null]]);
+  assert.match((await p.get("command", { id: "bad" })).x[1], /no good/);
+  assert.equal((await p.get("command", { id: "nope" })).x[0], "none");
+});

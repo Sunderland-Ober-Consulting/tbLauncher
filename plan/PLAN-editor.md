@@ -60,7 +60,7 @@ number of names in a list; win64 was run on 1067 alone and agrees. "Read" is fro
 
 **What it costs:** 20 letters typed are 20 changes of the cursor and 20 of the text. Reading the editor's state takes the page 0.004 ms.
 
-Not measured: whether a key pressed after a form is opened reaches the designer; an add-in's widget in the editor; an edit in a `TextEditor`, whose change is sent with no answer (read); a file of tblaunch's own size.
+Not measured: an add-in's widget in the editor; a file of tblaunch's own size. (Measured since, by 84's units: a key pressed after a form is opened reaches the designer, and a `TextEditor`'s edit is sent with no answer.)
 
 ## How it is to work
 
@@ -102,13 +102,13 @@ All seven taken by the owner as recommended (2027-01-01).
 
 ### Built so far, contract 84 (2027-01-01)
 
-Steps 2 to 5 but the install. Every job on the sources with the pin at 0.55.0 (the owner, 2027-01-01, after decision 5's 0.54.0), on BETA 1067:
+Steps 2 to 5. **Installed as 84.0** from `a16a6d1` (`20270101-112525-48992-6335`). Every job on the sources with the pin at 0.55.0 (the owner, 2027-01-01, after decision 5's 0.54.0), on BETA 1067:
 - `automation` 107 of 107 (`20270101-105502-21420-c7bd`, its load units `20270101-110035-52280-7f4c`), conformance 160 tests, 102 passed, 58 skipped, none failed.
 - `ide-tree` 26 of 26 (`20270101-105504-49748-117e`, `20270101-110035-30764-c8a0`), `relay-hold` (`20270101-105504-30272-4622`) and `ide-handle` (`20270101-105504-51804-b151`) 3 of 3, `landing` 30 of 31 (`20270101-110035-38848-6a79`; `3-run`,
   1067's own error, the samples 83.0's).
 - On BETA 1064 the units `editor*`, `rowbox`, `debugger*`, `breakpoints` and `elements` (`20270101-110035-31876-7c7e`).
 
-`release-check` passed 4 of 4 on `74978ee`, with 0.54.0 (`20270101-105235-18424-9e6a`), and is to run again on the commit that moves the pin. Mended on the way (NOTES.md, "Contract 84"): `wait.idle`'s `editor` could hang, from 79.0 on.
+`release-check` passed 4 of 4 on `74978ee`, with 0.54.0 (`20270101-105235-18424-9e6a`), and on `a16a6d1` (`20270101-112453-45800-1f2a`). Mended on the way (NOTES.md, "Contract 84"): `wait.idle`'s `editor` could hang, from 79.0 on.
 
 **Not checked:** an add-in's widget in the editor, a designer that an add-in brings, two files edited by one undo step, and a file's rename in the Project Explorer (its box is the same one as a watch's and a variable's, which are checked).
 
@@ -120,5 +120,45 @@ Steps 2 to 5 but the install. Every job on the sources with the pin at 0.55.0 (t
 4. Contract 84: `editor.open` to the edits, with units on both arches: an open and a cursor at once, an edit soon after an open, an edit as the compiler restarts, a version not reached, a read-only file, a form, a text file, an edited tab closed each way, and a
    file of thousands of lines typed into. Decision 7's box beside them.
 5. CONTRACT.md, CHANGELOG.md, NOTES.md and the version; every job; the install at the owner's word.
-6. Contract 85: the widgets, the decorations and the commands, `drawn`'s cases as its units; then as step 5.
-7. Told to the library's session: decision 4's names, `folded` and `excluded` as above, `refused` for `Settings`, and what decision 2 refuses.
+6. Contract 85: the widgets, the decorations and the commands (the two sections below); then as step 5.
+7. Told to the library's session on 2027-01-01, which answered that all of it fits its tests: `folded` and `excluded` as above, `refused` for `Settings` and a package's form, what decision 2 refuses (SPEC.md 5.8 allows it, DESIGN.md decision 55), and decision 4's names.
+
+## Contract 85
+
+**Built** (the section after this one). What follows is what it was built from.
+
+**In the sources.** The host: `IdeWebViewBackend`'s `IaEditorModel_Widgets`, `_Decorations` and `_Command` (`IdeAutomation.twin`), each to become an `AskEditor` with its answer read in `EditorAnswered`, and the three names to leave `IaWithheld_Withheld`. The page: three more
+members of `acts` in `EditorHook`, answering by `answer(n, {...})`; `hiddenLine` is there already. What the library takes: `IaEditorWidgets` (with `SignatureExpanded`), `IaCompletionItem`, `IaLineDecoration` and `op.NotFound` for an unknown command (`IaEditor.twin`).
+
+**In the page** (`<install>/ide/main.js`, one line of 1.7 MB; Monaco is `ide/monaco-editor-0.35.1-pre-min/vs/editor/editor.main.js`). `experiments/editor-facts/facts.js`, its case `drawn`, reads all of this already (`own`, `widgets`, `lines`):
+- **The completion list:** open while `context.activeDebugConsoleIntellisense.value`; the rows are `debugConsoleEntryIntellisenseList.dataNodesDATA`, each `{l label, t kind, type, gotData, requestedData, i, line, uri}`; `type` is the detail, there once `gotData`, and asked for only when the
+  row is drawn (`i` and `requestedData` without `gotData`: still on its way). A row with no `i` never has one. The kinds are the globals `CompletionKindVariable` and its like. The selected row is `debugConsoleEntryIntellisenseListItemSelectedIndex`, -1 for none; the box `debugConsoleEntryIntellisenseBox`.
+- **The signature help:** open while `context.activeSignatureHelp.value`; the box `debugConsoleEntryIntellisenseBoxSignature`, each signature a `.sigHelpHeaderText` with the active parameter in `.debugSigHelpActiveArg`; `sigHelpIsExpanded`. The page keeps no number of the active parameter: it comes as
+  `activeParam` in the signatures given to the callback of `getLiveDebugIntellisenseMonaco`, which a wrapper can keep.
+- **Both are the DEBUG CONSOLE's too:** which of the two has them is told by the focus (`context.focusedDebugConsoleEntry`, `context.focusedTextEditorInput`). Not measured: whether the focus is enough once a row of the list has been pressed.
+- **The hover:** `.monaco-editor .monaco-hover`, shown when it has a height and no class `hidden`; its text by `innerText`; a link's target in `data-href`. The hovers measured had no link.
+- **The decorations:** `editor.getModel().getAllDecorations()`, the words' colours being those with an `inlineClassName` alone; the markers by `monaco.editor.getModelMarkers`, whose severities 8, 4, 2, 1 are SPEC.md's 1 to 4.
+- **The commands:** `window.require('vs/platform/commands/common/commands').CommandsRegistry.getCommand(id)` says whether there is one; `editor.trigger('tblaunch', id, args)` runs it.
+
+**The order** (the owner, 2027-01-01): the three names first, on the pin at 0.55.0, with their checks; then the CodeLens links and the pin at 0.56.0 as the last step, so that a failure of the suite's new add-in case is told apart from the rest.
+
+**The CodeLens entries, for tbIDEAutomation 0.56.0** (`99990f6`, protocol 1.14; SPEC.md section 4, DESIGN.md decision 58). No library code changed but the version numbers, so the work is in the element tree (`ElementHook`):
+- each entry the editor draws, the IDE's own or an add-in's, is an element of role `link` below its editor, its title as `text`; `element.click` runs its command with its arguments. Entries side by side are an element each; one with no command is a `label`; one whose line is out of view may have no element.
+- the suite has two new cases from protocol 1.14 on: one reads an entry and hit-tests its centre; the other clicks "Conformance lens", which the suite's add-in registers, and waits for its line in the console. The second had run on no IDE before, and passes here.
+- the documentation's `addin:integration` waits for these links, and also for `editor.replace` (served), `editor.widgets`, `editor.command`, `capture.text`, `options.get`, `options.set` (`aiModels`) and `layout.get`; the last four are not in contract 85.
+
+**Checks to write:** a list opened by typing `twice = t` and the variable `twice` with `Long`; `MsgBox "a", ` for the signature's second parameter, and its folding by `tbHelp_ToggleExpandSignatureHelp`; a hover at rest and at a breakpoint; the same list opened in the DEBUG CONSOLE, which is not the editor's; the lines of
+`Marked.twin` (`facts.mjs`) with a breakpoint, a bookmark, a fold, an error and code left out; an unknown command. The suite has cases that wait for these: the one of `editor.decorations`, "an editor command that the editor does not have is unknownCommand", and "signature help says whether it is expanded", which needs
+`language.signatureHelp` too and so still skips. That last case has run on no IDE yet, and its session wants to know if it is at fault.
+
+### Built so far, contract 85 (2027-01-01)
+
+All of it, in the sources as 85.0, **neither committed nor installed**. Every job on them, on BETA 1067:
+- `automation` 111 of 111 (`20270101-115658-34912-8fb4`, its load units `20270101-121340-18136-c58e`; `lifecycle`, whose check had the old protocol number, `20270101-121538-26312-6674`), conformance 162 tests, 106 passed, 56 skipped, none failed;
+  `ide-tree` 26 of 26 (`20270101-120637-31304-0052`, `20270101-121459-41264-3e8d`), `relay-hold` (`20270101-115619-49928-00db`) and `ide-handle` (`20270101-115632-46956-10d0`) 3 of 3, `landing` 30 of 31 (`20270101-120714-52340-7c91`; `3-run`, 1067's own error, its 253 samples 84.0's).
+  On BETA 1064 the units `editor*`, `element*`, `quickfind` and `rowbox` (`20270101-120507-39812-d407`).
+- The three names alone were checked on 0.55.0 first (`20270101-114040-21224-6895`: conformance 160 tests, 104 passed, 56 skipped, none failed).
+
+Other than planned: whose a list is, is told by which of the two asked, not by the focus; a hover and an add-in's widget are elements too, since SPEC.md section 4 has their links as elements and `editor.widgets` gives a widget's `root`. NOTES.md, "Contract 85", has what was found.
+
+**Not checked:** an add-in's widget in a real editor (the stand-in's alone); several signatures at once; the IDE's own CodeLens entry with no command, which none was seen to have; the suite's "signature help says whether it is expanded", which waits for `language.signatureHelp`. **To do:** `release-check` on the commit.

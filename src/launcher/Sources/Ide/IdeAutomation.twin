@@ -2056,6 +2056,10 @@ Class IdeWebViewBackend
                 op.Places.Add p
             Next
         End If
+        Set m = r.Member("w")
+        If Not m Is Nothing Then Set op.Widgets = shownEditor.WidgetsOf(m)
+        Set m = r.Member("d")
+        If Not m Is Nothing Then Set op.Items = shownEditor.DecorationsOf(m)
         op.Complete
     End Sub
 
@@ -2173,25 +2177,34 @@ Class IdeWebViewBackend
         Return o
     End Function
 
-    ' The rest of the model is withheld until its contract (IaWithheld_Withheld).
+    ' What is drawn, and the editor's own commands (contract 85).
 
     Private Sub IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long, ByVal op As IaOperation)
-        NotServed op
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "a", IaJson.NewInt(firstLine)
+        o.SetMember "z", IaJson.NewInt(lastLine)
+        AskEditor "decorations", o, op
     End Sub
 
     Private Sub IaEditorModel_Widgets(ByVal op As IaOperation)
-        NotServed op
+        AskEditor "widgets", IaJson.NewObject(), op
     End Sub
+
+    Private Sub IaEditorModel_Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
+        HostOpts.LogLine "automation: editor.command " & commandId
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "id", IaJson.NewString(commandId)
+        If Not args Is Nothing Then o.SetMember "args", args
+        AskEditor "command", o, op
+    End Sub
+
+    ' The rest of the model is withheld until its contract (IaWithheld_Withheld).
 
     Private Function IaEditorModel_PendingRequests() As Long
         Return 0
     End Function
 
     Private Sub IaEditorModel_SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
-        NotServed op
-    End Sub
-
-    Private Sub IaEditorModel_Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
         NotServed op
     End Sub
 
@@ -2229,7 +2242,7 @@ Class IdeWebViewBackend
 
     ' Nothing of the compiler model is withheld from step 3 on. Of the console model, console.input until its step; of
     ' the project model, the actions and the explorer; of the debugger model, all that shows a value (the
-    ' variables, the watches, the hover, the memory); of the editor model, what is drawn, the editor's own commands and
+    ' variables, the watches, the hover, the memory); of the editor model,
     ' the compiler's language service. The library's other
     ' domains are not implemented, so not served either way.
     Private Function IaWithheld_Withheld() As IaValue
@@ -2243,7 +2256,6 @@ Class IdeWebViewBackend
                 "debugger.variables", "debugger.watches", "debugger.addWatch", "debugger.clearWatches", _
                 "debugger.expand", "debugger.setValue", "debugger.hover", "debugger.memory.show", _
                 "debugger.memory.get", _
-                "editor.decorations", "editor.widgets", "editor.command", _
                 "language.hover", "language.definition", "language.completion", "language.signatureHelp", "language.pending")
             a.AddItem IaJson.NewString(CStr(n))
         Next

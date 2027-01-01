@@ -5,7 +5,7 @@
 //   LR_AUT_OUT=<folder> TB_BETA=<n> node experiments/automation/lifecycle-check.mjs <tblaunch.exe> <case>...
 //
 // Cases:
-//   lifecycle  hello (protocol 1.13 from tbIDEAutomation 0.55.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
+//   lifecycle  hello (protocol 1.14 from tbIDEAutomation 0.56.0, the install's build, tblaunch's pid, the library's methods and the registry's); a
 //              request before configure refused; configure answered with applied ["onDisconnect"]; ready with the window;
 //              ide.get ready; quit 7 answered, then exiting {code 7, why quit} as the last line, the pipe closed, and exit 7
 //   left       configure, ready, then the client closes its end: exit 1
@@ -229,8 +229,8 @@ async function lifecycle() {
     const p = hello.params ?? {};
     check("hello is the first line", c.lines[0] === hello, c.lines[0]);
     // 1.0 up to tbIDEAutomation 0.31.0 (contract 64), 1.1 from 0.32.0, 1.2 from 0.34.0 (contract 69), 1.3 from 0.35.0,
-    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0, 1.13 from 0.55.0 (contract 84)
-    check("hello: protocol 1.13", p.protocol?.major === 1 && p.protocol?.minor === 13, p.protocol);
+    // 1.4 from 0.42.0 (contract 76), 1.6 from 0.46.0 (contract 79), 1.7 from 0.48.0, 1.9 from 0.50.0, 1.10 from 0.51.0 (contract 81), 1.11 from 0.52.0, 1.12 from 0.54.0, 1.14 from 0.56.0 (contract 85), 1.13 from 0.55.0 (contract 84)
+    check("hello: protocol 1.14", p.protocol?.major === 1 && p.protocol?.minor === 14, p.protocol);
     check("hello: the install's build", p.ide?.build === Number(process.env.TB_BETA), p.ide);
     check("hello: tblaunch's pid", p.pid === run.pid, { pid: p.pid, run: run.pid });
     check("hello: arch win32", p.arch === "win32", p.arch);
@@ -3997,7 +3997,7 @@ async function editorCase() {
     const { c, page, ask, told, say, tab } = x;
     const caps = x.hello.params?.capabilities ?? [];
     const names = ["get", "text", "tabs", "open", "setCursor", "setSelection", "replace", "setText", "undoTo", "closeTab", "selectTab", "revealLine", "positionRect", "find", "changed", "editAcknowledged", "revealed", "tabsChanged"].map((n) => "editor." + n);
-    say("hello lists the editor's names, and none of what is withheld", names.every((n) => caps.includes(n)) && !caps.some((n) => /^language\.|^editor\.(widgets|decorations|command|setHiddenRanges|hiddenRanges)$/.test(n)), caps.filter((n) => /^(editor|language)\./.test(n)));
+    say("hello lists the editor's names, and none of what is withheld", names.every((n) => caps.includes(n)) && !caps.some((n) => /^language\.|^editor\.(setHiddenRanges|hiddenRanges)$/.test(n)), caps.filter((n) => /^(editor|language)\./.test(n)));
     let g = await ask("get");
     say("with no file open: file and kind null", g.file === null && g.kind === null && g.selections.length === 0, g);
 
@@ -4288,7 +4288,189 @@ async function rowBox() {
   });
 }
 
-const CASES = { editor: editorCase, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
+// Contract 85: what is drawn in the editor, and its own commands.
+const MARKED = "/DebuggerFacts/Sources/Marked.twin";
+function packMarked(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/debugger-facts/src"), tree, { recursive: true });
+  writeFileSync(path.join(tree, "Sources", "Marked.twin"), ["Module Marked", "    #If False Then", "    Public Sub LeftOut()", "    End Sub", "    #End If", "    Public Sub One()", "        Dim unused As Long", "        NoSuchThing 1", "    End Sub", "", "    Public Sub Two()", "        Dim a As Long", "        a = 1", "    End Sub", "", "    Public Sub Three()", "    End Sub", "End Module", ""].join("\r\n"));
+  const file = path.join(dir, "DebuggerFacts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+async function editorDrawn() {
+  await onEditor("editordrawn", async (x) => {
+    const { c, page, ask, say } = x;
+    const caps = x.hello.params?.capabilities ?? [];
+    say("hello lists the three names", ["widgets", "decorations", "command"].every((n) => caps.includes("editor." + n)), caps.filter((n) => /^editor\./.test(n)));
+    const type = (text) => c.request("input.text", { text }, 30000);
+    const press = (key, modifiers = {}) => c.request("input.key", { action: "press", key, code: key === " " ? "Space" : key, modifiers }, 30000);
+    const run = (id) => c.request("command.execute", { id }, 30000);
+    // the widgets once they are as asked, or as they are after 10 s
+    const widgets = async (fits) => { for (const end = Date.now() + 10000; ; await sleep(100)) { const w = await ask("widgets"); if (w.error || fits(w) || Date.now() > end) return w; } };
+    const empty = (w) => !w.hover && !w.completion && !w.signatureHelp && w.addin?.length === 0;
+    say("with no file open: no widget and no line", empty(await ask("widgets")) && (await ask("decorations")).lines?.length === 0);
+
+    // ---- the lines
+    await ask("open", { file: MARKED, line: 1 });
+    await c.request("debugger.setBreakpoint", { file: MARKED, line: 6 }, 20000);
+    await ask("setCursor", place(7, 5));
+    await page.evaluate("executeIdeCommand('tbEditor_ToggleBookmark'); 0");
+    await ask("setCursor", place(11, 1));
+    await page.evaluate("executeIdeCommand('tbEditor_Fold'); 0");
+    let d = [];
+    for (const end = Date.now() + 10000; Date.now() < end; await sleep(100)) { d = (await ask("decorations")).lines ?? []; if (d[5]?.breakpoint && d[6]?.bookmark && d[11]?.folded && d[7]?.marker && d[2]?.excluded) break; }
+    const lines = (k) => d.filter((l) => l[k]).map((l) => l.line).join();
+    say("decorations: every line once", d.length === 19 && d.every((l, i) => l.line === i + 1), d.length);
+    say("the breakpoint, the bookmark, the fold's lines and the code left out", lines("breakpoint") === "6" && lines("bookmark") === "7" && lines("folded") === "12,13,14" && lines("excluded") === "3,4", ["breakpoint", "bookmark", "folded", "excluded"].map(lines));
+    say("the error's marker, alone", lines("marker") === "8" && d[7].marker.severity === 1 && /NoSuchThing/.test(d[7].marker.message), d[7]);
+    say("classes: the page's, and no word's colour", d[4].classes.includes("procSplitterBar") && d[5].classes.includes("breakpointActiveGlyph") && !d.some((l) => l.classes.some((n) => /^basic/.test(n))), d.map((l) => l.classes.join(" ")));
+    say("a part of them", (await ask("decorations", { firstLine: 6, lastLine: 7 })).lines.map((l) => l.line).join() === "6,7");
+    await c.request("debugger.clearBreakpoints", {}, 20000);
+
+    // ---- the commands
+    let r = await ask("command", { id: "tblaunch.noSuchCommand" });
+    say("an unknown command is unknownCommand, with its id", r.error === "unknownCommand" && r.data?.id === "tblaunch.noSuchCommand", r);
+    await ask("open", { file: OTHER, line: 2, column: 1 });
+    say("a command of the cursor's", JSON.stringify(await ask("command", { id: "cursorDown" })) === "{}" && (await ask("get")).line === 3);
+    await ask("command", { id: "editor.action.selectAll" });
+    say("an action: all selected", (await ask("get")).selectedText.length > 200);
+    await ask("setCursor", place(5, 1));
+    await ask("command", { id: "type", args: [{ text: "'" }] });
+    say("one with an argument", (await ask("get")).lineText.startsWith("'"));
+    await ask("command", { id: "deleteLeft" });
+    await page.evaluate("monaco.editor.registerCommand('check.own', (_, ...n) => { window.__given = n; }); monaco.editor.registerCommand('check.bad', () => { throw new Error('no good'); }); 0");
+    await ask("command", { id: "check.own", args: ["again", 2] });
+    say("one registered in the page has its arguments one by one", JSON.stringify(await page.evaluate("window.__given")) === '["again",2]', await page.evaluate("window.__given"));
+    await ask("command", { id: "check.own" });
+    say("and none when none are given", JSON.stringify(await page.evaluate("window.__given")) === "[]", await page.evaluate("window.__given"));
+    r = await ask("command", { id: "check.bad" });
+    say("one that fails is refused, and says why", r.error === "refused" && /no good/.test(r.message), r);
+
+    // ---- the completion list and the signature help
+    const line = async (text) => { await press("Escape"); const g = await ask("get"); await ask("replace", { range: { start: { file: OTHER, ...place(5, 1) }, end: { file: OTHER, ...place(5, g.line === 5 ? g.lineText.length + 1 : 9) } }, text: "        " }); await ask("setCursor", place(5, 9)); await type(text); };
+    await ask("replace", { range: { start: { file: OTHER, ...place(5, 1) }, end: { file: OTHER, ...place(5, 1) } }, text: "        \n" });
+    await ask("setCursor", place(5, 9));
+    await line("twice = ");
+    let w = await widgets((v) => v.completion);
+    say("after =, the one row that is a hint", w.completion?.rows.length === 1 && w.completion.rows[0].kind === "info" && w.completion.rows[0].label === "[datatype: Long]" && w.completion.selected === -1 && w.completion.bounds.w > 50, w);
+    await type("t");
+    w = await widgets((v) => v.completion?.rows.length > 1);
+    const twice = w.completion?.rows.find((y) => y.label === "twice");
+    say("a letter: the variable with its type, in the first answer that has it", twice?.kind === "variable" && twice.detail === "Long", { twice, rows: w.completion?.rows.slice(0, 4) });
+    say("each row has a kind", w.completion?.rows.every((y) => y.kind), w.completion?.rows.filter((y) => !y.kind));
+    await press("ArrowDown");
+    w = await widgets((v) => v.completion?.selected === 0);
+    say("an arrow key selects the first", w.completion?.selected === 0, w.completion?.selected);
+    await press("Escape");
+    say("Escape closes it", !(await widgets((v) => !v.completion)).completion);
+
+    await line("twice = Outer(");
+    w = await widgets((v) => v.signatureHelp);
+    say("a call: its signature, the first parameter", w.signatureHelp?.signatures[0] === "Function Outer(ByVal n As Long) As Long" && w.signatureHelp.active === 0 && w.signatureHelp.parameter === 0, w.signatureHelp);
+    await line('MsgBox "a", ');
+    w = await widgets((v) => v.signatureHelp?.parameter === 1 && v.completion?.rows.length > 1);
+    say("MsgBox: its second parameter", /^Function MsgBox\(/.test(w.signatureHelp?.signatures[0]) && w.signatureHelp.parameter === 1, w.signatureHelp);
+    say("with the values that it takes", w.completion?.rows.some((y) => y.label === "vbCritical" && y.kind === "enumMember"), w.completion?.rows.slice(0, 3));
+    const was = w.signatureHelp?.expanded;
+    await run("tbHelp_ToggleExpandSignatureHelp");
+    const unfolded = (await widgets((v) => v.signatureHelp?.expanded === !was)).signatureHelp?.expanded;
+    await run("tbHelp_ToggleExpandSignatureHelp");
+    const back = (await widgets((v) => v.signatureHelp?.expanded === was)).signatureHelp?.expanded;
+    say("the command folds and unfolds it", was === false && unfolded === true && back === false, { was, unfolded, back });
+
+    // ---- the DEBUG CONSOLE's, which is not the editor's
+    await press("Escape");
+    await page.evaluate("debugConsoleEntry.focus(); debugConsoleEntry.value = ''; 0");
+    for (const end = Date.now() + 5000; (await ask("get")).focused && Date.now() < end; ) await sleep(50);
+    await type("? Outer(");
+    const shown = () => page.evaluate("context.activeDebugConsoleIntellisense.value || context.activeSignatureHelp.value");
+    for (const end = Date.now() + 10000; !(await shown()) && Date.now() < end; ) await sleep(100);
+    w = await ask("widgets");
+    say("the DEBUG CONSOLE's list or help is open, and is not among the editor's", (await shown()) === true && empty(w), { w, entry: await page.evaluate("[debugConsoleEntry.value, document.activeElement === debugConsoleEntry, context.focusedDebugConsoleEntry.value, debugConsoleIntellisenseRequestId, debugIntellisenseIsInvalidated, context.activeDebugConsoleIntellisense.value, context.activeSignatureHelp.value]") });
+    await press("Escape");
+    await page.evaluate("debugConsoleEntry.value = ''; 0");
+
+    // ---- the hover
+    await ask("replace", { range: { start: { file: OTHER, ...place(5, 1) }, end: { file: OTHER, ...place(6, 1) } }, text: "" });
+    await ask("setCursor", place(1, 1));
+    const over = async (l, col) => { const { rect } = await ask("positionRect", place(l, col)); await c.request("input.pointer", { action: "move", x: rect.x - 30, y: rect.y + rect.h / 2 }, 20000); await c.request("input.pointer", { action: "move", x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }, 20000); };
+    await over(4, 11);
+    w = await widgets((v) => v.hover);
+    say("a hover over a variable", /local variable\s+Dim twice As Long/.test(w.hover?.text) && w.hover.links.length === 0 && w.hover.bounds.w > 50, w);
+    await c.request("input.pointer", { action: "move", x: 700, y: 20 }, 20000);
+    say("gone with the pointer", !(await widgets((v) => !v.hover)).hover);
+    await c.request("debugger.setBreakpoint", { file: OTHER, line: 4 }, 20000);
+    const e = await c.request("console.execute", { text: "? Outer(255)" }, 20000);
+    await over(4, 17);
+    w = await widgets((v) => /255/.test(v.hover?.text));
+    say("and at a breakpoint the value", /^n:\s+255\s+\(&HFF\)/.test(w.hover?.text), { w, e });
+    d = (await ask("decorations", { firstLine: 4, lastLine: 4 })).lines;
+    say("the line where the program stands", d[0]?.breakpoint && d[0].classes.includes("activeDebugLineClass"), d);
+    await c.request("input.pointer", { action: "move", x: 700, y: 20 }, 20000);
+    await run("tbDebug_Stop");
+    const still = (await c.request("wait.idle", { for: ["debugger", "editor", "compiler"], timeout: 15000 }, 20000)).result?.idle;
+    say("stopped, and at rest", still === true);
+
+    // ---- a link in a hover: the page's hovers have none of their own, so a hover of Monaco's own is given one
+    await page.evaluate("window.__pressed = 0; monaco.editor.registerCommand('check.link', () => { window.__pressed++; }); monaco.languages.registerHoverProvider(editor.getModel().getLanguageId(), { provideHover: () => ({ contents: [{ value: '[Press me](command:check.link)', isTrusted: true }] }) }); 0");
+    await over(3, 14);
+    w = await widgets((v) => v.hover?.links.length > 0);
+    const found = (await c.request("element.find", { selector: { role: "link", text: "Press me" } }, 20000)).result?.nodes?.[0];
+    say("a hover's link, by its label and its target", w.hover?.links.some((l) => /check\.link/.test(l)) && found?.visible, { hover: w.hover, found });
+    if (found) {
+      const k = await c.request("element.click", { handle: found.handle }, 20000);
+      for (let i = 0; i < 30 && !(await page.evaluate("window.__pressed")); i++) await sleep(100);
+      say("pressed by element.click, which lands on it", (await page.evaluate("window.__pressed")) === 1 && !k.error, { k, hover: (await ask("widgets")).hover ?? null });
+    }
+  }, packMarked);
+}
+
+// The CodeLens entries (protocol 1.14): the page's own above a procedure, and what a provider of Monaco's gives, as an add-in's does.
+const LENS = "/DebuggerFacts/Sources/Lens.twin";
+function packLens(dir) {
+  const tree = path.join(dir, "src");
+  cpSync(path.resolve("projects/debugger-facts/src"), tree, { recursive: true });
+  const far = Array.from({ length: 120 }, (_, i) => "    ' line " + i);
+  writeFileSync(path.join(tree, "Sources", "Lens.twin"), ["Module LensModule", "    Public Sub Hello()", '        Debug.Print "the lens ran"', "    End Sub", ...far, "    Public Sub Further()", "    End Sub", "End Module", ""].join("\r\n"));
+  const file = path.join(dir, "DebuggerFacts.twinproj");
+  const imp = spawnSync(exe, ["import", file, tree], { encoding: "utf8", windowsHide: true });
+  if (imp.status !== 0) throw new Error("tblaunch import: " + (imp.stdout || "") + (imp.stderr || ""));
+  return file;
+}
+async function editorLens() {
+  await onEditor("editorlens", async (x) => {
+    const { c, page, ask, say } = x;
+    const wait = async (selector) => (await c.request("element.wait", { selector, state: "visible", timeout: 10000 }, 15000)).result?.node ?? null;
+    const all = async (role) => { const ed = (await c.request("element.find", { selector: { role: "editor" } }, 20000)).result?.nodes?.[0]; return (await c.request("element.find", { selector: { role, within: ed.handle }, all: true }, 20000)).result?.nodes ?? []; };
+    await ask("open", { file: LENS, line: 1 });
+    const own = await wait({ role: "link" });
+    say("the IDE's own entry above a procedure, by its title", /run\s+LensModule\.Hello$/.test(own?.text) && own.bounds.w > 20, own);
+    const hit = (await c.request("element.hitTest", { x: own.bounds.x + own.bounds.w / 2, y: own.bounds.y + own.bounds.h / 2 }, 20000)).result;
+    say("the hit test finds it, in the editor", hit?.node.handle === own.handle, hit);
+    const from = c.lines.length;
+    await c.request("subscribe", { events: ["console.*"] });
+    const k = await c.request("element.click", { handle: own.handle }, 20000);
+    const ran = await c.when((m) => m.event === "console.line" && m.params.line.text === "the lens ran" && c.lines.indexOf(m) >= from, 15000, "the lens's line").catch(() => null);
+    say("element.click runs its command", !k.error && !!ran, k);
+    await c.request("wait.idle", { for: ["debugger", "editor", "compiler"], timeout: 15000 }, 20000);
+    await page.evaluate("window.__lens = []; monaco.editor.registerCommand('check.lens', (_, ...n) => window.__lens.push(n)); monaco.languages.registerCodeLensProvider(editor.getModel().getLanguageId(), { provideCodeLenses: () => ({ lenses: [['first', 1], ['second', 2], ['no command', 0]].map(([title, n]) => ({ range: new monaco.Range(1, 1, 1, 1), command: { id: n ? 'check.lens' : '', title, arguments: ['lens', n] } })), dispose() {} }) }); 0");
+    const second = await wait({ role: "link", text: "second" });
+    const links = (await all("link")).map((n) => n.text), labels = (await all("label")).map((n) => n.text);
+    say("entries side by side are an element each, and one with no command is a label", links.includes("first") && links.includes("second") && labels.includes("no command") && !labels.some((t) => /^\W*$/.test(t)), { links, labels });
+    // by its title: Monaco draws the entries anew when they are asked for again, and the elements are then others
+    const p = await c.request("element.click", { selector: { role: "link", text: "second" } }, 20000);
+    let got = [];
+    for (let i = 0; i < 30 && !got.length; i++) { await sleep(100); got = await page.evaluate("window.__lens"); }
+    say("a click on the second runs it with its arguments", JSON.stringify(got) === '[["lens",2]]' && !p.error, { got, p });
+    await ask("revealLine", { line: 125, at: "center" });
+    const far = await wait({ role: "link", text: (await all("link")).find((n) => /Further/.test(n.text))?.text ?? "none" });
+    say("one further down, once its line is in view", !!far && far.bounds.y > 0, far);
+  }, packLens);
+}
+
+const CASES = { editor: editorCase, editordrawn: editorDrawn, editorlens: editorLens, editoredit: editorEdits, editorbig: editorBig, editorearly: editorEarly, bigtyping: bigTyping, editorform: editorForm, rowbox: rowBox, elements: elementsCase, input: inputCase, inputleft: inputLeft, menus: menusCase, menuslow: menusLow, quickfind: quickFind, elementaddins: elementAddins, elementform: elementForm, breakpoints: breakpointsCase, breakpointsbas: breakpointsBas, breakpointsown: breakpointsOwn, debugger: debuggerStops, debuggererrors: debuggerErrors, commands: commandsCase, boxes: boxesCase, pickers: pickersCase, pickerlate: pickerLate, saveprompt: savePrompt, holdstart: holdStart, holdjunk: holdJunk, projecthold: projectHold, projecttree: projectTrees, projectopen: projectOpen, projectsave: projectSave, projectmodel: projectModel, projectread: projectRead, runs: runsCase, "build-rab-stops": buildRabStops, "build-plain": buildPlain, "build-errors": buildErrors, "build-llvm": buildLlvm, "build-rab": buildRab, "build-rab-ends": buildRabEnds,
   conditions: conditionsCase, filterslate: filtersLateCase, consolebusy: consoleBusyCase, evaluate: evaluateCase, lifecycle, left, noclient, inuse, refusals, registry, window: windowCase, project, compile: () => compile(), "compile-load": () => compile("compile-load"), hold, problems, compiler, restart, target, addins, tree, console: consoleCase,
   crash: () => crashCase("crash"), "crash-load": () => crashCase("crash-load"), "crash-gap": () => crashCase("crash-gap") };
 for (const w of wanted) {

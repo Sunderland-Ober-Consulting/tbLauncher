@@ -3605,3 +3605,15 @@ plan/PLAN-editor.md, its "Measured" and decisions. `EditorHook` is the page's ha
 - **The client knows the project's files before the page does**: `project.opened` comes from the relay's reading of the tree, and an `editor.open` sent at once found no file, once in two runs of the suite (`20270101-013710-35804-2cd0`). `editor.open` and
   `editor.text` wait in the page for its own tree, as `project.readFile` did already; the unit `editorearly` asks in that moment on purpose.
 - **Save and Discard Changes both call `closeFileNow` before the box goes, Cancel does not**: that is how `editor.closeTab` knows.
+
+## Contract 85: what the editor draws, and its commands (2027-01-01, after tblaunch 84.0, BETA 1067)
+
+plan/PLAN-editor.md, "Contract 85". Three more requests of `EditorHook`'s, read by `PageEditor`; the hover, the add-ins' widgets and the CodeLens entries in `ElementHook`. Built and checked on tbIDEAutomation 0.55.0 first
+(`20270101-114040-21224-6895`), then 0.56.0 (`99990f6`) with the CodeLens entries, so that a failure of its new add-in case, which had run on no IDE, could be told apart. It passed at once (`20270101-114814-36456-3808`).
+
+- **Whose the completion list is, is told by who asked**: the page calls `getLiveDebugIntellisenseMonaco` for the editor and `getLiveDebugIntellisense` for the DEBUG CONSOLE, and the hook notes the last whose answer the page took. The focus, which the plan
+  named, would not tell it once a row has been pressed.
+- **The compiler counts a signature's parameters from 1** (`activeParam`), SPEC.md from 0.
+- **A hover's link has no width**: the IDE's styles make every `<a>` there a block of 0 pixels, its label drawn past it. `element.click` refused it as `zeroSize`. Such a link has the place of its text (a `Range`), for its bounds and for a scroll.
+- **The editor's commands go by `editor.trigger`, an add-in's by the command service**: `trigger` hands on one argument, and `{}` when there is none, where an add-in's command is to get each of its own.
+- **There are two kinds of CodeLens**: the page draws its own, `addCodeLens`, a box for each line, and an add-in's are Monaco's, side by side with a bar between each two. The page's box does not say whether it has a command, so that is noted as it is made.

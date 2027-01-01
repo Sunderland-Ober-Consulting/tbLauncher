@@ -1,4 +1,4 @@
-' The active editor, the tabs and the files closed lately as the host has them (contract 84): what EditorHook last sent, as the
+' The active editor, the tabs and the files closed lately as the host has them (contracts 84 and 85): what EditorHook last sent, as the
 ' library's IaEditorState and IaTab, for IdeWebViewBackend's IaEditorModel.
 [COMCreatable(False)]
 Class PageEditor
@@ -83,6 +83,87 @@ Class PageEditor
         Set t.Bounds = RectOf(v.Member("b"))
         Set t.CloseBounds = RectOf(v.Member("x"))
         Return t
+    End Function
+
+    ' {c, s, h, a} of EditorHook's widgets: the completion list, the signature help, the hover and the add-ins' widgets, each left out when it is not there
+    Public Function WidgetsOf(ByVal v As IaValue) As IaEditorWidgets
+        Dim w As New IaEditorWidgets
+        Dim i As Long
+        Dim list As IaValue
+        Dim m As IaValue = v.Member("c")
+        If Not m Is Nothing Then
+            w.CompletionOpen = True
+            w.CompletionSelected = Whole(m, "s")
+            Set w.CompletionBounds = RectOf(m.Member("b"))
+            Set w.CompletionRows = New Collection
+            Dim row As IaCompletionItem
+            Set list = m.Member("r")
+            For i = 0 To list.Count - 1
+                Set row = New IaCompletionItem
+                row.Label = list.ItemAt(i).ItemAt(0).StrValue
+                row.Kind = list.ItemAt(i).ItemAt(1).StrValue
+                row.Detail = list.ItemAt(i).ItemAt(2).StrValue
+                w.CompletionRows.Add row
+            Next
+        End If
+        Set m = v.Member("s")
+        If Not m Is Nothing Then
+            w.SignatureOpen = True
+            Set w.Signatures = StringsOf(m.Member("l"))
+            w.ActiveSignature = Whole(m, "a")
+            w.ActiveParameter = Whole(m, "p")
+            w.SignatureExpanded = m.Member("x").BoolValue
+        End If
+        Set m = v.Member("h")
+        If Not m Is Nothing Then
+            w.HoverOpen = True
+            w.HoverText = m.Member("t").StrValue
+            Set w.HoverLinks = StringsOf(m.Member("l"))
+            Set w.HoverBounds = RectOf(m.Member("b"))
+        End If
+        Set list = v.Member("a")
+        If list Is Nothing Then Return w
+        Set w.Addin = New Collection
+        Dim a As IaAddinWidget
+        For i = 0 To list.Count - 1
+            Set a = New IaAddinWidget
+            a.Id = list.ItemAt(i).ItemAt(0).StrValue
+            Set a.Bounds = RectOf(list.ItemAt(i).ItemAt(1))
+            a.Root = CLng(list.ItemAt(i).ItemAt(2).DblValue)
+            w.Addin.Add a
+        Next
+        Return w
+    End Function
+
+    ' [[line, flags, classes, severity, message], ...] of EditorHook's decorations, as IaLineDecoration
+    Public Function DecorationsOf(ByVal list As IaValue) As Collection
+        Dim all As New Collection
+        Dim i As Long
+        Dim flags As Long
+        Dim d As IaLineDecoration
+        For i = 0 To list.Count - 1
+            Set d = New IaLineDecoration
+            d.Line = CLng(list.ItemAt(i).ItemAt(0).DblValue)
+            flags = CLng(list.ItemAt(i).ItemAt(1).DblValue)
+            d.Breakpoint = (flags And 1) <> 0
+            d.Excluded = (flags And 2) <> 0
+            d.Folded = (flags And 4) <> 0
+            d.Bookmark = (flags And 8) <> 0
+            Set d.Classes = StringsOf(list.ItemAt(i).ItemAt(2))
+            d.MarkerSeverity = CLng(list.ItemAt(i).ItemAt(3).DblValue)
+            d.MarkerMessage = list.ItemAt(i).ItemAt(4).StrValue
+            all.Add d
+        Next
+        Return all
+    End Function
+
+    Private Function StringsOf(ByVal list As IaValue) As Collection
+        Dim all As New Collection
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            all.Add list.ItemAt(i).StrValue
+        Next
+        Return all
     End Function
 
     ' [x, y, w, h], or null

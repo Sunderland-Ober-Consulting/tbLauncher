@@ -41,6 +41,8 @@ submodule. Its specification is in its own repository (`spec/running.md`: the co
 - **A job that waits 30 minutes for the checkout or a shared service gives up** (exit 4), unless its file says `"limits":
   { "wait": null }`. Waiting for lanes does not count.
 - A run whose result is a time is a job of priority `timing`.
+- **The same name is the same work** (PicoLanes' rule of 2027-01-01, its `spec/job-file.md` section 1a, in no release yet): Warden tells how long a unit takes by what the same project, job, parameter values and unit took before. So no unit named `one` or `tmp` that runs unlike
+  commands, a command that varies goes in a parameter, and no date, counter, commit or folder of one run's goes in a name or a parameter.
 - **`--repeat N` is how a fault seen now and then is caught** (the library's race of contract 76: 2 of 26 runs). The tries run beside
   each other and share `{jobdir}`, so a script that is repeated needs a work folder of its own for each
   (`lifecycle-check.mjs`'s `evaluate` adds its pid).
@@ -71,7 +73,9 @@ ended after 2 hours under Warden**, as an `error` that says so; `"limits": { "wa
 unit runs far past its longest run on record and may hang. 0.31.0 added `drover run --progress SECONDS` and
 `DROVER_PROGRESS`; 0.30.0 added job-file text 0.30 and its `{python}` placeholder, which no job file here
 uses;
-**0.35.0 is out** (`spec-0.35.0`, `76d0efa`, 2026-12-31), and not taken: by its session's word no job file changes and the services keep their versions; what is new is for `--alone` and Linux, and some warnings.
+**Out and not taken**, no job file changing for any by its session's word: **0.35.0** (`76d0efa`), for `--alone` and Linux, and some warnings; **0.36.0** (`719715d`), which refuses a job file that gives a key twice in one object (exit 2), where it was
+warned of: none of the committed ones does, and `tools/run-expect-job.mjs`, which writes one, is to be looked at when the pin moves; **0.37.0** (`spec-0.37.0`, on GitHub, 2027-01-01), in which a unit too wide to start beside its job's own builds no longer
+holds them back, and `DROVER_ALONE_RULES` is gone. The machine's Warden can be newer than the pin: it ran 0.36.0 on 2027-01-01 with this checkout's Drover at 0.34.3.
 Drover and Warden need Python 3.12 or later from 0.29.3;
 moving it is the owner's word. A tag the Lanes session has made and the owner has not pushed yet can be fetched from
 its checkout instead (`git fetch --no-tags <its folder> refs/tags/<tag>:refs/tags/<tag>`); a fresh checkout's
